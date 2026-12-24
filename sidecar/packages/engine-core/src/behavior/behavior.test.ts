@@ -1354,6 +1354,33 @@ describe('a hand whose page a tab covers (F280)', () => {
     expect(away.hand).toEqual(still.hand);
   });
 
+  it('looks again at what it is to press where it waited for its page, and only then (F313)', async () => {
+    const boxes = { '#go': { x: 300, y: 300, width: 80, height: 40 } };
+    for (const [message, still, pressed, looks] of [
+      [false, false, true, 0],
+      [true, false, false, 1],
+      [true, true, true, 1],
+    ] as const) {
+      const { cover } = covering();
+      const { human, log } = rig({ boxes, cover });
+      let there: boolean = message;
+      cover.cleared = () => {
+        const was = there;
+        there = false;
+        return Promise.resolve(was);
+      };
+      await human.hover('#go');
+      let looked = 0;
+      const press = human.pressButton(() => {
+        looked += 1;
+        return Promise.resolve(still);
+      });
+      expect(await press).toBe(pressed);
+      expect(looked).toBe(looks);
+      expect(log.some((line) => line.startsWith('down'))).toBe(pressed);
+    }
+  });
+
   it('presses only once a message that came over the page on the way there is closed (F390)', async () => {
     const boxes = { '#go': { x: 300, y: 300, width: 80, height: 40 } };
     const { state, cover } = covering();

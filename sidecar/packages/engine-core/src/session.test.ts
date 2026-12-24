@@ -6380,6 +6380,7 @@ describe('a page that stops answering (F103)', () => {
     patience_ms: 100,
     consent: {
       answer: 'reject',
+      sites: [],
       platforms: [
         {
           id: 'one',
@@ -6432,6 +6433,14 @@ describe('a page that stops answering (F103)', () => {
   it('gives a page with no consent dialog none of that time: a stalled body costs what it does without the look (F89, F276)', async () => {
     const { driver } = scriptedDriver();
     driver.protocolOf = () => new Promise<never>(() => undefined);
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression.includes('#the-dialog')
+          ? Promise.resolve({ platform: null, index: -1, marker: false })
+          : evaluate(expression),
+    });
     const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
     const on = new PageSession({ ...parts, readLimitMs: 3000 });
     const began = Date.now();
@@ -7635,6 +7644,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
   const seed = 'b'.repeat(64);
   const options = {
     answer: 'reject',
+    sites: [],
     platforms: [
       {
         id: 'one',
@@ -7653,10 +7663,12 @@ describe('a visit whose page does more than close its consent dialog on the answ
     text: null,
   } as const satisfies NonNullable<NavigateRequest['behavior']>['consent'];
   type Entry = NonNullable<NonNullable<NavigateRequest['behavior']>['entry']>;
+  const { hostname } = new URL(site('/a'));
+  const theDialog = { host: null, selectors: ['#the-dialog'], area: true } as const;
   const reads = {
-    look: consentLookExpression(options),
-    control: consentBoxExpression({ host: null, selectors: ['#no'] }),
-    dialog: consentShownExpression({ host: null, selectors: ['#the-dialog'], area: true }),
+    look: consentLookExpression(options, hostname),
+    control: consentBoxExpression({ host: null, selectors: ['#no'] }, hostname),
+    dialog: consentShownExpression(theDialog, hostname),
   };
   /**
    * A page of some height with a consent dialog, whose answer has `pressed`

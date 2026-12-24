@@ -33,6 +33,14 @@ import { SEEN } from './seen.js';
  * changed; what the site keeps of the answer stays in the persona's
  * profile.
  *
+ * What it answers is the setting of the site that shows the dialog, and not
+ * of the site the request asked for (F313): every read is one of a host.
+ * A look that finds another host's document in the tab is taken again as
+ * that host's setting says; every other read finds nothing there, and a hand
+ * that was on its way when the tab went on to another site presses nothing,
+ * and looks anew where the visit goes on (a read the navigation cut ends the
+ * hand's work, as ever: F192).
+ *
  * Everything the answer draws comes from a stream of its own, so that a
  * page without a dialog replays draw for draw as one that was never looked at.
  */
@@ -46,6 +54,8 @@ const LOOK_EVERY_MS = 200;
 /** How often, and how far apart, the persona looks whether a dialog went away after the click. */
 const GONE_LOOKS = 12;
 const GONE_LOOK_MS = 150;
+/** How often one look is taken again as the tab turned out to show another host's document. */
+const HOST_LOOKS = 3;
 /** How often the hand goes to the control before it gives up: as for a link, twice. */
 const HOVER_ATTEMPTS = 2;
 /** How often, and how far apart, the persona looks for the settings layer it opened: about two seconds. */
@@ -86,8 +96,50 @@ export type ConsentFind =
       readonly bare?: { readonly phrases: readonly string[]; readonly accept: readonly string[] };
     };
 
+/** A look that saw no dialog. */
+const NOTHING_SEEN: ConsentLook = {
+  platform: null,
+  index: -1,
+  marker: false,
+  reject: false,
+  accept: false,
+  settings: false,
+};
+
+/** What a look for one host says of a tab that shows another's document. */
+export interface ConsentElsewhere {
+  /** The host of the document the tab shows. */
+  readonly elsewhere: string;
+}
+
 /** What finds a button of the fallback. */
 type TextFind = Extract<ConsentFind, { readonly phrases: readonly string[] }>;
+
+/** What the persona is asked about the dialogs of one site: an answer, and how a dialog is recognised. */
+export type ConsentAsk = Omit<ConsentOptions, 'answer' | 'sites'> & {
+  readonly answer: ConsentAnswer;
+};
+
+/**
+ * What the persona is asked on the site at `host`: the answer of the nearest
+ * `domain` that names it, else the request's; `null` where its dialogs are
+ * left. A page of no host (`about:blank`) has the request's.
+ */
+export function consentAskOf(options: ConsentOptions, host: string): ConsentAsk | null {
+  const named = new Map(options.sites.map((site) => [site.domain, site.answer]));
+  let answer = options.answer;
+  let domain = host.replace(/\.$/, '');
+  while (domain !== '') {
+    const own = named.get(domain);
+    if (own !== undefined) {
+      answer = own;
+      break;
+    }
+    const dot = domain.indexOf('.');
+    domain = dot < 0 ? '' : domain.slice(dot + 1);
+  }
+  return answer === 'leave' ? null : { ...options, answer };
+}
 
 /** What one look at the page found. */
 export interface ConsentLook {
@@ -313,13 +365,23 @@ const platformOnPage = (platform: ConsentPlatform) => ({
 /**
  * One look at the page: the first platform whose dialog a reader can see,
  * with which of its two controls a reader can see; else the fallback's
- * button, either; and whether any platform's marker is on the page.
+ * button, either; and whether any platform's marker is on the page. Where
+ * the tab shows a document of another host than `host`, that is all it says.
+ *
+ * @param ask what is asked at `host`; `null` where its dialogs are left, and nothing is looked for.
  */
-export function consentLookExpression(options: ConsentOptions): string {
-  const platforms = JSON.stringify(options.platforms.map(platformOnPage));
-  const text = JSON.stringify(options.text);
-  return `(() => {
+export function consentLookExpression(ask: ConsentAsk | null, host: string): string {
+  const shown = `
     if (!document.documentElement) return null;
+    if (location.hostname !== ${JSON.stringify(host)}) return { elsewhere: location.hostname };`;
+  if (ask === null) {
+    return `(() => {${shown}
+    return ${JSON.stringify(NOTHING_SEEN)};
+  })()`;
+  }
+  const platforms = JSON.stringify(ask.platforms.map(platformOnPage));
+  const text = JSON.stringify(ask.text);
+  return `(() => {${shown}
     ${SEEN}
     ${FINDER}
     const platforms = ${platforms};
@@ -349,7 +411,7 @@ export function consentLookExpression(options: ConsentOptions): string {
       // way back to its settings, no dialog. The settings are opened only in
       // a dialog that has no refusal, pressed or left.
       const own = (phrases) => ({ container: text.container, phrases });
-      const reject = findIn(${JSON.stringify(refusalOf(options))}) !== null;
+      const reject = findIn(${JSON.stringify(refusalOf(ask))}) !== null;
       const accepting = findIn(own(text.accept));
       const accept = accepting !== null;
       // The refusals are read first: where the look has read all it may, it
@@ -364,10 +426,20 @@ export function consentLookExpression(options: ConsentOptions): string {
   })()`;
 }
 
-/** The box of a {@link ConsentFind} to aim at, in viewport pixels: the largest of the first one a reader can see. */
-export function consentBoxExpression(find: ConsentFind): string {
+/**
+ * What a read of a document of another host than `host` ends with: nothing
+ * of it is what is asked for, whatever it shows (F313).
+ */
+const unlessAt = (host: string, otherwise: 'null' | 'false'): string =>
+  `if (!document.documentElement || location.hostname !== ${JSON.stringify(host)}) return ${otherwise};`;
+
+/**
+ * The box of a {@link ConsentFind} to aim at, in viewport pixels: the largest
+ * of the first one a reader can see in a document of `host`.
+ */
+export function consentBoxExpression(find: ConsentFind, host: string): string {
   return `(() => {
-    if (!document.documentElement) return null;
+    ${unlessAt(host, 'null')}
     ${SEEN}
     ${FINDER}
     const found = findIn(${JSON.stringify(find)});
@@ -382,11 +454,11 @@ export function consentBoxExpression(find: ConsentFind): string {
  * {@link ConsentFind}, or a part of it, and not something that lies over
  * it. Inside an open shadow root the root is asked again at the same point.
  */
-export function consentAtExpression(find: ConsentFind, at: Point): string {
+export function consentAtExpression(find: ConsentFind, at: Point, host: string): string {
   const x = Math.round(at.x);
   const y = Math.round(at.y);
   return `(() => {
-    if (!document.documentElement) return false;
+    ${unlessAt(host, 'false')}
     ${SEEN}
     ${FINDER}
     const found = findIn(${JSON.stringify(find)});
@@ -409,19 +481,22 @@ export function consentAtExpression(find: ConsentFind, at: Point): string {
  * holds that button. A disabled choice is not counted. Anything that cannot
  * be read is not off.
  */
-export function consentChoicesOffExpression(find: ConsentFind): string {
+export function consentChoicesOffExpression(find: ConsentFind, host: string): string {
   return `(() => {
-    if (!document.documentElement) return false;
+    ${unlessAt(host, 'false')}
     ${SEEN}
     ${FINDER}
     return choicesOff(${JSON.stringify(find)});
   })()`;
 }
 
-/** Whether an element of a {@link ConsentFind} is in the hand's reach (an `area`: shows in the window). */
-export function consentShownExpression(find: ConsentFind): string {
+/**
+ * Whether an element of a {@link ConsentFind} is in the hand's reach (an
+ * `area`: shows in the window) in a document of `host`.
+ */
+export function consentShownExpression(find: ConsentFind, host: string): string {
   return `(() => {
-    if (!document.documentElement) return false;
+    ${unlessAt(host, 'false')}
     ${SEEN}
     ${FINDER}
     return findIn(${JSON.stringify(find)}) !== null;
@@ -432,7 +507,7 @@ export function consentShownExpression(find: ConsentFind): string {
  * The refusals of the fallback that are one word, with what accepts beside
  * them (F332); none for a persona that accepts, which presses no refusal.
  */
-function bareOf(options: ConsentOptions, text: ConsentText): Pick<TextFind, 'bare'> {
+function bareOf(options: ConsentAsk, text: ConsentText): Pick<TextFind, 'bare'> {
   const phrases = (options.answer === 'reject' ? text.reject : []).filter(
     (phrase) => !/\s/.test(phrase.trim()),
   );
@@ -440,7 +515,7 @@ function bareOf(options: ConsentOptions, text: ConsentText): Pick<TextFind, 'bar
 }
 
 /** What finds the refusal of the fallback's first layer; `null` without a fallback. */
-function refusalOf(options: ConsentOptions): TextFind | null {
+function refusalOf(options: ConsentAsk): TextFind | null {
   const text = options.text;
   return text === null
     ? null
@@ -449,7 +524,7 @@ function refusalOf(options: ConsentOptions): TextFind | null {
 
 /** What finds the control of an answer, for what a look found. */
 export function controlOf(
-  options: ConsentOptions,
+  options: ConsentAsk,
   look: ConsentLook,
   answer: ConsentAnswer,
 ): ConsentFind | null {
@@ -467,7 +542,7 @@ export function controlOf(
 }
 
 /** What finds the dialog itself, for what a look found: a platform's dialog, or any of the fallback's buttons. */
-export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFind | null {
+export function dialogOf(options: ConsentAsk, look: ConsentLook): ConsentFind | null {
   if (look.index >= 0) {
     const platform = options.platforms[look.index];
     return platform === undefined
@@ -488,7 +563,7 @@ export function dialogOf(options: ConsentOptions, look: ConsentLook): ConsentFin
 }
 
 /** What finds the control on the first layer that opens the settings layer, for what a look found. */
-export function settingsOf(options: ConsentOptions, look: ConsentLook): ConsentFind | null {
+export function settingsOf(options: ConsentAsk, look: ConsentLook): ConsentFind | null {
   if (look.index >= 0) {
     const platform = options.platforms[look.index];
     return platform === undefined || platform.settings.length === 0
@@ -514,7 +589,7 @@ export interface ConsentPanel {
 }
 
 /** The settings layer of what a look found; `null` where nothing on it could be answered. */
-export function panelOf(options: ConsentOptions, look: ConsentLook): ConsentPanel | null {
+export function panelOf(options: ConsentAsk, look: ConsentLook): ConsentPanel | null {
   if (look.index >= 0) {
     const platform = options.platforms[look.index];
     if (platform === undefined) {
@@ -557,28 +632,49 @@ export function panelOf(options: ConsentOptions, look: ConsentLook): ConsentPane
 
 /** How the session lets the persona look at its page. Every method only reads. */
 export interface ConsentPage {
-  /** One look; `null` when the page could not be read (the answer then stops looking). */
-  look(): Promise<ConsentLook | null>;
-  /** Whether the pointer rests on the element, and not on something over it. */
-  onControl(find: ConsentFind): Promise<boolean>;
-  /** Whether the element is in reach (an `area`: in the window); `null` when it could not be read. */
-  shows(find: ConsentFind): Promise<boolean | null>;
-  /** Whether every choice of a settings layer is off, and at least one was read. */
-  choicesOff(find: ConsentFind): Promise<boolean>;
+  /** The host the request asked for: whose document the first look expects. */
+  readonly host: string;
+  /**
+   * One look, for what is asked at `host` ({@link consentLookExpression});
+   * `null` when the page could not be read (the answer then stops looking).
+   */
+  look(ask: ConsentAsk | null, host: string): Promise<ConsentLook | ConsentElsewhere | null>;
+  /** Whether the pointer rests on the element in a document of `host`, and not on something over it. */
+  onControl(find: ConsentFind, host: string): Promise<boolean>;
+  /** Whether the element is in reach there (an `area`: in the window); `null` for one not read. */
+  shows(find: ConsentFind, host: string): Promise<boolean | null>;
+  /** Whether every choice of a settings layer is off there, and at least one was read. */
+  choicesOff(find: ConsentFind, host: string): Promise<boolean>;
 }
+
+/** The report of a persona that saw no dialog, by what it was asked; `null` where nothing was. */
+const notSeen = (ask: ConsentAsk | null): ConsentReport | null =>
+  ask === null
+    ? null
+    : { outcome: 'not_seen', platform: null, asked: ask.answer, answered: null, layer: null };
 
 /** What of the hand the answer uses. */
 export type ConsentHandParts = Pick<Human, 'aside' | 'hover' | 'pressButton' | 'drawThinking'>;
 
+/** What a consent selector of the hand finds, and in a document of which host. */
+export interface ConsentAim {
+  readonly find: ConsentFind;
+  readonly host: string;
+}
+
+/** The selector that has the hand go to an element in a document of `host`. */
+export const consentSelector = (find: ConsentFind, host: string): string =>
+  CONSENT_PREFIX + JSON.stringify({ find, host } satisfies ConsentAim);
+
 /** What a selector of the hand finds, for the session's surface: `null` when it is no consent selector. */
-export function consentFindOf(selector: string): ConsentFind | null {
+export function consentFindOf(selector: string): ConsentAim | null {
   if (!selector.startsWith(CONSENT_PREFIX)) {
     return null;
   }
   // Only the hand writes such a selector; another that says it is one is
   // none, and is refused as the CSS it is not.
   try {
-    return JSON.parse(selector.slice(CONSENT_PREFIX.length)) as ConsentFind;
+    return JSON.parse(selector.slice(CONSENT_PREFIX.length)) as ConsentAim;
   } catch {
     return null;
   }
@@ -594,7 +690,12 @@ export function consentFindOf(selector: string): ConsentFind | null {
  */
 export class ConsentHand {
   private done = false;
-  private result: ConsentReport;
+  /** The host whose document the looks expect, and what is asked there. */
+  private host: string;
+  private ask: ConsentAsk | null;
+  private result: ConsentReport | null;
+  /** What dialogs of sites the tab has left took of the answer's time. */
+  private spent = 0;
 
   constructor(
     private readonly options: ConsentOptions,
@@ -605,18 +706,52 @@ export class ConsentHand {
     private readonly log: EngineLog,
     private readonly clock: Clock = systemClock,
   ) {
-    this.result = {
-      outcome: 'not_seen',
-      platform: null,
-      asked: options.answer,
-      answered: null,
-      layer: null,
-    };
+    this.host = page.host;
+    this.ask = consentAskOf(options, this.host);
+    this.result = notSeen(this.ask);
   }
 
-  /** What the persona saw and answered so far. */
-  get report(): ConsentReport {
+  /** What the persona saw and answered so far; `null` where the site's dialogs are left. */
+  get report(): ConsentReport | null {
     return this.result;
+  }
+
+  /** One look, for what is asked on the site whose document the tab shows (F313). */
+  private async look(): Promise<ConsentLook | null> {
+    for (let looks = 0; looks < HOST_LOOKS; looks += 1) {
+      const looked = await this.page.look(this.ask, this.host);
+      if (looked === null || !('elsewhere' in looked)) {
+        return looked;
+      }
+      this.arrive(looked.elsewhere);
+      if (this.result === null || this.result.outcome === 'not_seen') {
+        this.result = notSeen(this.ask);
+      }
+    }
+    // The tab goes from site to site: there is nothing to see on it yet.
+    return NOTHING_SEEN;
+  }
+
+  /** The tab shows a document of `host`: what is asked is that site's to say. */
+  private arrive(host: string): void {
+    this.host = host;
+    this.ask = consentAskOf(this.options, host);
+  }
+
+  /**
+   * Whether the tab went on to another site while the persona was about a
+   * dialog it has not answered: that dialog is gone, and nothing was seen yet
+   * of the site the tab came to.
+   */
+  private async wentOn(): Promise<boolean> {
+    const looked = await this.page.look(null, this.host);
+    if (looked === null || !('elsewhere' in looked)) {
+      return false;
+    }
+    this.arrive(looked.elsewhere);
+    this.result = notSeen(this.ask);
+    this.done = false;
+    return true;
   }
 
   /**
@@ -629,19 +764,21 @@ export class ConsentHand {
    * @returns whether the hand did anything.
    */
   async first(): Promise<boolean> {
-    if (this.done) {
-      return false;
-    }
-    let look = await this.page.look();
+    return this.done ? false : this.answer(await this.awaited(Number.POSITIVE_INFINITY));
+  }
+
+  /** A look, taken again for a while where a dialog may still be drawn, `latest` at the longest. */
+  private async awaited(latest: number): Promise<ConsentLook | null> {
+    let look = await this.look();
     const longest = this.options.look_ms ?? DEFAULT_CONSENT_LOOK_MS;
     if (look !== null && look.platform === null && look.marker && longest > 0) {
-      const until = this.clock.now() + this.random.uniform(longest / 2, longest);
-      while (look !== null && look.platform === null && this.clock.now() < until) {
+      const until = Math.min(latest, this.clock.now() + this.random.uniform(longest / 2, longest));
+      while (look?.platform === null && this.ask !== null && this.clock.now() < until) {
         await this.clock.sleep(Math.min(LOOK_EVERY_MS, until - this.clock.now()));
-        look = await this.page.look();
+        look = await this.look();
       }
     }
-    return this.answer(look);
+    return look;
   }
 
   /**
@@ -651,7 +788,7 @@ export class ConsentHand {
    * @returns whether the hand did anything.
    */
   async between(): Promise<boolean> {
-    return this.done ? false : this.answer(await this.page.look());
+    return this.done ? false : this.answer(await this.look());
   }
 
   private answer(look: ConsentLook | null): Promise<boolean> {
@@ -660,26 +797,28 @@ export class ConsentHand {
       this.done = true;
       return Promise.resolve(false);
     }
-    if (look.platform === null) {
+    if (look.platform === null || this.ask === null) {
       return Promise.resolve(false);
     }
     this.done = true;
-    return this.answerShown(look, look.platform);
+    return this.answerShown(this.ask, look, look.platform);
   }
 
-  private async answerShown(look: ConsentLook, platform: string): Promise<boolean> {
-    const asked = this.options.answer;
-    const control = look[asked] ? controlOf(this.options, look, asked) : null;
-    const dialog = dialogOf(this.options, look);
+  private async answerShown(
+    ask: ConsentAsk,
+    look: ConsentLook,
+    platform: string,
+  ): Promise<boolean> {
+    const asked = ask.answer;
+    const control = look[asked] ? controlOf(ask, look, asked) : null;
+    const dialog = dialogOf(ask, look);
     // Where the first layer has no refusal, a person who refuses opens the
     // settings (owner, 2026-12-21); one who accepts never needs to.
     const settings =
-      control === null && asked === 'reject' && look.settings
-        ? settingsOf(this.options, look)
-        : null;
-    const panel = settings === null ? null : panelOf(this.options, look);
+      control === null && asked === 'reject' && look.settings ? settingsOf(ask, look) : null;
+    const panel = settings === null ? null : panelOf(ask, look);
     if (dialog === null || (control === null && (settings === null || panel === null))) {
-      if (this.result.outcome !== 'no_control' || this.result.platform !== platform) {
+      if (this.result?.outcome !== 'no_control' || this.result.platform !== platform) {
         this.log.info(
           { platform, asked },
           'a consent dialog showed with no control in reach for the answer asked: it is left',
@@ -692,7 +831,7 @@ export class ConsentHand {
     // Seen, nothing pressed yet: what the report says should the page go
     // on to another document from here (the hand's work ends with it).
     this.result = { outcome: 'not_on_control', platform, asked, answered: null, layer: 1 };
-    const start = this.clock.now();
+    const start = this.clock.now() - this.spent;
     const until = start + ANSWER_STEPS_MS;
     const ended = await this.hand.aside(this.random, async (): Promise<Ended> => {
       if (control !== null) {
@@ -716,7 +855,7 @@ export class ConsentHand {
         looked += 1
       ) {
         await this.clock.sleep(PANEL_LOOK_MS);
-        open = open || (await this.page.shows(panel.shown)) === true;
+        open = open || (await this.page.shows(panel.shown, this.host)) === true;
         next = await this.panelControl(panel);
       }
       if (next === null) {
@@ -732,11 +871,21 @@ export class ConsentHand {
     });
     const layer = ended.layer;
     if (!ended.clicked) {
+      if (await this.wentOn()) {
+        this.log.info(
+          { platform, asked, layer },
+          'the tab went on to another site before a consent dialog was answered: the persona looks there',
+        );
+        const next = await this.awaited(until);
+        this.spent = this.clock.now() - start;
+        await this.answer(next);
+        return true;
+      }
       if (['no_control', 'not_shown', 'out_of_time'].includes(ended.missed ?? '')) {
         this.result = { outcome: 'no_control', platform, asked, answered: null, layer };
         this.log.info(
           { platform, asked, layer, missed: ended.missed },
-          'the persona left a consent dialog on its settings layer: nothing there it may click showed in time',
+          'the persona left a consent dialog: nothing it may click showed in time',
         );
         return true;
       }
@@ -759,8 +908,9 @@ export class ConsentHand {
       looked += 1
     ) {
       await this.clock.sleep(GONE_LOOK_MS);
-      const first = await this.page.shows(dialog);
-      const second = panel !== null && layer === 2 ? await this.page.shows(panel.shown) : false;
+      const first = await this.page.shows(dialog, this.host);
+      const second =
+        panel !== null && layer === 2 ? await this.page.shows(panel.shown, this.host) : false;
       if (first === false && second === false) {
         this.log.info(
           { platform, answered: asked, layer },
@@ -791,14 +941,14 @@ export class ConsentHand {
    * `null` for neither (yet).
    */
   private async panelControl(panel: ConsentPanel): Promise<ConsentFind | null> {
-    if (panel.reject !== null && (await this.page.shows(panel.reject)) === true) {
+    if (panel.reject !== null && (await this.page.shows(panel.reject, this.host)) === true) {
       return panel.reject;
     }
     if (
       panel.save !== null &&
       panel.choices !== null &&
-      (await this.page.shows(panel.save)) === true &&
-      (await this.page.choicesOff(panel.choices))
+      (await this.page.shows(panel.save, this.host)) === true &&
+      (await this.page.choicesOff(panel.choices, this.host))
     ) {
       return panel.save;
     }
@@ -810,7 +960,8 @@ export class ConsentHand {
    * a moment, the pointer goes to the control (twice at most), and the
    * button goes down only where it rests on it. A save is pressed only where
    * every choice still reads off once the pointer rests on it. Whether it
-   * rests there is the last thing read before the press.
+   * rests there is the last thing read before the press, and both are read
+   * again where the hand had to wait for its page first (a message over it).
    */
   private async click(
     control: ConsentFind,
@@ -821,7 +972,7 @@ export class ConsentHand {
     if (this.clock.now() >= until) {
       return { clicked: false, layer, missed: 'out_of_time' };
     }
-    const selector = CONSENT_PREFIX + JSON.stringify(control);
+    const selector = consentSelector(control, this.host);
     await this.clock.sleep(this.hand.drawThinking());
     let rests = false;
     try {
@@ -831,7 +982,7 @@ export class ConsentHand {
         attempt += 1
       ) {
         await this.hand.hover(selector);
-        rests = await this.page.onControl(control);
+        rests = await this.page.onControl(control, this.host);
       }
     } catch (thrown) {
       if (!(thrown instanceof BehaviorError)) {
@@ -842,16 +993,17 @@ export class ConsentHand {
     if (!rests) {
       return { clicked: false, layer, missed: 'not_on_control' };
     }
-    if (saving !== null) {
-      if (!(await this.page.choicesOff(saving))) {
-        return { clicked: false, layer, missed: 'no_control' };
-      }
-      if (!(await this.page.onControl(control))) {
-        return { clicked: false, layer, missed: 'not_on_control' };
-      }
+    const off = async () => saving === null || (await this.page.choicesOff(saving, this.host));
+    if (!(await off())) {
+      return { clicked: false, layer, missed: 'no_control' };
+    }
+    const there = () => this.page.onControl(control, this.host);
+    if (saving !== null && !(await there())) {
+      return { clicked: false, layer, missed: 'not_on_control' };
     }
     try {
-      await this.hand.pressButton();
+      const pressed = await this.hand.pressButton(async () => (await off()) && (await there()));
+      return { clicked: pressed, layer, missed: pressed ? null : 'not_on_control' };
     } catch (thrown) {
       if (!(thrown instanceof InputCovered)) {
         throw thrown;
@@ -859,7 +1011,6 @@ export class ConsentHand {
       // Something came in front as the button went down: looked at anew.
       return this.click(control, layer, until, saving);
     }
-    return { clicked: true, layer, missed: null };
   }
 }
 

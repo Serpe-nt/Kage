@@ -9701,6 +9701,45 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
       });
 
+      it('answers as the site a visit ends at says, whatever site was asked for (F313)', async () => {
+        await site.reset();
+        const landing = (run: string) => named(`/consent/didomi?run=${run}`);
+        const asking = (answer: ConsentOptions['answer']): Partial<NavigateRequest> =>
+          reading('reject', {
+            consent: {
+              ...SHIPPED_CONSENT,
+              answer: 'reject',
+              sites: [{ domain: 'kage.test', answer }],
+            },
+          });
+        const clicks = async (run: string) =>
+          (await consentReports(run)).flatMap((report) =>
+            'clicked' in report ? [report['clicked']] : [],
+          );
+        const ways = {
+          'an answer': (to: string) => secure(`/redirect/status?to=${encodeURIComponent(to)}`),
+          'a client redirect': (to: string) => secure(`/guard/meta?to=${encodeURIComponent(to)}`),
+        };
+        for (const [way, from] of Object.entries(ways)) {
+          const name = way.replaceAll(' ', '-');
+          for (const answer of ['accept', 'leave'] as const) {
+            const run = `${name}-${answer}`;
+            await withContext(`consent-${run}`, async (context) => {
+              const visit = await go(context, from(landing(run)), {
+                ...asking(answer),
+                // The page that sends the tab on is not the one to read.
+                wait: { until: 'load', selector: '#didomi-popup' },
+              });
+              expect(visit.final_url, run).toBe(landing(run));
+              expect(visit.behavior?.consent, run).toEqual(
+                answer === 'accept' ? answered('didomi', 'accept') : null,
+              );
+              expect(await clicks(run), run).toEqual(answer === 'accept' ? ['accept'] : []);
+            });
+          }
+        }
+      });
+
       it('leaves a page with no dialog as it was: the same hand, and a report that saw none', async () => {
         await site.reset();
         const visit = (answer: ConsentOptions['answer'] | null, run: string) =>

@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Script, runInNewContext } from 'node:vm';
 
-import { CONSENT_ANSWER_ALLOWANCE_MS, type ConsentOptions, type ConsentText } from '@kage/contract';
+import {
+  CONSENT_ANSWER_ALLOWANCE_MS,
+  type ConsentAnswer,
+  type ConsentOptions,
+  type ConsentText,
+} from '@kage/contract';
 import { describe, expect, it } from 'vitest';
 
 import { InputCovered, type Clock } from './behavior/device.js';
@@ -10,16 +15,20 @@ import { BehaviorError } from './behavior/human.js';
 import {
   CONSENT_PREFIX,
   ConsentHand,
+  consentAskOf,
   consentAtExpression,
   consentBoxExpression,
   consentChoicesOffExpression,
   consentFindOf,
   consentLookExpression,
+  consentSelector,
   consentShownExpression,
   controlOf,
   dialogOf,
   panelOf,
   settingsOf,
+  type ConsentAsk,
+  type ConsentElsewhere,
   type ConsentFind,
   type ConsentHandParts,
   type ConsentLook,
@@ -28,8 +37,15 @@ import {
 import { silentLog, type EngineLog } from './engine.js';
 import { SeededRandom } from './seeded-random.js';
 
-const OPTIONS: ConsentOptions = {
+/** Options that ask for an answer everywhere: what they ask at any site too. */
+type Asking = ConsentOptions & { readonly answer: ConsentAnswer };
+
+/** The host the requests of these tests ask for. */
+const HOST = 'www.example.org';
+
+const OPTIONS: Asking = {
   answer: 'reject',
+  sites: [],
   platforms: [
     {
       id: 'onetrust',
@@ -126,6 +142,7 @@ function fakePage(
     looks: 0,
   };
   const page: ConsentPage = {
+    host: HOST,
     look: () => {
       asked.looks += 1;
       const next = looks.length > 1 ? looks.shift() : looks[0];
@@ -176,7 +193,7 @@ function fakeHand(options: { hover?: Error; thinking?: number; covered?: number 
         return Promise.reject(new InputCovered('something is in front'));
       }
       done.push('press');
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     drawThinking: () => options.thinking ?? 700,
   };
@@ -210,7 +227,7 @@ describe('the answer to a consent dialog (F89)', () => {
     });
     expect(await consent.first()).toBe(true);
     const control = { host: null, selectors: ['#onetrust-reject-all-handler'] };
-    expect(done).toEqual([`hover ${CONSENT_PREFIX}${JSON.stringify(control)}`, 'press']);
+    expect(done).toEqual([`hover ${consentSelector(control, HOST)}`, 'press']);
     expect(asked.onControl).toEqual([control]);
     // The persona read the dialog first; then it looked whether it went away.
     expect(clock.slept[0]).toBe(700);
@@ -259,6 +276,224 @@ describe('the answer to a consent dialog (F89)', () => {
     });
   });
 
+  describe('on another site than the one asked for (F313)', () => {
+    const options: ConsentOptions = {
+      ...OPTIONS,
+      sites: [
+        { domain: 'example.net', answer: 'accept' },
+        { domain: 'quiet.example.net', answer: 'leave' },
+        { domain: 'loud.quiet.example.net', answer: 'reject' },
+        { domain: '[2001:db8::1]', answer: 'leave' },
+      ],
+    };
+
+    /** A tab that shows the documents of these hosts, one look each, and a dialog on every one. */
+    const tab = (hosts: readonly string[], shown: ConsentLook = ONETRUST) => {
+      const { page, asked } = fakePage([]);
+      const looks: { host: string; answer: ConsentAnswer | null }[] = [];
+      const controls: string[] = [];
+      const left = [...hosts];
+      page.look = (ask: ConsentAsk | null, host: string) => {
+        const at = (left.length > 1 ? left.shift() : left[0]) ?? HOST;
+        const looked: ConsentLook | ConsentElsewhere =
+          at === host ? (ask === null ? NOTHING : shown) : { elsewhere: at };
+        looks.push({ host, answer: ask?.answer ?? null });
+        return Promise.resolve(looked);
+      };
+      page.onControl = (find, host) => {
+        asked.onControl.push(find);
+        controls.push(host);
+        return Promise.resolve(true);
+      };
+      return { page, asked, looks, controls };
+    };
+    const hand = (page: ConsentPage, asks: ConsentOptions = options) =>
+      new ConsentHand(asks, page, fakeHand().hand, stream(), silentLog, fakeClock());
+
+    it('asks what the nearest name says, and the rest what holds elsewhere', () => {
+      for (const [host, answer] of [
+        [HOST, 'reject'],
+        ['example.net', 'accept'],
+        ['example.net.', 'accept'],
+        ['www.example.net', 'accept'],
+        ['notexample.net', 'reject'],
+        ['quiet.example.net', null],
+        ['a.quiet.example.net', null],
+        ['loud.quiet.example.net', 'reject'],
+        ['[2001:db8::1]', null],
+        ['', 'reject'],
+      ] as const) {
+        expect(consentAskOf(options, host)?.answer ?? null, host).toBe(answer);
+      }
+      const nowhere: ConsentOptions = { ...options, answer: 'leave' };
+      expect(consentAskOf(nowhere, HOST)).toBeNull();
+      expect(consentAskOf(nowhere, 'example.net')?.answer).toBe('accept');
+    });
+
+    it('answers as the site the tab came to says', async () => {
+      const { page, asked, looks, controls } = tab(['www.example.net']);
+      const consent = hand(page);
+      expect(await consent.first()).toBe(true);
+      expect(asked.onControl).toEqual([
+        { host: null, selectors: ['#onetrust-accept-btn-handler'] },
+      ]);
+      expect(controls).toEqual(['www.example.net']);
+      expect(consent.report).toMatchObject({ outcome: 'answered', asked: 'accept' });
+      expect(looks).toEqual([
+        { host: HOST, answer: 'reject' },
+        { host: 'www.example.net', answer: 'accept' },
+      ]);
+    });
+
+    it('leaves the dialog of a site whose dialogs are left, and reports none', async () => {
+      const { page, asked } = tab(['quiet.example.net']);
+      const consent = hand(page);
+      expect(await consent.first()).toBe(false);
+      expect(await consent.between()).toBe(false);
+      expect(asked.onControl).toEqual([]);
+      expect(consent.report).toBeNull();
+    });
+
+    it('answers a site that is named where nothing else is, and the site it is sent on to later', async () => {
+      const nowhere: ConsentOptions = { ...options, answer: 'leave' };
+      const { page } = tab([HOST, 'example.net']);
+      const consent = hand(page, nowhere);
+      expect(consent.report).toBeNull();
+      expect(await consent.first()).toBe(false);
+      expect(consent.report).toBeNull();
+      expect(await consent.between()).toBe(true);
+      expect(consent.report).toMatchObject({ outcome: 'answered', asked: 'accept' });
+    });
+
+    it('keeps what it saw of a dialog when the tab goes on to a site that shows none', async () => {
+      const shut: ConsentLook = { ...ONETRUST, reject: false, settings: false };
+      const { page } = tab([HOST, 'quiet.example.net'], shut);
+      const consent = hand(page);
+      await consent.first();
+      await consent.between();
+      expect(consent.report).toMatchObject({ outcome: 'no_control', asked: 'reject' });
+    });
+
+    it('sees nothing on a tab that is at another site at every look, and looks again later', async () => {
+      const { page, asked } = tab(['a.test', 'b.test', 'c.test', 'c.test']);
+      const consent = hand(page);
+      expect(await consent.first()).toBe(false);
+      expect(asked.onControl).toEqual([]);
+      expect(consent.report).toMatchObject({ outcome: 'not_seen', asked: 'reject' });
+      expect(await consent.between()).toBe(true);
+    });
+
+    it('reads nothing of a document of another host but its host', () => {
+      const elsewhere = { document: { documentElement: {} }, location: { hostname: 'a.test' } };
+      const value = (expression: string): unknown =>
+        JSON.parse(JSON.stringify(runInNewContext(expression, elsewhere)));
+      expect(value(consentLookExpression(OPTIONS, HOST))).toEqual({ elsewhere: 'a.test' });
+      expect(value(consentLookExpression(null, HOST))).toEqual({ elsewhere: 'a.test' });
+      expect(value(consentLookExpression(null, 'a.test'))).toEqual(NOTHING);
+      // The hand presses nothing there: what was asked was another site's.
+      const control = { host: null, selectors: ['#a'] };
+      expect(value(consentAtExpression(control, { x: 1, y: 1 }, HOST))).toBe(false);
+      expect(value(consentBoxExpression(control, HOST))).toBeNull();
+      expect(value(consentShownExpression(control, HOST))).toBe(false);
+      expect(value(consentChoicesOffExpression(control, HOST))).toBe(false);
+    });
+
+    /**
+     * A tab whose page sends it on to another site while the hand is on its
+     * way to the dialog's control, as it waits for its page before the press,
+     * or once the first press opened the settings.
+     */
+    const sentOn = (
+      to: string,
+      shown: ConsentLook = ONETRUST,
+      after: 'hover' | 'wait' | 'press' = 'hover',
+    ) => {
+      const { page, asked } = fakePage([]);
+      let at = HOST;
+      page.look = (ask, host) =>
+        Promise.resolve(at === host ? (ask === null ? NOTHING : shown) : { elsewhere: at });
+      page.onControl = (find, host) => {
+        asked.onControl.push(find);
+        return Promise.resolve(at === host);
+      };
+      page.shows = () => Promise.resolve(false);
+      const { hand: parts, done } = fakeHand();
+      const hover = parts.hover.bind(parts);
+      const press = parts.pressButton.bind(parts);
+      parts.hover = (selector) => {
+        at = after === 'hover' ? to : at;
+        return hover(selector);
+      };
+      parts.pressButton = async (still) => {
+        // A message lies over the page as the button is to go down.
+        at = after === 'wait' ? to : at;
+        if (after === 'wait' && (await still?.()) !== true) {
+          return false;
+        }
+        at = after === 'press' ? to : at;
+        return press();
+      };
+      const consent = new ConsentHand(options, page, parts, stream(), silentLog, fakeClock());
+      return { consent, done };
+    };
+    const ACCEPT = { host: null, selectors: ['#onetrust-accept-btn-handler'] };
+
+    it('presses nothing for a site the tab left on the way, and answers the one it came to', async () => {
+      const { consent, done } = sentOn('example.net');
+      expect(await consent.first()).toBe(true);
+      expect(done.filter((step) => step === 'press')).toHaveLength(1);
+      expect(done.at(-2)).toBe(`hover ${consentSelector(ACCEPT, 'example.net')}`);
+      expect(consent.report).toMatchObject({ outcome: 'answered', asked: 'accept', layer: 1 });
+    });
+
+    it('looks again before the press where the hand had to wait for its page', async () => {
+      const left = sentOn('quiet.example.net', ONETRUST, 'wait');
+      expect(await left.consent.first()).toBe(true);
+      expect(left.done).not.toContain('press');
+      expect(left.consent.report).toBeNull();
+      const on = sentOn('example.net', ONETRUST, 'wait');
+      expect(await on.consent.first()).toBe(true);
+      expect(on.done.filter((step) => step === 'press')).toHaveLength(1);
+      expect(on.done.at(-2)).toBe(`hover ${consentSelector(ACCEPT, 'example.net')}`);
+      expect(on.consent.report).toMatchObject({ outcome: 'answered', asked: 'accept' });
+    });
+
+    it('answers the site the tab came to from an open settings layer', async () => {
+      const { consent, done } = sentOn('example.net', { ...ONETRUST, reject: false }, 'press');
+      expect(await consent.first()).toBe(true);
+      expect(done.at(-2)).toBe(`hover ${consentSelector(ACCEPT, 'example.net')}`);
+      expect(consent.report).toMatchObject({ outcome: 'answered', asked: 'accept', layer: 1 });
+    });
+
+    it('leaves the dialog of the site the tab came to where that says so', async () => {
+      const { consent, done } = sentOn('quiet.example.net');
+      expect(await consent.first()).toBe(true);
+      expect(done).not.toContain('press');
+      expect(consent.report).toBeNull();
+    });
+
+    it('has one time for the dialogs of every site the tab goes through', async () => {
+      const { page } = fakePage([]);
+      let at = 0;
+      const host = () => `s${String(at)}.test`;
+      page.look = (_ask, asked) =>
+        Promise.resolve(asked === host() ? ONETRUST : { elsewhere: host() });
+      page.onControl = () => Promise.resolve(false);
+      const { hand: parts, done } = fakeHand({ thinking: 5000 });
+      const hover = parts.hover.bind(parts);
+      parts.hover = (selector) => {
+        at += 1;
+        return hover(selector);
+      };
+      const clock = fakeClock();
+      const consent = new ConsentHand(options, page, parts, stream(), silentLog, clock);
+      await consent.first();
+      expect(done).not.toContain('press');
+      expect(clock.now()).toBeLessThanOrEqual(CONSENT_ANSWER_ALLOWANCE_MS);
+      expect(consent.report).toMatchObject({ outcome: 'no_control', answered: null });
+    });
+  });
+
   it('leaves a page with no dialog as it was: one look, no wait, no input', async () => {
     const { page, asked } = fakePage([NOTHING]);
     const { hand, done } = fakeHand();
@@ -269,7 +504,7 @@ describe('the answer to a consent dialog (F89)', () => {
     expect(asked.looks).toBe(2);
     expect(done).toEqual([]);
     expect(clock.slept).toEqual([]);
-    expect(consent.report.outcome).toBe('not_seen');
+    expect(consent.report?.outcome).toBe('not_seen');
   });
 
   it('waits a drawn while for a dialog whose platform is on the page, and no longer', async () => {
@@ -286,7 +521,7 @@ describe('the answer to a consent dialog (F89)', () => {
       clock,
     );
     expect(await consent.first()).toBe(true);
-    expect(consent.report.outcome).toBe('answered');
+    expect(consent.report?.outcome).toBe('answered');
     expect(clock.slept.slice(0, 3)).toEqual([200, 200, 200]);
     // A platform that never shows one (a returning visitor): the persona
     // looks for between half of look_ms and all of it, then reads on.
@@ -304,7 +539,7 @@ describe('the answer to a consent dialog (F89)', () => {
       expect(await quiet.first()).toBe(false);
       expect(waited.now()).toBeGreaterThanOrEqual(1500);
       expect(waited.now()).toBeLessThanOrEqual(3000);
-      expect(quiet.report.outcome).toBe('not_seen');
+      expect(quiet.report?.outcome).toBe('not_seen');
       // It goes on looking between turns of the wheel.
       expect(await quiet.between()).toBe(false);
     }
@@ -328,7 +563,7 @@ describe('the answer to a consent dialog (F89)', () => {
     expect(await consent.first()).toBe(false);
     expect(await consent.between()).toBe(true);
     expect(done.at(-1)).toBe('press');
-    expect(consent.report.outcome).toBe('answered');
+    expect(consent.report?.outcome).toBe('answered');
   });
 
   it('leaves a dialog with no control for the answer asked, and clicks nothing else', async () => {
@@ -372,10 +607,10 @@ describe('the answer to a consent dialog (F89)', () => {
     const slow = fakePage([ONETRUST], { on: [false, true], shows: [true] });
     const { page } = slow;
     const slowly =
-      <A, T>(read: (of: A) => Promise<T>) =>
-      async (of: A) => {
+      <A extends unknown[], T>(read: (...of: A) => Promise<T>) =>
+      async (...of: A) => {
         await clock.sleep(2000);
-        return read(of);
+        return read(...of);
       };
     page.shows = slowly(page.shows.bind(page));
     page.onControl = slowly(page.onControl.bind(page));
@@ -387,7 +622,7 @@ describe('the answer to a consent dialog (F89)', () => {
     };
     const consent = new ConsentHand(OPTIONS, page, hand, stream(), silentLog, clock);
     await consent.first();
-    expect(consent.report.outcome).toBe('still_shown');
+    expect(consent.report?.outcome).toBe('still_shown');
     expect(slow.asked.shows.length).toBeGreaterThan(1);
     expect(clock.now()).toBeLessThanOrEqual(CONSENT_ANSWER_ALLOWANCE_MS + 2500);
   });
@@ -421,7 +656,7 @@ describe('the answer to a consent dialog (F89)', () => {
     );
     await again.first();
     expect(hand.done.at(-1)).toBe('press');
-    expect(again.report.outcome).toBe('answered');
+    expect(again.report?.outcome).toBe('answered');
     // A control that cannot be brought into view.
     const away = fakeHand({ hover: new BehaviorError('element_not_reachable', 'away') });
     const log = recording();
@@ -434,7 +669,7 @@ describe('the answer to a consent dialog (F89)', () => {
       fakeClock(),
     );
     await unreachable.first();
-    expect(unreachable.report.outcome).toBe('not_on_control');
+    expect(unreachable.report?.outcome).toBe('not_on_control');
     expect(log.lines).toHaveLength(1);
     // Anything else the hand throws is no business of the answer's.
     const broken = fakeHand({ hover: new Error('the display went away') });
@@ -553,7 +788,7 @@ describe('the answer to a consent dialog (F89)', () => {
     expect(await consent.first()).toBe(false);
     expect(await consent.between()).toBe(false);
     expect(asked.looks).toBe(1);
-    expect(consent.report.outcome).toBe('not_seen');
+    expect(consent.report?.outcome).toBe('not_seen');
   });
 
   describe('a first layer with no refusal: the settings layer (owner, 2026-12-21)', () => {
@@ -568,7 +803,7 @@ describe('the answer to a consent dialog (F89)', () => {
       panel: ['#onetrust-pc-sdk'],
     };
     const BANNER = { host: null, selectors: ['#onetrust-banner-sdk'], area: true };
-    const hovered = (find: ConsentFind) => `hover ${CONSENT_PREFIX}${JSON.stringify(find)}`;
+    const hovered = (find: ConsentFind) => `hover ${consentSelector(find, HOST)}`;
     /**
      * What shows, by what the hand did: the banner until its settings are
      * opened, then the settings layer with the controls given, and nothing
@@ -789,7 +1024,7 @@ describe('the answer to a consent dialog (F89)', () => {
     });
 
     it("opens the fallback's settings by their words, and saves only by the choices of its own dialog", () => {
-      const options: ConsentOptions = {
+      const options: Asking = {
         ...OPTIONS,
         text: {
           container: ['cookie'],
@@ -854,7 +1089,7 @@ describe('the answer to a consent dialog (F89)', () => {
         'utf8',
       ),
     ) as Omit<ConsentOptions, 'answer'>;
-    const options: ConsentOptions = { ...shipped, answer: 'reject', platforms: [] };
+    const options: Asking = { ...shipped, answer: 'reject', platforms: [] };
     const COOKIES = 'This site uses cookies.';
 
     /** A box of the page: its attributes, what it says, and its buttons. */
@@ -977,6 +1212,7 @@ describe('the answer to a consent dialog (F89)', () => {
         innerHeight: 800,
         scrollX: 0,
         scrollY: 0,
+        location: { hostname: HOST },
         getComputedStyle: () => ({ direction: 'ltr', visibility: 'visible', opacity: '1' }),
         document: {
           documentElement: root,
@@ -1003,9 +1239,10 @@ describe('the answer to a consent dialog (F89)', () => {
       });
       return JSON.parse(JSON.stringify(value));
     };
-    const look = (...boxes: Box[]) => read(consentLookExpression(options), boxes) as ConsentLook;
+    const look = (...boxes: Box[]) =>
+      read(consentLookExpression(options, HOST), boxes) as ConsentLook;
     const shows = (find: ConsentFind | null, ...boxes: Box[]) =>
-      find !== null && read(consentShownExpression(find), boxes);
+      find !== null && read(consentShownExpression(find, HOST), boxes);
     /** What the persona presses on a page that shows these boxes, by what the button says, and its report. */
     const visit = async (...boxes: Box[]) => {
       const { page } = fakePage([look(...boxes)]);
@@ -1014,12 +1251,13 @@ describe('the answer to a consent dialog (F89)', () => {
       await consent.first();
       const labels = boxes.flatMap((box) => box.buttons);
       const pressed = done.flatMap((step, index) => {
-        const find =
+        const aim =
           done[index + 1] === 'press' ? consentFindOf(step.slice('hover '.length)) : null;
-        const at = find && (read(consentBoxExpression(find), boxes) as { x: number } | null);
+        const at =
+          aim && (read(consentBoxExpression(aim.find, aim.host), boxes) as { x: number } | null);
         return at ? [labels[at.x / 10]] : [];
       });
-      return { outcome: consent.report.outcome, pressed };
+      return { outcome: consent.report?.outcome, pressed };
     };
     const answered = (says: string) => ({ outcome: 'answered', pressed: [says] });
     const LEFT = { outcome: 'no_control', pressed: [] };
@@ -1108,7 +1346,7 @@ describe('the answer to a consent dialog (F89)', () => {
         expect(await visit(terms), word).toEqual(LEFT);
         for (const written of [word.toUpperCase(), ` ${word} `]) {
           const text = { ...(options.text as ConsentText), reject: [written] };
-          const seen = read(consentLookExpression({ ...options, text }), [terms]);
+          const seen = read(consentLookExpression({ ...options, text }, HOST), [terms]);
           expect(seen, written).toMatchObject({ reject: false, accept: true });
         }
       }
@@ -1137,7 +1375,7 @@ describe('the answer to a consent dialog (F89)', () => {
     it('keeps settings closed that it cannot judge, on a page with more than one look reads', () => {
       const terms = named('privacy-box', 'Our terms changed.', 'Decline', 'Accept', 'Settings');
       for (let links = 10_000; links <= 15_000; links += 500) {
-        const seen = read(consentLookExpression(options), [terms], links);
+        const seen = read(consentLookExpression(options, HOST), [terms], links);
         expect(seen, String(links)).toMatchObject({ reject: false, settings: false });
       }
     });
@@ -1150,10 +1388,10 @@ describe('the answer to a consent dialog (F89)', () => {
     });
 
     it('still shows its dialog after an acceptance, whatever is beside it', () => {
-      const accepting: ConsentOptions = { ...options, answer: 'accept' };
+      const accepting: Asking = { ...options, answer: 'accept' };
       const find = dialogOf(accepting, look(named('cookie-bar', COOKIES, 'Decline', 'Accept')));
       const after = named('cookie-bar', COOKIES, 'Decline', 'Saving');
-      expect(find !== null && read(consentShownExpression(find), [after])).toBe(true);
+      expect(find !== null && read(consentShownExpression(find, HOST), [after])).toBe(true);
     });
 
     it('is found the same way by the hand and by the look that the dialog went away', () => {
@@ -1186,7 +1424,7 @@ describe('the answer to a consent dialog (F89)', () => {
   });
 
   it('writes its looks as reads that name only what the recognisers name', () => {
-    const look = consentLookExpression(OPTIONS);
+    const look = consentLookExpression(OPTIONS, HOST);
     expect(look).toContain('#onetrust-banner-sdk');
     expect(look).toContain('"host":"#usercentrics-root"');
     expect(look).toContain('"reject all"');
@@ -1197,11 +1435,11 @@ describe('the answer to a consent dialog (F89)', () => {
     // Reads, not writes: no click, no focus, no event and no change of the page.
     for (const expression of [
       look,
-      consentBoxExpression({ host: null, selectors: ['#a'] }),
-      consentAtExpression({ container: ['cookie'], phrases: ['ok'] }, { x: 10.4, y: 20.6 }),
-      consentShownExpression({ host: '#h', selectors: ['#b'] }),
-      consentChoicesOffExpression({ host: null, selectors: ['#c input'] }),
-      consentChoicesOffExpression({ container: ['cookie'], phrases: ['save'] }),
+      consentBoxExpression({ host: null, selectors: ['#a'] }, HOST),
+      consentAtExpression({ container: ['cookie'], phrases: ['ok'] }, { x: 10.4, y: 20.6 }, HOST),
+      consentShownExpression({ host: '#h', selectors: ['#b'] }, HOST),
+      consentChoicesOffExpression({ host: null, selectors: ['#c input'] }, HOST),
+      consentChoicesOffExpression({ container: ['cookie'], phrases: ['save'] }, HOST),
     ]) {
       for (const write of [
         '.click(',
@@ -1218,13 +1456,11 @@ describe('the answer to a consent dialog (F89)', () => {
       // Each is one expression the engine can evaluate.
       expect(() => new Script(`(${expression});`)).not.toThrow();
     }
-    expect(consentAtExpression({ host: null, selectors: ['#a'] }, { x: 10.4, y: 20.6 })).toContain(
-      'elementFromPoint(10, 21)',
-    );
-    expect(consentFindOf(`${CONSENT_PREFIX}{"host":null,"selectors":["#a"]}`)).toEqual({
-      host: null,
-      selectors: ['#a'],
-    });
+    expect(
+      consentAtExpression({ host: null, selectors: ['#a'] }, { x: 10.4, y: 20.6 }, HOST),
+    ).toContain('elementFromPoint(10, 21)');
+    const find = { host: null, selectors: ['#a'] };
+    expect(consentFindOf(consentSelector(find, HOST))).toEqual({ find, host: HOST });
     expect(consentFindOf('#a')).toBeNull();
     expect(consentFindOf('kage-link:{}')).toBeNull();
   });
