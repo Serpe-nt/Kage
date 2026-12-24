@@ -125,6 +125,8 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
    persona whose `User-Agent` does not name the major its profile
    presents (`rv:156.0)` and `Firefox/156.0`; `Chrome/155.`), so a
    handshake of one version never goes out under the name of another.
+   That major is the one the engine runs: a persona of an older one is
+   moved before level 1 is sent (ADR 0024).
    Level 1 that only personas of a major without a profile may serve,
    because it is pinned to a Chrome persona or because every persona of
    the engines and countries it allows is Chrome's, ends with the reason

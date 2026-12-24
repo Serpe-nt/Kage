@@ -26,7 +26,7 @@ use kage_core::domain::{
 use kage_core::ids::PersonaId;
 use kage_core::persona::mix::MixEntry;
 use kage_http::{ClientFactory, CookieBackend, HttpSettings, StoreAssets, StoreCookies};
-use kage_persona::identity::http_spec;
+use kage_persona::identity::{LevelOne, at_level_one};
 use kage_persona::manager::REASON_OPERATOR;
 use kage_persona::selftest::{BrowserRun, HttpRun, Verdict, pages};
 use kage_persona::{Egress, PersonaError, PersonaManager, PersonaParts, Sidecars};
@@ -415,6 +415,7 @@ pub(crate) async fn show(
             bail!("there is no persona {id}");
         };
         Ok(Shown {
+            level_one: at_level_one(&persona, &config.engines),
             runs: store.selftest_runs().recent(id, 10).await?,
             domains: store.persona_domain_state().list_for_persona(id).await?,
             kept_from: if persona.is_live() {
@@ -446,6 +447,8 @@ pub(crate) async fn show(
 /// Everything `kage persona show` shows of one persona.
 struct Shown {
     persona: Persona,
+    /// Whether it has level 1, as it is or once it is moved (ADR 0024).
+    level_one: LevelOne,
     runs: Vec<SelftestRun>,
     domains: Vec<PersonaDomainState>,
     /// The sites that know its address as a plain exit (F74).
@@ -467,7 +470,17 @@ impl Shown {
         object.insert("kept_from".to_owned(), json!(self.kept_from));
         object.insert(
             "http_path_off".to_owned(),
-            json!(http_spec(persona).err().map(|off| off.to_string())),
+            json!(match &self.level_one {
+                LevelOne::Off { reason, .. } => Some(reason.to_string()),
+                LevelOne::Ready(_) | LevelOne::AfterMove(_) => None,
+            }),
+        );
+        object.insert(
+            "http_path_moves_to".to_owned(),
+            json!(match &self.level_one {
+                LevelOne::AfterMove(major) => Some(major),
+                LevelOne::Ready(_) | LevelOne::Off { .. } => None,
+            }),
         );
         object.insert(
             "selftest_runs".to_owned(),
@@ -516,9 +529,13 @@ impl Shown {
             || "-".to_owned(),
             |position| format!("{:.4}, {:.4}", position.latitude, position.longitude),
         );
-        let http = match http_spec(persona) {
-            Ok(spec) => spec.profile.to_string(),
-            Err(off) => format!("off: {off}"),
+        let http = match &self.level_one {
+            LevelOne::Ready(spec) => spec.profile.to_string(),
+            LevelOne::AfterMove(major) => format!(
+                "moves to {} {major} before its first request at level 1",
+                persona.engine
+            ),
+            LevelOne::Off { reason, .. } => format!("off: {reason}"),
         };
         vec![
             ("persona", persona.id.to_string()),

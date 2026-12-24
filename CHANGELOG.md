@@ -909,6 +909,14 @@ version's date is the day, in UTC, its tag was made.
   (F377).** Kage took one, and the sidecar then refused every start of a
   browser, since the pinned Firefox finds no proxy there. The configuration's
   error names the key now. No browser ever started with such an address.
+- **After an engine upgrade a persona has level 1 at once, as the new browser
+  (F315, ADR 0024).** A persona moved to the new version only when its browser
+  opened, so a Firefox persona of a version without an http profile ended
+  level 1 with `level_unavailable` until then. It is moved before its first
+  level 1 request now, which starts no browser. Level 1 is sent only by a
+  persona of the version `engines.<engine>.browser_major` names; where the
+  sidecar cannot move it, nothing is sent. `kage persona show` says when a
+  persona waits for that move (`http_path_moves_to`).
 - **A persona's cookies keep one order at both levels (F447).** The jar of the
   http path gives a renewed cookie the place the persona's browser gives it,
   and the order moves with the cookies in both directions. Migration 0032 adds

@@ -150,8 +150,9 @@ The scheduled runs are unchanged: an inconclusive run cools nobody down.
   so once, nothing is archived, and the profiles stay in the volume of
   the dev stack.
 - **A newer browser.** When an engine image bundles a newer browser
-  major, each persona of that engine moves to it at its next open, as a
-  real browser's update does: the sidecar moves its document (the browser
+  major, each persona of that engine moves to it at its next open, or before
+  its first level 1 request when that comes sooner (ADR 0024), as a real
+  browser's update does: the sidecar moves its document (the browser
   version and the `User-Agent`; the device, the place and the seed stay),
   kage stores it with the new `browser_major` and records
   `persona_browser_upgraded`. Sessions, cookies, the http jar and what

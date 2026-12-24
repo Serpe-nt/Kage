@@ -16,6 +16,9 @@
 //!   engine major resolves to, and the persona's `User-Agent` must name
 //!   that major. A persona whose browser moved to another major than its
 //!   profile presents keeps its cookies in the browser.
+//! - **At level 1** that major must be the one the engine runs
+//!   (`engines.<engine>.browser_major`): a persona of an older one is moved
+//!   first, as before its browser opens (ADR 0024, [`at_level_one`]).
 //!
 //! The client is built with the persona's own `User-Agent` and, for
 //! Chrome, the `sec-ch-ua` brand list of its real major, through the
@@ -26,6 +29,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{PoisonError, RwLock};
 
+use kage_core::config::EnginesConfig;
 use kage_core::domain::{ClaimedOs, Engine, Persona, ProxyEndpoint};
 use kage_core::ids::ProxyId;
 use kage_http::profile::{self, Family};
@@ -69,6 +73,80 @@ pub enum HttpPathOff {
         /// The major the profile presents.
         browser_major: u32,
     },
+    /// The configuration does not say which major the engine runs, so
+    /// nobody knows what the persona's browser would send.
+    #[error("engines.{0}.browser_major is not set")]
+    NotConfigured(Engine),
+    /// The persona was moved to a newer major than the configuration
+    /// names, and a browser never goes back.
+    #[error("its browser is {engine} {browser_major}, newer than the {configured} configured")]
+    Newer {
+        /// The persona's engine.
+        engine: Engine,
+        /// The persona's browser major.
+        browser_major: u32,
+        /// The major `engines.<engine>.browser_major` names.
+        configured: u32,
+    },
+}
+
+/// What a persona is at level 1 while its engine runs the configured major.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LevelOne {
+    /// It is of that major: its http client.
+    Ready(Box<ClientSpec>),
+    /// It is of an older one, and is moved to this major before its first
+    /// request.
+    AfterMove(u32),
+    /// It has no level 1.
+    Off {
+        /// Why.
+        reason: HttpPathOff,
+        /// Whether that stays so with this build and this configuration.
+        for_good: bool,
+    },
+}
+
+impl LevelOne {
+    /// Whether the persona can be given work at level 1.
+    pub const fn is_on(&self) -> bool {
+        !matches!(self, Self::Off { .. })
+    }
+}
+
+/// Whether a persona has level 1 (ADR 0024). It never sends a major there
+/// that its browser would not send next: only one of the major `engines`
+/// names is sent, and one of an older major is moved first
+/// ([`crate::PersonaManager::for_level_one`]).
+pub fn at_level_one(persona: &Persona, engines: &EnginesConfig) -> LevelOne {
+    let engine = persona.engine;
+    let never = |reason| LevelOne::Off {
+        reason,
+        for_good: true,
+    };
+    let Some(configured) = engines.browser_major(engine) else {
+        return never(HttpPathOff::NotConfigured(engine));
+    };
+    if persona.browser_major > configured {
+        return never(HttpPathOff::Newer {
+            engine,
+            browser_major: persona.browser_major,
+            configured,
+        });
+    }
+    if profile_for(engine, configured, persona.claimed_os).is_none() {
+        return never(HttpPathOff::NoProfile);
+    }
+    if persona.browser_major < configured {
+        return LevelOne::AfterMove(configured);
+    }
+    match http_spec(persona) {
+        Ok(spec) => LevelOne::Ready(Box::new(spec)),
+        Err(reason) => LevelOne::Off {
+            reason,
+            for_good: false,
+        },
+    }
 }
 
 /// Whether a `User-Agent` names a browser major the way the family writes
@@ -314,7 +392,11 @@ mod tests {
     use kage_http::{Family, HttpSettings};
     use kage_proxy::health::{EmulatedClientFactory, ProbeClientFactory};
 
-    use super::{Directory, HttpPathOff, PersonaProbeClients, http_spec, profile_for};
+    use kage_core::config::EnginesConfig;
+
+    use super::{
+        Directory, HttpPathOff, LevelOne, PersonaProbeClients, at_level_one, http_spec, profile_for,
+    };
     use crate::test_support::{endpoint, persona};
 
     #[test]
@@ -443,6 +525,78 @@ mod tests {
             http_spec(&renamed),
             Err(HttpPathOff::UserAgentMajor { .. })
         ));
+    }
+
+    #[test]
+    fn level_one_is_only_for_the_major_the_engine_runs() {
+        let engines = |chromium, firefox| {
+            let mut engines = EnginesConfig::default();
+            engines.chromium.browser_major = chromium;
+            engines.firefox.browser_major = firefox;
+            engines
+        };
+        let now = engines(Some(155), Some(156));
+        let current = persona(Engine::Firefox, 156);
+        let ready = at_level_one(&current, &now);
+        assert_eq!(
+            ready,
+            LevelOne::Ready(Box::new(http_spec(&current).unwrap()))
+        );
+        assert!(ready.is_on());
+
+        // One of an older major is moved first, whether that major has a
+        // profile (151) or none (152).
+        for older in [151, 152] {
+            let level = at_level_one(&persona(Engine::Firefox, older), &now);
+            assert_eq!(level, LevelOne::AfterMove(156), "{older}");
+            assert!(level.is_on());
+        }
+
+        // Never again: no profile for the engine's major, a persona of a
+        // newer one, and a major nobody named.
+        let never = [
+            (Engine::Chromium, 155, now, HttpPathOff::NoProfile),
+            (Engine::Chromium, 149, now, HttpPathOff::NoProfile),
+            (
+                Engine::Firefox,
+                156,
+                engines(None, Some(151)),
+                HttpPathOff::Newer {
+                    engine: Engine::Firefox,
+                    browser_major: 156,
+                    configured: 151,
+                },
+            ),
+            (
+                Engine::Firefox,
+                156,
+                engines(Some(155), None),
+                HttpPathOff::NotConfigured(Engine::Firefox),
+            ),
+        ];
+        for (engine, major, engines, reason) in never {
+            let level = at_level_one(&persona(engine, major), &engines);
+            assert!(!level.is_on());
+            assert_eq!(
+                level,
+                LevelOne::Off {
+                    reason,
+                    for_good: true
+                },
+                "{engine} {major}"
+            );
+        }
+
+        // One that lacks its major's profile gains it at the next start.
+        let mut waits = current;
+        waits.wreq_profile = None;
+        assert_eq!(
+            at_level_one(&waits, &now),
+            LevelOne::Off {
+                reason: HttpPathOff::NoProfile,
+                for_good: false
+            }
+        );
     }
 
     #[test]

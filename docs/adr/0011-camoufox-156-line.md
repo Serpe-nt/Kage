@@ -58,7 +58,8 @@ another major.
    browser version and the `User-Agent`, nothing of the device), stores
    it with the new major and the wreq profile that major resolves to, and
    records `persona_browser_upgraded`. Sessions, cookies, the http jar
-   and the per-domain state continue.
+   and the per-domain state continue. The same is done before a
+   persona's first level 1 request (ADR 0024).
 5. **A Firefox major is one-way.** Before a profile's first start under a
    newer major the engine copies it to `.upgrade/<persona id>/` on the
    personas volume; Kage deletes a copy after

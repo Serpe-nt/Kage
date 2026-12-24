@@ -373,8 +373,8 @@ engines:
     # of this release bundles Camoufox 156.0.1-beta.39: set it to 156 in a
     # deployment. Firefox 156 has Kage's own http profile, `firefox_156`:
     # its personas serve level 1 (docs/adr/0017). A persona made for an
-    # older major moves to
-    # this one at its next open (docs/runbooks/upgrading-an-engine.md).
+    # older major moves to this one at its next open, or before its first
+    # level 1 request (docs/runbooks/upgrading-an-engine.md).
     browser_major: null
     # What draws the devices of new Firefox personas: camoufox-js, the
     # generator all of them had, or camoufox, that of Camoufox's own
