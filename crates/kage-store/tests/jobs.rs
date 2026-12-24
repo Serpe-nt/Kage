@@ -409,6 +409,326 @@ async fn a_claim_counts_the_worker_that_was_lost_before_it() {
     assert_eq!(claim(true).await.1, Job::MAX_LOST_LEASES + 2);
 }
 
+/// One server after the other over the same jobs, each killed by what one of
+/// them does.
+struct Killed<'a> {
+    store: &'a Store,
+    at: DateTime<Utc>,
+    held: Vec<(JobId, Lease)>,
+}
+
+impl Killed<'_> {
+    /// What a server that works `held` takes up now, with the counts.
+    async fn claims(&mut self, limit: u32) -> Vec<(JobId, u32)> {
+        let token = Uuid::now_v7();
+        let held: Vec<JobId> = self.held.iter().map(|(job, _)| *job).collect();
+        let until = self.at + Duration::hours(1);
+        let claimed = self
+            .store
+            .jobs()
+            .claim(token, self.at, until, limit, &held)
+            .await
+            .unwrap();
+        for job in &claimed {
+            self.held.push((job.id, Lease::new(job.id, token)));
+        }
+        claimed
+            .iter()
+            .map(|job| (job.id, job.lost_leases))
+            .collect()
+    }
+
+    /// The server is gone, and its leases run out.
+    fn killed(&mut self) {
+        self.held.clear();
+        self.at += Duration::hours(2);
+    }
+
+    /// An item of a job that is worked ends.
+    async fn gets_on(&self, job: JobId) {
+        let repo = self.store.job_items();
+        let mut item = repo.open(job).await.unwrap().remove(0);
+        item.state = JobItemState::Succeeded;
+        item.finished_at = Some(self.at);
+        let (_, lease) = self.held.iter().find(|(held, _)| *held == job).unwrap();
+        assert_eq!(repo.finish(*lease, &item).await.unwrap().lost_leases, 0);
+    }
+
+    /// A job that is worked is over.
+    async fn ends(&mut self, job: JobId) {
+        let place = self.held.iter().position(|(held, _)| *held == job).unwrap();
+        let (_, lease) = self.held.remove(place);
+        let jobs = self.store.jobs();
+        jobs.finish(lease, JobState::Succeeded, None, self.at)
+            .await
+            .unwrap();
+    }
+
+    /// A job that is worked is given back until `until`.
+    async fn waits(&mut self, job: JobId, until: DateTime<Utc>) {
+        let place = self.held.iter().position(|(held, _)| *held == job).unwrap();
+        let (_, lease) = self.held.remove(place);
+        let wait = Some((until, "domain_paused"));
+        self.store.jobs().release(lease, wait).await.unwrap();
+    }
+
+    /// What waits for which job now.
+    async fn held_back(&self) -> Option<(JobId, u64)> {
+        let held: Vec<JobId> = self.held.iter().map(|(job, _)| *job).collect();
+        self.store.jobs().held_back(self.at, &held).await.unwrap()
+    }
+}
+
+/// F449: a job that kills its server each time ends none of the three beside
+/// it, whether it was there first or last, whether they had lost a worker
+/// before, and however many other pages of it end before each kill, which start
+/// its own count anew.
+#[tokio::test]
+async fn a_job_that_kills_its_server_ends_none_of_those_beside_it() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    for (place, before, others) in [
+        (0, 0, 0),
+        (3, 0, 0),
+        (0, 1, 0),
+        (3, 1, 0),
+        (0, 0, 3),
+        (3, 0, 3),
+        (0, 0, 8),
+        (3, 0, 8),
+    ] {
+        let case = format!("at {place}, {before} lost before, {others} other pages");
+        let start = now();
+        let mut ids = Vec::new();
+        for n in 0..4 {
+            let pages = if n == place { others + 1 } else { 1 };
+            let sites = vec!["a.example"; pages];
+            let created = start + Duration::seconds(i64::try_from(n).unwrap());
+            let mut parent = job(key.id, created, u32::try_from(pages).unwrap());
+            if n != place {
+                parent.lost_leases = before;
+            }
+            let all = items(&parent, &sites);
+            db.store.jobs().create(&parent, &all, start).await.unwrap();
+            sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
+                .bind(parent.id.as_uuid())
+                .bind(i32::try_from(parent.lost_leases).unwrap())
+                .execute(db.store.pool())
+                .await
+                .unwrap();
+            ids.push(parent.id);
+        }
+        let bad = ids[place];
+        let mut server = Killed {
+            store: &db.store,
+            at: start + Duration::minutes(1),
+            held: Vec::new(),
+        };
+        let mut kills = 0;
+        let mut done = 0;
+        let mut left = others;
+        loop {
+            assert!(kills < 20, "{case}: it goes on for ever");
+            let claimed = server.claims(8).await;
+            if claimed.contains(&(bad, Job::MAX_LOST_LEASES)) {
+                server.ends(bad).await;
+                // Those it kept waiting get on one by one.
+                continue;
+            }
+            for (job, lost) in claimed {
+                assert!(lost < Job::MAX_LOST_LEASES, "{case}: {job} is ended");
+            }
+            if server.held.iter().any(|(job, _)| *job == bad) {
+                if left > 0 {
+                    left -= 1;
+                    server.gets_on(bad).await;
+                    // It looks as sound as any other now.
+                    for (job, lost) in server.claims(8).await {
+                        assert!(lost < Job::MAX_LOST_LEASES, "{case}: {job} is ended");
+                    }
+                }
+                server.killed();
+                kills += 1;
+            } else if let Some((job, _)) = server.held.first().copied() {
+                // Without it a page is read to its end.
+                server.ends(job).await;
+                done += 1;
+            } else {
+                break;
+            }
+        }
+        assert_eq!(done, 3, "{case}");
+        assert_eq!(stored(&db.store, bad).await.lost_leases, 5, "{case}");
+        // The first claim after a page that ended counts one already.
+        let expected = if others > 0 { others + 4 } else { 5 };
+        assert_eq!(kills, expected, "{case}");
+    }
+}
+
+/// F449: jobs on their last chance are worked one after the other, before any
+/// that waits for a place, with new jobs arriving all the time; one that is
+/// given back keeps nobody waiting, and comes after the next.
+#[tokio::test]
+async fn jobs_on_their_last_chance_take_turns() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let new = async |seconds: i64, lost: u32| {
+        let parent = job(key.id, start + Duration::seconds(seconds), 2);
+        let all = items(&parent, &["a.example"; 2]);
+        db.store.jobs().create(&parent, &all, start).await.unwrap();
+        sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
+            .bind(parent.id.as_uuid())
+            .bind(i32::try_from(lost).unwrap())
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        parent.id
+    };
+    let last = Job::LAST_CHANCE;
+    let sound = new(0, 0).await;
+    let fell = [new(1, 1).await, new(2, 3).await];
+    let turns = [new(3, last).await, new(4, last).await, new(5, last).await];
+    let mut server = Killed {
+        store: &db.store,
+        at: start + Duration::minutes(1),
+        held: Vec::new(),
+    };
+
+    // With one place the first turn goes before what is older.
+    assert_eq!(server.claims(1).await, [(turns[0], last)]);
+    assert_eq!(server.held_back().await, Some((turns[0], 4)));
+    assert_eq!(server.claims(5).await, [(sound, 0)], "none that fell");
+    // It waits for its site: the next has its turn, and the first is back
+    // before that is over.
+    let back = server.at + Duration::minutes(1);
+    server.waits(turns[0], back).await;
+    let newer = new(6, 0).await;
+    assert_eq!(server.claims(1).await, [(turns[1], last)]);
+    server.at = back;
+    assert_eq!(server.claims(5).await, [(newer, 0)]);
+    assert_eq!(server.held_back().await, Some((turns[1], 4)));
+    // An item of it ends: it is as any other, and the first is the next.
+    server.gets_on(turns[1]).await;
+    assert_eq!(server.claims(5).await, [(turns[0], last)]);
+    server.gets_on(turns[0]).await;
+    let newest = new(7, 0).await;
+    let expected = [(turns[2], last), (newest, 0)];
+    assert_eq!(server.claims(5).await, expected);
+    assert_eq!(server.claims(5).await, [], "with none after it as well");
+    // All of them wait: those that fell run meanwhile.
+    let back = server.at + Duration::minutes(1);
+    server.waits(turns[2], back).await;
+    assert_eq!(server.held_back().await, None);
+    assert_eq!(server.claims(1).await, [(fell[0], 1)]);
+    // It is back, and waits until the one that fell has got on; no other that
+    // fell goes before it.
+    server.at = back;
+    assert_eq!(server.claims(5).await, []);
+    assert_eq!(server.held_back().await, Some((turns[2], 1)));
+    server.gets_on(fell[0]).await;
+    assert_eq!(server.claims(5).await, [(turns[2], last)]);
+
+    // Another server has a turn of its own to give.
+    let mine = std::mem::take(&mut server.held);
+    assert_eq!(server.claims(5).await, [(fell[1], 3)]);
+    server.held = mine;
+    assert_eq!(server.held_back().await, None);
+    // One that waits for a turn is known when no other does.
+    let back = server.at + Duration::minutes(1);
+    server.waits(turns[2], back).await;
+    let late = new(8, 2).await;
+    assert_eq!(server.claims(5).await, [(late, 2)]);
+    server.at = back;
+    assert_eq!(server.claims(5).await, []);
+    assert_eq!(server.held_back().await, Some((turns[2], 0)));
+}
+
+/// F449: a job that lost five workers and more is only to be ended, and even
+/// so it is neither claimed beside one on its last chance nor that one beside
+/// it. Those on their last chance go first.
+#[tokio::test]
+async fn a_job_that_is_to_be_ended_runs_beside_none_on_its_last_chance() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let mut ids = Vec::new();
+    for (n, lost) in [(0, 7), (1, 5), (2, 4), (3, 4), (4, 1), (5, 0)] {
+        let parent = job(key.id, start + Duration::seconds(n), 1);
+        let all = items(&parent, &["a.example"]);
+        db.store.jobs().create(&parent, &all, start).await.unwrap();
+        sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
+            .bind(parent.id.as_uuid())
+            .bind(lost)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        ids.push(parent.id);
+    }
+    let mut server = Killed {
+        store: &db.store,
+        at: start + Duration::minutes(1),
+        held: Vec::new(),
+    };
+    assert_eq!(server.claims(5).await, [(ids[2], 4), (ids[5], 0)]);
+    for (ended, next, waiting) in [
+        ((2, 4), Some((3, 4)), 3),
+        ((3, 4), Some((1, 5)), 2),
+        ((1, 5), Some((0, 7)), 1),
+        ((0, 7), None, 0),
+    ] {
+        let (ended, next): ((usize, i32), Option<(usize, u32)>) = (ended, next);
+        assert_eq!(server.claims(5).await, [], "{ended:?} is worked");
+        server.ends(ids[ended.0]).await;
+        if let Some((next, lost)) = next {
+            assert_eq!(server.claims(5).await, [(ids[next], lost)]);
+            assert_eq!(server.held_back().await, Some((ids[next], waiting)));
+        }
+    }
+    assert_eq!(server.claims(5).await, [(ids[4], 1)]);
+}
+
+/// F449: a job that is over is claimed beside any other, since nothing more of
+/// it is asked for. One that is over while it is worked counts until it has
+/// ended: its page under way is finished.
+#[tokio::test]
+async fn a_job_that_is_over_waits_for_no_turn() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let mut ids = Vec::new();
+    for (n, lost) in [(0, 4), (1, 4), (2, 4), (3, 1)] {
+        let mut parent = job(key.id, start + Duration::seconds(n), 1);
+        if n == 0 {
+            parent.deadline = Some(start + Duration::seconds(1));
+        }
+        let all = items(&parent, &["a.example"]);
+        db.store.jobs().create(&parent, &all, start).await.unwrap();
+        sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
+            .bind(parent.id.as_uuid())
+            .bind(lost)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        ids.push(parent.id);
+    }
+    db.store.jobs().request_cancel(ids[1]).await.unwrap();
+    let mut server = Killed {
+        store: &db.store,
+        at: start + Duration::minutes(1),
+        held: Vec::new(),
+    };
+    let first = [(ids[0], 4), (ids[1], 4), (ids[2], 4)];
+    assert_eq!(server.claims(5).await, first);
+    db.store.jobs().request_cancel(ids[2]).await.unwrap();
+    assert_eq!(server.held_back().await, Some((ids[0], 1)));
+    for id in &ids[..3] {
+        assert_eq!(server.claims(5).await, [], "{id} is worked");
+        server.ends(*id).await;
+    }
+    assert_eq!(server.claims(5).await, [(ids[3], 1)]);
+}
+
 /// F434: a fetch that is carried on as a job is held from its first moment,
 /// and its first claim follows whoever carried it.
 #[tokio::test]

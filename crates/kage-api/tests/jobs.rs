@@ -7101,7 +7101,7 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
         // No renewal came through since the lock was taken, twice a lease ago.
         late = sqlx::query_scalar(
             "SELECT count(*) FILTER (
-                    WHERE query LIKE '%SELECT id FROM jobs%WHERE state IN%'
+                    WHERE query LIKE '%turn AS (%'
                       AND query_start > now() + interval '2 s') > 0
              FROM pg_locks JOIN pg_stat_activity USING (pid)
              WHERE NOT granted AND relation = 'jobs'::regclass",
@@ -7366,10 +7366,7 @@ async fn killed_at(api: &Api, prefix: &str, asks: usize) {
     }
     assert_eq!(asked(api, prefix).await.len(), asks, "{prefix}");
     work.kill().await;
-    sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 hour' WHERE worker IS NOT NULL")
-        .execute(api.lab.db.store.pool())
-        .await
-        .unwrap();
+    left_by_the_killed(api).await;
 }
 
 /// How many workers in a row the only job lost.
@@ -7498,5 +7495,230 @@ async fn a_carried_fetch_that_loses_five_workers_in_a_row_ends() {
     assert_eq!(result.json()["reason"], "worker_lost");
     assert_eq!(asked(&api, "/carried").await.len(), 4);
     work.stop().await;
+    api.shut_down().await;
+}
+
+/// What this test's thread logs.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The jobs the log says others wait for, in order.
+fn waited_for(log: &Log, jobs: &[String]) -> Vec<usize> {
+    let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    said.lines()
+        .filter(|line| line.contains("jobs that lost their worker wait for one"))
+        .map(|line| jobs.iter().position(|job| line.contains(job)).unwrap())
+        .collect()
+}
+
+/// F449: one job kills the server each time its page is asked for, beside
+/// three whose page takes a while. They end `succeeded`, it ends
+/// `worker_lost`; and the log says once for which of them the others wait.
+#[tokio::test]
+async fn a_job_that_kills_its_server_does_not_end_the_jobs_beside_it() {
+    let mut api = Api::start_with(8, 149, FAST, quick).await;
+    let never = page("Never").set_delay(Duration::from_secs(600));
+    pages(&api, "/killer", never).await;
+    let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answers = Arc::clone(&let_go);
+    Mock::given(method("GET"))
+        .and(path_regex("^/sound/\\d+$"))
+        .respond_with(move |_: &wiremock::Request| {
+            let soon = answers.load(std::sync::atomic::Ordering::SeqCst);
+            page("Sound").set_delay(Duration::from_secs(if soon { 3 } else { 600 }))
+        })
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let mut jobs = Vec::new();
+    for url in ["/sound/1", "/killer/1", "/sound/2", "/sound/3"] {
+        let order = batch_of(&[Api::url(url)]);
+        let reply = api.post(&token, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        jobs.push(reply.json()["id"].as_str().unwrap().to_owned());
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    // With one subscriber alone, a test beside this one that reaches a log line
+    // first would have it off for all.
+    let _second = tracing::Dispatch::new(tracing_subscriber::fmt().finish());
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    // All four are worked at once, and lose four workers.
+    for asks in 1..=4 {
+        let work = api.work();
+        until_asked(&api, "/sound", 3 * asks).await;
+        until_asked(&api, "/killer", asks).await;
+        work.kill().await;
+        left_by_the_killed(&api).await;
+    }
+    assert_eq!(waited_for(&log, &jobs).len(), 0);
+    // From here on a page is read when its reader lives for three seconds.
+    let_go.store(true, std::sync::atomic::Ordering::SeqCst);
+    let work = api.work();
+    until_asked(&api, "/killer", 5).await;
+    work.kill().await;
+    left_by_the_killed(&api).await;
+    assert_eq!(waited_for(&log, &jobs), [0, 1], "each once");
+
+    let work = api.work();
+    for (place, job) in jobs.iter().enumerate() {
+        let done = api.job_until(&token, job, ended).await;
+        let (state, error) = match place {
+            1 => ("failed", json!("worker_lost")),
+            _ => ("succeeded", Value::Null),
+        };
+        assert_eq!((&done["state"], &done["error"]), (&json!(state), &error));
+    }
+    assert_eq!(asked(&api, "/killer").await.len(), 5);
+    assert_eq!(asked(&api, "/sound").await.len(), 3 * 4 + 3);
+    // The one that is only to be ended waits for the last of them as well.
+    assert_eq!(waited_for(&log, &jobs), [0, 1, 2, 3]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// The leases of a server that was killed are over.
+async fn left_by_the_killed(api: &Api) {
+    sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 hour' WHERE worker IS NOT NULL")
+        .execute(api.lab.db.store.pool())
+        .await
+        .unwrap();
+}
+
+/// A batch, a crawl and a flow of one page that waits a minute for the pace of
+/// the one persona ([`persona_has_read`]).
+fn paced_jobs() -> [Value; 3] {
+    let waiting = Api::url("/visit/2");
+    let paced = one_seat(60_000);
+    [
+        json!({ "type": "batch", "urls": [waiting],
+                "defaults": { "level": 1, "pacing": paced } }),
+        json!({ "type": "crawl", "seeds": [waiting], "max_depth": 0,
+                "defaults": { "level": 1, "pacing": paced } }),
+        json!({ "type": "flow", "level": 3, "pacing": paced,
+                "actions": [{ "action": "goto", "url": waiting }] }),
+    ]
+}
+
+/// Leaves a job as a server left it that is gone, and that `lost` others were
+/// before; its lease ends `lease` from now.
+async fn lost_its_worker(api: &Api, job: &str, lost: i32, lease: &str) {
+    sqlx::query(
+        "UPDATE jobs SET lost_leases = $2, state = 'running', worker = gen_random_uuid(),
+                lease_until = now() + $3::interval
+         WHERE id = $1::uuid",
+    )
+    .bind(job)
+    .bind(lost)
+    .bind(lease)
+    .execute(api.lab.db.store.pool())
+    .await
+    .unwrap();
+}
+
+/// F449: a job that lost a worker and whose page waits in the scheduler, five
+/// minutes if need be, is given back when one on its last chance waits for it.
+#[tokio::test]
+async fn a_job_that_waits_gives_way_to_one_on_its_last_chance() {
+    const OTHER: &str = "shop.other.test";
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    also_serves(&api, OTHER);
+    pages(&api, "/free", page("Free")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch, Scope::Crawl]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    work.stop().await;
+    for (n, body) in (1..).zip(paced_jobs()) {
+        let mut jobs = Vec::new();
+        let free = batch_of(&[format!("http://{OTHER}/free/{n}")]);
+        for (body, lost, lease) in [(&body, 0, "-1 hour"), (&free, 3, "1 hour")] {
+            let reply = api.post(&token, "/v1/jobs", body).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+            let job = reply.json()["id"].as_str().unwrap().to_owned();
+            lost_its_worker(&api, &job, lost, lease).await;
+            jobs.push(job);
+        }
+        let work = api.work();
+        for _ in 0..600 {
+            if !requests_of(&api, &jobs[0]).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // The other's lease is over only now.
+        lost_its_worker(&api, &jobs[1], 3, "-1 hour").await;
+        let done = api.job_until(&token, &jobs[1], ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        work.stop().await;
+        let cancel = format!("/v1/jobs/{}/cancel", jobs[0]);
+        api.call(Method::POST, &cancel, Some(&token), None).await;
+    }
+    assert_eq!(asked(&api, "/visit").await.len(), 1);
+    api.shut_down().await;
+}
+
+/// F449: a job on its last chance whose page waits for the one persona's pace,
+/// a minute, is given back for it, and those that lost a worker too run
+/// meanwhile. A job in hand waits that out in the scheduler otherwise, and a
+/// wait of less than half a minute, the last case's, by itself.
+#[tokio::test]
+async fn nobody_waits_for_a_job_that_waits_itself() {
+    const OTHER: &str = "shop.other.test";
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    also_serves(&api, OTHER);
+    pages(&api, "/free", page("Free")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch, Scope::Crawl]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    work.stop().await;
+    let [batch, crawl, flow] = paced_jobs();
+    let bodies = [batch, crawl, flow, batch_of(&[Api::url("/visit/3")])];
+    for (n, body) in (1..).zip(bodies) {
+        let mut jobs = Vec::new();
+        let free = batch_of(&[format!("http://{OTHER}/free/{n}")]);
+        for body in [&body, &free] {
+            let reply = api.post(&token, "/v1/jobs", body).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+            jobs.push(reply.json()["id"].as_str().unwrap().to_owned());
+        }
+        for (job, lost) in jobs.iter().zip([3, 0]) {
+            lost_its_worker(&api, job, lost, "-1 hour").await;
+        }
+        let mut over = None;
+        if n == 4 {
+            put_off(&api, &jobs[0], 0, "domain_paused", 28.0).await;
+            over = Some(not_before(&api.job_items(&token, &jobs[0]).await[0]));
+        }
+        let work = api.work();
+        let done = api.job_until(&token, &jobs[1], ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        if let Some(over) = over {
+            let ended: DateTime<Utc> = done["finished_at"].as_str().unwrap().parse().unwrap();
+            assert!(ended < over, "{ended} is not before {over}");
+        }
+        let paused = api.get(&token, &format!("/v1/jobs/{}", jobs[0])).await;
+        let paused = paused.json();
+        assert_eq!(paused["state"], "paused", "{paused}");
+        work.stop().await;
+        let cancel = format!("/v1/jobs/{}/cancel", jobs[0]);
+        api.call(Method::POST, &cancel, Some(&token), None).await;
+    }
+    assert_eq!(asked(&api, "/visit").await.len(), 1);
     api.shut_down().await;
 }

@@ -61,8 +61,8 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use super::{
-    Alone, AloneWait, Ended, Ending, HOLD, Hold, ItemEnd, Next, PATIENCE, PageEnd, Runner, STARVED,
-    Told, Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
+    Alone, AloneWait, Ended, Ending, Hold, ItemEnd, Next, PATIENCE, PageEnd, Runner, STARVED, Told,
+    Tune, WorkError, default_wait, error_of, expired, expired_in_flight, first_counted,
     holds_again, is_counted, is_spent, later, page_lifts_alone, put_back, told_to, waits_alone,
 };
 use crate::error::ErrorCode;
@@ -1459,7 +1459,7 @@ impl Crawl {
     /// Who the crawl needs a site's scout not to be, and how many readers
     /// the site has to keep: the personas that read the site for the
     /// crawl, and as many as it has visitors.
-    fn scout_need(&self, site: &str) -> ScoutNeed {
+    fn scout_need(&self, site: &str, patience: Duration) -> ScoutNeed {
         let mut readers: Vec<PersonaId> = self
             .kept
             .slots
@@ -1478,7 +1478,7 @@ impl Crawl {
                 usize::try_from(self.rules.visitors.max(1)).unwrap_or(1)
             },
             priority: Priority::Job,
-            patience: Some(PATIENCE),
+            patience: Some(patience),
             level: self.level,
         }
     }
@@ -1537,7 +1537,7 @@ impl Crawl {
                 self.note_sitemap(&file, "failed", 0);
                 continue;
             };
-            let need = self.scout_need(&site);
+            let need = self.scout_need(&site, runner.work.patience());
             if url.path() == ROBOTS_PATH {
                 // The site's robots.txt, for the sitemaps it names: asked
                 // for by the site's scout when it is not known yet.
@@ -1652,7 +1652,7 @@ impl Crawl {
             order.capture.raw = true;
             order.api_key = Some(runner.work.key.id);
             order.job = Some(runner.job.id);
-            order.patience = Some(PATIENCE);
+            order.patience = Some(runner.work.patience());
             order.scout = true;
             // A scout asks once: a file that did not come is not asked for
             // again from another address.
@@ -2629,8 +2629,9 @@ impl Runner {
                 if !crawl.has_work() {
                     return crawl.complete(self).await;
                 }
-                if let Some((until, reason)) =
-                    next.as_ref().filter(|(until, _)| *until > later(now, HOLD))
+                if let Some((until, reason)) = next
+                    .as_ref()
+                    .filter(|(until, _)| *until > later(now, self.work.hold()))
                 {
                     // Everything left waits: the job is given back, with
                     // what the first of it waits for.

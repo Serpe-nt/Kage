@@ -48,7 +48,8 @@
 //! then is claimed to be ended, as a cancelled one is, past
 //! `jobs.max_running` (F321).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -98,6 +99,15 @@ const PATIENCE: Duration = kage_scheduler::JOB_PATIENCE;
 /// longer one the job is given back as `paused`.
 const HOLD: Duration = Duration::from_secs(30);
 
+/// How long a page of a job that lost a worker waits in the scheduler while
+/// another such job waits for it: none is to wait for one that waits itself
+/// (F449).
+const SHORT_PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long the worker looks whether such a job waits, before those it just
+/// took up begin.
+const LOOK: Duration = Duration::from_secs(2);
+
 /// How often a runner that could not start an item because every place in
 /// the scheduler is taken looks again.
 const STARVED: Duration = Duration::from_millis(250);
@@ -118,6 +128,9 @@ const OVER_AT_ONCE: u32 = 16;
 enum Signal {
     /// Go on.
     Run,
+    /// Another job that lost a worker waits for this one: it is given back
+    /// once its pages under way are finished (F449).
+    Yield,
     /// A cancel was asked for.
     Cancel,
     /// The server is stopping.
@@ -139,6 +152,8 @@ pub(crate) struct JobsHub {
     pub(crate) idempotency_key: [u8; 32],
     work: Notify,
     in_flight: Arc<Semaphore>,
+    /// Whether a job that lost a worker waits for another one (F449).
+    kept_waiting: watch::Sender<bool>,
     nudges: Mutex<HashMap<JobId, Arc<Notify>>>,
     sender: Mutex<Option<Arc<WebhookSender>>>,
     /// The fetches that are carried on as jobs by this server and have
@@ -185,6 +200,7 @@ impl JobsHub {
             cipher,
             idempotency_key,
             work: Notify::new(),
+            kept_waiting: watch::Sender::new(false),
             in_flight: Arc::new(Semaphore::new(
                 usize::try_from(in_flight.max(1)).unwrap_or(1),
             )),
@@ -259,6 +275,12 @@ impl JobsHub {
     fn worked(&self) -> Vec<JobId> {
         let nudges = self.nudges.lock().unwrap_or_else(PoisonError::into_inner);
         nudges.keys().copied().collect()
+    }
+
+    /// Whether a job that lost a worker waits for another one from now on.
+    fn keeps_waiting(&self, waits: bool) {
+        self.kept_waiting
+            .send_if_modified(|before| std::mem::replace(before, waits) != waits);
     }
 
     /// The nudge of the runner of `job` that begins now: its own, in
@@ -839,6 +861,9 @@ struct Work {
     /// How many times each request was found under way elsewhere by this
     /// claim ([`Work::taken_up_elsewhere`]).
     under_way: Arc<Mutex<HashMap<RequestId, u32>>>,
+    /// Whether the job lost a worker and has ended no item since: another such
+    /// job may wait for it (F449).
+    fallen: Arc<AtomicBool>,
 }
 
 impl Work {
@@ -849,6 +874,29 @@ impl Work {
     /// The lease the job is held under.
     const fn lease(&self) -> Lease {
         Lease::new(self.job, self.token)
+    }
+
+    /// Whether another job may be waiting for this one to get on (F449).
+    fn is_waited_for(&self) -> bool {
+        self.fallen.load(Ordering::SeqCst) && *self.state.jobs().kept_waiting.borrow()
+    }
+
+    /// How long a page of the job waits in the scheduler for its persona.
+    fn patience(&self) -> Duration {
+        if self.is_waited_for() {
+            SHORT_PATIENCE
+        } else {
+            PATIENCE
+        }
+    }
+
+    /// The longest wait the job is not given back for when all of it waits.
+    fn hold(&self) -> Duration {
+        if self.is_waited_for() {
+            Duration::ZERO
+        } else {
+            HOLD
+        }
     }
 
     /// The request of an item as the pipeline takes it, checked again
@@ -1272,7 +1320,7 @@ impl Work {
             job: Some(self.job),
             spec: item.input.clone(),
             visitors,
-            patience: Some(PATIENCE),
+            patience: Some(self.patience()),
             arrival: tune.arrival,
             // A crawl's pages run in the crawl's own tab (F96); an item of a
             // batch starts in a fresh one.
@@ -1439,7 +1487,10 @@ fn hold_lease(
 ) -> JoinSet<()> {
     let mut held = JoinSet::new();
     let nudge = Arc::clone(&worked.nudge);
-    held.spawn(keep_lease(work.clone(), signal, nudge, stopping));
+    // One that waits already is known to the job's first page.
+    let waited_for = work.state.jobs().kept_waiting.subscribe();
+    let seen = (stopping, waited_for);
+    held.spawn(keep_lease(work.clone(), signal, nudge, seen));
     held
 }
 
@@ -1450,7 +1501,7 @@ async fn keep_lease(
     work: Work,
     signal: watch::Sender<Signal>,
     nudge: Arc<Notify>,
-    mut stopping: watch::Receiver<bool>,
+    (mut stopping, mut waited_for): (watch::Receiver<bool>, watch::Receiver<bool>),
 ) {
     let lease = work.state.config().jobs.lease.get();
     let mut beat = tokio::time::interval(lease / 3);
@@ -1465,6 +1516,12 @@ async fn keep_lease(
         tokio::select! {
             _ = beat.tick() => {}
             () = nudge.notified() => {}
+            Ok(()) = waited_for.changed() => {
+                if work.is_waited_for() {
+                    raise(&signal, Signal::Yield);
+                }
+                continue;
+            }
             changed = stopping.changed(), if !told => {
                 if changed.is_err() || *stopping.borrow() {
                     told = true;
@@ -1592,7 +1649,7 @@ impl Runner {
         }
         match *self.signal.borrow() {
             Signal::Lost => Some(Ending::Lost),
-            Signal::Shutdown => Some(Ending::Shutdown),
+            Signal::Shutdown | Signal::Yield => Some(Ending::Shutdown),
             Signal::Cancel => Some(Ending::Cancelled),
             Signal::Run => self
                 .job
@@ -1694,6 +1751,10 @@ impl Runner {
             .job_items()
             .finish_all(self.lease(), items, why)
             .await?;
+        if job.lost_leases == 0 && self.work.fallen.swap(false, Ordering::SeqCst) {
+            // Those that waited for it may go now (F449).
+            self.hub().wake();
+        }
         // Counted once it is written: an end the lease refused is the new
         // holder's to count (review of #113).
         for item in items {
@@ -2131,8 +2192,9 @@ impl Runner {
                     self.finalize(None).await?;
                     return Ok(());
                 }
-                if let Some((until, reason)) =
-                    next.as_ref().filter(|(until, _)| *until > later(now, HOLD))
+                if let Some((until, reason)) = next
+                    .as_ref()
+                    .filter(|(until, _)| *until > later(now, self.work.hold()))
                 {
                     // Everything left waits: the job is given back, with
                     // what the first of it waits for.
@@ -2467,7 +2529,7 @@ impl Runner {
             api_key: Some(work.key.id),
             job: Some(work.job),
             spec,
-            patience: Some(PATIENCE),
+            patience: Some(work.patience()),
             ..planned.planned.order
         };
         let end = work
@@ -2522,7 +2584,7 @@ impl Runner {
             // Not before what it was told to wait for is over.
             let now = self.now();
             if let Some(until) = first.not_before.filter(|until| *until > now) {
-                if until > later(now, HOLD) {
+                if until > later(now, self.work.hold()) {
                     let reason = self.job.paused_reason.clone();
                     self.release(Some((until, reason.as_deref().unwrap_or("waiting"))))
                         .await?;
@@ -2603,7 +2665,7 @@ impl Runner {
                     for item in &open {
                         self.defer(item.id, Some((until, &reason))).await?;
                     }
-                    if until > later(self.now(), HOLD) {
+                    if until > later(self.now(), self.work.hold()) {
                         self.release(Some((until, &reason))).await?;
                         return Ok(());
                     }
@@ -2941,6 +3003,7 @@ async fn run_job(
         key: Arc::clone(&key),
         session,
         under_way: Arc::default(),
+        fallen: Arc::new(AtomicBool::new(job.lost_leases > 0)),
     };
     // What the row said when it was claimed holds from the first moment:
     // a paused job is claimed for its cancel, and must not be given back
@@ -2980,6 +3043,45 @@ async fn run_job(
     drop(lease);
 }
 
+/// What the worker knows of the jobs that lost a worker (F449).
+#[derive(Default)]
+struct Fallen {
+    /// Those it took up and still works.
+    worked: Vec<JobId>,
+    /// Those the log named as waited for, until none of `worked` is left.
+    said: HashSet<JobId>,
+}
+
+impl Fallen {
+    /// Tells the runners whether a job that lost a worker is kept waiting by
+    /// those that are worked, and the log for which: until an item of that one
+    /// has ended the others stand still, whatever their state says. Only a
+    /// server that works one of them keeps any waiting.
+    async fn look(&mut self, state: &ApiState) {
+        let hub = state.jobs();
+        let worked = hub.worked();
+        self.worked.retain(|job| worked.contains(job));
+        if self.worked.is_empty() || state.store().fenced() {
+            self.said.clear();
+            hub.keeps_waiting(false);
+            return;
+        }
+        let now = crate::stored(state.clock().now());
+        match state.store().jobs().held_back(now, &worked).await {
+            Ok(Some((job, others))) => {
+                hub.keeps_waiting(true);
+                if others > 0 && self.said.insert(job) {
+                    tracing::warn!(%job, waiting = others, "jobs that lost their worker wait for one that the next lost worker ends: it is worked without them until an item of it has ended");
+                }
+            }
+            Ok(None) => hub.keeps_waiting(false),
+            Err(error) => {
+                tracing::debug!(%error, "whether jobs wait for another could not be read");
+            }
+        }
+    }
+}
+
 /// Runs the job worker until `shutdown` resolves: claims jobs nobody
 /// works and gives each to a runner. Without a fetch engine (no proxy
 /// pool) nothing is claimed.
@@ -2992,6 +3094,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
     let most = usize::try_from(config.max_running).unwrap_or(usize::MAX);
     let (stopping_tx, stopping) = watch::channel(false);
     let mut runners: JoinSet<()> = JoinSet::new();
+    let mut fallen = Fallen::default();
     tokio::pin!(shutdown);
     tracing::info!(worker = %state.jobs().worker, "the job worker is running");
     loop {
@@ -3000,6 +3103,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
         // nothing (QA round four lock-01).
         let fenced = state.store().fenced();
         let free = most.saturating_sub(runners.len());
+        let mut taken_up = Vec::new();
         if free > 0 && !fenced {
             let now = state.clock().now();
             // Every claim is a lease of its own: its token is new, so that
@@ -3021,11 +3125,20 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                 Ok(jobs) => {
                     for job in jobs {
                         tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a job is taken up");
-                        runners.spawn(take_up((&state, &engine), (job, token), &stopping));
+                        if job.lost_leases > 0 {
+                            fallen.worked.push(job.id);
+                        }
+                        taken_up.push(take_up((&state, &engine), (job, token), &stopping));
                     }
                 }
                 Err(error) => tracing::warn!(%error, "jobs could not be claimed"),
             }
+        }
+        // Said before the first of them asks for a page, but none waits long
+        // for that: `jobs` may be locked.
+        let _ = tokio::time::timeout(LOOK, fallen.look(&state)).await;
+        for run in taken_up {
+            runners.spawn(run);
         }
         // A job that was cancelled, or whose deadline came, while nobody
         // worked it (queued behind the limit, or paused) is ended now,
@@ -3259,6 +3372,7 @@ async fn carried(
         key,
         session: None,
         under_way: Arc::default(),
+        fallen: Arc::default(),
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);

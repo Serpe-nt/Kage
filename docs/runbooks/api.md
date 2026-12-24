@@ -873,16 +873,35 @@ log has a warning each time a job is taken up that lost its worker and has
 ended no item since, and at the end an error with the job's id and the number
 of them. A stop or a wait is no lost worker, but nobody can tell whose doing a
 loss was: a server killed five times before one long page is read counts as
-well, and so does a database that was away when the job was to be given back.
-A killed server loses all the jobs it was working: one that takes it down each
-time can end those beside it too, when none of their items ended meanwhile. A
-job that is cancelled or past its deadline ends as that instead, unless that
-costs five more workers. Look in the log for what ended the server, or for a
-`panicked at`, before the first of these warnings, and report a panic. To run
-such a job again, submit what is left of it as a new job, with another
-`Idempotency-Key`: the old key still names the job that ended. Leave out the
-pages the old one has (`GET /v1/jobs/{id}/items`), and look at what a flow may
-have done on the site before it runs a second time.
+well, and so does a database that was away when the job was to be given back,
+or whose answer to the claim of a job was lost. A server that loses its lock
+on the database stops, and counts one for every job it was working. The count
+is the job's and any item that ends sets it back to 0, so in a large batch a
+page that takes the server down can cost about as many restarts as other items
+still end. The warning names the job each time: cancel it (`POST
+/v1/jobs/{id}/cancel`) rather than wait for the end. A job that is cancelled
+or past its deadline ends as that instead, unless that costs five more
+workers.
+
+A killed server loses all the jobs it was working. So that the one that takes
+it down does not end those beside it, a job that lost four workers in a row is
+worked first and apart from every other that lost one since an item of it
+ended (F449); jobs that lost none run as always. The others keep their state
+(`running`, say) and stand still until an item of that job has ended, or until
+all it has left waits (for a paused site, a persona's pace or its night): it
+is given back then, and they go on. Only a wait whose end nobody knows, for a
+place at a site or a free tab that other jobs' pages have, is waited out. The
+log warns once when jobs wait so, with the job they wait for (`job`) and how
+many they are (`waiting`). One case is left: a job that has lost no worker
+yet, or whose item just ended, and that takes the server down while one with
+four lost workers is worked beside it ends that one too.
+
+Look in the log for what ended the server, or for a `panicked at`, before the
+first of these warnings, and report a panic. To run such a job again, submit
+what is left of it as a new job, with another `Idempotency-Key`: the old key
+still names the job that ended. Leave out the pages the old one has
+(`GET /v1/jobs/{id}/items`), and look at what a flow may have done on the site
+before it runs a second time.
 
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
