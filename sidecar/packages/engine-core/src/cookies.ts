@@ -7,6 +7,7 @@ import { CookieSchema, type Cookie, type CookieRejection, type SameSite } from '
 
 /** A cookie as a browser's protocol reports it (CDP `Network.Cookie`, Playwright's `Cookie`). */
 export interface BrowserCookie {
+  /** With half a character pair where the browser's own is no text (F399). */
   readonly name: string;
   readonly value: string;
   /** With a leading dot for a cookie that had a `Domain` attribute. */

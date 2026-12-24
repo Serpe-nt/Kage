@@ -1323,6 +1323,53 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // Firefox's driver gives and takes a name as bytes, Chrome's as a text.
+    it('exports and imports a cookie whose name is not written in ASCII (F399)', async () => {
+      await withContext('state-names', async (context) => {
+        await go(context, named('/named-cookies.html'), {
+          wait: { until: 'load', selector: 'body[data-ready]' },
+        });
+        /** What the site gets, a character for each byte. */
+        const sent = async () => {
+          await go(context, named('/cookies'));
+          const last = (await site.requests()).filter(({ path }) => path === '/cookies').at(-1);
+          const header = last?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1];
+          return (header ?? '').split('; ').sort();
+        };
+        const bytes = (text: string) => Buffer.from(text, 'utf8').toString('latin1');
+        const names = ['header-\u00f6', 'header-\u{1f600}', 'script-\u00f6', 'script-\u20ac'];
+        const latin = 'latin-\u00f6=1';
+        const before = await sent();
+        expect(before).toEqual([...names.map((name) => bytes(`${name}=\u00f6`)), latin].sort());
+
+        const { cookies } = await context.exportState({ origin: named('') });
+        const moved = cookies.filter(({ name }) => !name.startsWith('latin'));
+        expect(moved.map(({ name, value }) => `${name}=${value}`).sort()).toEqual(
+          names.map((name) => `${name}=\u00f6`).sort(),
+        );
+        if (subject.name === 'firefox') {
+          // A name in Latin-1 is no text, and Firefox sends it as it is.
+          expect(moved).toHaveLength(cookies.length);
+        }
+
+        // Each is the browser's own cookie again, and none beside it.
+        const renewed = moved.map((cookie) => ({ ...cookie, value: 'new' }));
+        expect(await context.importState({ origin: named(''), cookies: renewed })).toEqual({
+          imported: names.length,
+          rejected: [],
+        });
+        expect(await sent()).toEqual([...names.map((name) => bytes(`${name}=new`)), latin].sort());
+
+        const past = new Date(Date.now() - 1000).toISOString();
+        const ended = moved.map((cookie) => ({ ...cookie, value: '', expires_at: past }));
+        expect(await context.importState({ origin: named(''), cookies: ended })).toEqual({
+          imported: names.length,
+          rejected: [],
+        });
+        expect(await sent()).toEqual([latin]);
+      });
+    });
+
     it('exports and imports the cookies of an IPv6 host and of a name with an underscore (F368)', async () => {
       await withContext('state-hosts', async (context) => {
         for (const origin of ['http://[2001:db8::1]', 'http://my_shop.kage.test']) {

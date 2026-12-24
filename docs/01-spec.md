@@ -574,6 +574,11 @@ stands. Where the site sets it anew at level 1, level 1 has it until the next
 export and then goes without it again. Of a cookie the browser lists twice
 (below), one of them with half a pair, neither is handed over.
 
+A cookie's name may be written in any script, and moves both ways as the
+UTF-8 the browser keeps and sends. In Firefox a name that is no UTF-8 (one a
+site's header wrote in Latin-1) is left out as well, and counted: Firefox
+sends its bytes as they are, which no text of Kage's can (F399).
+
 A cookie is one name, domain, path and host-only flag, and a deletion ends
 that one alone. Partitions are the limit: the pinned Firefox's driver lists
 the cookies of the browser's partitions (`Partitioned` ones, and those a

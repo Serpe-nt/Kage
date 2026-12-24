@@ -656,6 +656,12 @@ version's date is the day, in UTC, its tag was made.
   site's scout answered 422 for it, and it could not be part of an origin in
   `server.cors_allowed_origins`, `webhooks.allowed_origins` or
   `webhooks.private_origins`.
+- **A cookie of Firefox whose name is not written in ASCII keeps its name
+  between the browser and level 1 (F399).** A cookie named `müsli` reached
+  level 1 as `mÃ¼sli`, which the site then got, and one that level 1 had
+  renewed went into Firefox beside the old one. Its name is now the same on
+  both sides. One a site wrote in Latin-1 stays with the browser, and the log
+  counts it.
 
 ## [2.2.0] - 2026-12-23
 
