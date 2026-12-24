@@ -38,6 +38,7 @@ use kage_proxy::{Clock, CredentialCipher, ManualClock};
 use kage_scheduler::Backend;
 use serde_json::{Value, json};
 use sha2::Sha256;
+use sqlx::{Connection, PgConnection};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -4280,6 +4281,135 @@ async fn a_crawl_that_could_not_be_written_as_it_ended_ends_at_the_next_claim() 
     assert_eq!(gaps, 0);
     work.stop().await;
     api.shut_down().await;
+}
+
+/// How Postgres cuts a write that waits for a locked table (F365).
+#[derive(Debug, Clone, Copy)]
+enum Cut {
+    /// The statement is ended, as at its limit (`57014`).
+    Statement,
+    /// Its wait for the lock is, as at a `lock_timeout` of the operator's
+    /// (`55P03`).
+    LockWait,
+}
+
+/// What ends a job while its item waits.
+#[derive(Debug, Clone, Copy)]
+enum Over {
+    Cancelled,
+    Expired,
+}
+
+/// F383 and F391 with F365: a job is over while its item waits, and the
+/// write that ends the item's request is cut while it waits for `results`.
+/// The job is given back, and its next claim ends both.
+async fn cut_as_its_request_ends(body: &Value, over: Over, cut: Cut) {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    work.stop().await;
+    if matches!(cut, Cut::LockWait) {
+        api.lab.limit_lock_waits().await;
+    }
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql("SET lock_timeout = 0; BEGIN; LOCK TABLE results IN SHARE MODE")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let created = api.post(&token, "/v1/jobs", body).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    if matches!(over, Over::Expired) {
+        due_in_five_seconds(&api, &job).await;
+    }
+    let work = api.work();
+    let request = first_request(&api, &job).await;
+    if matches!(over, Over::Cancelled) {
+        let cancel = format!("/v1/jobs/{job}/cancel");
+        let cancelled = api.post(&token, &cancel, &json!({})).await;
+        assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+    }
+    if matches!(cut, Cut::Statement) {
+        let mut ended = false;
+        for _ in 0..1000 {
+            ended = sqlx::query_scalar(
+                "SELECT coalesce(bool_or(pg_cancel_backend(pid)), false)
+                 FROM pg_locks WHERE NOT granted AND relation = 'results'::regclass",
+            )
+            .fetch_one(&mut holder)
+            .await
+            .unwrap();
+            if ended {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ended, "nothing waited for `results`");
+    }
+
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(
+        given_back["state"], "paused",
+        "{over:?}, {cut:?}: {given_back}"
+    );
+    assert_eq!(reason_of(&api, &request).await, None);
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    let reason = reason_of(&api, &request).await.unwrap_or_default();
+    match over {
+        Over::Cancelled => {
+            assert_eq!(done["state"], "cancelled", "{done}");
+            assert_eq!(reason, "cancelled", "{done}");
+        }
+        Over::Expired => {
+            assert_eq!(done["state"], "failed", "{done}");
+            assert!(reason.starts_with("expired: "), "{reason} {done}");
+        }
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// [`cut_as_its_request_ends`] for a job that is cancelled and one that
+/// expires, each cut both ways.
+async fn is_given_back_when_cut(body: Value) {
+    for over in [Over::Cancelled, Over::Expired] {
+        for cut in [Cut::Statement, Cut::LockWait] {
+            cut_as_its_request_ends(&body, over, cut).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_flow_that_is_cut_as_it_ends_its_request_ends_at_the_next_claim() {
+    is_given_back_when_cut(json!({
+        "type": "flow", "level": 3, "pacing": one_seat(60_000),
+        "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_batch_that_is_cut_as_it_ends_a_request_ends_at_the_next_claim() {
+    is_given_back_when_cut(json!({
+        "type": "batch", "urls": [Api::url("/visit/2")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_crawl_that_is_cut_as_it_ends_a_request_ends_at_the_next_claim() {
+    is_given_back_when_cut(json!({
+        "type": "crawl", "seeds": [Api::url("/visit/2")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    }))
+    .await;
 }
 
 /// Review of F268: a failure at a persona's proxy ends its visits of every

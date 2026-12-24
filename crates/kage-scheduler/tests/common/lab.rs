@@ -1143,16 +1143,29 @@ impl Lab {
     /// Lets no statement of this store run longer than 2 s, as
     /// `kage serve` lets none run longer than 30 s (F365).
     pub async fn limit_statements(&self) {
+        self.limit("statement_timeout = '2s'").await;
+    }
+
+    /// Lets no statement of this store wait longer than a second for a
+    /// lock, as an operator's own `lock_timeout` does.
+    pub async fn limit_lock_waits(&self) {
+        self.limit("lock_timeout = '1s'").await;
+    }
+
+    /// Sets what Postgres holds the store's connections to.
+    async fn limit(&self, setting: &'static str) {
         let pool = self.db.store.pool();
         // For what connects from now on, then for what is connected.
-        sqlx::query("ALTER DATABASE postgres SET statement_timeout = '2s'")
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER DATABASE postgres SET {setting}"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
         let mut connected = Vec::new();
         for _ in 0..pool.options().get_max_connections() {
             let mut connection = pool.acquire().await.unwrap();
-            sqlx::query("SET statement_timeout = '2s'")
+            sqlx::query(sqlx::AssertSqlSafe(format!("SET {setting}")))
                 .execute(&mut *connection)
                 .await
                 .unwrap();
