@@ -194,18 +194,22 @@ export function planMove(
 
 /**
  * Where on an element a click lands: near the middle, never on the exact
- * centre every time, never outside.
+ * centre every time, never outside. A pointer rests on whole pixels, and a
+ * pixel on the far edge of a box is the first one beside it: an element of
+ * one or two pixels keeps the point on a pixel of its own (F426). A larger
+ * one has it there anyway.
  */
 export function planClickPoint(box: Box, random: SeededRandom): Point {
-  const inside = (center: number, size: number) => {
+  const inside = (start: number, size: number) => {
     const reach = Math.max(0, size / 2 - Math.min(3, size / 4));
     const offset = Math.max(-reach, Math.min(reach, random.normal(0, size / 6)));
-    return Math.round(center + offset);
+    const near = Math.round(start + size / 2 + offset);
+    const first = Math.ceil(start);
+    const last = Math.ceil(start + size) - 1;
+    // A sliver between two pixels has none of its own.
+    return first > last ? near : Math.max(first, Math.min(last, near));
   };
-  return {
-    x: inside(box.x + box.width / 2, box.width),
-    y: inside(box.y + box.height / 2, box.height),
-  };
+  return { x: inside(box.x, box.width), y: inside(box.y, box.height) };
 }
 
 /** A small, slow movement of an idle hand, staying inside an area. */

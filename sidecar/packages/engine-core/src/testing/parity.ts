@@ -5726,6 +5726,26 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.behavior?.clicks).toBeGreaterThanOrEqual(4);
     });
 
+    it('presses on an element one pixel high or wide, not beside it (F426)', async () => {
+      const thin = Array.from({ length: 10 }, (_, index) => `t${String(index)}`);
+      const run = await withContext('thin', (context) =>
+        flow(context, {
+          behavior: { seed: SEEDS.first, typos: false },
+          timeout_ms: 110_000,
+          actions: [
+            { action: 'goto', url: named('/input/thin') },
+            ...thin.map((id) => ({ action: 'click' as const, selector: `#${id}` })),
+            { action: 'wait_for', ms: 300 },
+            { action: 'extract', capture: DOM },
+          ],
+        }),
+      );
+      expect(run.steps.every((step) => step.ok)).toBe(true);
+      const page = run.steps.at(-1)?.capture?.dom_html ?? '';
+      const pressed = /<pre id="pressed">([^<]*)</.exec(page)?.[1]?.trim().split(' ');
+      expect(pressed).toEqual(thin);
+    });
+
     it('keeps a tab its page opened behind the flow’s page, reports it, and closes it with the flow (F184)', async () => {
       await site.reset();
       const opened = named('/opener/new');
