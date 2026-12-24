@@ -2185,8 +2185,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           // whole page is there: its request waits for that no longer than
           // its own time (F276).
           const rest = Date.now() + 17_000;
-          const address = named(`/slow/body?ms=17000${shown ? '&shown' : ''}`);
-          const load = await go(context, address, { timeout_ms: 1000 });
+          // One that is shown is never silent, or a change of the machine's
+          // network ends it, and has the time to be shown (F465).
+          const address = named(`/slow/body?ms=17000${shown ? '&shown&drips' : ''}`);
+          const load = await go(context, address, { timeout_ms: shown ? 5000 : 1000 });
           expect(load.error?.code).toBe('timeout');
           expect(Date.now()).toBeLessThan(rest);
           await sleep(rest + 3000 - Date.now());
