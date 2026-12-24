@@ -16,7 +16,7 @@ const PARITY = (engine: string) => `packages/engine-${engine}/src/parity.integra
  * CI gives each a job of its own; `scripts/ci-workflow.test.mjs` holds its
  * matrix to this number.
  */
-const PARITY_PARTS = 2;
+const PARITY_PARTS = 3;
 
 /** Whose print a PDF is, on the real Camoufox: longer than all the other files of `rest` together. */
 const PRINT = 'packages/engine-firefox/src/print.integration.test.ts';

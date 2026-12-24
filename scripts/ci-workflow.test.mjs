@@ -271,6 +271,6 @@ test("every part of the sidecar's suite is run by one job", () => {
   assert.deepEqual(misplacedParts(twice, config), ['rest']);
   const more = config.replace("name: 'print'", "name: 'print' } }, { test: { name: 'extra'");
   assert.deepEqual(misplacedParts(ci, more), ['extra']);
-  const split = config.replace('PARITY_PARTS = 2', 'PARITY_PARTS = 3');
-  assert.deepEqual(misplacedParts(ci, split), ['parity-chromium-3', 'parity-firefox-3']);
+  const split = config.replace('PARITY_PARTS = 3', 'PARITY_PARTS = 4');
+  assert.deepEqual(misplacedParts(ci, split), ['parity-chromium-4', 'parity-firefox-4']);
 });
