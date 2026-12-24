@@ -134,7 +134,7 @@ const PAGES: Readonly<Record<string, string>> = {
        const inner = frame.contentDocument; inner.open(); inner.write('<p>receipt'); inner.close();
        setTimeout(() => { frame.contentWindow.print(); if (location.search === '?gone') setTimeout(() => frame.remove(), 100); if (location.search === '?on') frame.src = '/inner'; }, 100);
      }, 300));`,
-    printImage('3000'),
+    `${printImage('3000')}<iframe sandbox src="/inner"></iframe>`,
   ),
   // The same at once, before the wait for the page's file begins. The receipt has an
   // image of its own, so that its file comes while the page's is waited for.
@@ -226,6 +226,10 @@ const PAGES: Readonly<Record<string, string>> = {
   // Writes itself anew, which drops every listener of the document.
   '/rewritten': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
     document.open(); document.write(${JSON.stringify('<!doctype html><style>.p{break-after:page}</style>' + '<p class=p>again</p>'.repeat(4))}); document.close();
+  }, 50));</script>`,
+  // The same with an image of its print's own.
+  '/rewritten-image': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
+    document.open(); document.write(${JSON.stringify(`<!doctype html>${printImage('500')}<h1>print again</h1>`)}); document.close();
   }, 50));</script>`,
   '/frames': page(4, 4, '', `${FRAME}<iframe src="http://frame.localhost/inner"></iframe>`),
   // Writes itself anew, so that nobody hears its prints, and prints itself
@@ -586,38 +590,62 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     },
   );
 
+  /** Loads a page that wrote a frame anew: it is kept, and says why it has no PDF (F405). */
+  const keepsWithoutPdf = async (context: EngineContext, address: string, restMs = 0) => {
+    const result = await context.navigate(
+      {
+        url: `http://print.localhost/${address}`,
+        wait: { until: 'load', extra_ms: restMs },
+        capture: { ...capture(true), dom: true },
+      },
+      env(),
+    );
+    expect(result).toMatchObject({
+      error: null,
+      status: 200,
+      pdf: null,
+      side_effects: ['beforeprint', 'afterprint'],
+      missing: [{ what: 'pdf', reason: 'print_unavailable' }],
+      capture_notes: [{ capture: 'pdf', kind: 'not_taken' }],
+    });
+    const why = result.capture_notes?.[0]?.message;
+    expect(why).toContain('wrote itself anew and may have printed unheard');
+    expect(result.dom_html).toContain('print');
+    // The next page gets another browser.
+    expect(context.worn).toBe(why);
+  };
+
   it.each(['meanwhile', 'meanwhile?gone', 'meanwhile?on', 'at-once'])(
-    'is never that of a frame that prints unheard while the page’s print waits for its image (%s, F345)',
+    'is never that of a frame that prints unheard while the page’s print waits for its image, and the page is kept (%s, F345, F405)',
     async (when) => {
-      await withContext(async (context) => {
-        const printed = await load(context, `receipt-${when}`, { pdf: true });
-        expect(printed).toEqual(expect.stringContaining('is not certain'));
-        expect(context.worn).toBe(printed);
-      });
+      await withContext((context) => keepsWithoutPdf(context, `receipt-${when}`));
     },
   );
 
+  it('is none where the page itself wrote itself anew and its print loads an image, and the page is kept (F405)', async () => {
+    await withContext((context) => keepsWithoutPdf(context, 'rewritten-image', 1_000));
+  });
+
   it.each(['', '?gone'])(
-    'is never that of a frame that printed unheard before the keys, and whose print waits for an image, too (receipt-before%s, F345)',
+    'is never that of a frame that printed unheard before the keys, and whose print waits for an image, too, and the page is kept (receipt-before%s, F345, F405)',
     async (how) => {
       await withContext(async (context) => {
         asked = [];
-        const printed = await load(context, `receipt-before${how}`, { pdf: true, restMs: 400 });
-        expect(printed).toEqual(expect.stringContaining('may have printed unheard'));
+        await keepsWithoutPdf(context, `receipt-before${how}`, 400);
         // Both prints asked for their image.
         expect(asked.filter((what) => what === '/image')).toHaveLength(2);
-        expect(context.worn).toBe(printed);
       });
     },
   );
 
+  // Another browser has no such page before it: the visit fails, and is made again in one.
   it('is never that of such a frame of the page before in the same tab (F345)', async () => {
     await withContext(async (context) => {
       await load(context, 'asked', { pdf: true, tab: 'job' });
       asked = [];
       await load(context, 'receipt-before', { tab: 'job', restMs: 400 });
       const printed = await load(context, 'image-3000', { pdf: true, tab: 'job' });
-      expect(printed).toEqual(expect.stringContaining('may have printed unheard'));
+      expect(printed).toEqual(expect.stringContaining('another document may have printed unheard'));
       expect(asked.filter((what) => what === '/image')).toHaveLength(2);
     });
   });
@@ -642,7 +670,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       expect(events.at(-2)).toMatchObject({
         action: 'pdf',
         ok: false,
-        error: expect.stringContaining('may have printed unheard') as string,
+        error: expect.stringContaining('another document may have printed unheard') as string,
       });
       expect(asked.filter((what) => what === '/image')).toHaveLength(2);
     });

@@ -116,6 +116,7 @@ class FakeBrowser implements BrowserPrints, PrintClock {
   deaf = false;
   strangers = false;
   lapsed = false;
+  rewrote = false;
   hidden = false;
   private clock = 0;
   private due: { at: number; run: () => void }[] = [];
@@ -438,6 +439,24 @@ describe('whose print a PDF is (F262)', () => {
     await at.browser.wait(50);
     expect(await printed(at.printer)).toBe('the page');
   });
+
+  it.each([true, false])(
+    'says that another browser would do no better only where the page itself wrote itself anew: %s (F405)',
+    async (rewrote) => {
+      const { browser, printer } = printing([{ ...PAGE, loads: true, fileAfter: 500 }]);
+      Object.assign(browser, { lapsed: true, rewrote });
+      const refused = expect(printed(printer)).rejects;
+      await refused.toMatchObject({
+        sent: true,
+        began: rewrote,
+        message: expect.stringContaining(
+          rewrote ? 'wrote itself anew' : 'another document may have printed unheard',
+        ) as string,
+      });
+      // Whose file comes is no surer for the next page.
+      expect(printer.worn).toContain('is not certain');
+    },
+  );
 
   it('waits for the print before it no longer than for images (F345)', async () => {
     const { browser, printer, presses } = printing([{ ...PAGE, loads: true, given: 'up' }]);

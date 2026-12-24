@@ -47,6 +47,7 @@ describe('the prints of a browser as they are seen (F262)', () => {
   let directory = '';
   let browser: EventEmitter;
   let documents: FakeDocument[];
+  let tabs: object[];
   let prints: PrintWatch;
   let script = '';
   let foreign = false;
@@ -58,7 +59,11 @@ describe('the prints of a browser as they are seen (F262)', () => {
     const top = new FakeDocument(say);
     const frame = new FakeDocument(say, top);
     documents = [top, frame, new FakeDocument(say, frame)];
-    const tab = { frames: () => documents };
+    const tab = {
+      frames: () => documents,
+      evaluate: (given: string) => documents[0]?.evaluate(given),
+    };
+    tabs = [tab];
     browser = Object.assign(new EventEmitter(), {
       addInitScript: (given: string) => {
         script = given;
@@ -70,14 +75,14 @@ describe('the prints of a browser as they are seen (F262)', () => {
           },
         });
       },
-      pages: () => [tab],
+      pages: () => tabs,
     });
     foreign = false;
     tabWent = false;
     prints = await PrintWatch.of(
       browser as unknown as BrowserContext,
       directory,
-      () => documents[0] as unknown as Page,
+      () => tab as unknown as Page,
       () => foreign,
       () => false,
       () => tabWent,
@@ -92,6 +97,14 @@ describe('the prints of a browser as they are seen (F262)', () => {
   });
 
   const PRINT = { isTrusted: true };
+  /** A page that begins in a tab. */
+  const begins = async (): Promise<FakeDocument> => {
+    const page = new FakeDocument((text) => browser.emit('console', { text: () => text }));
+    page.world['parent'] = page.world;
+    page.world['location'] = { href: 'http://print.localhost/' };
+    await page.evaluate(script);
+    return page;
+  };
   /** Prints a document: Firefox tells it and the frames below it. */
   const print = (which: number, asItBegins: () => void = () => undefined): void => {
     const told = documents.slice(which);
@@ -209,6 +222,80 @@ describe('the prints of a browser as they are seen (F262)', () => {
     expect(prints.lapsed).toBe(true);
   });
 
+  it.each([
+    ['is there', false],
+    ['went without a word', true],
+  ])(
+    'knows a document that wrote itself anew for the open page’s, and not one of a page before it: it %s (F405)',
+    async (_how, goes) => {
+      const say = (text: string) => browser.emit('console', { text: () => text });
+      /** The last document writes itself anew, and may go then. */
+      const rewrite = async () => {
+        documents.at(-1)?.listeners.clear();
+        if (goes) {
+          documents = documents.slice(0, -1);
+        }
+        await prints.arm();
+      };
+      await prints.arm();
+      expect([prints.lapsed, prints.rewrote]).toEqual([false, false]);
+      await rewrite();
+      expect([prints.lapsed, prints.rewrote]).toEqual([true, true]);
+      // A frame that moved on as it was asked, or that runs no script, is not why.
+      const odd = Object.assign(new FakeDocument(say, documents[0]), {
+        evaluate: () => Promise.reject(new Error('no script')),
+      });
+      documents = [...documents, odd];
+      await prints.arm();
+      expect(prints.rewrote).toBe(true);
+      documents = documents.slice(0, -1);
+      // The next page begins in the same tab, and nobody asked before it did.
+      const next = await begins();
+      documents.forEach((document) => {
+        document.fire('pagehide', PRINT);
+      });
+      documents = [next];
+      await prints.arm();
+      expect([prints.lapsed, prints.rewrote]).toEqual([true, false]);
+    },
+  );
+
+  it.each(['dropped', 'missing'])(
+    'holds a page to none of the one before it, which goes on beside it for a while: %s (F405)',
+    async (how) => {
+      const [, frame] = documents;
+      const old = documents;
+      documents = [await begins(), ...(how === 'dropped' && frame !== undefined ? [frame] : [])];
+      old.forEach((document) => {
+        if (document === frame) {
+          document.listeners.clear();
+        } else {
+          document.fire('pagehide', PRINT);
+        }
+      });
+      await prints.arm();
+      expect([prints.lapsed, prints.rewrote]).toEqual([true, false]);
+    },
+  );
+
+  it('does not hold the open page to another tab (F405)', async () => {
+    documents[1]?.listeners.clear();
+    await prints.arm();
+    expect(prints.rewrote).toBe(true);
+    // One that went.
+    tabWent = true;
+    expect(prints.rewrote).toBe(false);
+    tabWent = false;
+    expect(prints.rewrote).toBe(true);
+    // One that is open.
+    const other = new FakeDocument((text) => browser.emit('console', { text: () => text }));
+    await other.evaluate(script);
+    other.listeners.clear();
+    tabs.push({ frames: () => [other] });
+    await prints.arm();
+    expect(prints.rewrote).toBe(false);
+  });
+
   it('takes no page’s word for one that went or came (F345)', async () => {
     const [, , last] = documents;
     last?.fire('pagehide', { isTrusted: false });
@@ -267,7 +354,8 @@ describe('the prints of a browser as they are seen (F262)', () => {
     const { evaluate } = frame ?? {};
     Object.assign(frame ?? {}, { evaluate: () => new Promise<never>(() => undefined) });
     await prints.arm();
-    expect(prints.lapsed).toBe(true);
+    // It is still there, and may answer in another browser (F405).
+    expect([prints.lapsed, prints.rewrote]).toEqual([true, false]);
     Object.assign(frame ?? {}, { evaluate });
     await prints.arm();
     expect(prints.lapsed).toBe(false);

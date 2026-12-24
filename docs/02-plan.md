@@ -3446,8 +3446,13 @@ What the lanes found beside their work (2026-12-23):
 - **F404 (low, fixed after 2.2.0):** `GET /v1/jobs/{id}` could list the event
   of a job's end at a job it showed as not ended: it reads the job first and
   the deliveries later.
-- **F405 (low):** a page that rewrites itself while its images are waited for
-  before a PDF loses its whole result. It is to be kept without its PDF.
+- **F405 (low, fixed after 2.2.0):** in Firefox the visit to a page whose
+  print loads images (F345) failed where the page or a frame of it had
+  written itself anew (`document.open()`), and another browser did no better.
+  The page is now kept without its PDF, and `capture_notes` says why. The
+  visit still fails where a page before it in the same tab did so, where a
+  tab opened and went, and where a document does not answer: another browser
+  may do better there.
 - **F406 (low, fixed after 2.2.0):** a cancel sent a second time waited for
   the end of the job to be written, and was answered `500 internal` while a
   table was locked. A cancel and the reads of a job and of a result are

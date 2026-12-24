@@ -359,9 +359,11 @@ version's date is the day, in UTC, its tag was made.
 - **A page whose print loads an image of its own gets its PDF from Firefox
   (F345).** Where that image took some hundred milliseconds the visit
   failed. The PDF now waits for it, up to 16 s; where the image never comes
-  the page is kept without its PDF, and `capture_notes` says why. Where the
-  page or a frame wrote itself anew, or a tab opened and went, such a page
-  still gets no PDF and the visit fails, as before.
+  the page is kept without its PDF, and `capture_notes` says why. So is one
+  that wrote itself anew, itself or in a frame, as some advertisements do
+  (F405); that visit failed. It still fails, as before, where a page before
+  it in the same tab did so, a tab opened and went, or a document does not
+  answer.
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one

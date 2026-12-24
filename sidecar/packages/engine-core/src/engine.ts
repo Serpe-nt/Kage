@@ -54,7 +54,7 @@ export class EngineError extends Error {
 export class PrintUnavailable extends EngineError {
   /**
    * @param sent whether the print was asked of the browser all the same: the page may have seen its events (the third review of #116).
-   * @param began whether the page's own print is known to have begun and only its file did not come, for so long that what the page loads for its print is taken to hold it up, in another browser too (F345).
+   * @param began whether the page's own print is known to have begun and what the page does itself is taken to be why there is no file of it, in another browser too: what it loads for its print did not come for so long (F345), or it wrote itself anew meanwhile or before (F405).
    */
   constructor(
     message: string,

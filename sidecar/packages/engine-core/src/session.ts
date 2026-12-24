@@ -5402,8 +5402,8 @@ export class PageSession {
       /**
        * Whether the capture goes on without a PDF the browser could not
        * print. Unsaid, for a navigation of its own: only where the page
-       * itself holds its print up (F345), so that no other try would do
-       * better.
+       * itself holds its print up (F345) or wrote itself anew (F405), so
+       * that no other try would do better.
        */
       readonly spareThePdf?: boolean;
       /** Until when a print may wait for its images: no caller waits for the print's whole time whatever came before it (F345, F356). */

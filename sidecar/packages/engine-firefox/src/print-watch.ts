@@ -123,6 +123,13 @@ export interface BrowserPrints {
    * images, however long ago it began (F345).
    */
   readonly lapsed: boolean;
+  /**
+   * Whether {@link BrowserPrints.lapsed} is the open page's own doing: only
+   * the page or frames of it wrote themselves anew, which they would do in
+   * another browser too (F405). `false` where a page before it in the tab,
+   * another tab or a document that does not answer may be why.
+   */
+  readonly rewrote: boolean;
   /** Whether a tab is there that the driver has not reported, and so cannot be asked. */
   readonly hidden: boolean;
   /** How many prints have their file, this moment. */
@@ -150,7 +157,8 @@ export interface BrowserPrints {
  *
  * The documents tell it from the driver's own world, whose names, listeners
  * and console no page reads or replaces; each says as it begins that it
- * listens, and as it goes that it still did. Only what the browser itself
+ * listens, and as it goes that it still did. A tab's own says first that a
+ * page begins (F405). Only what the browser itself
  * dispatches counts. They must be listened to from the tab's first page on,
  * with no page left from before: a print nobody heard of could be taken for
  * another.
@@ -164,6 +172,12 @@ export class PrintWatch implements BrowserPrints {
   private readonly present = new Set<string>();
   /** Whether one of them was not there when all were asked last. */
   private missing = false;
+  /** Whether one that was missing then may be none of the open page's, or may be there and not answer. */
+  private missingOther = false;
+  /** The documents that were there as the last page began, in whichever tab. */
+  private older: ReadonlySet<string> = new Set();
+  /** Whether a document that is none of the open page's had stopped to listen. */
+  private otherDropped = false;
   /** How many messages came. */
   private messages = 0;
   /** The document around each frame's, as far as they were asked. */
@@ -247,6 +261,9 @@ export class PrintWatch implements BrowserPrints {
           }
         };
         found.tell = tell;
+        if (window.parent === window) {
+          tell('page');
+        }
         return found;
       })());
       prints.awake = false;
@@ -354,6 +371,12 @@ export class PrintWatch implements BrowserPrints {
       this.told.push({ document, at: Number(at), begin: place, end: null, covered: false });
       return;
     }
+    if (what === 'page') {
+      // Of what was there until now, nothing is this page's (F405).
+      this.older = new Set(this.present);
+      this.otherDropped ||= this.dropped;
+      return;
+    }
     if (what === 'here') {
       this.present.add(document);
       return;
@@ -364,6 +387,7 @@ export class PrintWatch implements BrowserPrints {
     }
     if (what === 'dropped') {
       this.dropped = true;
+      this.otherDropped ||= this.older.has(document);
       return;
     }
     if (what === 'deaf') {
@@ -383,6 +407,10 @@ export class PrintWatch implements BrowserPrints {
 
   get lapsed(): boolean {
     return this.dropped || this.missing || this.tabWent();
+  }
+
+  get rewrote(): boolean {
+    return this.lapsed && !this.otherDropped && !this.missingOther && !this.tabWent();
   }
 
   get hidden(): boolean {
@@ -435,15 +463,20 @@ export class PrintWatch implements BrowserPrints {
     const tabs = new Set<Page>();
     const expected = [...this.present];
     const answered = new Set<string>();
+    let waiting = 0;
     const armed = this.browser.pages().flatMap((page) => {
       const asked = new Map(
         page
           .frames()
-          .map((frame) => [frame, this.ask(frame).catch((): undefined => undefined)] as const),
+          .map(
+            (frame) => [frame, this.ask(frame, page).catch((): undefined => undefined)] as const,
+          ),
       );
       return [...asked].map(async ([frame, listens]) => {
         const parent = frame.parentFrame();
+        waiting += 1;
         const own = await listens;
+        waiting -= 1;
         if (own !== undefined) {
           answered.add(own.id);
         }
@@ -459,11 +492,13 @@ export class PrintWatch implements BrowserPrints {
     await endsWithin(Promise.all(armed), ARM_LIMIT_MS);
     // The word of one that just went may be under way.
     const until = performance.now() + GONE_LIMIT_MS;
-    const silent = () => expected.some((id) => this.present.has(id) && !answered.has(id));
-    while (silent() && performance.now() < until) {
+    const silent = () => expected.filter((id) => this.present.has(id) && !answered.has(id));
+    while (silent().length > 0 && performance.now() < until) {
       await sleep(10);
     }
-    this.missing = silent();
+    const missing = silent();
+    this.missing = missing.length > 0;
+    this.missingOther = this.missing && (waiting > 0 || missing.some((id) => this.older.has(id)));
     return this.browser.pages().every((page) => tabs.has(page));
   }
 
@@ -480,14 +515,16 @@ export class PrintWatch implements BrowserPrints {
   }
 
   async own(): Promise<readonly PrintEvent[]> {
-    return (await this.ask(this.page())).list;
+    const page = this.page();
+    return (await this.ask(page, page)).list;
   }
 
-  /** Has a document listen, again if it stopped. */
-  private async ask(document: Page | Frame): Promise<Listening> {
+  /** Has a document of that tab listen, again if it stopped. */
+  private async ask(document: Page | Frame, tab: Page): Promise<Listening> {
     const listening = await document.evaluate<Listening>(this.script(true));
     this.unheard ||= listening.deaf;
     this.dropped ||= listening.dropped;
+    this.otherDropped ||= listening.dropped && tab !== this.page();
     return listening;
   }
 
