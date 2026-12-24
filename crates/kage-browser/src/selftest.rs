@@ -6,8 +6,7 @@ use crate::contract::{FindingStatus, SelftestResponse};
 impl SelftestResponse {
     /// Whether any check was judged. A report without one read no page and
     /// tested nothing: it is neither a pass nor a failure of the persona,
-    /// whatever its `passed` says. A sidecar of before contract 1.12.0 says
-    /// `true` there, a later one `false`.
+    /// whatever its `passed` says.
     #[must_use]
     pub fn judged_anything(&self) -> bool {
         self.findings
@@ -39,7 +38,7 @@ mod tests {
         for finding in &mut report.findings {
             finding.status = FindingStatus::Unknown;
         }
-        // What a sidecar of before 1.12.0 says, and what one says since.
+        // Whatever it says of having passed.
         for passed in [true, false] {
             report.passed = passed;
             assert!(!report.judged_anything());

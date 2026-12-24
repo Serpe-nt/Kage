@@ -1,6 +1,6 @@
 //! Why a call to a sidecar failed.
 
-use crate::contract::{ErrorCode, FlowEvent};
+use crate::contract::{CONTRACT_VERSION, ErrorCode, FlowEvent};
 
 /// A failed call to a sidecar.
 ///
@@ -24,6 +24,17 @@ pub enum BrowserError {
         /// The last connection error.
         #[source]
         source: wreq::Error,
+    },
+    /// The sidecar speaks another contract than this Kage. The two are
+    /// released together, so nothing is asked of it.
+    #[error(
+        "the sidecar speaks contract {sidecar} and this Kage contract {ours}: build and start the \
+         sidecar of this Kage's release",
+        ours = CONTRACT_VERSION
+    )]
+    OtherContract {
+        /// The version the sidecar said it speaks.
+        sidecar: String,
     },
     /// The sidecar did not answer in time. The request was sent: for a
     /// navigation the visit may have happened.
@@ -99,6 +110,7 @@ impl BrowserError {
         match self {
             Self::Setup(_) => "setup",
             Self::Connect { .. } => "unreachable",
+            Self::OtherContract { .. } => "other_contract",
             Self::Timeout { .. } => "timeout",
             Self::Transport { .. } => "transport",
             Self::Refused { code, .. } => code.as_str(),
@@ -143,13 +155,13 @@ impl BrowserError {
     /// sent, or refused before anything began
     /// ([`Self::is_invalid_request`] among them).
     pub const fn was_not_done(&self) -> bool {
-        matches!(self, Self::Setup(_) | Self::Connect { .. })
-            || matches!(
-                self.code(),
-                Some(
-                    ErrorCode::ContextBusy | ErrorCode::ContextNotFound | ErrorCode::InvalidRequest
-                )
-            )
+        matches!(
+            self,
+            Self::Setup(_) | Self::Connect { .. } | Self::OtherContract { .. }
+        ) || matches!(
+            self.code(),
+            Some(ErrorCode::ContextBusy | ErrorCode::ContextNotFound | ErrorCode::InvalidRequest)
+        )
     }
 
     /// Whether another operation runs on the context: someone else is
@@ -160,9 +172,7 @@ impl BrowserError {
 
     /// Whether the sidecar would not take the request itself: it is not one
     /// of the contract it speaks, or asks for what its engine cannot do. It
-    /// refuses before it does anything, so no site saw a visit. A sidecar
-    /// with an older contract than Kage's refuses what it does not know
-    /// this way ([`crate::is_older_contract`]).
+    /// refuses before it does anything, so no site saw a visit.
     pub const fn is_invalid_request(&self) -> bool {
         matches!(self.code(), Some(ErrorCode::InvalidRequest))
     }
