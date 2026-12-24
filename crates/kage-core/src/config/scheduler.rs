@@ -574,7 +574,8 @@ pub struct ForwarderConfig {
     /// nothing outside the compose network may.
     #[serde(default = "default_forwarder_bind")]
     pub bind: SocketAddr,
-    /// The forwarder as the sidecars reach it, as `http://host:port`.
+    /// The forwarder as the sidecars reach it, as `http://host:port`: a name
+    /// or an IPv4 address.
     #[serde(default = "default_forwarder_advertise")]
     pub advertise: String,
     /// Longest the connection to a persona's proxy, and its answer to a
@@ -730,17 +731,10 @@ pub(super) fn validate(
     if forwarder.bind.port() == 0 {
         return Err("forwarder.bind needs a fixed port: the sidecars are told it".to_owned());
     }
-    let advertised = url::Url::parse(&forwarder.advertise).is_ok_and(|url| {
-        url.scheme() == "http"
-            && url.host_str().is_some()
-            && url.port_or_known_default().is_some_and(|port| port != 0)
-            && url.path() == "/"
-            && url.username().is_empty()
-            && url.password().is_none()
-    });
-    if !advertised {
+    if !is_a_browsers_proxy(&forwarder.advertise) {
         return Err(
-            "forwarder.advertise must be http://host:port, the forwarder as the sidecars reach it"
+            "forwarder.advertise must be http://host:port, the forwarder as the sidecars reach \
+             it: a name or an IPv4 address (the pinned Firefox finds no proxy at an IPv6 one)"
                 .to_owned(),
         );
     }
@@ -750,6 +744,26 @@ pub(super) fn validate(
         1_000_000,
     )?;
     Ok(())
+}
+
+/// Whether an address is one the sidecar takes as a browser's proxy: at any
+/// other host it would refuse every start of a browser (F377).
+fn is_a_browsers_proxy(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        let host = match url.host() {
+            Some(url::Host::Domain(name)) => name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+            Some(url::Host::Ipv4(_)) => true,
+            Some(url::Host::Ipv6(_)) | None => false,
+        };
+        url.scheme() == "http"
+            && host
+            && url.port_or_known_default().is_some_and(|port| port != 0)
+            && url.path() == "/"
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
 }
 
 #[cfg(test)]
@@ -1135,6 +1149,9 @@ mod tests {
             "http://kage:8899/path",
             "http://user:pw@kage:8899",
             "http://kage:0",
+            // The sidecar refuses a proxy there, at every start of a browser.
+            "http://[2001:db8::7]:8899",
+            "http://ka!ge:8899",
             "",
         ] {
             let error = refused(|_, _, _, f| f.advertise = advertise.to_owned());
@@ -1143,10 +1160,17 @@ mod tests {
                 "{advertise}: {error}"
             );
         }
-        assert_eq!(
-            check(|_, _, _, f| f.advertise = "http://host.docker.internal:8899".to_owned()),
-            Ok(())
-        );
+        for advertise in [
+            "http://host.docker.internal:8899",
+            "http://kage_server:8899",
+            "http://192.0.2.7:8899",
+        ] {
+            assert_eq!(
+                check(|_, _, _, f| f.advertise = advertise.to_owned()),
+                Ok(()),
+                "{advertise}"
+            );
+        }
         assert!(
             refused(|_, _, _, f| f.max_connections = 0).starts_with("forwarder.max_connections")
         );
