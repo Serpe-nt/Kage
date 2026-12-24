@@ -6037,6 +6037,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           .filter((event) => event.type === 'mousedown' || event.type === 'mouseup')
           .map((event) => [event.type, event.target, event.t, event.stamp ?? null]),
       });
+      measured('the moves of the hand', {
+        sent: [run.final.behavior?.moves, run.final.behavior?.positions],
+        heard: statistics.moves.map((move) => [move.count, move.duration, move.intervalSpread]),
+      });
       measured('a select by the hand and the keyboard', {
         events: report.events
           .filter((event) => event.target === 'choice' && event.type !== 'mousemove')
@@ -6074,7 +6078,12 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(move.intervalSpread).toBeGreaterThan(1);
         }
       }
-      expect(statistics.moves.some((move) => move.intervalSpread !== null)).toBe(true);
+      // Of the moves the hand made, not of those the page heard well: one
+      // that reached it as a jump is no path and is missing above (F284).
+      const moved = run.final.behavior?.moves ?? 0;
+      expect(moved).toBeGreaterThanOrEqual(4);
+      const judged = statistics.moves.filter((move) => move.intervalSpread !== null);
+      expect(judged.length).toBeGreaterThan(moved / 2);
       // Typing and clicking keep a person's times: the spec's 60 to 220 ms
       // between keys (with the slack of a busy machine), a rest before each
       // click, a button that stays down for a moment.
