@@ -4283,6 +4283,75 @@ async fn a_crawl_that_could_not_be_written_as_it_ended_ends_at_the_next_claim() 
     api.shut_down().await;
 }
 
+/// F404: a job ends after an answer has read it and before that answer reads
+/// its deliveries. The answer shows it as it was, without the event of its
+/// end; the next one shows both.
+#[tokio::test]
+async fn a_job_that_ends_while_it_is_shown_is_shown_without_its_ends_event() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let batch = json!({
+        "type": "batch", "urls": [Api::url("/visit/1")], "defaults": { "level": 1 },
+    });
+    let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+    let job = batch["id"].as_str().unwrap().to_owned();
+    // An event of its progress, and one of its end. Nobody works the job,
+    // and nobody sends them.
+    let event = |event: &str| {
+        format!(
+            "INSERT INTO webhook_deliveries
+                 (id, job_id, event, origin, body, state, attempts, created_at)
+             VALUES (gen_random_uuid(), '{job}', '{event}', 'http://hooks.test', '{{}}',
+                     'delivered', 1, now())"
+        )
+    };
+    let mut other = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    for statement in [
+        format!("UPDATE jobs SET webhook_url = 'http://hooks.test/' WHERE id = '{job}'"),
+        event("job.progress"),
+        // The end holds the deliveries until the answer has read the job.
+        "BEGIN; LOCK TABLE webhook_deliveries IN ACCESS EXCLUSIVE MODE".to_owned(),
+        format!("UPDATE jobs SET state = 'succeeded', finished_at = now() WHERE id = '{job}'"),
+        event("job.completed"),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+            .execute(&mut other)
+            .await
+            .unwrap();
+    }
+    let shown = async || api.get(&token, &format!("/v1/jobs/{job}")).await.json();
+    let ends = async {
+        for _ in 0..1000 {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
+                                AND relation = 'webhook_deliveries'::regclass)",
+            )
+            .fetch_one(&mut other)
+            .await
+            .unwrap();
+            if waits {
+                sqlx::raw_sql("COMMIT").execute(&mut other).await.unwrap();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no answer read the deliveries");
+    };
+    let (before, ()) = tokio::join!(shown(), ends);
+    let events = |job: &Value| -> Vec<Value> {
+        let deliveries = job["webhook"]["deliveries"].as_array().unwrap().iter();
+        deliveries.map(|one| one["type"].clone()).collect()
+    };
+    assert_eq!(before["state"], "queued", "{before}");
+    assert_eq!(events(&before), ["job.progress"], "{before}");
+    let after = shown().await;
+    assert_eq!(after["state"], "succeeded", "{after}");
+    let mut both = events(&after);
+    both.sort_by_key(Value::to_string);
+    assert_eq!(both, ["job.completed", "job.progress"], "{after}");
+    api.shut_down().await;
+}
+
 /// How Postgres cuts a write that waits for a locked table (F365).
 #[derive(Debug, Clone, Copy)]
 enum Cut {

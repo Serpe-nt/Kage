@@ -5304,7 +5304,8 @@ of its last attempt (the error when the receiver did not answer:
 `timeout`, `connect` for a connection that could not be made or broke off,
 `tls` for a handshake the receiver's TLS refused or whose certificate Kage
 refused, F208, `unresolved`, `address_denied`, `transport`); every attempt is a row of the store
-(`webhook_attempts`), which the log reads (jobs-10). What waits survives a
+(`webhook_attempts`), which the log reads (jobs-10). An answer that shows
+the job before its end does not list the event of that end (F404). What waits survives a
 restart.
 
 **Retention.** A finished job, its items, their requests, results and

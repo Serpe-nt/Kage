@@ -215,6 +215,10 @@ version's date is the day, in UTC, its tag was made.
   the event cannot be stored the job has not ended, and its next claims try
   again to end and report it. A flow that failed as a whole keeps the error it
   failed for when its end has to be tried again.
+- **An answer that shows a job before its end no longer lists the event of
+  that end (F404).** A job that ended while `GET /v1/jobs/{id}` was answered
+  could be shown as `running` or `paused` with its `job.completed` already
+  delivered.
 - **A flow's request does not stay open for good when the store fails as it
   is ended (F383).** A flow that was cancelled, expired or could not be run
   ended without its request when that request could not be read or ended:
