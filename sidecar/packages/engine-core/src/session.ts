@@ -365,6 +365,12 @@ export interface SessionDriver {
   /** Hears which keys the open page was given (F282). An engine without it cannot say. */
   readonly ear?: KeyEar;
   /**
+   * Whether something in the open tab's own window has the keys in place of
+   * its page: the message Firefox shows where a file it saves broke off
+   * (F389). An engine without it shows none.
+   */
+  covered?(): Promise<boolean>;
+  /**
    * Whether the display's keys go to the open tab's window, and to no
    * window that is on its way (F282). An engine without it does not know.
    */
@@ -806,6 +812,17 @@ const TAB_REPORT_MS = 1500;
 /** How often a page put in front again is asked whether it has the focus, and the rest between two looks (F184). */
 const FRONT_LOOKS = 20;
 const FRONT_REST_MS = 50;
+/** Whether this is over in so many ms, however it ends. */
+function overWithin(work: Promise<unknown>, withinMs: number): Promise<boolean> {
+  const over = work.then(
+    () => true,
+    () => true,
+  );
+  return Number.isFinite(withinMs) ? Promise.race([over, sleep(withinMs).then(() => false)]) : over;
+}
+
+/** How many looks in a row find the page without the focus before a key goes to what is in front of it (F390). */
+const MESSAGE_LOOKS = 6;
 /**
  * How often a page that was put in front and has not the focus yet is put
  * there again, and after how many looks each time (F282): in Firefox the
@@ -1802,8 +1819,8 @@ interface FlowTabs {
   readonly lifted: () => Promise<unknown>;
   /** Closes something of the browser's own that keeps the page from the keys: see {@link closeByHand}. */
   readonly closeByHand: (what: InTheWay) => Promise<boolean>;
-  /** The closing of the browser's file window that goes on: one at a time, as a second key would be the page's (F292). */
-  closing: Promise<void> | null;
+  /** The closing by hand that goes on, of a file window or of a message: one at a time, as a second key would be the page's (F292, F390). */
+  closing: Promise<unknown> | null;
   /**
    * Whether a page of the flow opened an app's link, as Chrome announces it:
    * its question may lie over the tab from then on, whatever page comes (F413).
@@ -2295,12 +2312,21 @@ export class PageSession {
       if (looking()) {
         continue;
       }
-      if (stuck() || seen < 2) {
+      const again = tabs.looks > EMPTY_TAB_LOOKS;
+      const closed = stuck() || seen < 2 ? !again && (await this.closeMessage(tabs, left())) : true;
+      if (closed === null) {
+        return null;
+      }
+      if (!closed) {
         throw new FlowStepError(
-          tabs.looks > EMPTY_TAB_LOOKS
+          again
             ? `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`
             : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
         );
+      }
+      if (looking()) {
+        // The page opened the next tab while a message was closed.
+        continue;
       }
       tabs.covered = false;
       tabs.looks = 0;
@@ -2317,7 +2343,8 @@ export class PageSession {
    * was reported yet is given a moment for the report: a driver may report
    * a tab only once its first document came.
    *
-   * @param withinMs how long a look at a tab whose site has not answered is waited for (F280).
+   * @param withinMs how long a look at a tab whose site has not answered is
+   *   waited for (F280), and the closing of a window or a message (F292, F390).
    * @returns as {@link FlowHost.keepFront}.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
@@ -2345,7 +2372,11 @@ export class PageSession {
       const comings = this.parts.driver.comings?.() ?? 0;
       const others = this.parts.driver.otherTabs();
       if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
-        await this.behindThePage(tabs);
+        const message = await this.behindThePage(tabs, withinMs - waited);
+        if (message === null) {
+          return null;
+        }
+        waited += message;
       }
       const back = tabs.covered ? await this.backFromEmptyTab(tabs, withinMs - waited) : 0;
       if (back === null) {
@@ -2414,8 +2445,11 @@ export class PageSession {
       return 0;
     }
     const began = Date.now();
-    for (let nth = 0; tabs.closing !== null || dialog.open(); nth += 1) {
-      if (tabs.closing === null) {
+    let nth = 0;
+    while (tabs.closing !== null || dialog.open()) {
+      // A message's closing is waited for as this window's own is.
+      let { closing } = tabs;
+      if (closing === null) {
         if (currentGrant()?.active !== true) {
           // A report of the browser's brought this here, which has no hand: the step closes it.
           return 0;
@@ -2428,27 +2462,25 @@ export class PageSession {
             `the window to choose a file in was closed ${DIALOG_CLOSINGS} times and is still in front of the flow's page`,
           );
         }
-        const closing = this.closeDialogByHand(tabs, dialog).finally(() => {
-          tabs.closing = null;
-        });
-        tabs.closing = closing;
+        nth += 1;
+        closing = this.closing(tabs, () => this.closeDialogByHand(tabs, dialog));
       }
-      const left = withinMs - (Date.now() - began);
       // One that failed, a step before that began it having ended say, is begun anew.
-      const over = tabs.closing.then(
-        () => true,
-        () => true,
-      );
-      if (
-        !(await (Number.isFinite(left)
-          ? Promise.race([over, sleep(left).then(() => false)])
-          : over))
-      ) {
+      if (!(await overWithin(closing, withinMs - (Date.now() - began)))) {
         return null;
       }
       this.ofFlow(tabs);
     }
     return Date.now() - began;
+  }
+
+  /** Has the persona close something by hand: called only where {@link FlowTabs.closing} is `null`. */
+  private closing<T>(tabs: FlowTabs, close: () => Promise<T>): Promise<T> {
+    const closing = close().finally(() => {
+      tabs.closing = null;
+    });
+    tabs.closing = closing;
+    return closing;
   }
 
   private async closeDialogByHand(
@@ -2526,12 +2558,17 @@ export class PageSession {
     };
   }
 
-  /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
-  private async behindThePage(tabs: FlowTabs): Promise<void> {
+  /**
+   * Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says.
+   *
+   * @param withinMs how long the closing of a message in front of it is waited for (F390).
+   * @returns how long that took, in ms; `null` when it was not over.
+   */
+  private async behindThePage(tabs: FlowTabs, withinMs: number): Promise<number | null> {
     const { driver } = this.parts;
     let others = driver.otherTabs();
     if (others.every((tab) => tabs.fronted.has(tab)) && (await this.inFront())) {
-      return;
+      return 0;
     }
     if (others.length === 0) {
       const until = Date.now() + TAB_REPORT_MS;
@@ -2539,8 +2576,15 @@ export class PageSession {
         await sleep(FRONT_REST_MS);
         others = driver.otherTabs();
         // One that was never shown, or closed at once, is behind already.
-        if (others.length === 0 && (await this.inFront())) {
-          return;
+        if (others.length === 0) {
+          const began = Date.now();
+          if (await this.inFront()) {
+            return 0;
+          }
+          const closed = await this.closeMessage(tabs, withinMs);
+          if (closed !== false) {
+            return closed === null ? null : this.backFromMessage(tabs, began);
+          }
         }
       }
       // With none, the page lost the focus to a window that is no page's or
@@ -2548,7 +2592,7 @@ export class PageSession {
       // persona goes back to its page, as a click on it does for a person
       // (F282).
       if (others.length === 0 && (tabs.covered || (await this.inFront()))) {
-        return;
+        return 0;
       }
     }
     for (const tab of others) {
@@ -2572,16 +2616,131 @@ export class PageSession {
       }
       this.ofFlow(tabs);
       if (await this.inFront()) {
-        return;
+        return 0;
       }
       await sleep(FRONT_REST_MS);
       await this.frontAgain(tabs, look, until);
+    }
+    const began = Date.now();
+    const closed = await this.closeMessage(tabs, withinMs);
+    if (closed !== false) {
+      return closed === null ? null : this.backFromMessage(tabs, began);
     }
     throw new FlowStepError(
       others.length === 0
         ? "a window of the browser's stays in front of the flow's page"
         : `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
     );
+  }
+
+  /** The persona is back at its page from a message it closed: the ms since then. */
+  private backFromMessage(tabs: FlowTabs, began: number): number {
+    tabs.back();
+    return Date.now() - began;
+  }
+
+  /**
+   * Closes the message Firefox shows in front of the page where a file that
+   * a flow's page saves broke off (F390). It has the keys where the page has
+   * not, and a file stands still. The page is put in front once more right
+   * before the key: what else had the keys, a tab or the address bar, has
+   * them no more then, and nothing is pressed. The key is Escape, which
+   * accepts nothing in whatever else may be there. A window to choose a file
+   * in is none, and is closed first ({@link PageSession.closeDialog}).
+   *
+   * @param withinMs how long that is waited for; it goes on after that, and the next step waits for its end.
+   * @returns whether there was one and the page is in front; `null` when the closing was not over.
+   */
+  private async closeMessage(tabs: FlowTabs, withinMs: number): Promise<boolean | null> {
+    const { driver } = this.parts;
+    const shown = async () => driver.downloads?.still === true && (await this.messageShown());
+    if (!(await shown())) {
+      return false;
+    }
+    const stays = async () => {
+      await Promise.race([
+        driver.front().catch(() => undefined),
+        sleep(FRONT_LOOKS * FRONT_REST_MS),
+      ]);
+      // The page gets the focus a moment after it is in front.
+      for (let look = 0; look < MESSAGE_LOOKS; look += 1) {
+        await sleep(FRONT_REST_MS);
+        if (!(await shown())) {
+          return false;
+        }
+      }
+      return true;
+    };
+    // One that goes on, of a file window too, is waited for: no second key.
+    let { closing } = tabs;
+    if (closing === null) {
+      if (currentGrant()?.active !== true) {
+        // As in closeDialog: a report of the browser's has no hand.
+        return false;
+      }
+      if (withinMs <= 0) {
+        return null;
+      }
+      closing = this.closing(tabs, () => tabs.closeByHand({ shown, ready: stays, key: 'Escape' }));
+    }
+    if (!(await overWithin(closing, withinMs))) {
+      return null;
+    }
+    this.ofFlow(tabs);
+    return (await closing.catch(() => false)) === true || (await this.inFront());
+  }
+
+  /** Whether a message of the browser's own is in front of the page, and no window to choose a file in. */
+  private async messageShown(): Promise<boolean> {
+    const { driver } = this.parts;
+    return (await driver.covered?.()) === true && driver.dialog?.open() !== true;
+  }
+
+  /**
+   * As {@link Cover.cleared}: a button pressed while the message is there is
+   * the message's, though it may not be known yet that the file broke off.
+   *
+   * @throws FlowStepError when it stays.
+   */
+  private async messageCleared(tabs: FlowTabs): Promise<boolean> {
+    const until = Date.now() + FRONT_LIMIT_MS;
+    let there = false;
+    // Without a file under way there is none, and the browser is not asked.
+    while ((this.parts.driver.downloads?.size ?? 0) > 0 && (await this.messageShown())) {
+      there = true;
+      if ((await this.closeMessage(tabs, Number.POSITIVE_INFINITY)) === true) {
+        break;
+      }
+      // It may have gone as its closing was given up.
+      if (Date.now() >= until && (await this.messageShown())) {
+        throw new FlowStepError("a message of the browser's stays in front of the flow's page");
+      }
+      await sleep(FRONT_REST_MS);
+      this.ofFlow(tabs);
+    }
+    return there;
+  }
+
+  /**
+   * Has a flow's page the keys that print it: a step that only reads left a
+   * window to choose a file in or a message in front of it, and the print
+   * may be a step's of that kind, or the final page's (F292, F390). Where
+   * one stays the driver says why it does not print.
+   */
+  private async keysToPrint(): Promise<void> {
+    const tabs = this.flowTabs;
+    if (tabs === null) {
+      return;
+    }
+    try {
+      if ((await this.closeDialog(tabs, FRONT_LIMIT_MS)) !== null) {
+        await this.messageCleared(tabs);
+      }
+    } catch (thrown) {
+      if (!(thrown instanceof FlowStepError)) {
+        throw thrown;
+      }
+    }
   }
 
   /**
@@ -5037,6 +5196,7 @@ export class PageSession {
         cover: {
           on: () => this.flowTabs !== null && this.inTheWay(this.flowTabs),
           lifted: () => this.flowTabs?.lifted() ?? Promise.resolve(),
+          cleared: async () => this.flowTabs !== null && (await this.messageCleared(this.flowTabs)),
           came: () => this.parts.driver.comings?.() ?? 0,
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
@@ -6022,6 +6182,7 @@ export class PageSession {
     const printing = options.pdf;
     if (loaded && this.unreadable(hold) === null && printing !== null) {
       this.mine();
+      await this.keysToPrint();
       const printed = await this.answer(
         () =>
           driver.pdf(

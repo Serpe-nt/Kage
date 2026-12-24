@@ -118,6 +118,12 @@ export interface Cover {
   came?(): number;
   /** When the one after the first `nth` began to, on the hand's clock: a key sent well before reached the page. */
   cameAt?(nth: number): number | undefined;
+  /**
+   * Closes what lies over the page and nothing tells of, a message of the
+   * browser's own: whether there was one, and it is gone (F390). It takes a
+   * press of the button as it takes a key.
+   */
+  cleared?(): Promise<boolean>;
   /** Whether another window has the keys, also one that was there before and came to the front again. */
   elsewhere?(): Promise<boolean>;
 }
@@ -288,6 +294,21 @@ export class Human {
     }
     const random = cover.random();
     await cover.lifted();
+    this.backOnPage(random);
+    return random;
+  }
+
+  /**
+   * As {@link Human.uncovered}, right before the button goes down: what
+   * came over the page while the hand was on its way there is seen to too.
+   */
+  private async reachable(): Promise<SeededRandom | null> {
+    const waited = await this.uncovered();
+    const { cover } = this.parts;
+    if (waited !== null || (await cover?.cleared?.()) !== true || cover === undefined) {
+      return waited;
+    }
+    const random = cover.random();
     this.backOnPage(random);
     return random;
   }
@@ -550,11 +571,11 @@ export class Human {
    */
   async pressButton(): Promise<void> {
     const { buttonHold, hover } = this.parts.profile;
-    let away = await this.uncovered();
+    let away = await this.reachable();
     while (away !== null) {
       // Nobody presses in the moment their page is back.
       await this.clock.sleep(Math.min(1500, away.logNormal(hover.median, hover.sigma)));
-      away = await this.uncovered();
+      away = await this.reachable();
     }
     this.pointerUsed();
     await this.parts.device.buttonDown('left');

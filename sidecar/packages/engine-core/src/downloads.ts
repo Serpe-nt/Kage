@@ -282,6 +282,11 @@ export class Downloads {
     return this.kept.size;
   }
 
+  /** Whether a file under way stands still: it pauses, or it broke off and the driver does not tell (F390). */
+  get still(): boolean {
+    return this.standing().length > 0;
+  }
+
   /**
    * Why the browser is to be replaced: it went on writing a file it was told
    * to give up, which nothing bounds any more.

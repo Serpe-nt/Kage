@@ -115,8 +115,9 @@ export interface FlowHost {
    * moment first, as a person looks at an empty tab (F280).
    *
    * @param withinMs how long that look is waited for at most; without it, to its end.
-   * @returns the milliseconds that look was waited for; `null` when it was
-   *   not over, and the page is not in front yet.
+   * @returns the milliseconds that look was waited for, and a message of the
+   *   browser's took to close (F390); `null` when the look was not over, and
+   *   the page is not in front yet.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
   keepFront(withinMs?: number): Promise<number | null>;
@@ -692,7 +693,7 @@ export async function runFlow(
           const waited = await host.keepFront(within);
           if (waited === null) {
             throw new FlowStepError(
-              `a tab the page opened, whose site has not answered, or a window to choose a file in was still in front of the flow's page after the ${within} ms the step had`,
+              `a tab the page opened, whose site has not answered, or a window or a message of the browser's was still in front of the flow's page after the ${within} ms the step had`,
             );
           }
           looked = waited;
@@ -753,7 +754,7 @@ export async function runFlow(
         }
         error = (await host.tabGone?.()) ?? error;
         if (looked > 0) {
-          error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab or a window the page had opened)`;
+          error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab or a window the page had opened, or at a message of the browser's)`;
         }
       }
     }

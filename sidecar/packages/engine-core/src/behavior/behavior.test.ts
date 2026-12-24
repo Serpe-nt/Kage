@@ -1343,6 +1343,31 @@ describe('a hand whose page a tab covers (F280)', () => {
     expect(away.hand).toEqual(still.hand);
   });
 
+  it('presses only once a message that came over the page on the way there is closed (F390)', async () => {
+    const boxes = { '#go': { x: 300, y: 300, width: 80, height: 40 } };
+    const { state, cover } = covering();
+    const { human, log } = rig({ boxes, cover });
+    state.log = log;
+    let there = true;
+    cover.cleared = () => {
+      log.push(there ? 'closed' : 'nothing there');
+      const was = there;
+      there = false;
+      return Promise.resolve(was);
+    };
+    await human.click('#go');
+    const kinds = log.map((line) => line.split(' ')[0]);
+    const closed = kinds.indexOf('closed');
+    // Not on the way, but once the hand is there; looked at once more after.
+    expect(kinds.slice(0, closed)).toContain('move');
+    expect(kinds.slice(closed).filter((kind) => kind !== 'sleep')).toEqual([
+      'closed',
+      'nothing',
+      'down',
+      'up',
+    ]);
+  });
+
   it('draws its way back to the keys from the cover’s stream where the page is back while its keys go up', async () => {
     const boxes = { '#far': { x: 1000, y: 650, width: 120, height: 40 } };
     const text = 'Hello there, the other stairs are here';

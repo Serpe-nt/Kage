@@ -587,6 +587,10 @@ version's date is the day, in UTC, its tag was made.
   ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A
   file that only pauses is waited for as before. While another file is
   under way it stays `timeout`.
+- **In Firefox a flow goes on after a download of its page broke off (F390).**
+  The browser shows a message of it in front of the page, and the flow's
+  next step failed with `a window of the browser's stays in front of the
+  flow's page`. Kage closes the message after a short pause, with Escape.
 - **A window or a tab that opens in the middle of a typed text no longer takes
   letters of it unnoticed in Firefox (F282).** Kage presses no key from when the
   window is made until the page has the keys again, and types on from the first

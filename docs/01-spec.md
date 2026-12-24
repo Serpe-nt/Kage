@@ -1879,7 +1879,14 @@ control characters and never used as a path. A file Chrome holds back for
 the person to allow (it may over plain `http`) never begins: `missing`
 says `download_held`. A flow returns no file: its `goto` to one fails the step,
 as a load that is broken off, and what a click in it saves is removed as
-it ends. The classifier judges the answer's head, never the
+it ends. Where such a file breaks off, Firefox shows a message in front of
+the page: the persona closes it as it does the window to choose a file in,
+as the step that asked for the file ends or before the next that acts or
+prints, after a look drawn as its look at an empty tab is (§10.5), with
+Escape. The flow goes on then. The page hears its `focus` and that key let
+go, and no key go down (F390). One closing goes on at a time, whichever of the two
+it is of.
+The classifier judges the answer's head, never the
 file's bytes. A sidecar of before 1.13.0 names no `download`, and what it
 hands over of a file is no body of the result (QA round three, crawl-04);
 Kage reads it only where it reads a file itself, a scout's gzipped sitemap
