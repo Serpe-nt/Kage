@@ -769,6 +769,10 @@ version's date is the day, in UTC, its tag was made.
 - **A cookie named `__Http-…` or `__Host-Http-…` needs `Secure` and
   `HttpOnly` (F448).** Both browsers refuse one without them; level 0 and
   level 1 took it and sent it back.
+- **Only spaces and tabs around a cookie's attributes are skipped (F454).** A
+  no-break space or another Unicode space there is a character as any other to
+  both browsers: `Max-Age=0` with one behind it deletes nothing, and level 0
+  and level 1 took it for a deletion.
 - **A cookie a site did not write in UTF-8 is left out instead of being sent
   wrongly (F409, F410).** Of a word in Latin-1 level 0 and level 1 made
   U+FFFD and sent that back, and the browser's own such cookies reached the

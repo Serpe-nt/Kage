@@ -440,11 +440,13 @@ fn parse_set_cookie(
     };
     for attribute in parts {
         let (key, value) = split_pair(attribute).unwrap_or((attribute, b""));
-        if value.trim_ascii().len() > MAX_ATTRIBUTE_BYTES {
+        // Any other space, a no-break space say, is a character as others are.
+        let (key, value) = (key.trim_ascii(), value.trim_ascii());
+        if value.len() > MAX_ATTRIBUTE_BYTES {
             continue;
         }
         let (key, value) = (String::from_utf8_lossy(key), String::from_utf8_lossy(value));
-        let (key, value) = (key.trim(), value.trim());
+        let value = value.as_ref();
         // The last occurrence of an attribute wins.
         match key.to_ascii_lowercase().as_str() {
             "expires" => parsed.expires = parse_http_date(value).or(parsed.expires),
@@ -1608,6 +1610,30 @@ mod tests {
                 .max_age,
             Some(i64::MAX)
         );
+        // Around an attribute's name and value spaces and tabs count for
+        // nothing, and no other space is one.
+        for space in [" ", "\t", "\u{a0}", "\u{2003}", "\u{3000}"] {
+            let skipped = space.is_ascii();
+            for header in [
+                "a=1; Max-Age=0_",
+                "a=1; Max-Age=_0",
+                "a=1; _Max-Age=0",
+                "a=1; Max-Age_=0",
+            ] {
+                let parsed = read(&header.replace('_', space)).unwrap();
+                assert_eq!(parsed.max_age, skipped.then_some(0), "{header} {space:?}");
+            }
+            let parsed = read(&"a=1; Secure_; _HttpOnly; Path=_/b".replace('_', space)).unwrap();
+            assert_eq!((parsed.secure, parsed.http_only), (skipped, skipped));
+            assert_eq!(parsed.path.as_deref(), skipped.then_some("/b"));
+            let parsed = read(&"a=1; Domain=example.org_; Path=/b_".replace('_', space)).unwrap();
+            let end = if skipped { "" } else { space };
+            assert_eq!(parsed.domain, Some(format!("example.org{end}")));
+            assert_eq!(parsed.path, Some(format!("/b{end}")));
+            // A date is read past what is none of it.
+            let date = "a=1; Expires=_Wed, 21 Oct 2026 07:28:00 GMT_".replace('_', space);
+            assert!(read(&date).unwrap().expires.is_some());
+        }
         assert!(read("").is_err());
         assert!(read("=; Path=/").is_err());
         assert!(read("a=b\u{1}c").is_err());

@@ -585,7 +585,9 @@ the cookies of the browser's partitions (`Partitioned` ones, and those a
 frame got in another site) without marking them, and writes and deletes
 outside the partitions only. What level 1 does to a `Partitioned` cookie is
 therefore not handed over, and holds in its jar until the next page in the
-browser, whose cookies replace it. Of a cookie the browser lists twice the
+browser, whose cookies replace it. The jar has one place for a `Partitioned`
+cookie and the one of the same name without the attribute, and there the last
+one counts, a deletion too; both browsers keep and send the two (F454). Of a cookie the browser lists twice the
 jar keeps the value it has where that is one of the two, and none otherwise;
 one that only a frame in another site got is listed once and taken for the
 site's own. Nor can Kage tell a cookie the site set again with the same
@@ -1528,7 +1530,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   cookie it replaces or ends follows from that. Firefox takes no cookie
   without a name (`=x`). Chrome takes one, but not where the value holds a
   `=` or begins with the prefix `__Secure-`, `__Host-` or `__Http-` (F429).
-  Only spaces and tabs around a name or a value are no part of it. A tab
+  Only spaces and tabs around a name or a value, an attribute's too (F454),
+  are no part of it. A tab
   inside one stays in Firefox, which sends it back and refuses one in a path;
   Chrome refuses the whole header, for a tab inside an attribute as well, and
   an older cookie of that name stays (F430). A client without a persona takes
