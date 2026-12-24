@@ -5242,7 +5242,11 @@ its request began is not counted, and where the entry goes away before it
 is served, the visit made instead is not either. A crawl's sitemap that is put
 off before any attempt is counted once as well: its request goes on at the next
 try. One whose attempt was cut, or that was under way when the server was
-killed, is asked for with a new request, which counts anew (F468).
+killed, is asked for with a new request, which counts anew (F468). When a
+worker loses the job while it asks for such a sitemap, the next one may ask
+with the same request: if the first one's attempt is stored before its own, it
+notes the file as `failed` and the crawl goes on without it, so that the site
+is not asked a third time.
 A retry that finds no
 persona waits by itself: it may not have the personas that tried its page (§8.3), and
 under `domain_concurrency: 1` one of them is the site's one visitor,
@@ -5404,7 +5408,8 @@ One whose fetch panics takes down nothing: its item ends `failed` with
 does when the fetch of a crawl's sitemap panics, and a `robots.txt` whose
 reading panics counts as unreachable for `robots.error_ttl` (F456). One that an
 earlier version stored and whose reading panics is taken for none, and is asked
-for again (F471). A panic in
+for again (F471); if the site answers that with a `304`, the file counts as
+unreachable for `robots.error_ttl` first. A panic in
 what the runner does with a page that was read ends the runner, and counts.
 Whether it was the job's doing nobody can tell, so a server killed five times
 during one long page counts as well, and so does a give-back the database was
