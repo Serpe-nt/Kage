@@ -32,6 +32,8 @@ import {
   NavigateRequestSchema,
   OpenContextRequestSchema,
   PageResultSchema,
+  PermitFlowRequestSchema,
+  PermitFlowResponseSchema,
   ProxySchema,
   ScrollEndSchema,
   SelftestPageReportSchema,
@@ -143,7 +145,7 @@ describe('contract basics', () => {
     expect(EngineNameSchema.options).toEqual(['chromium', 'firefox']);
   });
 
-  it('has the eleven endpoints of spec §10.2', () => {
+  it('has the twelve endpoints of spec §10.2', () => {
     const table = Object.values<Endpoint>(ENDPOINTS).map(
       (endpoint) => `${endpoint.method} ${endpoint.path}`,
     );
@@ -156,13 +158,14 @@ describe('contract basics', () => {
       'DELETE /v1/contexts/{id}',
       'POST /v1/contexts/{id}/navigate',
       'POST /v1/contexts/{id}/flow',
+      'POST /v1/contexts/{id}/flow/permit',
       'POST /v1/contexts/{id}/state/export',
       'POST /v1/contexts/{id}/state/import',
       'POST /v1/contexts/{id}/selftest',
     ]);
     expect(
       new Set(Object.values<Endpoint>(ENDPOINTS).map((endpoint) => endpoint.operation)).size,
-    ).toBe(11);
+    ).toBe(12);
   });
 
   it('gives every error code one status and every endpoint known codes', () => {
@@ -426,6 +429,17 @@ describe('requests are strict', () => {
       expect(paced({ wander: refused }), JSON.stringify(refused)).toBe(false);
     }
     expect(FlowPaceSchema.parse({ wander: false })).toEqual({ wander: false });
+  });
+
+  it('asks before a flow acts with the step and a permit, and is let go on with that alone', () => {
+    const permit = '0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f';
+    const asks = { type: 'acts', index: 1, permit };
+    expect(FlowEventSchema.parse(asks)).toEqual(asks);
+    expect(FlowEventSchema.safeParse({ type: 'acts', index: 1 }).success).toBe(false);
+    expect(FlowEventSchema.safeParse({ ...asks, permit: 'yes' }).success).toBe(false);
+    expect(PermitFlowRequestSchema.parse({ permit })).toEqual({ permit });
+    expect(PermitFlowRequestSchema.safeParse({}).success).toBe(false);
+    expect(PermitFlowResponseSchema.safeParse({}).success).toBe(false);
   });
 
   it('says of every step of a flow how much of it was pacing, or null', () => {

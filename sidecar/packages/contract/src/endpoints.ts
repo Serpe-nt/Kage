@@ -2,7 +2,12 @@ import type { z } from 'zod';
 
 import { CONTRACT_VERSION, ErrorResponseSchema, type ErrorCode } from './common.js';
 import { OpenContextRequestSchema, OpenContextResponseSchema } from './contexts.js';
-import { FlowEventSchema, FlowRequestSchema } from './flow.js';
+import {
+  FlowEventSchema,
+  FlowRequestSchema,
+  PermitFlowRequestSchema,
+  PermitFlowResponseSchema,
+} from './flow.js';
 import { HealthResponseSchema } from './health.js';
 import { NavigateRequestSchema, PageResultSchema } from './navigate.js';
 import {
@@ -157,7 +162,8 @@ export const ENDPOINTS = {
     operation: 'flow',
     method: 'POST',
     path: `${prefix}/contexts/{id}/flow`,
-    summary: 'Run a scripted flow; answers with one NDJSON line per step and a final line.',
+    summary:
+      'Run a scripted flow; answers with one NDJSON line per step, one before it first acts, and a final line.',
     request: FlowRequestSchema,
     response: {
       status: 200,
@@ -166,6 +172,15 @@ export const ENDPOINTS = {
       description: 'One `FlowEvent` per line.',
     },
     errors: ['context_not_found', 'context_busy', 'not_implemented'],
+  },
+  permitFlow: {
+    operation: 'permit_flow',
+    method: 'POST',
+    path: `${prefix}/contexts/{id}/flow/permit`,
+    summary: 'Let the flow that runs on the context act; answered while the flow runs.',
+    request: PermitFlowRequestSchema,
+    response: json(200, PermitFlowResponseSchema, 'Whether the flow was still waiting.'),
+    errors: ['context_not_found'],
   },
   exportState: {
     operation: 'export_state',
