@@ -63,6 +63,7 @@ import {
   touched,
   type LeaveReport,
 } from './recorder.js';
+import { removeTempFolder } from './temp-folder.js';
 import { REFUSED_HOST, startTestProxy, type TestProxy } from './test-proxy.js';
 
 /** An engine as the parity suite runs it, and what is meant to differ. */
@@ -438,9 +439,13 @@ export function defineParitySuite(subject: ParitySubject): void {
   });
 
   afterAll(async () => {
-    await engine.close();
-    await proxy.stop();
-    await site.stop();
+    try {
+      await engine.close();
+      await proxy.stop();
+      await site.stop();
+    } finally {
+      await removeTempFolder(root);
+    }
   });
 
   describe(`engine parity: ${subject.name}`, () => {

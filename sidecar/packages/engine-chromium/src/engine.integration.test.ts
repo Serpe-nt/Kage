@@ -47,6 +47,7 @@ import {
   type HostFacts,
 } from './index.js';
 import {
+  removeTempFolder,
   startFixtureSite,
   startTestProxy,
   type FixtureRequest,
@@ -188,10 +189,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await engine.close();
-  await crossOsEngine.close();
-  await proxy.stop();
-  await site.stop();
+  try {
+    await engine.close();
+    await crossOsEngine.close();
+    await proxy.stop();
+    await site.stop();
+  } finally {
+    await removeTempFolder(root);
+  }
 });
 
 describe('navigate through an authenticated proxy', () => {
