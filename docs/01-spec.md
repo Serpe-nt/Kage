@@ -5244,7 +5244,10 @@ once. The persona is kept meanwhile. The bound is a time, since one try behind
 a locked table takes up to 10 minutes, and more while others hold every place
 its kind may have: one more follows it. What then still fails is not made up
 for, and is told once the tries are over: the persona's next visit goes by what
-was stored before, without the cooldown of a wall it just met. A store that is
+was stored before, without the cooldown of a wall it just met. A flow that is
+not made again goes on to its result all the same, once its attempt is stored,
+and the log says what was lost (F435); one that is made again ends there and is
+taken up again as below. A store that is
 fenced (below) is tried again by neither. A flow whose server went away before
 its attempt was written, or whose attempt could not be written because the
 database could not be reached, is begun again. A cancel stops a

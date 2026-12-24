@@ -357,7 +357,8 @@ version's date is the day, in UTC, its tag was made.
   after the first try now, as soon as what the flow says of it is stored (a
   cooldown, the pages of other sites), so that its next visit goes by that.
   That is tried again for 40 s of its own when the database goes away just
-  then, and a wall's cooldown is no longer lost so easily (F432).
+  then, and a wall's cooldown is no longer lost so easily (F432). A flow
+  no longer loses its result when only that could not be stored (F435).
   A flow is run a second time no sooner than before.
 - **A job whose runner panicked is taken up again (F427).** Its lease was
   renewed on and on, and the job stood still until the server restarted. It

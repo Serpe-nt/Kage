@@ -661,8 +661,9 @@ async fn that_a_flow_ran_is_written_down_whatever_else_fails() {
         .unwrap();
     assert_eq!(written, 3);
 
-    // Nor does it take the other tries from the attempt, when the database
-    // could not be reached for the first (F398).
+    // Nor does a lost booking take the other tries from the attempt, when the
+    // database could not be reached for the first (F398), or the flow's result
+    // (F435).
     for statement in [
         "DROP TRIGGER refuse ON persona_domain_state",
         "DELETE FROM persona_domain_state",
@@ -677,8 +678,8 @@ async fn that_a_flow_ran_is_written_down_whatever_else_fails() {
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
-    let error = lab.pipeline.fetch(flow(&search())).await.unwrap_err();
-    assert!(!error.is_store_unreachable(), "{error:?}");
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
     let written: i64 = sqlx::query_scalar("SELECT count(*) FROM attempts")
         .fetch_one(&pool)
         .await

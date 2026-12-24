@@ -588,7 +588,8 @@ async fn a_page_elsewhere_that_cannot_be_booked_hides_no_server_error() {
             max_retries: Some(0),
             ..flow_to(&[START])
         };
-        world.pipeline.fetch(order).await.unwrap_err();
+        let ran = world.pipeline.fetch(order).await.unwrap();
+        assert_eq!(ran.outcome, Outcome::ProviderError);
     }
     assert_eq!(counted(&world), 0);
     let pause = world
@@ -612,11 +613,65 @@ async fn a_persona_waits_for_two_bookings_behind_a_lock_at_most() {
         max_retries: Some(0),
         ..flow_to(&[START])
     };
-    world.pipeline.fetch(order).await.unwrap_err();
+    world.pipeline.fetch(order).await.unwrap();
     let took = began.elapsed();
     assert!(took >= 2 * LOCKED && took < 3 * LOCKED, "{took:?}");
     assert_eq!(world.backend.attempts().len(), 1);
     world.shut_down().await;
+}
+
+/// F435: what a flow came to is kept though what it says of its persona could
+/// not be booked, also when its attempt is stored only after that was given up.
+/// A flow that is made again ends there: the next one goes by those bookings.
+#[tokio::test(start_paused = true)]
+async fn a_flow_that_could_not_be_booked_keeps_its_result() {
+    let refused = || blocked(Outcome::Forbidden, 1.0);
+    // The third fails where it was led only: its own site's record is taken.
+    for (output, booked, late, retries, pinned) in [
+        (led_by_a_click(), 0, false, 0, false),
+        (led_by_a_click(), 0, true, 0, false),
+        (led_by_a_click(), 1, false, 0, false),
+        (walled(), 0, false, 0, false),
+        (refused(), 0, false, 0, false),
+        (refused(), 0, false, 1, true),
+        (refused(), 0, false, 1, false),
+    ] {
+        let outcome = output.outcome();
+        let mut world = world(1).await;
+        world.script.then(output);
+        let mut cut = [true; 40];
+        cut[..booked].fill(false);
+        world.backend.cut_bookings(&cut);
+        let saved = Arc::new(Notify::new());
+        if late {
+            world.backend.cut_saves(1);
+            world.backend.hold_saving(Some(Arc::clone(&saved)));
+        }
+        let answered = async {
+            tokio::time::sleep(Duration::from_mins(5)).await;
+            assert_eq!(world.backend.attempts().is_empty(), late);
+            world.backend.hold_saving(None);
+            saved.notify_waiters();
+        };
+        let order = FetchOrder {
+            max_retries: Some(retries),
+            pin: pinned.then(|| id(0)),
+            ..flow_to(&[START])
+        };
+        let (ran, ()) = tokio::join!(world.pipeline.fetch(order), answered);
+        if retries > 0 && !pinned {
+            ran.unwrap_err();
+            assert_eq!(world.backend.records(), []);
+        } else {
+            let ran = ran.unwrap();
+            assert_eq!(ran.outcome, outcome);
+            assert!(ran.last.is_some(), "what it read is there");
+            assert_eq!(world.backend.records()[0].outcome, outcome);
+        }
+        assert_eq!(world.backend.attempts().len(), 1);
+        assert_eq!(counted(&world), 0);
+        world.shut_down().await;
+    }
 }
 
 /// How long a flow's fetch takes that is walled.
