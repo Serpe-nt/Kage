@@ -187,52 +187,26 @@ export const CaptureOptionsSchema = z
   .meta({ id: 'CaptureOptions', description: 'What a navigation captures.' });
 export type CaptureOptions = z.infer<typeof CaptureOptionsSchema>;
 
-/** How a page is arrived at (spec §10.4). */
-export const EntryStrategySchema = z.enum(['none', 'direct', 'link', 'search_engine']).meta({
-  id: 'EntryStrategy',
-  description:
-    "How the target is arrived at. `none` and `direct`: a typed navigation, with no `Referer`, `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`; the two names are equal on the wire. `link`: the link to the target is found on `from_url` and clicked; `from_url` is loaded as a typed navigation first or, with `from_open_page`, looked for in the tab. `search_engine`: `from_url` is a results page; the first result that leads to the target's host is clicked. A referer is never forged: it is whatever the browser sends for the click.",
-});
-export type EntryStrategy = z.infer<typeof EntryStrategySchema>;
-
-/** What happens when the page to start from has no link to the target. */
-export const EntryFallbackSchema = z.enum(['stop', 'none']).meta({
-  id: 'EntryFallback',
-  description:
-    'What to do when the link or result is not there. `stop`: load nothing else and say so. `none`: load the target as a typed navigation.',
-});
-export type EntryFallback = z.infer<typeof EntryFallbackSchema>;
-
-/** The entry of a navigation. */
+/** The entry of a navigation by a click (spec §10.4). */
 export const EntrySchema = z
   .strictObject({
-    strategy: EntryStrategySchema.describe('The strategy.'),
-    from_url: httpUrl('The page to start from.')
-      .nullable()
-      .optional()
-      .describe(
-        'The page to start from: required for `link` and `search_engine`, ignored otherwise. For `search_engine` it is the results URL Kage built from its policy template.',
-      ),
-    fallback: EntryFallbackSchema.optional().describe(
-      'What to do without a link to the target; default `stop`.',
+    from_url: httpUrl('The page whose link leads to the target.').describe(
+      'A page the persona has been reading, whose link to the target is clicked. Nothing is loaded to start from.',
     ),
-    from_open_page: z
-      .boolean()
-      .optional()
-      .describe(
-        "Only with `link`. True: `from_url` is a page the persona has been reading, and nothing is loaded to start from. When it is the page that is open, its link to the target is clicked there. When it is one of the `max_backs` pages before it in the tab, the persona goes back to it with the keyboard first (the browser's own way back: no request when the browser kept the page) and clicks there. When the tab does not hold it, or it holds no such link, `fallback` decides; a link no reader could click there (one that is not rendered, lies under something else, or opens another tab) is none. The report says how many entries back the page was. Default false.",
-      ),
     max_backs: z
       .number()
       .int()
       .min(0)
       .max(10)
-      .optional()
       .describe(
-        'With `from_open_page`: how many entries of the tab the persona goes back at most to find `from_url`; default 0, the open page only.',
+        'How many entries of the tab the persona goes back at most to find `from_url`; 0: the open page only.',
       ),
   })
-  .meta({ id: 'Entry', description: 'How a navigation arrives at its target.' });
+  .meta({
+    id: 'Entry',
+    description:
+      "Arrives at the target by a click on its link. When `from_url` is the page that is open, the link is clicked there. When it is one of the `max_backs` pages before it in the tab, the persona goes back to it with the keyboard first (the browser's own way back: no request when the browser kept the page) and clicks there. When the tab does not hold it, or it holds no such link, the target is loaded as a typed navigation; a link no reader could click there (one that is not rendered, lies under something else, or opens another tab) is none. A referer is never forged: it is whatever the browser sends for the click.",
+  });
 export type Entry = z.infer<typeof EntrySchema>;
 
 /** Where the dwell time of a navigation comes from. */
@@ -257,10 +231,10 @@ const BehaviorOptionsFields = z.strictObject({
     "Seed of this request. With the persona's own seed it decides every movement; the same pair replays the same behavior. Absent: the sidecar draws one and returns it.",
   ),
   mode: BehaviorModeSchema.optional().describe(
-    'What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0.',
+    'What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation, dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human` or an `entry` is refused. Its report has the seed, the profile of the persona, the dwell, and every count 0.',
   ),
   entry: EntrySchema.optional().describe(
-    'How the target is arrived at; default a typed navigation.',
+    'The link the target is arrived at by. Absent: a typed navigation, with no `Referer`, `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`.',
   ),
   scroll_depth: z
     .number()
@@ -326,12 +300,8 @@ export function stillConflicts(behavior: z.infer<typeof BehaviorOptionsFields>):
   if (behavior.dwell === 'human') {
     refuse(['dwell'], 'a still visit dwells for the fixed dwell_ms');
   }
-  const { entry } = behavior;
-  if (entry?.strategy === 'link' || entry?.strategy === 'search_engine') {
-    refuse(['entry', 'strategy'], 'a still visit arrives by a typed navigation: direct or none');
-  }
-  if (entry?.from_open_page === true) {
-    refuse(['entry', 'from_open_page'], 'a still visit clicks nothing on the open page');
+  if (behavior.entry !== undefined) {
+    refuse(['entry'], 'a still visit arrives by a typed navigation: it clicks no link');
   }
   if (behavior.consent !== undefined) {
     refuse(['consent'], 'a still visit answers no consent dialog: it sends no input');
@@ -414,7 +384,7 @@ export const NavigateRequestSchema = z
       .max(128)
       .optional()
       .describe(
-        "The tab the navigation runs in, named by whoever knows which pages belong together: Kage names a crawl's job, so that the crawl reaches its next page by a click on the page it left open, or on one it goes back to (`behavior.entry.from_open_page`). A navigation that names the tab the context's open tab was last used under continues in it, with its pages and history. One that names another tab, or none, first replaces the open tab by a fresh one: no page before the one it loads, no history, an empty session storage; cookies and local storage are the profile's and stay. Every flow and every self-test starts in a fresh tab and leaves it nobody's. Default: none, a fresh tab.",
+        "The tab the navigation runs in, named by whoever knows which pages belong together: Kage names a crawl's job, so that the crawl reaches its next page by a click on the page it left open, or on one it goes back to (`behavior.entry`). A navigation that names the tab the context's open tab was last used under continues in it, with its pages and history. One that names another tab, or none, first replaces the open tab by a fresh one: no page before the one it loads, no history, an empty session storage; cookies and local storage are the profile's and stay. Every flow and every self-test starts in a fresh tab and leaves it nobody's. Default: none, a fresh tab.",
       ),
   })
   .meta({ id: 'NavigateRequest', description: 'One page load in a persona context.' });
@@ -563,7 +533,7 @@ export const NavigationErrorCodeSchema = z
   .meta({
     id: 'NavigationErrorCode',
     description:
-      'Why a navigation did not arrive. `timeout`: the budget ran out. `proxy_failed`: the proxy refused, failed or could not be reached. `navigation_failed`: the browser reported a network error for the target. `aborted`: the page turned into a download or was closed, or the entry did not find its link (`behavior.entry.outcome` says so).',
+      'Why a navigation did not arrive. `timeout`: the budget ran out. `proxy_failed`: the proxy refused, failed or could not be reached. `navigation_failed`: the browser reported a network error for the target. `aborted`: the page turned into a download or was closed, or the page whose link was to be clicked showed an error or a wall (`behavior.entry.outcome` is `blocked`).',
   });
 export type NavigationErrorCode = z.infer<typeof NavigationErrorCodeSchema>;
 
@@ -623,23 +593,19 @@ export type CaptureNote = z.infer<typeof CaptureNoteSchema>;
 
 /** How an entry ended. */
 export const EntryOutcomeSchema = z
-  .enum(['arrived', 'fell_back', 'link_not_found', 'result_not_found', 'blocked'])
+  .enum(['arrived', 'fell_back', 'blocked'])
   .meta({
     id: 'EntryOutcome',
     description:
-      'How an entry ended. `arrived`: the target was reached the way the strategy says. `fell_back`: no link was there and the target was loaded as a typed navigation instead. `link_not_found`, `result_not_found`: no link or result led to the target and nothing else was loaded. `blocked`: the page to start from did not load or showed a wall; nothing was typed into it.',
+      'How an entry ended. `arrived`: the link was clicked and the target came. `fell_back`: the tab did not hold the page, or the page no such link, or the link led nowhere, and the target was loaded as a typed navigation instead. `blocked`: the page with the link came back as an error or shows a wall; nothing was clicked on it and nothing else was loaded.',
   });
 export type EntryOutcome = z.infer<typeof EntryOutcomeSchema>;
 
 /** What the entry of a navigation did. */
 export const EntryReportSchema = z
   .strictObject({
-    strategy: EntryStrategySchema.describe('The strategy that was asked for.'),
     outcome: EntryOutcomeSchema.describe('How it ended.'),
-    from_url: z
-      .string()
-      .nullable()
-      .describe('The page the entry started from; null for a typed navigation.'),
+    from_url: z.string().describe('The page whose link was to be clicked.'),
     referer: z
       .string()
       .nullable()
@@ -652,7 +618,7 @@ export const EntryReportSchema = z
       .nonnegative()
       .nullable()
       .describe(
-        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome.',
+        'How many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`fell_back`). Null for `fell_back` where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for `blocked`.',
       ),
   })
   .meta({ id: 'EntryReport', description: 'How a navigation arrived at its target.' });
@@ -681,7 +647,7 @@ export const BehaviorReportSchema = z
         'Identifies the motor profile of the persona: the same for every request of one persona.',
       ),
     entry: EntryReportSchema.nullable().describe(
-      'What the entry did; null when the request named none.',
+      'What the entry did; null when the request named none, and where the click was answered with a file.',
     ),
     dwell_ms: count(
       'Time spent dwelling: on the page of a navigation, or on all the pages a paced flow arrived on together.',
@@ -901,7 +867,7 @@ export const PageResultSchema = z
       .array(z.string().max(MAX_URL_LENGTH))
       .max(MAX_PAGE_DOCUMENTS)
       .describe(
-        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53).",
+        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53).",
       ),
     documents_truncated: z
       .boolean()
