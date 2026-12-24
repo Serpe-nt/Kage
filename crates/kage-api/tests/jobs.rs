@@ -4166,6 +4166,43 @@ async fn a_page_that_was_asked_for_is_not_asked_again_to_end_its_request() {
     api.shut_down().await;
 }
 
+/// F394: a page fails inside Kage. Its request ends with its item, in a crawl
+/// as in a batch.
+#[tokio::test]
+async fn the_request_of_a_page_that_failed_ends_with_it() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    pages(&api, "/visit", page("A page")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    for statement in [
+        "CREATE FUNCTION refuse_attempt() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse_attempt BEFORE INSERT ON attempts
+         FOR EACH ROW EXECUTE FUNCTION refuse_attempt()",
+    ] {
+        let pool = api.lab.store().pool();
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+    let defaults = json!({ "level": 1 });
+    for body in [
+        json!({ "type": "batch", "urls": [Api::url("/visit/1")], "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")], "defaults": defaults }),
+    ] {
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(done["state"], "failed", "{done}");
+        let items = api.job_items(&token, &job).await;
+        assert_eq!(items[0]["error"], "internal", "{items:?}");
+        let request = items[0]["request_id"].as_str().unwrap();
+        let reason = reason_of(&api, request).await;
+        assert_eq!(reason.as_deref(), Some("internal"), "{done}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// Has every proxy of the lab lead to the lab's site for another host too.
 fn also_serves(api: &Api, host: &str) {
     for proxy in &api.lab.proxies {
