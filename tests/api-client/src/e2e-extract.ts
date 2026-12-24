@@ -1,5 +1,5 @@
 /**
- * What the compose end-to-end test of extraction, `robots.txt` and the
+ * What the compose end-to-end test of extraction, sitemaps and the
  * response cache runs (tests/e2e/extract.sh), with a client that was
  * generated from the API's document and is not Rust:
  *
@@ -11,17 +11,12 @@
  * - a page whose script nests its text ten thousand elements deep, read by
  *   the Firefox persona at level 2: the result is whole, and the server
  *   stands (F97);
- * - the site under the name whose policy enforces its `robots.txt`: a page
- *   the file allows, a page it disallows, and a request that asks for less
- *   than the policy enforces;
- * - a crawl there with sitemaps: the page the file disallows is never
- *   asked for, and the sitemap the file names is the one that is read.
+ * - a crawl with sitemaps, and one over a page whose script writes an
+ *   address that the crawl denies.
  *
  *   KAGE_API_URL    where the API listens
  *   KAGE_API_KEY    a key with the `fetch`, `jobs` and `crawl` scopes
- *   KAGE_E2E_SITE   the fixture under the name whose policy leaves its
- *                   robots.txt alone, for example http://fixture.kage.test:8088
- *   KAGE_E2E_RULES  the same site under the name whose policy enforces it
+ *   KAGE_E2E_SITE   the fixture site, for example http://fixture.kage.test:8088
  *
  * It prints one JSON document and exits 0 when everything held. What the
  * site itself saw is the shell's to check.
@@ -39,7 +34,6 @@ import {
   KageProblemError,
   readCrawlPages,
   readResult,
-  robotsDenial,
   waitForJob,
   type FetchRequest,
   type FetchResult,
@@ -109,13 +103,6 @@ async function essay(client: KageClient, site: string, engine: EngineName) {
   assert.equal(first.persona?.engine, engine);
   assert.equal(first.cached, false);
   assert.equal(cachedAt(first), undefined);
-  // The policy of this name leaves robots.txt alone: nobody asked.
-  assert.deepEqual(first.robots, {
-    fetched: false,
-    allowed: true,
-    matched_rule: null,
-    crawl_delay: null,
-  });
 
   const said = extractOf(first);
   assert.equal(said.title, `${ESSAY} | The reading room`);
@@ -177,7 +164,6 @@ async function essay(client: KageClient, site: string, engine: EngineName) {
   assert.equal(second.status, 200);
   assert.deepEqual(extractOf(second), said);
   assert.deepEqual(second.persona, first.persona);
-  assert.deepEqual(second.robots, first.robots);
   const stored = await readResult(client, second.id);
   assert.ok(isResult(stored));
   assert.equal(stored.cached, true);
@@ -291,62 +277,16 @@ async function otherInclude(client: KageClient, site: string, engine: EngineName
   return third.id;
 }
 
-/** A page the enforced file allows, and one it disallows. */
-async function enforced(client: KageClient, rules: string, engine: EngineName) {
-  const reading = { persona: { engines: [engine] }, ...QUICK } as const;
-  const started = Date.now();
-  const allowed = await finished(client, {
-    ...reading,
-    persona: { engines: [engine] },
-    url: `${rules}/site/a?reader=${engine}`,
-  });
-  assert.equal(allowed.outcome, 'ok', `${engine}: ${allowed.reason ?? allowed.outcome}`);
-  assert.equal(allowed.persona?.engine, engine);
-  assert.deepEqual(allowed.robots, {
-    fetched: true,
-    allowed: true,
-    matched_rule: null,
-    crawl_delay: null,
-  });
-  assert.equal(robotsDenial(allowed), undefined);
-
-  // What the file disallows is a result, not an error, and no visit.
-  const denied = await finished(client, {
-    ...reading,
-    persona: { engines: [engine] },
-    url: `${rules}/site/private?reader=${engine}`,
-  });
-  assert.equal(denied.outcome, 'robots_denied');
-  assert.deepEqual(robotsDenial(denied), { rule: 'Disallow: /site/private' });
-  assert.deepEqual(denied.attempts, []);
-  assert.equal(denied.persona ?? null, null);
-  assert.equal(denied.status ?? null, null);
-  assert.equal(denied.robots?.fetched, true);
-  assert.equal(denied.robots?.allowed, false);
-  const stored = await readResult(client, denied.id);
-  assert.ok(isResult(stored));
-  assert.equal(stored.outcome, 'robots_denied');
-
-  return {
-    engine,
-    reader: allowed.persona.id,
-    // How long the first fetch of the origin took, the scout's visit
-    // included, and the ones after it.
-    allowed_ms: Date.parse(allowed.created_at) - started,
-    waited_ms: allowed.pacing?.waited_ms ?? null,
-    denied: denied.id,
-  };
-}
-
-/** A crawl of the site under the name whose robots.txt is enforced. */
-async function crawl(client: KageClient, rules: string, engine: EngineName) {
-  const origin = new URL(rules).origin;
+/** A crawl with the site's sitemaps, which denies one page. */
+async function crawl(client: KageClient, site: string, engine: EngineName) {
+  const origin = new URL(site).origin;
   const { job } = await createCrawl(client, {
-    seeds: [`${rules}/site/about`],
+    seeds: [`${site}/site/about`],
     use_sitemaps: true,
     max_depth: 1,
     // The seed, what it links to, and what the sitemaps name.
     allow: ['/site/(about|annex|private|a|b|c|only-1|only-2)$'],
+    deny: ['/site/private$'],
     defaults: { ...QUICK, include: ['extract'], persona: { engines: [engine] } },
   });
   const done = await waitForJob(client, job.id, { timeoutMs: 900_000, everyMs: 2000 });
@@ -356,17 +296,13 @@ async function crawl(client: KageClient, rules: string, engine: EngineName) {
   const pages = await readCrawlPages(client, job.id, { results: true, pageSize: 200 });
   const read = pages.map((page) => new URL(page.url).pathname).sort();
 
-  // The file was read first and is listed with the sitemaps; the sitemap
-  // it names is the one that was asked for, not the guess.
   const state = (path: string) => progress.sitemaps.find((one) => one.url === `${origin}${path}`);
   assert.deepEqual(progress.sitemaps[0], {
     site: 'kage.test',
-    url: `${origin}/robots.txt`,
-    state: 'read',
-    urls: 1,
+    url: `${origin}/sitemap.xml`,
+    state: 'index',
+    urls: 2,
   });
-  assert.equal(state('/sitemaps/index.xml')?.state, 'index', JSON.stringify(progress.sitemaps));
-  assert.equal(state('/sitemap.xml'), undefined, JSON.stringify(progress.sitemaps));
   assert.equal(state('/sitemaps/pages.xml')?.state, 'read');
   const packed = state('/sitemaps/more.xml.gz');
   const expected = ['/site/a', '/site/about', '/site/annex', '/site/b'];
@@ -378,25 +314,20 @@ async function crawl(client: KageClient, rules: string, engine: EngineName) {
   }
   assert.deepEqual(read, expected.sort());
 
-  // What the file disallows was never made a page: it is counted.
-  assert.equal(progress.skipped['robots_denied'], 1, JSON.stringify(progress.skipped));
+  // What the crawl denies was never made a page: it is counted.
+  assert.equal(progress.skipped['denied'], 1, JSON.stringify(progress.skipped));
   assert.ok(!read.includes('/site/private'));
   assert.equal(done.items.total, pages.length);
   assert.equal(done.items.succeeded, pages.length);
 
-  // One persona of the engine read it; every page's result has the
-  // verdict and what the page says.
+  // One persona of the engine read it; every page's result has what the
+  // page says.
   const readers = new Set<string>();
   for (const { item, url } of pages) {
     const result = item.result;
     assert.ok(result !== undefined && result !== null, `${url} has no result`);
     assert.equal(result.outcome, 'ok', url);
     assert.equal(result.cached, false);
-    assert.deepEqual(
-      result.robots,
-      { fetched: true, allowed: true, matched_rule: null, crawl_delay: null },
-      url,
-    );
     assert.equal(extractOf(result).thin_content, false, url);
     assert.ok((extractOf(result).title ?? '').length > 0, url);
     assert.equal(result.persona?.engine, engine, url);
@@ -421,15 +352,16 @@ async function crawl(client: KageClient, rules: string, engine: EngineName) {
 
 /**
  * A crawl whose first page writes an address into the address bar that the
- * site's robots.txt disallows (F53): the link of the open page is clicked,
+ * crawl denies (F53): the link of the open page is clicked,
  * and the next one is typed, since going back would ask for that address.
  */
-async function views(client: KageClient, rules: string, engine: EngineName) {
+async function views(client: KageClient, site: string, engine: EngineName) {
   const { job } = await createCrawl(client, {
-    seeds: [`${rules}/site/views`],
+    seeds: [`${site}/site/views`],
     use_sitemaps: false,
     max_depth: 1,
     allow: ['/site/views(/one|/two)?$'],
+    deny: ['/site/private'],
     defaults: { ...QUICK, persona: { engines: [engine] } },
   });
   const done = await waitForJob(client, job.id, { timeoutMs: 600_000, everyMs: 2000 });
@@ -449,7 +381,6 @@ async function views(client: KageClient, rules: string, engine: EngineName) {
 async function main(): Promise<unknown> {
   const client = createKageClient({ baseUrl: env('KAGE_API_URL'), token: env('KAGE_API_KEY') });
   const site = env('KAGE_E2E_SITE');
-  const rules = env('KAGE_E2E_RULES');
 
   // One persona of each engine reads the site before anybody is asked to
   // scout it, so that the scout is the persona that is left.
@@ -460,28 +391,20 @@ async function main(): Promise<unknown> {
   // The page nested ten thousand elements deep, by the Firefox reader.
   const deeps = [await deep(client, site)];
 
-  // What a request may not ask of a site: a robots.txt enforced that the
-  // policy never asks for, less than the policy enforces, and a longer
-  // life in the cache than results have.
+  // What a request may not ask for: a longer life in the cache than results
+  // have, and an extraction without `include` naming it.
   const refusals = [
-    await refusal(client, { url: `${site}/read/essay`, level: 3, robots: 'enforce' }),
-    await refusal(client, { url: `${rules}/site/private`, level: 3, robots: 'ignore' }),
-    await refusal(client, { url: `${rules}/site/private`, level: 3, robots: 'report' }),
     await refusal(client, { url: `${site}/read/essay`, level: 3, cache_ttl_s: 86_401 }),
     await refusal(client, { url: `${site}/read/essay`, level: 3, extract: { links: false } }),
   ];
 
-  const pages = [];
-  for (const engine of ENGINES) {
-    pages.push(await enforced(client, rules, engine));
-  }
   const crawls = [];
   for (const engine of ENGINES) {
-    crawls.push(await crawl(client, rules, engine));
+    crawls.push(await crawl(client, site, engine));
   }
   const wrote = [];
   for (const engine of ENGINES) {
-    wrote.push(await views(client, rules, engine));
+    wrote.push(await views(client, site, engine));
   }
   // Asked last, when the site has its scout: until then exactly one
   // persona of each engine has read the site, and the third is left to
@@ -499,12 +422,11 @@ async function main(): Promise<unknown> {
   // none of them.
   assert.equal(deeps[0]?.reader, essays[1]?.reader, 'firefox: another reader of the deep page');
   for (const [index, engine] of ENGINES.entries()) {
-    assert.equal(pages[index]?.reader, essays[index]?.reader, `${engine}: another reader`);
     assert.equal(crawls[index]?.reader, essays[index]?.reader, `${engine}: another reader`);
     assert.equal(reads[index]?.reader, essays[index]?.reader, `${engine}: another reader`);
   }
 
-  return { essays, deep: deeps, refusals, enforced: pages, crawls, views: wrote, visits, reads };
+  return { essays, deep: deeps, refusals, crawls, views: wrote, visits, reads };
 }
 
 try {
