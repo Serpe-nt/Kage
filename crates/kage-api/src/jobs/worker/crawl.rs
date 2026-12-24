@@ -95,7 +95,9 @@ enum Back {
     Sitemap {
         site: String,
         url: String,
-        end: Box<ItemEnd>,
+        /// The request it was asked for with, once that counts against the
+        /// key's day, and what came of it.
+        end: Box<(Option<RequestId>, ItemEnd)>,
     },
     /// The `robots.txt` of a seed's origin, read for the sitemaps it
     /// names.
@@ -1664,24 +1666,28 @@ impl Crawl {
             self.held.remove(&site);
             let work = runner.work.clone();
             let signals = (runner.stop.subscribe(), None);
+            let put_off = self.kept.put_off.get(&file).copied();
             set.spawn(async move {
                 let _place = place;
-                let end = match caught(work.spend_page())
+                let begun = caught(work.sitemap_request(put_off))
                     .await
-                    .unwrap_or_else(|_| Err(internal()))
-                {
-                    // A sitemap's request is minted here: nobody else
-                    // writes it.
-                    Ok(()) => {
-                        work.fetch((RequestId::new(), false), order, None, signals, &[])
-                            .await
+                    .unwrap_or_else(|_| Err(internal()));
+                let (request, end) = match begun {
+                    Ok((request, earlier)) => {
+                        // Not said to be taken up: when another worker of the
+                        // job asked with it meanwhile, the site was asked twice
+                        // and is not to be asked a third time.
+                        let end = work
+                            .fetch((request, false), order, earlier, signals, &[])
+                            .await;
+                        (Some(request), end)
                     }
-                    Err(end) => end,
+                    Err(end) => (None, end),
                 };
                 Back::Sitemap {
                     site,
                     url: file,
-                    end: Box::new(end),
+                    end: Box::new((request, end)),
                 }
             });
         }
@@ -1690,6 +1696,7 @@ impl Crawl {
 
     /// Writes down how reading a sitemap file went.
     fn note_sitemap(&mut self, file: &str, state: &str, urls: u64) {
+        self.kept.put_off.remove(file);
         if let Some(one) = self
             .kept
             .progress
@@ -1917,9 +1924,13 @@ impl Crawl {
         runner: &Runner,
         site: String,
         file: &str,
-        end: ItemEnd,
+        (request, end): (Option<RequestId>, ItemEnd),
     ) -> Result<(), WorkError> {
         self.scouting.remove(&site);
+        if let Some(request) = request {
+            // Until it is noted how reading the file went.
+            self.kept.put_off.insert(file.to_owned(), request);
+        }
         match end {
             ItemEnd::Finished(report) => {
                 // Whoever asked is a scout from here on, and no reader.

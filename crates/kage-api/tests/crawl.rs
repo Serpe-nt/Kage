@@ -18,13 +18,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, OnFlow};
 use common::sched::proxy::TestProxy;
 use common::{Api, SITE, request};
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
-use kage_core::ids::{JobId, RequestId};
+use kage_core::ids::{ApiKeyId, JobId, RequestId};
 use kage_core::schedule::breaker::BreakerRules;
 use kage_scheduler::Backend;
 use serde_json::{Value, json};
@@ -1537,7 +1538,7 @@ async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
     };
     api.lab
         .backend
-        .breaker_block(OTHER, &rules, chrono::Utc::now())
+        .breaker_block(OTHER, &rules, Utc::now())
         .await
         .unwrap();
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
@@ -1576,7 +1577,7 @@ async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
         .id;
     api.lab
         .backend
-        .set_scout(&site, scout, chrono::Utc::now())
+        .set_scout(&site, scout, Utc::now())
         .await
         .unwrap();
 
@@ -1752,9 +1753,7 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
-    let time = |value: &Value| -> chrono::DateTime<chrono::Utc> {
-        value.as_str().unwrap().parse().unwrap()
-    };
+    let time = |value: &Value| -> DateTime<Utc> { value.as_str().unwrap().parse().unwrap() };
     let left = |items: &[Value], page: &str| {
         items
             .iter()
@@ -3171,6 +3170,150 @@ async fn a_sitemap_whose_write_was_cut_is_asked_for_once() {
     asked.retain(|path| path != "/robots.txt");
     asked.sort();
     assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Serves a sitemap that names `/listed`, the first time after `delay`.
+async fn list_one(api: &Api, delay: Duration) {
+    let map = format!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+         <url><loc>{}</loc></url></urlset>",
+        Api::url("/listed")
+    );
+    let answer = ResponseTemplate::new(200).set_body_raw(map, "application/xml");
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(answer.clone().set_delay(delay))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(answer)
+        .mount(&api.lab.site)
+        .await;
+}
+
+/// How many requests of a key are stored: what its day is counted from.
+async fn requests_of(api: &Api, key: ApiKeyId) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM requests WHERE api_key_id = $1")
+        .bind(key.as_uuid())
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap()
+}
+
+/// F468: a sitemap that has to wait is one page of the key's day and one
+/// request, however often it is tried.
+#[tokio::test]
+async fn a_sitemap_that_waits_is_counted_once() {
+    let mut api = Api::start_with(3, 149, FAST, quick).await;
+    let site = [leaf("/", &[]), leaf("/listed", &[])];
+    serve(&api, &site, Duration::ZERO).await;
+    list_one(&api, Duration::ZERO).await;
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_hours(1),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    let backend = &api.lab.backend;
+    let change = backend.breaker_block(SITE, &rules, Utc::now());
+    change.await.unwrap();
+    // As many pages a day as the crawl reads: the sitemap, "/" and "/listed".
+    let limits = KeyLimits {
+        daily_page_budget: Some(3),
+        ..common::ROOMY
+    };
+    let (key, token) = api.key_with(&[Scope::Jobs, Scope::Crawl], limits).await;
+    common::clear_of_midnight().await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let pool = api.lab.store().pool().clone();
+    // It is tried four times while the site is paused, each time by a runner
+    // that has only what the last one stored.
+    let work = api.work();
+    let waits = |job: &Value| {
+        let until = job["paused"]["until"].as_str();
+        until.is_some_and(|until| until.parse::<DateTime<Utc>>().unwrap() > Utc::now())
+    };
+    for turn in 1..=4 {
+        let paused = api
+            .job_until(&token, &id, |job| waits(job) || ended(job))
+            .await;
+        assert_eq!(paused["paused"]["reason"], "domain_paused", "{paused}");
+        assert_eq!(requests_of(&api, key).await, 1, "try {turn}");
+        if turn == 4 {
+            let over = sqlx::query("DELETE FROM domain_breakers");
+            over.execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "UPDATE jobs SET paused_until = now() - interval '1 second' WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let done = api
+        .job_until(&token, &id, |job| waits(job) || ended(job))
+        .await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
+    assert_eq!(requests_of(&api, key).await, 3);
+    let mut asked = asked(&api).await;
+    asked.sort();
+    assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F468: a sitemap whose fetch was cut with its server is asked for anew: the
+/// request that was cut has no attempt left and would end without the file.
+#[tokio::test]
+async fn a_sitemap_whose_fetch_was_cut_is_asked_for_again() {
+    let mut api = Api::start_with(3, 149, FAST, |config| {
+        quick(config);
+        config.jobs.wind_down = HumanDuration::new(Duration::ZERO);
+    })
+    .await;
+    let site = [leaf("/", &[]), leaf("/listed", &[])];
+    serve(&api, &site, Duration::ZERO).await;
+    list_one(&api, Duration::from_mins(1)).await;
+    let scopes = [Scope::Jobs, Scope::Crawl];
+    let (key, token) = api.key_with(&scopes, common::ROOMY).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    for _ in 0..600 {
+        if !asked(&api).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    work.stop().await;
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
+    // Two visits to the file, two pages of the day.
+    assert_eq!(requests_of(&api, key).await, 4);
+    let mut asked = asked(&api).await;
+    asked.sort();
+    let expected = ["/", "/listed", "/sitemap.xml", "/sitemap.xml"];
+    assert_eq!(asked, expected, "{done}");
     work.stop().await;
     api.shut_down().await;
 }

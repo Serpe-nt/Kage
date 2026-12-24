@@ -1011,6 +1011,32 @@ impl Work {
         Ok(Ok(Some(store.attempts().list_for_request(id).await?)))
     }
 
+    /// The request a sitemap is asked for with, and what is stored of it as
+    /// [`Self::earlier`] has it. It counts against the key's day once: `put_off`,
+    /// the request it was put off with, goes on. When an attempt of that one is
+    /// stored already (it was cut, or its result was not taken), the site is asked
+    /// anew, by a request that counts as well: a sitemap's has one attempt
+    /// (F468). `Err` with why it waits.
+    async fn sitemap_request(
+        &self,
+        put_off: Option<RequestId>,
+    ) -> Result<(RequestId, Option<Vec<kage_core::domain::Attempt>>), ItemEnd> {
+        if let Some(request) = put_off {
+            match self.earlier(put_off).await {
+                Ok(Ok(earlier)) if earlier.as_ref().is_none_or(Vec::is_empty) => {
+                    return Ok((request, earlier));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(job = %self.job, %request, %error, "a sitemap's request could not be read");
+                    return Err(store_end(&error));
+                }
+            }
+        }
+        self.spend_page().await?;
+        Ok((RequestId::new(), None))
+    }
+
     /// What an item comes to whose request was found under way elsewhere:
     /// another worker of the job wrote the request, an attempt or the
     /// result while this one ran it (a claim that took the job over while

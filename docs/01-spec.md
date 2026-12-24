@@ -5239,7 +5239,11 @@ that is not counted yet: a page is counted once, when its request begins,
 and its retry goes on while the budget is spent, on a later day too
 (F268). One case is counted nowhere: a page the response cache held when
 its request began is not counted, and where the entry goes away before it
-is served, the visit made instead is not either. A retry that finds no
+is served, the visit made instead is not either. A crawl's sitemap that is put
+off before any attempt is counted once as well: its request goes on at the next
+try. One whose attempt was cut, or that was under way when the server was
+killed, is asked for with a new request, which counts anew (F468).
+A retry that finds no
 persona waits by itself: it may not have the personas that tried its page (§8.3), and
 under `domain_concurrency: 1` one of them is the site's one visitor,
 whose visit it waits to end; the site's other items go on to that
