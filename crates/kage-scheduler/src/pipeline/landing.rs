@@ -182,7 +182,7 @@ impl Pipeline {
     }
 
     /// Ends the run of a request that goes no further for `reason`.
-    async fn ended(&self, course: Course, reason: &str) -> Result<Ran, SchedulerError> {
+    pub(super) async fn ended(&self, course: Course, reason: &str) -> Result<Ran, SchedulerError> {
         let report = self
             .conclude(
                 course,
