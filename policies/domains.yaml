@@ -23,19 +23,6 @@
 #   engines            only personas on these engines (chromium, firefox)
 #   pacing             a profile from pacing-profiles.yaml
 #   pacing_locked      true: requests cannot choose their own pacing
-#   robots             ignore | report | enforce. A reader never asks for
-#                      /robots.txt, so the request marks the address that
-#                      makes it (spec §14):
-#                      ignore   nobody asks; every result says
-#                               { fetched: false, allowed: true }
-#                      report   a persona that never reads the site asks,
-#                               once a day; results say what the file
-#                               says of their address, nothing is refused
-#                      enforce  the same, and an address the file
-#                               disallows is not fetched (robots_denied),
-#                               the first fetch of a site waits for the
-#                               answer, and a Crawl-delay is kept to: a
-#                               site that asks for an hour gets an hour
 #   cache              the response cache of the site (spec §15):
 #                      shared   true: a page one API key fetched may be
 #                               served to another; the site shows
@@ -121,7 +108,6 @@ defaults:
   min_level: 0
   pacing: human
   pacing_locked: false
-  robots: ignore
   referer_strategy: direct
   consent: reject
   active_hours: prefer
@@ -153,7 +139,6 @@ defaults:
 #       engines: ["chromium", "firefox"]
 #       pacing: human
 #       pacing_locked: false
-#       robots: enforce
 #       referer_strategy: search_engine
 #       cooldowns: { rate_limited: 2h, forbidden: 24h }
 #     "api.lenient.example":
