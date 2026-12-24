@@ -21,6 +21,7 @@ import {
   type OpenContextRequest,
 } from '@kage/contract';
 import {
+  removeTempFolder,
   startFixtureSite,
   startTestProxy,
   type FixtureSite,
@@ -44,6 +45,7 @@ let site: FixtureSite;
 let proxy: TestProxy;
 let app: App;
 let origin: string;
+let root: string;
 let artifactsDir: string;
 
 async function call(
@@ -71,7 +73,7 @@ beforeAll(async () => {
   }
   site = await startFixtureSite();
   proxy = await startTestProxy({ httpPort: site.port });
-  const root = await mkdtemp(path.join(tmpdir(), 'kage-e2e-'));
+  root = await mkdtemp(path.join(tmpdir(), 'kage-e2e-'));
   artifactsDir = path.join(root, 'artifacts');
   const engine = await loadEngine('chromium', {
     personasDir: path.join(root, 'personas'),
@@ -95,9 +97,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await app.server.close();
-  await proxy.stop();
-  await site.stop();
+  try {
+    await app.server.close();
+    await proxy.stop();
+    await site.stop();
+  } finally {
+    await removeTempFolder(root);
+  }
 });
 
 describe('the sidecar through its HTTP contract', () => {
