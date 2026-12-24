@@ -188,6 +188,10 @@ version's date is the day, in UTC, its tag was made.
 
 ### Changed
 
+- **A flow that only read is run again when its result was lost (F374, F388).**
+  Where a server went away after such a flow was over and before its result was
+  written, the flow ended `interrupted`, and nobody had what it read. It is run
+  again now, as a page is. One that had acted ends, with `flow_acted`.
 - **`header_not_placeable` has another title.** It spoke of a missing
   capture, which is one of its two reasons; the other is a header a script
   cannot always set. The code and `detail` are as they were.
