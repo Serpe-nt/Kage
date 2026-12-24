@@ -290,6 +290,23 @@ impl ApiError {
         }
     }
 
+    /// A failure of the database in a request that may be sent again whatever
+    /// became of it: a read, or the cancel of a job. `503 unavailable` when
+    /// the database could not run the statement now (out of reach, or cut at
+    /// a time limit), [`ApiError::internal`] when it refused the statement
+    /// for what it is (F406).
+    pub fn store_ask_again(error: &kage_store::StoreError) -> Self {
+        if error.is_connection() {
+            tracing::warn!(%error, "the database cannot answer now: the request is answered 503");
+            Self::new(
+                ErrorCode::Unavailable,
+                "the database cannot answer now; send the same request again later",
+            )
+        } else {
+            Self::internal(error)
+        }
+    }
+
     /// The same error with one more member in its problem document.
     #[must_use]
     pub fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
@@ -417,6 +434,18 @@ mod tests {
         let own = ApiError::store_before_asking(&kage_store::StoreError::Unnamed);
         assert_eq!(own.code(), ErrorCode::Internal);
         assert!(!own.detail().contains("sessions carry"), "{}", own.detail());
+    }
+
+    /// F406: a request that may be sent again is told so when the database
+    /// cannot answer now, and only then.
+    #[test]
+    fn a_database_that_cannot_answer_now_is_asked_again() {
+        let cut =
+            ApiError::store_ask_again(&kage_store::StoreError::Unreachable(Duration::from_secs(3)));
+        assert_eq!(cut.code(), ErrorCode::Unavailable);
+        assert!(cut.detail().contains("again later"), "{}", cut.detail());
+        let own = ApiError::store_ask_again(&kage_store::StoreError::Unnamed);
+        assert_eq!(own.code(), ErrorCode::Internal);
     }
 
     #[test]

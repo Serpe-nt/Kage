@@ -249,6 +249,13 @@ version's date is the day, in UTC, its tag was made.
   to be ended (F397).** When the database failed as an expired job was ended,
   or the job was claimed some time after its deadline, an item could say
   `expired: waiting` instead of the reason it or its site was held for.
+- **A cancel that is sent again does not wait for the job's end to be
+  written (F406).** While a job's end was held up in the database, a second
+  cancel waited with it and was then answered `500 internal`. A job that is
+  cancelled already, or has ended, is answered as it stands. And a cancel,
+  or the read of a job, of its items or of a result, that the database
+  cannot answer now is `503 unavailable` instead of `500 internal`: sending
+  it again later does what it asks.
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted

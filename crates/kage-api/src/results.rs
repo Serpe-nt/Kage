@@ -29,7 +29,7 @@ use kage_core::domain::{
 };
 use kage_core::ids::{ArtifactId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
-use kage_store::ArtifactError;
+use kage_store::{ArtifactError, StoreError};
 use tokio::io::AsyncReadExt;
 
 use crate::auth::Caller;
@@ -61,21 +61,11 @@ async fn owned_request(
     state: &ApiState,
     caller: &Caller,
     id: RequestId,
-    code: ErrorCode,
-) -> ApiResult<RequestRecord> {
-    let request = state
-        .store()
-        .requests()
-        .get(id)
-        .await
-        .map_err(|error| ApiError::internal(&error))?
-        .ok_or_else(|| not_found(code))?;
+) -> Result<Option<RequestRecord>, StoreError> {
+    let request = state.store().requests().get(id).await?;
     // Another key's request is not there, as far as this key can tell.
-    if request.api_key_id == Some(caller.key.id) || caller.has(Scope::Admin) {
-        Ok(request)
-    } else {
-        Err(not_found(code))
-    }
+    Ok(request
+        .filter(|request| request.api_key_id == Some(caller.key.id) || caller.has(Scope::Admin)))
 }
 
 /// What a stored request asked to have returned. A request that was not
@@ -102,7 +92,7 @@ pub(crate) async fn bodies(
     state: &ApiState,
     record: &FetchRecord,
     include: &Included,
-) -> ApiResult<Bodies> {
+) -> Result<Bodies, ArtifactError> {
     let mut bodies = Bodies::default();
     for (kind, wanted) in [
         (ArtifactKind::DomHtml, include.has(Include::Dom)),
@@ -142,7 +132,7 @@ pub(crate) async fn bodies(
             }
             // Expired, or its blob is gone: the result is still a result.
             Ok(None) | Err(ArtifactError::Missing { .. }) => None,
-            Err(error) => return Err(ApiError::internal(&error)),
+            Err(error) => return Err(error),
         };
         match kind {
             ArtifactKind::DomHtml => bodies.dom_html = text,
@@ -210,6 +200,7 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
         (status = 202, description = "The fetch is still under way.", body = FetchAccepted,
             headers(("Retry-After" = u64, description = "Seconds to wait before asking again."))),
         (status = 404, description = "`result_not_found`: no such request of this key, or it expired.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["fetch"]))
 )]
@@ -222,13 +213,16 @@ pub(crate) async fn result(
     let id = id
         .parse::<RequestId>()
         .map_err(|_| not_found(ErrorCode::ResultNotFound))?;
-    let request = owned_request(&state, &caller, id, ErrorCode::ResultNotFound).await?;
+    let request = owned_request(&state, &caller, id)
+        .await
+        .map_err(|error| ApiError::store_ask_again(&error))?
+        .ok_or_else(|| not_found(ErrorCode::ResultNotFound))?;
     let record = state
         .store()
         .results()
         .get_by_request(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     // The job's item of a request that has no result yet, whatever the
     // request says of its job: a carried fetch's may not say it yet
     // (review of #113).
@@ -238,7 +232,7 @@ pub(crate) async fn result(
             .job_items()
             .find_by_request(id)
             .await
-            .map_err(|error| ApiError::internal(&error))?,
+            .map_err(|error| ApiError::store_ask_again(&error))?,
         Some(_) => None,
     };
     // A request whose item ended without a result has ended with it
@@ -271,9 +265,14 @@ pub(crate) async fn result(
         .attempts()
         .list_for_request(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let include = included(&request);
-    let bodies = bodies(&state, &record, &include).await?;
+    let bodies = bodies(&state, &record, &include)
+        .await
+        .map_err(|error| match error {
+            ArtifactError::Store(error) => ApiError::store_ask_again(&error),
+            error => ApiError::internal(&error),
+        })?;
     let viewer = Viewer {
         key: caller.key.id,
         admin: caller.has(Scope::Admin),
@@ -408,7 +407,10 @@ async fn owned_artifact(state: &ApiState, caller: &Caller, id: ArtifactId) -> Ap
     }
     // An artifact without a request is Kage's own (a self-test's evidence).
     let request = artifact.request_id.ok_or_else(missing)?;
-    owned_request(state, caller, request, ErrorCode::ArtifactNotFound).await?;
+    owned_request(state, caller, request)
+        .await
+        .map_err(|error| ApiError::internal(&error))?
+        .ok_or_else(missing)?;
     Ok(artifact)
 }
 

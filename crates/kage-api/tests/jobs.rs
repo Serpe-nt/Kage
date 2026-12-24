@@ -19,7 +19,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, OnFlow, SITE, article};
-use common::{Api, Background, ask, hold_back, request};
+use common::{Api, Background, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use kage_api::jobs::webhook::retry_wait;
 use kage_api::{DirectTransport, WebhookSender};
@@ -5035,6 +5035,123 @@ async fn an_item_ends_by_the_result_that_is_stored_as_its_request_ends() {
     let items = api.job_items(&token, &job).await;
     assert_eq!(items[0]["outcome"], "ok", "{items:?}");
     work.stop().await;
+    api.shut_down().await;
+}
+
+/// F406: a job's end is held up in the database, and the job's row with it.
+/// A cancel that is sent again meanwhile is answered at once, as is one of a
+/// job that has ended; each is on the audit trail.
+#[tokio::test]
+async fn a_second_cancel_does_not_wait_for_the_end_of_the_job() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE results IN SHARE MODE")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let first = api.post(&token, &cancel, &json!({})).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks
+                 WHERE NOT granted AND relation = 'results'::regclass)";
+    for tries in 0.. {
+        assert!(tries < 1000, "nothing waited for `results`");
+        let waiting: bool = sqlx::query_scalar(waits)
+            .fetch_one(&mut holder)
+            .await
+            .unwrap();
+        if waiting {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The lock is let go of only below: an answer did not wait for it.
+    let none = json!({});
+    let second = api.post(&token, &cancel, &none);
+    let second = tokio::time::timeout(Duration::from_secs(20), second)
+        .await
+        .expect("the second cancel waited for the job's end");
+    assert_eq!(second.status, StatusCode::OK, "{:?}", second.json());
+    assert_eq!(second.json()["cancel_requested"], true);
+    assert_eq!(second.json()["finished_at"], Value::Null);
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let third = api.post(&token, &cancel, &json!({})).await;
+    assert_eq!(third.status, StatusCode::OK, "{:?}", third.json());
+    assert_eq!(third.json()["state"], "cancelled");
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE action = 'job.cancel' AND target = $1",
+    )
+    .bind(&job)
+    .fetch_one(api.lab.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(recorded, 3);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F406: a cancel, or a read of a job, of its items or of a result, that the
+/// database cut is `503 unavailable` and changed nothing. Sent again it does
+/// what it asks.
+#[tokio::test]
+async fn a_cancel_or_a_read_that_the_database_cut_may_be_sent_again() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
+    let request = requests_of(&api, &job).await[0].0.clone();
+    work.stop().await;
+    api.lab.limit_lock_waits().await;
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let unavailable = |answer: &Reply, what: &str| {
+        assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{what}");
+        assert_eq!(answer.json()["code"], "unavailable", "{what}");
+    };
+
+    let hold = "SET lock_timeout = 0; BEGIN; SELECT 1 FROM jobs FOR UPDATE";
+    sqlx::raw_sql(hold).execute(&mut holder).await.unwrap();
+    let cut = api.post(&token, &cancel, &json!({})).await;
+    unavailable(&cut, "cancel");
+    // The row is held, and read all the same.
+    let shown = api.get(&token, &format!("/v1/jobs/{job}")).await.json();
+    assert_eq!(shown["cancel_requested"], false, "{shown}");
+
+    let reads = [
+        ("jobs", format!("/v1/jobs/{job}")),
+        ("job_items", format!("/v1/jobs/{job}/items")),
+        ("results", format!("/v1/results/{request}")),
+    ];
+    for (table, path) in &reads {
+        let hold = format!("ROLLBACK; BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(hold))
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        unavailable(&api.get(&token, path).await, path);
+    }
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    for (_, path) in &reads {
+        let read = api.get(&token, path).await;
+        assert!(read.status.is_success(), "{path}: {:?}", read.json());
+    }
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.json());
+    assert_eq!(cancelled.json()["cancel_requested"], true);
     api.shut_down().await;
 }
 

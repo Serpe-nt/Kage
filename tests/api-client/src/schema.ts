@@ -512,7 +512,8 @@ export interface paths {
          *     A flow stops at the step under way: the step is finished and no other
          *     begins; its items are `cancelled`. The answer is the job as it stands;
          *     it is `cancelled` once what was under way is over. A job that has
-         *     ended is answered as it ended.
+         *     ended is answered as it ended. A cancel may be sent again: it changes
+         *     nothing more.
          */
         post: operations["cancel_job"];
         delete?: never;
@@ -5036,7 +5037,15 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            503: components["responses"]["Unavailable"];
+            /** @description `unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     cancel_job: {
@@ -5078,7 +5087,15 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            503: components["responses"]["Unavailable"];
+            /** @description `unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_job_items: {
@@ -5136,7 +5153,15 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            503: components["responses"]["Unavailable"];
+            /** @description `unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     preview_policy: {
@@ -5231,7 +5256,15 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             431: components["responses"]["HeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            503: components["responses"]["Unavailable"];
+            /** @description `unavailable`: the database cannot answer now; send the same request again later. Also when the database could not be reached to check the API key: nothing was done. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     open_session: {

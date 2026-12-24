@@ -53,6 +53,7 @@ use kage_core::domain::{
 use kage_core::ids::{JobId, JobItemId};
 use kage_core::policy::{PacingRequest, PolicySet};
 use kage_persona::sessions::Pinned;
+use kage_store::StoreError;
 use kage_store::repo::{Created, JobCursor, ReadItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -148,7 +149,7 @@ async fn audited(
     if !foreign && action != "job.cancel" {
         return Ok(());
     }
-    crate::auth::record(
+    crate::auth::written(
         state,
         caller,
         action.to_owned(),
@@ -162,6 +163,7 @@ async fn audited(
         }),
     )
     .await
+    .map_err(|error| ApiError::store_ask_again(&error))
 }
 
 /// The job with this id, when the caller may read it.
@@ -172,7 +174,7 @@ async fn owned_job(state: &ApiState, caller: &Caller, id: &str) -> ApiResult<Job
         .jobs()
         .get(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_ask_again(&error))?
         .ok_or_else(job_not_found)?;
     // Another key's job is not there, as far as this key can tell; an
     // operator's key reads every job, and the trail says so.
@@ -186,30 +188,19 @@ async fn owned_job(state: &ApiState, caller: &Caller, id: &str) -> ApiResult<Job
 /// The job as its key sees it, with the newest deliveries of its webhook.
 /// They are read after it: what tells of its end is left out when the job
 /// had not ended as it was read (F404).
-async fn view_of(state: &ApiState, job: &Job) -> ApiResult<JobView> {
+async fn view_of(state: &ApiState, job: &Job) -> Result<JobView, StoreError> {
     let mut deliveries = Vec::new();
     if job.webhook_url.is_some() {
         let hooks = state.store().webhooks();
-        let listed = hooks
-            .list_for_job(job.id, SHOWN_DELIVERIES)
-            .await
-            .map_err(|error| ApiError::internal(&error))?;
+        let listed = hooks.list_for_job(job.id, SHOWN_DELIVERIES).await?;
         let told = |event| event == WebhookEvent::JobProgress || job.finished_at.is_some();
         for delivery in listed.into_iter().filter(|one| told(one.event)) {
-            let attempts = hooks
-                .attempts(delivery.id)
-                .await
-                .map_err(|error| ApiError::internal(&error))?;
+            let attempts = hooks.attempts(delivery.id).await?;
             deliveries.push(DeliveryView::of(&delivery, attempts.last()));
         }
     }
     let crawl = if job.kind == JobKind::Crawl {
-        let kept = state
-            .store()
-            .jobs()
-            .crawl(job.id)
-            .await
-            .map_err(|error| ApiError::internal(&error))?;
+        let kept = state.store().jobs().crawl(job.id).await?;
         Some(crawl::Kept::view(kept).unwrap_or_default())
     } else {
         None
@@ -268,7 +259,9 @@ async fn replayed(state: &ApiState, existing: &Job, hash: [u8; 32]) -> ApiResult
         )
         .with("job_id", existing.id.to_string()));
     }
-    let view = view_of(state, existing).await?;
+    let view = view_of(state, existing)
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
     let mut response = (StatusCode::OK, Json(view)).into_response();
     response
         .headers_mut()
@@ -639,7 +632,9 @@ pub(crate) async fn create(
     .increment(1);
     state.jobs().wake();
 
-    let view = view_of(&state, &job).await?;
+    let view = view_of(&state, &job)
+        .await
+        .map_err(|error| ApiError::internal(&error))?;
     let mut response = (StatusCode::CREATED, Json(view)).into_response();
     if let Ok(location) = HeaderValue::from_str(&format!("/v1/jobs/{id}")) {
         response.headers_mut().insert(LOCATION, location);
@@ -901,6 +896,7 @@ pub(crate) async fn list(
     responses(
         (status = 200, description = "The job.", body = JobView),
         (status = 404, description = "`job_not_found`: no such job of this key.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
@@ -911,7 +907,9 @@ pub(crate) async fn show(
 ) -> ApiResult<Json<JobView>> {
     caller.require(Scope::Jobs)?;
     let job = owned_job(&state, &caller, &id).await?;
-    let view = view_of(&state, &job).await?;
+    let view = view_of(&state, &job)
+        .await
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     audited(
         &state,
         &caller,
@@ -985,6 +983,7 @@ fn result_of(read: &ReadItem, viewer: &Viewer<'_>) -> Option<FetchResult> {
         (status = 200, description = "A page of items.", body = JobItemsPage),
         (status = 404, description = "`job_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The cursor or the limit is not one.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
@@ -1030,7 +1029,7 @@ pub(crate) async fn items(
         let items = store.list(job.id, after, limit + 1).await;
         items.map(|items| items.into_iter().map(ReadItem::from).collect())
     }
-    .map_err(|error| ApiError::internal(&error))?;
+    .map_err(|error| ApiError::store_ask_again(&error))?;
     let more = listed.len() > usize::try_from(limit).unwrap_or(usize::MAX);
     listed.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let next_cursor = listed
@@ -1060,7 +1059,8 @@ pub(crate) async fn items(
 /// A flow stops at the step under way: the step is finished and no other
 /// begins; its items are `cancelled`. The answer is the job as it stands;
 /// it is `cancelled` once what was under way is over. A job that has
-/// ended is answered as it ended.
+/// ended is answered as it ended. A cancel may be sent again: it changes
+/// nothing more.
 #[utoipa::path(
     post,
     path = "/v1/jobs/{id}/cancel",
@@ -1070,6 +1070,7 @@ pub(crate) async fn items(
     responses(
         (status = 200, description = "The job as it stands.", body = JobView),
         (status = 404, description = "`job_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
@@ -1080,13 +1081,20 @@ pub(crate) async fn cancel(
 ) -> ApiResult<Json<JobView>> {
     caller.require(Scope::Jobs)?;
     let job = owned_job(&state, &caller, &id).await?;
-    let job = state
-        .store()
-        .jobs()
-        .request_cancel(job.id)
-        .await
-        .map_err(|error| ApiError::internal(&error))?
-        .ok_or_else(job_not_found)?;
+    // Nothing is left to ask for in a job that is cancelled already or has
+    // ended. While its end is written its row is held, and a cancel that
+    // wrote to it would wait as long (F406).
+    let job = if job.cancel_requested || job.finished_at.is_some() {
+        job
+    } else {
+        state
+            .store()
+            .jobs()
+            .request_cancel(job.id)
+            .await
+            .map_err(|error| ApiError::store_ask_again(&error))?
+            .ok_or_else(job_not_found)?
+    };
     state.jobs().nudge(job.id);
     // Every cancel is on the trail, the owner's own included: it stops
     // work that somebody asked for.
@@ -1098,7 +1106,10 @@ pub(crate) async fn cancel(
         &format!("/v1/jobs/{}/cancel", job.id),
     )
     .await?;
-    Ok(Json(view_of(&state, &job).await?))
+    let view = view_of(&state, &job)
+        .await
+        .map_err(|error| ApiError::store_ask_again(&error))?;
+    Ok(Json(view))
 }
 
 /// What the retention job does for jobs and results every sweep: finished
