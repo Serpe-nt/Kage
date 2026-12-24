@@ -98,8 +98,10 @@ through ANGLE.
   `docs/runbooks/fingerprint-echo.md`.
 - Known remaining tells of the honest persona, recorded as follow-ups and
   not solved here: no audio or media devices (F9), a screen without a
-  panel or taskbar (the work area equals the screen), a font set of a
-  Debian desktop.
+  panel or taskbar (the work area equals the screen, F12), a font set of a
+  Debian desktop. M5 solved F9 and F12: the image has a PulseAudio with one
+  output and one input, and the display announces a desktop's top bar
+  (`docs/runbooks/engine-chromium.md`).
 
 ## Alternatives considered
 
