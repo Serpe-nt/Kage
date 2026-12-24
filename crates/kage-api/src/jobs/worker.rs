@@ -65,8 +65,8 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, CANCELLED, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running,
-    SchedulerError, Stop, at_the_proxy, caught,
+    Arrival, CANCELLED, Capture, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED, JobFetch,
+    Running, SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -2553,6 +2553,7 @@ impl Runner {
             priority: Priority::Job,
             api_key: Some(work.key.id),
             job: Some(work.job),
+            lease: Some(work.lease()),
             spec,
             patience: Some(work.patience()),
             ..planned.planned.order
@@ -2828,9 +2829,11 @@ impl Runner {
         let Some(record) = self.store().requests().get(request).await? else {
             return Ok(FlowRequest::Unwritten);
         };
+        let acted = self.store().requests().acted_at(request).await?.is_some();
         if let Some(result) = self.store().results().get_by_request(request).await? {
             // One that Kage could not run has a result as well.
             let ran = result.outcome != Outcome::ProviderError
+                || acted
                 || !self.work.attempts_of(Some(request)).await?.is_empty();
             return Ok(match came_to(result, reason).filter(|_| ran) {
                 Some(ItemEnd::Stored {
@@ -2870,6 +2873,14 @@ impl Runner {
             ..order
         };
         let pipeline = &self.work.engine.pipeline;
+        // That it clicked or typed matters more to its caller than what kept
+        // Kage from going on: only who ended the job knows (D63).
+        if acted && ![CANCELLED, KEY_DISABLED].contains(&reason) {
+            let report =
+                caught(pipeline.abandon(request, order, earlier, FLOW_ACTED, self.lease()))
+                    .await??;
+            return Ok(FlowRequest::Ran(request, report.outcome, report.reason));
+        }
         caught(pipeline.abandon(request, order, earlier, reason, self.lease())).await??;
         Ok(FlowRequest::Over(request))
     }
