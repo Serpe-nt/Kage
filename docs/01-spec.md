@@ -2914,7 +2914,8 @@ step or navigation that asked for it; of a flow's final page it is left
 out, and the rest of the page is kept, its `side_effects` with the
 print's events where the keys went out and its `capture_notes` with why.
 So it is for a navigation of its own where the page's print is known to
-have begun and its file did not come in 10 s or more (F345): Firefox makes
+have begun and its file did not come in 10 s or more, what the print waited
+before its keys included (F345, F463): Firefox makes
 the file of a print that loads images of its own once they came, so the
 print waits for it within its time (some 16 s of 18; in a flow no longer
 than 4 s past the flow's budget, in a navigation than 20 s past its own
