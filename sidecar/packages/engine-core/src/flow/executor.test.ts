@@ -24,8 +24,10 @@ import {
   DEFAULT_STEP_TIMEOUT_MS,
   SCROLL_RESERVE_MS,
   NAVIGATION_WATCH_MS,
+  PERMIT_WAIT_MS,
   FlowStepError,
   runFlow,
+  type AskToAct,
   type FlowHost,
   type PageMark,
 } from './executor.js';
@@ -40,6 +42,30 @@ const capture: CaptureOptions = {
   screenshot: null,
   pdf: null,
 };
+
+/** Runs a flow that asks before it acts, `answer` being how it is answered. */
+async function asked(
+  actions: FlowAction[],
+  answer: AskToAct,
+  { host, calls }: ReturnType<typeof rig> = rig(),
+  signal?: AbortSignal,
+) {
+  const events: FlowEvent[] = [];
+  const ask: AskToAct = (index, gaveUp) => {
+    calls.push(`ask ${String(index)}`);
+    return answer(index, gaveUp);
+  };
+  const { ok } = await runFlow(
+    { actions, capture },
+    host,
+    (event) => events.push(event),
+    Date.now,
+    signal,
+    ask,
+  );
+  const errors = events.map((event) => (event.type === 'step' ? event.error : null));
+  return { ok, calls, error: errors.at(-1) ?? null };
+}
 
 /** A context that only writes down what a flow asked of it. */
 function rig(
@@ -1047,6 +1073,121 @@ const quantile = (values: readonly number[], share: number) =>
 const page = (name: string): FlowAction => ({
   action: 'goto',
   url: `https://example.org/${name}`,
+});
+
+describe('a flow that asks before it acts (F388)', () => {
+  const yes: AskToAct = () => Promise.resolve();
+  const never: AskToAct = () => new Promise(() => undefined);
+
+  it.each([
+    [{ action: 'click', selector: '#a' }, 'human.click #a'],
+    [{ action: 'type', selector: '#a', text: 'x' }, 'human.click #a'],
+    [{ action: 'press', key: 'Enter' }, 'human.press Enter'],
+    [{ action: 'select', selector: '#a', value: 'v' }, 'human.click #a'],
+    [{ action: 'click', selector: '#a', human: false }, 'driver.click #a'],
+    [{ action: 'type', selector: '#a', text: 'x', human: false }, 'driver.fill #a x'],
+    [{ action: 'press', key: 'Enter', human: false }, 'driver.press Enter'],
+    [{ action: 'select', selector: '#a', value: 'v', human: false }, 'driver.select #a v'],
+  ] as [FlowAction, string][])('asks right before the first input of %o, once', async (action, input) => {
+    const bench = rig();
+    bench.host.heeded = () => {
+      bench.calls.push('heeded');
+      return Promise.resolve();
+    };
+    const { ok, calls } = await asked([action, action], yes, bench);
+    expect(ok).toBe(true);
+    const at = calls.indexOf('ask 0');
+    expect(calls[at - 1]).toBe('heeded');
+    expect(calls[at + 1]).toMatch(new RegExp(`^${input}( \\d+)?$`));
+    expect(calls.slice(0, at).filter((call) => /^(human|driver)\./.test(call))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith('ask'))).toEqual(['ask 0']);
+  });
+
+  it('does not ask for what a visit does by itself, by hand or by the driver', async () => {
+    const steps: FlowAction[] = [
+      { action: 'goto', url: 'https://example.org/' },
+      { action: 'wait_for', selector: '#a' },
+      { action: 'extract', capture },
+      { action: 'screenshot', options: { full_page: false, format: 'png' } },
+      { action: 'pdf', options: {} },
+      { action: 'assert', selector: '#a' },
+      ...[true, false].flatMap((human): FlowAction[] => [
+        { action: 'hover', selector: '#a', human },
+        { action: 'scroll', depth: 0.5, human },
+        { action: 'back', human },
+      ]),
+    ];
+    const { ok, calls } = await asked(steps, never);
+    expect(ok).toBe(true);
+    expect(calls.filter((call) => call.startsWith('ask'))).toEqual([]);
+  });
+
+  it.each([
+    ['whose element never came', { action: 'click', selector: '#a' }, { missing: ['#a'] }],
+    ['on what is no select', { action: 'select', selector: '#a', value: 'v' }, { select: null }],
+    [
+      'for an option there is not',
+      { action: 'select', selector: '#a', value: 'v' },
+      { select: { index: 0, wanted: -1 } },
+    ],
+  ] as [string, FlowAction, Parameters<typeof rig>[0]][])(
+    'does not ask for a step %s',
+    async (_what, action, options) => {
+      const { ok, calls } = await asked([action], yes, rig(options));
+      expect(ok).toBe(false);
+      expect(calls.filter((call) => call.startsWith('ask'))).toEqual([]);
+    },
+  );
+
+  it('sends nothing and says so when it is not let act in the time of its step', async () => {
+    let gaveUp: AbortSignal | undefined;
+    const bench = rig();
+    // The page the tab was sent to did not come either: that is not why.
+    bench.host.unansweredNavigation = () => 'timeout: https://example.org/ did not answer';
+    const { ok, calls, error } = await asked(
+      [{ action: 'click', selector: '#a', timeout_ms: 100 }],
+      (_index, signal) => {
+        gaveUp = signal;
+        return new Promise(() => undefined);
+      },
+      bench,
+    );
+    expect(ok).toBe(false);
+    expect(error).toMatch(/^flow_not_permitted: /);
+    // An answer that comes now finds nobody waiting.
+    expect(gaveUp?.aborted).toBe(true);
+    expect(calls.filter((call) => /^(human|driver)\./.test(call))).toEqual([]);
+  });
+
+  it('waits ten seconds at most, however long its step may take', async () => {
+    vi.useFakeTimers();
+    try {
+      const flow = asked([{ action: 'press', key: 'Enter', timeout_ms: 60_000 }], never);
+      let over = false;
+      void flow.then(() => (over = true));
+      await vi.advanceTimersByTimeAsync(PERMIT_WAIT_MS - 1);
+      expect(over).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await flow).error).toMatch(/^flow_not_permitted: /);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits no longer once its caller hung up', async () => {
+    const caller = new AbortController();
+    const { ok, calls } = await asked(
+      [{ action: 'press', key: 'Enter' }],
+      () => {
+        caller.abort();
+        return new Promise(() => undefined);
+      },
+      rig(),
+      caller.signal,
+    );
+    expect(ok).toBe(false);
+    expect(calls).toEqual(['ask 0']);
+  });
 });
 
 describe('a type step whose budget runs out', () => {

@@ -328,6 +328,15 @@ export class ContextManager {
     return entry.replacing;
   }
 
+  /**
+   * Looks for a context, also while an operation runs on it.
+   *
+   * @throws {EngineError} `context_not_found`.
+   */
+  mustBeOpen(id: string): void {
+    this.entry(id);
+  }
+
   private entry(id: string): Entry {
     const entry = this.entries.get(id);
     if (entry === undefined) {

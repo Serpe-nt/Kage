@@ -27,6 +27,21 @@ export const CAPTURE_RESERVE_MS = 4000;
 export const SCROLL_RESERVE_MS = 2000;
 /** How long a click or a key is watched for a navigation it may have started. */
 export const NAVIGATION_WATCH_MS = 1200;
+/** The longest a flow waits to be let act; the time its step has left where that is less (F388). */
+export const PERMIT_WAIT_MS = 10_000;
+
+/** What the error of a step that was not let act begins with. */
+const NOT_PERMITTED = 'flow_not_permitted: ';
+
+/**
+ * Asks whether the flow may act: Kage writes down that it does before
+ * anything is sent that must not be sent twice (F388).
+ *
+ * @param index the step that is about to act.
+ * @param gaveUp aborted when nobody waits for the answer any more: one that comes later lets nothing go on.
+ * @returns resolves once the flow may act, and not at all while it may not.
+ */
+export type AskToAct = (index: number, gaveUp: AbortSignal) => Promise<void>;
 
 /**
  * Which document a page showed at one moment. Taken before an action, it
@@ -131,6 +146,12 @@ export interface FlowHost {
    *   `null` where it did or nobody can tell; asked with what the step threw, if it failed.
    */
   watchInput?(action: FlowAction): Promise<((thrown?: unknown) => Promise<string | null>) | null>;
+  /**
+   * Waits until the browser gives the page what the hand does, for a bounded
+   * time, so that this wait lies before the flow asks to act and not after
+   * (F388). A host whose browser drops no input leaves it out.
+   */
+  heeded?(): Promise<void>;
   /** The addresses of the tabs the flow's page opened since the last time this was asked (F184). */
   openedTabs(): string[];
   /**
@@ -263,6 +284,38 @@ async function withTimeout<T>(
 }
 
 /**
+ * Waits until the flow may act.
+ *
+ * @throws FlowStepError when it was not let act within `ms`, or `stopping` was aborted first: nothing was sent, and nothing will be.
+ */
+async function permitted(
+  ask: AskToAct,
+  index: number,
+  ms: number,
+  stopping: AbortSignal,
+): Promise<void> {
+  const over = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    // Said before the wait ends: an answer finds it waiting or given up, never both.
+    const giveUp = () => {
+      over.abort();
+      reject(new FlowStepError(`${NOT_PERMITTED}Kage did not let the flow act in time`));
+    };
+    timer = setTimeout(giveUp, ms);
+    stopping.addEventListener('abort', giveUp, { once: true });
+    if (stopping.aborted) {
+      giveUp();
+    }
+  });
+  try {
+    await Promise.race([ask(index, over.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Waits until a selector matches, looking again every little while.
  *
  * @param forPage as {@link FlowHost.waitForSelector}.
@@ -318,6 +371,8 @@ async function inStepTime(what: string, timeout: number, act: () => Promise<void
  * `Enter`. The browser fires its own `input` and `change` events. It stops
  * before the next key once `signal` is aborted, the `Enter` included (QA
  * round four, input-01): a long list is many keys.
+ *
+ * @param mayAct waits until the flow may act; asked once the option was found.
  */
 async function selectByKeyboard(
   host: FlowHost,
@@ -325,6 +380,7 @@ async function selectByKeyboard(
   selector: string,
   value: string,
   signal: AbortSignal,
+  mayAct: () => Promise<void>,
 ): Promise<void> {
   const stopIfOver = () => {
     if (signal.aborted) {
@@ -338,6 +394,7 @@ async function selectByKeyboard(
   if (state.wanted < 0) {
     throw new FlowStepError(`${selector} has no option with the value ${JSON.stringify(value)}`);
   }
+  await mayAct();
   stopIfOver();
   await human.click(selector);
   // The click may have opened a tab: the keys are for the flow's page (F184).
@@ -381,6 +438,7 @@ async function leaving(
  *
  * @param paced whether the flow paces itself: then a click or a key of the driver is watched for a navigation like a person's, because the dwell on the next page depends on it.
  * @param signal aborted once the step's budget is over: typing stops at its next key.
+ * @param letAct waits until the flow may act, within what `left` says the step has. The steps that act (`click`, `type`, `press`, `select`) call it after all their waits, directly before their first input; what any visit does by itself (loading, going back, pointing, scrolling, reading) needs no leave (ADR 0026).
  */
 async function perform(
   action: FlowAction,
@@ -388,6 +446,7 @@ async function perform(
   timeout: number,
   paced: boolean,
   signal: AbortSignal,
+  letAct: (left: () => number, signal: AbortSignal) => Promise<void>,
 ): Promise<Performed> {
   const humanly = action.human ?? true;
   // What is left of the step's time: a driver action after the wait for its
@@ -395,6 +454,7 @@ async function perform(
   // never acts on the flow's page after the flow returned (review of #96).
   const until = Date.now() + timeout;
   const left = () => Math.max(1, until - Date.now());
+  const mayAct = () => letAct(left, signal);
   switch (action.action) {
     case 'goto':
       await host.goto(action.url, timeout);
@@ -403,9 +463,11 @@ async function perform(
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
         const human = await host.human();
+        await mayAct();
         // A click may leave the page; the next step must not run into the old one.
         return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector));
       }
+      await mayAct();
       const click = () =>
         inStepTime(action.action, timeout, () => host.driver.click(action.selector, left()));
       if (paced) {
@@ -426,6 +488,7 @@ async function perform(
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
         const human = await host.human();
+        await mayAct();
         await human.click(action.selector);
         // The click may have opened a tab, which the browser shows in
         // front: the keys are for the flow's page (F184).
@@ -437,6 +500,7 @@ async function perform(
         }
         await human.type(action.text, { typos: host.typos, signal });
       } else {
+        await mayAct();
         await inStepTime(action.action, timeout, () =>
           host.driver.fill(action.selector, action.text, left()),
         );
@@ -445,8 +509,10 @@ async function perform(
     case 'press': {
       if (humanly) {
         const human = await host.human();
+        await mayAct();
         return leaving(host, NAVIGATION_WATCH_MS, () => human.press(action.key));
       }
+      await mayAct();
       if (paced) {
         return leaving(host, NAVIGATION_WATCH_MS, () => host.driver.press(action.key));
       }
@@ -465,8 +531,10 @@ async function perform(
     case 'select':
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
-        await selectByKeyboard(host, await host.human(), action.selector, action.value, signal);
+        const human = await host.human();
+        await selectByKeyboard(host, human, action.selector, action.value, signal, mayAct);
       } else {
+        await mayAct();
         await inStepTime(action.action, timeout, () =>
           host.driver.select(action.selector, action.value, left()),
         );
@@ -650,6 +718,8 @@ class Pacer {
  * reported as its `paced_ms`. They are bounded by the flow's budget, not by
  * the step's, which is for the step's own work. Without `pace` nothing is
  * drawn and nothing waits.
+ *
+ * @param ask asked once, before the first input of the first step that acts (F388); absent: nobody has to be asked.
  */
 export async function runFlow(
   request: FlowRequest,
@@ -657,11 +727,23 @@ export async function runFlow(
   emit: (event: FlowEvent) => void,
   now: () => number = Date.now,
   signal?: AbortSignal,
+  ask?: AskToAct,
 ): Promise<FlowOutcome> {
   const deadline = now() + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);
   const pace = request.behavior?.pace ?? null;
   const pacer = pace === null ? null : new Pacer(pace, host, now, deadline);
+  let mayAct = ask === undefined;
   for (const [index, action] of request.actions.entries()) {
+    const letAct = async (left: () => number, stopping: AbortSignal) => {
+      if (mayAct || ask === undefined) {
+        return;
+      }
+      await host.heeded?.();
+      // Nor does it wait for one that hung up.
+      const over = signal === undefined ? stopping : AbortSignal.any([stopping, signal]);
+      await permitted(ask, index, Math.min(PERMIT_WAIT_MS, left()), over);
+      mayAct = true;
+    };
     if (signal?.aborted === true) {
       // Nobody waits for the flow any more: nothing more is asked of any
       // site for it (F175).
@@ -710,7 +792,7 @@ export async function runFlow(
         stepBegan = Date.now();
         // Human steps take the time a person takes; the step's budget still ends them.
         const performed = await withTimeout(
-          (stopping) => perform(action, host, timeout, pacer !== null, stopping),
+          (stopping) => perform(action, host, timeout, pacer !== null, stopping, letAct),
           timeout,
           250,
           action.action,
@@ -738,7 +820,8 @@ export async function runFlow(
         }
       } catch (thrown) {
         error = wordsOf(thrown);
-        if (!NAVIGATION_FAILURE.test(error)) {
+        // One that was not let act failed by that alone, whatever the page does.
+        if (!NAVIGATION_FAILURE.test(error) && !error.startsWith(NOT_PERMITTED)) {
           // A step that failed while the tab waited for a page that never
           // came (a click sent it there, and the step after it waited for an
           // address or an element of that page) failed because the page did
