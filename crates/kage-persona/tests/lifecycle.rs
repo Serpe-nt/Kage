@@ -1347,7 +1347,7 @@ async fn the_generator_that_is_set_draws_new_personas_and_changes_no_other() {
     }
     let asked = harness.firefox.with(|state| state.generated.clone());
     assert_eq!(asked.len(), 7);
-    assert_eq!(asked[0].get("generator"), None);
+    assert_eq!(asked[0]["generator"], "camoufox-js");
     assert!(
         asked[1..]
             .iter()
@@ -1393,7 +1393,7 @@ async fn a_macos_persona_is_the_first_generators_whatever_is_set() {
     );
     let asked = harness.firefox.with(|state| state.generated.clone());
     assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].get("generator"), None);
+    assert_eq!(asked[0]["generator"], "camoufox-js");
 }
 
 /// The planning rule of F63: a persona made again because its declared
@@ -1451,10 +1451,11 @@ async fn a_corrected_persona_keeps_its_generator_whatever_is_set() {
             .with(|state| state.generated.last().cloned())
             .unwrap();
         assert_eq!(
-            last.get("generator"),
-            (own == FirefoxGenerator::Camoufox)
-                .then(|| json!("camoufox"))
-                .as_ref()
+            last["generator"],
+            match own {
+                FirefoxGenerator::Camoufox => "camoufox",
+                FirefoxGenerator::CamoufoxJs => "camoufox-js",
+            }
         );
     }
 }

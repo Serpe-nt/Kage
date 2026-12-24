@@ -26,8 +26,8 @@
 //!   browser did not open or was gone before the visit began, and after
 //!   the wait between two visits
 //!   (`personas.warmup.gap.median`) when the sidecar refused it as an
-//!   invalid request, as one with an older contract than Kage's does
-//!   (F310). Such a visit counts for nothing, the daily count included.
+//!   invalid request (F310). Such a visit counts for nothing, the daily
+//!   count included.
 //!
 //! A persona is ready for real work (`warmed_at`) after
 //! `personas.warmup.min_visits` visits or `personas.warmup.max_wait`,
@@ -219,7 +219,7 @@ impl PersonaManager {
                         && let Ok(gap) = Duration::from_std(config.gap.median.get())
                     {
                         // The next try is refused as well until someone
-                        // upgrades the sidecar: not one a sweep.
+                        // changes something: not one a sweep.
                         self.memory()
                             .warmup_waits
                             .insert(persona.id, self.now() + gap);

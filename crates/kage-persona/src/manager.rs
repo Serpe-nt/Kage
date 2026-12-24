@@ -31,7 +31,6 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use kage_browser::contract::{CONTRACT_VERSION, GeneratePersonaRequest, PersonaSummary};
-use kage_browser::is_older_contract;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::{Config, EgressMode};
 use kage_core::domain::{
@@ -151,8 +150,9 @@ pub(crate) struct Memory {
     failures: HashMap<ProxyId, u32>,
     /// Whether the missing personas volume was already reported.
     volume_reported: bool,
-    /// The contract version each engine's sidecar last reported.
-    contracts: HashMap<Engine, String>,
+    /// The engines whose sidecar last said that it speaks another contract
+    /// than Kage, with the version it named.
+    other_contracts: HashMap<Engine, String>,
     /// Until when a persona's warm-up waits because its sidecar refused the
     /// visit as an invalid request (F310).
     pub(crate) warmup_waits: HashMap<PersonaId, DateTime<Utc>>,
@@ -841,7 +841,7 @@ impl PersonaManager {
         let request = GeneratePersonaRequest {
             browser_major: configured_major.map(u64::from),
             claimed_os: contract_os(os),
-            generator: contract_generator(generator),
+            generator: contract_generator(engine, generator),
             languages: place.locale.languages.clone(),
             screen: class.map(exact_bounds),
             seed: seed.to_string(),
@@ -1222,45 +1222,40 @@ impl PersonaManager {
     }
 
     /// Asks an engine's sidecar which contract it speaks, and says in the
-    /// log when that is older than Kage's own: the first time it answers,
-    /// and again when it comes back with another version (F310). It is not
-    /// refused: Kage and its sidecars are upgraded together (spec §10.2),
-    /// and an operator may be in the middle of it.
+    /// log when that is not Kage's own: the first time it says so, again
+    /// when it comes back with another version, and once more when it is
+    /// Kage's. Nothing is asked of such a sidecar: the client refuses to
+    /// (spec §10.2).
     async fn note_contract(&self, engine: Engine) {
         // Asked again at the next sweep: one that is not there is no news.
         let sidecar = self.sidecars.of(engine).clone().with_connect_retries(0);
-        let Ok(Ok(health)) = tokio::time::timeout(CONTRACT_PATIENCE, sidecar.health()).await else {
-            return;
+        let speaks = match tokio::time::timeout(CONTRACT_PATIENCE, sidecar.health()).await {
+            Ok(Ok(_)) => None,
+            Ok(Err(BrowserError::OtherContract { sidecar })) => Some(sidecar),
+            Ok(Err(_)) | Err(_) => return,
         };
-        let speaks = health.contract_version;
-        let before = self.memory().contracts.insert(engine, speaks.clone());
-        if before.as_ref() == Some(&speaks) {
-            return;
-        }
-        if is_older_contract(&speaks) {
-            tracing::warn!(
+        let before = {
+            let other = &mut self.memory().other_contracts;
+            match &speaks {
+                Some(speaks) => other.insert(engine, speaks.clone()),
+                None => other.remove(&engine),
+            }
+        };
+        match speaks {
+            Some(speaks) if before.as_ref() != Some(&speaks) => tracing::error!(
                 engine = engine.as_str(),
                 sidecar_contract = speaks,
                 kage_contract = CONTRACT_VERSION,
-                "the sidecar is older than Kage: it refuses requests that use what its contract \
-                 does not know; build and start the sidecar of this release"
-            );
-        } else if before.is_some_and(|before| is_older_contract(&before)) {
-            tracing::info!(
+                "the sidecar speaks another contract than Kage: nothing is asked of it; build \
+                 and start the sidecar of this release"
+            ),
+            None if before.is_some() => tracing::info!(
                 engine = engine.as_str(),
-                sidecar_contract = speaks,
-                "the sidecar is no longer older than Kage"
-            );
+                kage_contract = CONTRACT_VERSION,
+                "the sidecar speaks Kage's contract again"
+            ),
+            _ => {}
         }
-    }
-
-    /// Whether an engine's sidecar is known to speak Kage's own contract, or
-    /// a newer one.
-    pub(crate) fn is_up_to_date(&self, engine: Engine) -> bool {
-        self.memory()
-            .contracts
-            .get(&engine)
-            .is_some_and(|speaks| !is_older_contract(speaks))
     }
 
     /// One pass over everything no event announces: the contracts the
@@ -1448,7 +1443,7 @@ mod tests {
         GeneratePersonaRequest {
             browser_major: Some(152),
             claimed_os: contract::ClaimedOs::Windows,
-            generator: None,
+            generator: Some(contract::PersonaGenerator::CamoufoxJs),
             languages: vec!["de".to_owned(), "en-US".to_owned(), "en".to_owned()],
             screen: Some(exact_bounds(CLASS)),
             seed: "ab".repeat(32),
