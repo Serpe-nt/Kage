@@ -1182,7 +1182,9 @@ merged branches on GitHub.
   on main); **F61 (M13, measure)** how rare the host's canvas hash is
   among real Windows and macOS Firefox users; **F62 (data needed)**
   speech voices, EME/Widevine, the macOS colour gamut, `maxTouchPoints`
-  for 13 % of Windows devices, WebGPU's null adapter; **F63 (a milestone
+  for 13 % of Windows devices, WebGPU's null adapter (2026-12-24: the gamut
+  is closed, no Firefox 156 answers more than sRGB, Mozilla's bug 1771373;
+  touch points are fixed for 3.0.0, `shownTouch`); **F63 (a milestone
   of its own if wanted)** the official `camoufox` launcher as a second
   generator (fpgen, per-identity fonts, voices, media labels; brings
   ua-parser-js 2.x and python-random, ADR 0008 again): built 2026-12-22 as

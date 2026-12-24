@@ -490,8 +490,8 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   (7). The way back within that window is
   `docs/runbooks/upgrading-an-engine.md`; `--allow-downgrade` is never
   used. A fix may change what stored personas show, once, and only by the
-  owner's decision: the place of the Firefox window (F298, 2026-12-23;
-  §10.3) is such a one. The stored document stays as it is.
+  owner's decision: the place of the Firefox window (F298, 2026-12-23) and
+  the touch points of a Windows one (F62, 2026-12-24) are such (§10.3). The stored document stays as it is.
 
 ### 6.3 Lifecycle
 
@@ -2190,8 +2190,10 @@ keys its `properties.json` declares `removed` are left out, and
 applied (the generator draws them, and a stock Firefox sends neither
 signal unless its user turns it on). The window is placed and sized as the
 pinned build can show it (`shownWindow`, engine-firefox; F298, F302; owner
-decision, 2026-12-23). This holds for every persona from its next start;
-its document keeps the recorded window. The
+decision, 2026-12-23). A Windows persona whose device was drawn with a touch
+screen has the ten points of one, of which Firefox 156 shows a page 5
+(`shownTouch`; F62, owner decision, 2026-12-24). Both hold for every persona
+from its next start; its document keeps what was recorded. The
 plan's preferences reach the build at startup through `CAMOU_PREFS` and
 through the driver: the persona's Firefox UI locale
 (`intl.locale.requested`, from a table per country checked against the
