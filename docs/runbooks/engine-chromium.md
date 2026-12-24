@@ -613,6 +613,13 @@ than the sidecar reads`, with the persona and the number of bytes. Its
 running request fails, and the next one starts the browser again on the
 same profile. Every other browser goes on.
 
+All browsers of a sidecar share one more limit
+(`engine-core/src/message-room.ts`): once their messages that have not
+ended yet have more than 192 MB together, only the longest is read on, and
+the pipes of the others with more than 16 MB wait. Nothing is lost, and
+their browsers wait as they write. The next one goes on when that message
+ended, when its browser ended or is closed, or when it sent nothing for 5 s.
+
 Should the sidecar's main thread stop for another reason, its watchdog ends
 the process after `SIDECAR_STALL_MS` (30 s) without a heartbeat, the log says
 `the event loop stopped answering`, and compose's `restart: unless-stopped`
