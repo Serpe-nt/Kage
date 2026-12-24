@@ -67,6 +67,7 @@ const worker = (change: Partial<ProbeScope> = {}) =>
 const report = (change: (report: ProbeReport) => void = () => undefined): ProbeReport => {
   const value: ProbeReport = {
     kage_probe: 1,
+    missing: [],
     environment: {
       window: {
         inner_width: 1920,
@@ -97,6 +98,7 @@ const report = (change: (report: ProbeReport) => void = () => undefined): ProbeR
       trusted_input_events: 0,
       activating_input_events: 0,
       input_types: [],
+      autoplay_policy: { mediaelement: 'allowed-muted', audiocontext: 'disallowed' },
     },
     scopes: {
       window: scope(),
@@ -153,6 +155,7 @@ describe('a Firefox persona on the probe', () => {
       'environment.work_area',
       'environment.media_devices',
       'environment.audio',
+      'probe.complete',
     ]) {
       expect(statusOf(findings, check), check).toBe('pass');
     }
@@ -305,12 +308,9 @@ describe('a Firefox persona on the probe', () => {
     expect(unreadable.find((finding) => finding.check === 'environment.audio')?.observed).toBe(
       'no AudioContext',
     );
-    // A probe page of before M5 says nothing about the environment: nothing is judged.
-    const old = judge(report((value) => delete value.environment));
-    expect(old.some((finding) => finding.check.startsWith('environment.'))).toBe(false);
   });
 
-  it('reads the new values from JSON and treats what is missing as absent', () => {
+  it('reads the values from JSON, and names what the page left out', () => {
     const parsed = parseProbeReport(JSON.stringify(report()));
     expect(parsed).toEqual(report());
     const stripped = JSON.parse(JSON.stringify(report())) as {
@@ -321,9 +321,11 @@ describe('a Firefox persona on the probe', () => {
     delete stripped.scopes.window['fonts'];
     stripped.scopes.window['screen'] = 'wide';
     const old = parseProbeReport(JSON.stringify(stripped));
-    expect(old?.environment).toBeUndefined();
+    expect(old?.environment).toBeNull();
     expect(old?.scopes.window.fonts).toBeNull();
+    // A value of another type is one the browser gave: null, and not missing.
     expect(old?.scopes.window.screen).toBeNull();
+    expect(old?.missing).toEqual(['environment', 'scopes.window.fonts']);
   });
 });
 
@@ -403,7 +405,7 @@ describe('what the Camoufox 156 milestone taught the probe', () => {
     expect(statusOf(chrome, 'headers.navigation.dnt')).toBeUndefined();
   });
 
-  it("fails a page that finds the browser's driver, and warns on a probe page older than the check", () => {
+  it("fails a page that finds the browser's driver, and a probe page older than a check", () => {
     // Camoufox 152, measured: the driver's package answered, and fifteen
     // setters of the build were functions of every window.
     const camoufox152 = judge(
@@ -421,31 +423,34 @@ describe('what the Camoufox 156 milestone taught the probe', () => {
     expect(statusOf(clean, 'automation.driver_worker')).toBe('pass');
     expect(statusOf(clean, 'automation.extra_globals')).toBe('pass');
     // A copy of the probe page on an operator's host that nobody updated.
-    const older = judge(
-      report((value) => {
-        delete value.automation.driver_worker;
-        delete value.automation.set_globals;
-      }),
+    const published = JSON.parse(JSON.stringify(report())) as {
+      automation: Record<string, unknown>;
+      activation: Record<string, unknown>;
+      scopes: { window: Record<string, unknown> };
+    };
+    delete published.automation['driver_worker'];
+    delete published.automation['set_globals'];
+    delete published.activation['autoplay_policy'];
+    delete published.scopes.window['gpc'];
+    const older = parseProbeReport(JSON.stringify(published));
+    if (older === null) {
+      throw new Error('the report did not parse');
+    }
+    const findings = judge(older);
+    for (const check of [
+      'automation.driver_worker',
+      'automation.extra_globals',
+      'probe.complete',
+    ]) {
+      expect(
+        findings.find((finding) => finding.check === check),
+        check,
+      ).toMatchObject({ status: 'fail', hard: true });
+    }
+    // The values Chrome has no word for are missed by name.
+    expect(findings.find((finding) => finding.check === 'probe.complete')?.observed).toBe(
+      'missing: activation.autoplay_policy, scopes.window.gpc, automation.driver_worker, automation.set_globals',
     );
-    expect(statusOf(older, 'automation.driver_worker')).toBe('warn');
-    expect(statusOf(older, 'automation.extra_globals')).toBe('warn');
-    // And the JSON of such a page parses, with the new values absent.
-    const parsed = parseProbeReport(
-      JSON.stringify(
-        report((value) => {
-          delete value.automation.driver_worker;
-          delete value.automation.set_globals;
-          value.scopes.window = {
-            ...scope(),
-            gpc: undefined,
-            dnt: undefined,
-          } as unknown as ProbeScope;
-        }),
-      ),
-    );
-    expect(parsed?.automation.driver_worker ?? null).toBeNull();
-    expect(parsed?.scopes.window.gpc).toBeNull();
-    expect(parsed?.scopes.window.dnt).toBeNull();
   });
 });
 

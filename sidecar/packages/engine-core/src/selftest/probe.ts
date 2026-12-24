@@ -51,7 +51,7 @@ const ScopeSchema = z.object({
   timezone: text,
   uad_platform: text,
   high_entropy: HighEntropySchema.nullable().catch(null),
-  /** `navigator.globalPrivacyControl` (Firefox); `null` where the browser has none, or the page is older. */
+  /** `navigator.globalPrivacyControl` (Firefox); `null` where the browser has none. */
   gpc: z.boolean().nullable().catch(null),
   /** `navigator.doNotTrack` (Firefox): `"1"`, `"0"` or `"unspecified"`. */
   dnt: text,
@@ -135,11 +135,7 @@ const ActivationSchema = z.object({
    * `navigator.getAutoplayPolicy()` for media elements and for an
    * `AudioContext`, where the browser has the call (Firefox); else `null`.
    */
-  autoplay_policy: z
-    .object({ mediaelement: text, audiocontext: text })
-    .nullable()
-    .catch(null)
-    .optional(),
+  autoplay_policy: z.object({ mediaelement: text, audiocontext: text }).nullable().catch(null),
   /** Trusted input events of any kind the page received. */
   trusted_input_events: z.number(),
   /** Of them, the ones a browser grants activation for (a key or a button going down). */
@@ -151,10 +147,8 @@ export type ProbeActivation = z.infer<typeof ActivationSchema>;
 /** What the probe page publishes. */
 export const ProbeReportSchema = z.object({
   kage_probe: z.literal(1),
-  /** Absent from a probe page of before M5. */
-  environment: EnvironmentSchema.nullable().catch(null).optional(),
-  /** Absent from a probe page of before M5.1. */
-  activation: ActivationSchema.nullable().catch(null).optional(),
+  environment: EnvironmentSchema.nullable().catch(null),
+  activation: ActivationSchema.nullable().catch(null),
   scopes: z.object({
     window: ScopeSchema,
     iframe_same_origin: ScopeSchema.nullable().catch(null),
@@ -173,17 +167,15 @@ export const ProbeReportSchema = z.object({
     /**
      * What `new Worker("chrome://juggler/…")` did: `returns` where the
      * browser registers its driver as a package a page can name (hCaptcha
-     * asks this), `throws` everywhere else. Absent from a probe page of
-     * before the Camoufox 156 milestone.
+     * asks this), `throws` everywhere else.
      */
-    driver_worker: z.enum(['throws', 'returns']).nullable().catch(null).optional(),
+    driver_worker: z.enum(['throws', 'returns']).nullable().catch(null),
     /**
      * Functions of the window named `set…` other than the browsers' own
      * (`setTimeout`, `setInterval`, and Firefox's `setResizable`): a build
      * that exposes its own setters to pages (Camoufox 152 had fifteen).
-     * Absent from an older probe page.
      */
-    set_globals: z.array(z.string()).nullable().catch(null).optional(),
+    set_globals: z.array(z.string()).nullable().catch(null),
   }),
   /**
    * Request headers as the server saw them, in order; `null` where the host
@@ -197,7 +189,36 @@ export const ProbeReportSchema = z.object({
     worker_fetch: RequestHeadersSchema,
   }),
 });
-export type ProbeReport = z.infer<typeof ProbeReportSchema>;
+
+/** What the probe page published, and what it left out. */
+export type ProbeReport = z.infer<typeof ProbeReportSchema> & {
+  /**
+   * Values the probe page of this version always sends, `null` where it could
+   * read none, and this page did not send at all ({@link missingValues}).
+   */
+  readonly missing: readonly string[];
+};
+
+/**
+ * The paths of the values a schema names and a published object does not
+ * have. The probe page sends every one of them, so a page that leaves one
+ * out is another version's: a copy nobody updated.
+ */
+function missingValues(schema: unknown, value: unknown, path: readonly string[] = []): string[] {
+  let inner = schema;
+  while (inner instanceof z.ZodCatch || inner instanceof z.ZodNullable) {
+    inner = inner.unwrap();
+  }
+  if (!(inner instanceof z.ZodObject) || typeof value !== 'object' || value === null) {
+    return [];
+  }
+  const sent = value as Record<string, unknown>;
+  return Object.entries(inner.shape).flatMap(([key, child]) =>
+    key in sent
+      ? missingValues(child, sent[key], [...path, key])
+      : [[...path, key].join('.')],
+  );
+}
 
 /** The scopes of a report, in a fixed order. */
 export const PROBE_SCOPES = [
@@ -213,8 +234,11 @@ export type ProbeScopeName = (typeof PROBE_SCOPES)[number];
 /** Reads the JSON the probe page published; `null` when it is not a probe report. */
 export function parseProbeReport(json: string): ProbeReport | null {
   try {
-    const parsed = ProbeReportSchema.safeParse(JSON.parse(json));
-    return parsed.success ? parsed.data : null;
+    const published: unknown = JSON.parse(json);
+    const parsed = ProbeReportSchema.safeParse(published);
+    return parsed.success
+      ? { ...parsed.data, missing: missingValues(ProbeReportSchema, published) }
+      : null;
   } catch {
     return null;
   }
@@ -272,12 +296,14 @@ function agreement(
  */
 function judgeActivation(list: FindingList, activation: ProbeActivation | null): void {
   if (activation === null || activation.samples.length === 0) {
-    // A probe page of before M5.1, on a host nobody updated: the check
-    // that matters most for a driven browser did not run.
-    list.add('automation.user_activation', 'warn', {
-      observed: 'the probe page reported no user activation: it is older than this check',
-      expected: 'the probe page of this version',
-    });
+    // The check that matters most for a driven browser did not run.
+    list.check(
+      'automation.user_activation',
+      false,
+      true,
+      'the probe page reported no user activation',
+      'no user activation before an input event that grants it',
+    );
     return;
   }
   const { samples } = activation;
@@ -307,7 +333,7 @@ function judgeActivation(list: FindingList, activation: ProbeActivation | null):
     );
   }
   const audio = samples.filter((sample) => sample.audio_state !== null);
-  const policy = activation.autoplay_policy ?? null;
+  const policy = activation.autoplay_policy;
   if (audio.length > 0 || policy !== null) {
     const allowed =
       audio.some((sample) => sample.audio_state === 'running') ||
@@ -334,40 +360,24 @@ function judgeActivation(list: FindingList, activation: ProbeActivation | null):
  * (measured on Camoufox 152, gone in 156): a worker from the driver's own
  * package, which every browser without one refuses, and functions of the
  * window that no browser has. Either is one line of script and a hard
- * failure. A probe page older than the check reports neither: a warning,
- * as for user activation.
+ * failure, and so is a page that did not say.
  */
 function judgeDriverResidue(list: FindingList, automation: ProbeReport['automation']): void {
-  const worker = automation.driver_worker ?? null;
-  if (worker === null) {
-    list.add('automation.driver_worker', 'warn', {
-      observed: 'the probe page did not ask: it is older than this check',
-      expected: 'the probe page of this version',
-    });
-  } else {
-    list.check(
-      'automation.driver_worker',
-      worker === 'throws',
-      true,
-      `new Worker("chrome://juggler/…") ${worker}`,
-      'throws, as in a browser without a driver package',
-    );
-  }
-  const globals = automation.set_globals ?? null;
-  if (globals === null) {
-    list.add('automation.extra_globals', 'warn', {
-      observed: 'the probe page did not list them: it is older than this check',
-      expected: 'the probe page of this version',
-    });
-  } else {
-    list.check(
-      'automation.extra_globals',
-      globals.length === 0,
-      true,
-      globals.length === 0 ? 'none' : globals.join(', '),
-      'no set… function beyond the browser’s own (setTimeout, setInterval, setResizable)',
-    );
-  }
+  const { driver_worker: worker, set_globals: globals } = automation;
+  list.check(
+    'automation.driver_worker',
+    worker === 'throws',
+    true,
+    worker === null ? 'not reported' : `new Worker("chrome://juggler/…") ${worker}`,
+    'throws, as in a browser without a driver package',
+  );
+  list.check(
+    'automation.extra_globals',
+    globals?.length === 0,
+    true,
+    globals === null ? 'not reported' : globals.length === 0 ? 'none' : globals.join(', '),
+    'no set… function beyond the browser’s own (setTimeout, setInterval, setResizable)',
+  );
 }
 
 /** The language subtag of a tag, lower case: `de` of `de-AT`. */
@@ -430,8 +440,10 @@ function judgeLanguageAndSignals(
  * Hard failures are the ones spec §6.2 names: an automation flag, a scope
  * whose operating system, browser major, time zone or languages are not the
  * claimed ones, scopes that disagree with each other, and request headers
- * that disagree with the window. A scope that did not report is a warning:
- * a page may forbid workers, and that is not the persona's fault.
+ * that disagree with the window. So is a probe page that leaves out a value
+ * the page of this version sends: a check without its value did not run. A
+ * scope that did not report is a warning: a page may forbid workers, and
+ * that is not the persona's fault.
  */
 export function judgeProbe(
   report: ProbeReport,
@@ -468,7 +480,14 @@ export function judgeProbe(
     'native getters, no own properties on navigator',
   );
 
-  judgeActivation(list, report.activation ?? null);
+  list.check(
+    'probe.complete',
+    report.missing.length === 0,
+    true,
+    report.missing.length === 0 ? 'every value' : `missing: ${report.missing.join(', ')}`,
+    'every value the probe page of this version sends',
+  );
+  judgeActivation(list, report.activation);
   judgeDriverResidue(list, automation);
 
   const reporting: (readonly [ProbeScopeName, ProbeScope])[] = [];
@@ -607,7 +626,7 @@ export function judgeProbe(
   }
   // What marks a browser without a desktop around it. None of these is an
   // identity mismatch, so none is hard; each is a known tell worth seeing.
-  const environment = report.environment ?? null;
+  const { environment } = report;
   if (environment !== null) {
     const screen = window.screen ?? null;
     if (screen !== null) {
