@@ -276,6 +276,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private printer: PdfPrinter | null = null;
   /** How many tabs the browser opened since the prints are listened to, less those known to print nothing more. */
   private openedTabs = 0;
+  /** When the browser told of each tab a page opened, those that are gone included (F382). */
+  private readonly tabsCame: number[] = [];
   /** How many of the tabs that opened since then are gone and known to print nothing more: one of their prints may still wait for images (F345). */
   private settledTabs = 0;
   /** Why this browser is to be replaced, whatever its printer says. */
@@ -315,8 +317,12 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       }
     };
     parts.context.on('close', ended);
+    // Before the session's own: what that does as it hears of one finds it counted.
     parts.onTabOpened(() => {
       this.openedTabs += 1;
+      if (!this.opening) {
+        this.tabsCame.push(performance.now());
+      }
     });
     if (parts.page.isClosed()) {
       ended();
@@ -731,12 +737,20 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     takeKeys: () => this.parts.windows.takeKeys(),
   };
 
+  /**
+   * How many windows and tabs came so far. The display tells of a window as
+   * it is made, the browser of a tab, which is no window of the display's: one
+   * that closes itself at once may be gone before the hand looks, and took the
+   * key of that moment (F382).
+   */
   comings(): number {
-    return this.parts.windows.comings;
+    return this.parts.windows.comings + this.tabsCame.length;
   }
 
   cameAt(nth: number): number | undefined {
-    return this.parts.windows.cameAt(nth);
+    const { windows } = this.parts;
+    const made = Array.from({ length: windows.comings }, (_, at) => windows.cameAt(at) ?? 0);
+    return [...made, ...this.tabsCame].sort((one, other) => one - other)[nth];
   }
 
   coming(): boolean {

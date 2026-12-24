@@ -204,15 +204,17 @@ Eight things followed from the focus being real, all measured:
   was typed or selected it (the field of an address or a number does not
   say what is selected: it fails too once a window came in the middle of a
   text), and for any accent among the lost keys. Once a window came, the
-  page has to have heard the whole text. A window that was open before and
-  that the page brings back to the front makes no new one: there the step
-  fails as its text ends, if the page has not heard it all and has no
-  focus. Firefox may hold an accent the page never heard of and join it to
-  the next key: typed again, it gave `´é` for `é` in 16 of 24 windows. What
-  the page never tells stays unknown: letters that the new window's own
-  field was given cannot be taken back, and neither a focus that moves
-  within a closed shadow root is noticed nor a window of before that gave
-  the focus back as the text ends.
+  page has to have heard the whole text. A tab counts as a window here: one
+  that closes itself at once has the focus for some 30 ms, and the key of
+  that moment is lost (F382). A window that was open before and that the
+  page brings back to the front makes no new one: there the step fails as
+  its text ends, if the page has not heard it all and has no focus. Firefox
+  may hold an accent the page never heard of and join it to the next key:
+  typed again, it gave `´é` for `é` in 16 of 24 windows. What the page
+  never tells stays unknown: letters that the new window's own field was
+  given cannot be taken back, and neither a focus that moves within a
+  closed shadow root is noticed nor a window of before that gave the focus
+  back as the text ends.
 - **The persona goes back from a dialog of the browser's own.** The dialog
   in which a file or a colour is chosen is a window like any other, and
   takes the focus: a stock Firefox under a window manager tells the page a

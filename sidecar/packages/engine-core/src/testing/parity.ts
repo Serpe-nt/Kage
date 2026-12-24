@@ -7045,31 +7045,6 @@ export function defineParitySuite(subject: ParitySubject): void {
             ends.fails += 1;
           }
           expect(ends.whole).toBeGreaterThan(ends.fails);
-          // A key that is surely lost: it goes nowhere, and the page opens something just then.
-          const own = context as unknown as {
-            page: { evaluate(script: string): Promise<unknown> };
-          };
-          for (const features of ['noopener', 'width=500,height=400']) {
-            const pressed: string[] = [];
-            const { device } = pageSession.input;
-            const send = device.keyDown.bind(device);
-            const spy = vi.spyOn(device, 'keyDown').mockImplementation(async (key, covered) => {
-              pressed.push(key);
-              if (key !== 'c' || pressed.indexOf('c') !== pressed.length - 1) {
-                await send(key, covered);
-                return;
-              }
-              await own.page.evaluate(`void window.open('/landing', '_blank', '${features}')`);
-            });
-            const run = await typesInto(context, opens('noopener', '/landing'), 'abcdefgh');
-            spy.mockRestore();
-            const letters = Array.from('abcdefgh');
-            expect([features, run]).toEqual([
-              features,
-              { steps: 2, error: null, keys: letters, field: 'abcdefgh' },
-            ]);
-            expect(pressed.filter((key) => key === 'c')).toHaveLength(2);
-          }
           // Nothing opens: no page fails a text for what it does with its keys.
           for (const does of ['swallows', 'takes']) {
             const events: FlowEvent[] = [];
@@ -7093,6 +7068,58 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
       },
     );
+
+    it('types a key again that was lost as a tab or a window opened, be it gone at once (F357, F382)', async () => {
+      await withContext('lost-key', async (context) => {
+        // A flow has a page of its own.
+        const inside = context as unknown as {
+          page: { evaluate(script: string): Promise<unknown> };
+        };
+        const { pageSession } = context as unknown as {
+          pageSession: { profile: MotorProfile; input: { device: InputDevice } };
+        };
+        const quick = motorProfile(SEEDS.first);
+        const interval = HUMAN_BOUNDS.keyIntervalMedian[0];
+        pageSession.profile = { ...quick, typing: { ...quick.typing, interval } };
+        // The first text opens the input device.
+        await typesInto(context, opens('noopener', '/landing'), 'a');
+        const letters = Array.from('abcdefgh');
+        for (const [to, features] of [
+          ['/landing', 'noopener'],
+          ['/landing', 'width=500,height=400'],
+          // Such a tab may be gone before the persona looks up from that key.
+          ['/closes?ms=0', 'noopener'],
+          ['/closes?ms=0', ''],
+        ] as const) {
+          const pressed: string[] = [];
+          const { device } = pageSession.input;
+          const send = device.keyDown.bind(device);
+          // The first `c` goes nowhere, and the page opens something just then.
+          const spy = vi.spyOn(device, 'keyDown').mockImplementation(async (key, covered) => {
+            pressed.push(key);
+            if (key !== 'c' || pressed.indexOf('c') !== pressed.length - 1) {
+              await send(key, covered);
+              return;
+            }
+            await inside.page.evaluate(`void window.open('${to}', '_blank', '${features}')`);
+            if (to !== '/landing') {
+              await vi.waitFor(async () => {
+                expect(await asked(to)).toBe(1);
+              }, 5000);
+              await nap(400);
+            }
+          });
+          const run = await typesInto(context, opens('noopener', '/landing'), letters.join(''));
+          spy.mockRestore();
+          expect([to, features, run]).toEqual([
+            to,
+            features,
+            { steps: 2, error: null, keys: letters, field: letters.join('') },
+          ]);
+          expect(pressed.filter((key) => key === 'c')).toHaveLength(2);
+        }
+      });
+    });
 
     it.runIf(subject.name === 'firefox')(
       'types no key into a window its driver tells of late (F282)',
