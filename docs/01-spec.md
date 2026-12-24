@@ -3152,7 +3152,10 @@ the rest of the page is (§10.2). If the last keys are missing and the page
 heard no `keydown` of them, the hand types on from the first of them. No
 letter is pressed again whose `keydown` the page heard. The step fails, with
 `something came in front of the page as the text was typed` and the reason,
-where typing on would make a wrong text or nobody can tell. In Chrome that is:
+where typing on would make a wrong text or nobody can tell. In Chrome, expect
+a `type` step to fail when the page opens a window in answer to a typed
+letter, or when anything opens while Kage types into a frame of another site.
+In full, it fails there for:
 
 - a letter whose `keydown` the page heard and which may not have gone in. This
   is so nearly every time a key's own `keydown` opens a window that keeps its

@@ -3044,10 +3044,11 @@ What the round's fixes, reviews and runs found:
   the level 1 lane, 2026-12-22, by reading). *Fixed: a request with an
   attempt that stopped so waits by itself, and the scout it stopped for
   stays kept out of it whatever its later attempts came to.*
-- **F290 (low):** a page that opens an app's link (`tel:`, `zoommtg:`)
-  before its own `load` never gets that `load`, in both engines, so the
-  attempt runs to its timeout with the page's status 200 (found by the
-  lane of F53's second part, 2026-12-22).
+- **F290 (low, fixed after 2.2.0):** a page that opens an app's link (`tel:`,
+  `zoommtg:`) before its own `load` never gets that `load`, in both engines, so
+  the attempt runs to its timeout with the page's status 200 (found by the lane
+  of F53's second part, 2026-12-22). It counts as loaded once the browser has
+  held still for 3 s.
 - **F291 (low, fixed after 2.1.0):** the test of F59 wanted 24 drawn
   dwells to be 24 different milliseconds, which two of them are not in
   about one run of fifty, and failed so on CI. It allows two repeats now.
@@ -3288,14 +3289,15 @@ After 2.2.0:
   a print that waits for its images could pass the server's 25 s of slack.
   It waits for them no longer than 20 s past the navigation's time. A print
   that never begins still has its own 18 s.
-- **F357 (low, measured beside F282):** in Chrome, a letter of a text can be
-  lost while a tab or a window opens, and the step says `ok`. With a tab, 10
-  of 126 texts lost one with F282's fix and 11 of 126 without it; with a
-  window, 20 of 126 on both. The letter whose own `keydown` opens a window
-  is lost each time (6 of 6). Measured again on its own (599 texts in which
-  something opened): 124 lost one letter or two, always the last keys sent
-  before the news of the tab, and Kage can tell each time. What the step
-  does then is the owner's to choose.
+- **F357 (low, measured beside F282, fixed after 2.2.0):** in Chrome, a letter
+  of a text can be lost while a tab or a window opens, and the step says `ok`.
+  With a tab, 10 of 126 texts lost one with F282's fix and 11 of 126 without it;
+  with a window, 20 of 126 on both. The letter whose own `keydown` opens a
+  window is lost each time (6 of 6). Measured again on its own (599 texts in
+  which something opened): 124 lost one letter or two, always the last keys sent
+  before the news of the tab, and Kage can tell each time. The owner chose on
+  2026-12-23: Kage types on where the page never noticed the lost key, and else
+  the step fails, in both browsers.
 
 What the lanes found beside their work (2026-12-23):
 
@@ -3354,10 +3356,10 @@ What the lanes found beside their work (2026-12-23):
   captured, as one in the document did. The sidecar writes U+FFFD for one in
   every text of a page now, and leaves the answer about an origin's state
   (its cookies) as it was.
-- **F372 (medium, measured beside F357):** in Chrome, an accent typed with
-  two keys (`é`) can leave its sign alone in the field (`a´bcd`) where a tab
-  opens just then, and the step says `ok`: 37 of 83 texts aimed at that
-  moment. Goes with F357.
+- **F372 (medium, measured beside F357, fixed after 2.2.0):** in Chrome, an
+  accent typed with two keys (`é`) can leave its sign alone in the field
+  (`a´bcd`) where a tab opens just then, and the step says `ok`: 37 of 83 texts
+  aimed at that moment. Goes with F357.
 - **F373 (low, fixed after 2.2.0):** a script can set a cookie with half
   a character pair in it, which Chrome keeps. Kage could not read the answer
   that hands the host's cookies over then, and none of them moved between
@@ -3385,9 +3387,10 @@ What the lanes found beside their work (2026-12-23):
   index, so each result the retention deleted read the whole cache: 500
   requests took 10 to 13 s with 500,000 cached entries, and 0.03 s with the
   index (migration 0030).
-- **F382 (low, measured beside F357):** in Firefox a tab that a page opens and
-  that closes itself as it loads can take a letter of a text, and the step
-  says `ok`: 14 of 69 texts aimed at that moment. A window does not.
+- **F382 (low, measured beside F357, fixed after 2.2.0):** in Firefox a tab that
+  a page opens and that closes itself as it loads can take a letter of a text,
+  and the step says `ok`: 14 of 69 texts aimed at that moment. A window does
+  not.
 - **F383 (low, fixed after 2.2.0):** the request of a flow that was ended
   stayed open for good, with nothing in the log, where the store failed as the
   request, its result or its attempts were read.
@@ -3475,8 +3478,12 @@ What the lanes found beside their work (2026-12-23):
 - **F411 (the owner's to decide):** a cookie that was written into a Firefox
   profile under a wrong name before F399 stays there until it expires. To
   take it out is something a site can see as well.
-- **F413 (low, measured beside F390):** in Firefox a flow's click on a
-  `mailto:` link opens the browser's own chooser, and the next step fails.
+- **F413 (low, measured beside F390, fixed after 2.2.0):** after a flow opened
+  an app's link (`tel:`, `zoommtg:`), Chrome's question over the page took every
+  later click and key, and the steps said `ok`. Such a step fails now and says
+  why. In Firefox a `mailto:` link opens the browser's own chooser, and the step
+  of the click fails. Whether Kage may close such a question and go on is the
+  owner's to decide.
 - **F414 (low, by reading, fixed after 2.2.0):** the site of an opened tab
   whose address has more than 8192 characters was not counted as read: the
   words in its place (F293) named no site, and the persona could go on as the
@@ -3511,8 +3518,8 @@ What the lanes found beside their work (2026-12-23):
   start in 3 of 161 cases of one full run: the machine could start no process
   for a while, most likely since all containers share some 32,000 process
   numbers (not proven).
-- **F426 (low, measured beside F421):** a click on an element one pixel high
-  can land one pixel below it, and the step says `ok` (16 of 36).
+- **F426 (low, measured beside F421, fixed after 2.2.0):** a click on an element
+  one pixel high can land one pixel below it, and the step says `ok` (16 of 36).
 - **F427 (low, fixed after 2.2.0):** a job whose runner panicked kept its
   lease, so nobody could claim it until a restart. The lease ends with the
   runner now, and a fetch that is carried on as a job with whoever waits for
@@ -3528,27 +3535,97 @@ What the lanes found beside their work (2026-12-23):
   flow's attempt was stored took what the attempt says of its persona with it:
   a wall's cooldown, the breaker's block, the pages of other sites. That is
   tried again for 40 s now, whatever becomes of the attempt's own write.
-- **F434 (low, by reading):** a job whose runner panics each time is claimed
-  again after every lease until its deadline (7 days), and asks for its open
-  pages again each time. It is to have a limit.
-- **F435 (low, by reading):** a flow's result is lost though its attempt was
-  stored, where the bookings after it fail for good. It is to be kept, and the
-  failed booking logged.
+- **F434 (medium, fixed after 2.2.0):** a job whose runner was lost each time
+  was claimed again after every lease until its deadline (7 days), and asked for
+  its open pages again each time. After five lost workers in a row, with none of
+  its items ended in between, it is ended: what is left fails with `worker_lost`
+  (migration 0031).
+- **F435 (low, fixed after 2.2.0):** a flow's result was lost though its attempt
+  was stored, where the bookings after it failed for good. It is kept now, and
+  the log says what was lost.
 - **F436 (accepted):** after a panic of a job's runner the browser finishes the
   step it is in, so the next claim can ask for the same page meanwhile.
 - **F437 (accepted):** where the server stops while the database is away, a flow
   that ends just before `jobs.wind_down` is over can still be at its bookings.
   Its job waits for its lease then.
-- **F439 (low, by reading):** an attempt at level 1 whose proxy cannot be used
-  does not give its turn back, as one at levels 2 and 3 does since F422.
-- **F440 (low, by reading):** a paused site's trial that is given back after
-  more than `scheduler.breaker_trial_timeout` can release a later request's.
-- **F441 (low, by reading):** `read_today` of the API counts an attempt whose
-  browser never opened.
+- **F439 (low, by reading, fixed after 2.2.0):** an attempt at level 1 whose
+  proxy cannot be used does not give its turn back, as one at levels 2 and 3
+  does since F422. It does now.
+- **F440 (low, by reading, fixed after 2.2.0):** a paused site's trial that is
+  given back after more than `scheduler.breaker_trial_timeout` can release a
+  later request's. A trial is given back by the request that holds it only.
+- **F441 (accepted):** `read_today` of the API counts an attempt whose browser
+  never opened. An exact count needs a stored column, and it serves an advisory
+  only.
 - **F442 (low, tests only, fixed after 2.2.0):** where a browser could not
   start, the sidecar's test run never ended: the clean-up failed before it
   stopped the fixture site, and vitest waited for the output that the site
   still held. The site ends with the process that started it now.
+- **F304 (low, fixed after 2.2.0):** an answer of the sidecar of more than 128
+  MiB was taken for a failure of the sidecar and tried again twice, with a
+  flow's clicks. It ends after one attempt as `answer_too_large` now.
+- **F444 (tests only, fixed after 2.2.0):** the `node` job of the pull requests
+  reached its limit on a slow runner. The print suite, half of it, is a part of
+  its own.
+- **F445 (medium, a known limit of prints, to be narrowed):** the PDF of a page
+  can be that of a frame that wrote itself anew and printed itself, where the
+  page's own print waits for an image and the frame's file lands first (spec
+  §10.4, "The limits"). In 2.2.0 and earlier too.
+- **F446 (documents, fixed after 2.2.0):** what an upgrade from 2.2 and the way
+  back need, found by a rehearsal with work under way.
+- **F447 (low, fixed after 2.2.0):** a persona's cookies had one order in its
+  browser and another at level 1. They keep one now, in both directions
+  (migration 0032, contract 1.18.0).
+- **F448 (low, fixed after 2.2.0):** level 0 and level 1 took a cookie named
+  `__Http-` or `__Host-Http-` without `Secure` and `HttpOnly`, which both
+  browsers refuse.
+- **F449 (medium, fixed after 2.2.0):** a job that kills its server takes a
+  worker from every job beside it, so sound ones would have reached F434's limit
+  with it. A job on its last chance is worked before any other and never beside
+  one that lost a worker too.
+- **F450 (low, fixed after 2.2.0):** an attempt at level 1 whose proxy refused
+  the login was booked as if its site had been asked.
+- **F451 (low, fixed after 2.2.0):** two servers could each send a trial to one
+  paused site at the same moment.
+- **F454 (low, fixed after 2.2.0):** level 0 and level 1 skipped a no-break
+  space around a cookie's attributes, which both browsers take for a character.
+- **F455 (low, by reading):** a page whose server goes away between its attempt
+  and its result is fetched once more, though its end was final. For flows it is
+  asked before.
+- **F456 (medium, fixed after 2.2.0):** a page whose fetch panics inside Kage
+  was asked for again every half minute until the job's deadline. It ends as
+  `internal` after one try, and its job goes on.
+- **F457 (accepted, documented after 2.2.0):** F434 counts by job, so in a large
+  batch a page that kills the server can cost about as many restarts as other
+  items still end. The log names the job each time.
+- **F458 (tests only, fixed after 2.2.0):** one test of Firefox's prints
+  (`held?isolated&leave`) reached its limit of 180 s now and then: the page was
+  gone before its print began.
+- **F459 (low, fixed after 2.2.0):** an attempt whose proxy could not be
+  connected to, or that ran in a browser, was still booked to the site though
+  nothing had reached it.
+- **F460 (low, fixed after 2.2.0):** a request whose trial could not be booked
+  did not leave and still counted as a page of the persona's day.
+- **F461 (accepted):** a flow that takes one paused site's trial and finds the
+  next site's taken gives the first back a moment later. A request in that
+  moment waits for up to `scheduler.breaker_trial_timeout`.
+- **F462 (accepted):** a turn that is refused or dropped keeps its place in the
+  planner's pacing memory, which costs a short extra wait.
+- **F465 (tests only, fixed after 2.2.0):** Firefox gives up a silent connection
+  when the machine's network changes, as when a container starts beside it, and
+  two parity tests waited for a silent page. Kage stopped nothing it should not.
+- **F466 (low, by reading):** one job row that cannot be read back fails the
+  whole claim, and the sound jobs claimed with it wait for their lease and count
+  a lost worker. To be built.
+- **F467 (accepted):** a claim reads and sorts all open jobs since F449. To be
+  measured where somebody keeps tens of thousands open.
+- **F468 (low, by reading):** a sitemap that is put off is charged to the key's
+  day again at each try. To be built.
+- **F471 (low, by reading):** a stored `robots.txt` of an older version that
+  cannot be parsed keeps its origin from being read until its row is deleted. To
+  be built.
+- **F472 (accepted):** a cancelled job that lost five workers can be ended
+  beside one on its last chance.
 
 ---
 
