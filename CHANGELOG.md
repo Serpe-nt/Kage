@@ -327,6 +327,11 @@ version's date is the day, in UTC, its tag was made.
   `fields.error`, on standard error. The exit code is 1, as before. A sidecar
   that cannot start says why in such a line too, no longer in a plain
   sentence (`sidecar failed to start: …`).
+- **A panic in Kage is one line of its log.** An `ERROR` line in the shape of
+  every other says where it happened (`file`, `line`, `thread`) and how long
+  its text was (`payload_bytes`), not the text. It took several plain lines on
+  standard error before, and `RUST_BACKTRACE` adds no backtrace to it now.
+  What a panic ends is as it was.
 
 ### Fixed
 
