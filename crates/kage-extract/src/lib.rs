@@ -158,7 +158,6 @@ pub struct Extract {
     /// Why this is not the whole document, when it is not: its body was
     /// cut, its parse stopped before its end, or the extraction reached
     /// the most it holds. `None` for a whole one.
-    #[serde(default)]
     pub truncated: Option<Truncated>,
 }
 
@@ -637,8 +636,7 @@ mod tests {
     }
 
     /// F147: a document whose parse stopped at its time says so; a whole
-    /// one says nothing, and a stored extraction from before the member
-    /// reads as whole.
+    /// one says nothing.
     #[test]
     fn an_extraction_of_a_cut_parse_says_so() {
         let base = Url::parse("https://www.shop.example/").unwrap();
@@ -654,9 +652,5 @@ mod tests {
         assert_eq!(extracted.truncated, Some(Truncated::ParseTime));
         let json = serde_json::to_value(&extracted).unwrap();
         assert_eq!(json["truncated"], "parse_time");
-        let mut old = serde_json::to_value(&whole).unwrap();
-        old.as_object_mut().unwrap().remove("truncated");
-        let read: super::Extract = serde_json::from_value(old).unwrap();
-        assert_eq!(read.truncated, None);
     }
 }

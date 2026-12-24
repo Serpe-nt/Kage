@@ -16,11 +16,7 @@ export interface KeptHead {
   readonly at: number;
 }
 
-/**
- * What a file of heads is written as. Up to version 1 a sidecar put the
- * `Content-Type` a `304` named into the head it kept, and no head of such
- * a file says whether its type is the page's or a `304`'s (F231).
- */
+/** What a file of heads is written as; one of another version is not read. */
 const FILE_VERSION = 2;
 
 /** A proxy's request for credentials, which the browser answers and asks again. */
@@ -86,15 +82,6 @@ const NOT_UPDATED = new Set([
   'content-length',
 ]);
 
-/**
- * The lines of a head as a file of an older sidecar may hold them: a value
- * Firefox joined with a line feed is the lines it joined (browser-01).
- */
-const asLines = (lines: readonly Line[]): Line[] =>
-  lines.flatMap(({ name, value }) =>
-    value.split('\n').map((line) => ({ name, value: line.trim() })),
-  );
-
 const tooLarge = (lines: readonly Line[]) =>
   lines.reduce((size, { name, value }) => size + name.length + value.length, 0) > KEPT_HEAD_SIZE;
 
@@ -129,10 +116,7 @@ export class KeptHeads {
 
   /**
    * Reads what {@link KeptHeads.serialize} wrote. Anything else, or nothing,
-   * is no heads at all: the cost is the wire's `304`, never a failure. The
-   * heads of a file of before version 2 are read without their
-   * `Content-Type`: until the page is answered whole again its type is not
-   * known, which is no wrong one (F231).
+   * is no heads at all: the cost is the wire's `304`, never a failure.
    */
   static parse(text: string | null): KeptHeads {
     if (text === null) {
@@ -140,15 +124,10 @@ export class KeptHeads {
     }
     try {
       const parsed = JSON.parse(text) as { version?: unknown; heads?: unknown };
-      const typed = typeof parsed.version === 'number' && parsed.version >= FILE_VERSION;
-      const heads = Array.isArray(parsed.heads) ? parsed.heads.filter(isKeptHead) : [];
       return new KeptHeads(
-        heads.map((head) => ({
-          ...head,
-          headers: asLines(head.headers).filter(
-            (line) => typed || line.name.toLowerCase() !== 'content-type',
-          ),
-        })),
+        parsed.version === FILE_VERSION && Array.isArray(parsed.heads)
+          ? parsed.heads.filter(isKeptHead)
+          : [],
       );
     } catch {
       return new KeptHeads();
