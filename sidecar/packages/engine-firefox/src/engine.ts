@@ -17,6 +17,7 @@ import {
   KeptHeads,
   Turns,
   boundMessages,
+  browserProcessOf,
   checkBodies,
   majorOfVersion,
   parseFingerprint,
@@ -33,6 +34,7 @@ import {
 import { firefox, type BrowserContext } from 'playwright-core';
 
 import { BODY_LIMITS, BoundedBodies, TURN_HOLD_MS } from './bounded-body.js';
+import { BodyGuard } from './body-guard.js';
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
 import { DEFAULT_FPGEN_MODEL_DIR } from './fpgen-model.js';
@@ -281,10 +283,11 @@ export class FirefoxEngine implements Engine {
     let display: VirtualDisplay | null = null;
     let browser: BrowserContext | null = null;
     let gone: (() => Promise<unknown>) | null = null;
+    let guard: BodyGuard | null = null;
     let windows: WindowFocus | null = null;
     const downloadDir = await makeDownloadDir();
     const release = async () => {
-      await gone?.();
+      await Promise.all([gone?.(), guard?.gone()]);
       await display?.stop();
       if (displayNumber !== null) {
         this.displays.release(displayNumber);
@@ -333,9 +336,15 @@ export class FirefoxEngine implements Engine {
           ...plan.configEnv,
         },
       });
+      guard = new BodyGuard({
+        process: browserProcessOf(browser),
+        personaId: request.persona_id,
+        log: this.options.log,
+      });
       const bodies = new BoundedBodies({
         cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
         turns: this.bodyTurns,
+        guard,
         log: this.options.log,
       });
       gone = boundMessages(
