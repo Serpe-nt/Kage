@@ -986,6 +986,16 @@ the document that asked. The size of a compressed answer is unknown
 - where the page does not answer in time: 3 s, and 0.5 s where the cache has
   the body.
 
+Where the size came from that list, the browser's own memory is watched
+while its driver unpacks the body (`engine-firefox/src/body-guard.ts`), in
+case a page made the list say something else. Once it takes 1 GB more than
+before, and forty times the bytes asked for since no such body was under way
+(24 MB of them count at most), that browser is ended, and the log says `a
+body takes far more memory than its size`, with `bytes` (what it took) and
+`asked_bytes`. The running request fails, and the next one starts the browser
+again on the same profile. One such line is a page to look at, not a fault of
+the host.
+
 One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
 (`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that

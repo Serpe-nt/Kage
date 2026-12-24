@@ -32,6 +32,7 @@ import { startTestProxy, type TestProxy } from '@kage/engine-core/testing';
 import type { Response } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { BoundedBodiesParts } from './bounded-body.js';
 import type { FirefoxContextParts } from './context.js';
 import { createEngine } from './index.js';
 
@@ -242,7 +243,7 @@ describe('the bodies of a browser’s answers', () => {
 
   /** Runs in a browser of its own; `asked` are the answers whose body its driver was asked for. */
   async function browser(
-    run: (go: Go, asked: string[], rise: () => number) => Promise<void>,
+    run: (go: Go, asked: string[], rise: () => number, parts: FirefoxContextParts) => Promise<void>,
   ): Promise<void> {
     const context = await engine.openContext({
       persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
@@ -271,7 +272,7 @@ describe('the bodies of a browser’s answers', () => {
     let most = before;
     const timer = setInterval(() => (most = Math.max(most, memoryOf(pid))), 20);
     try {
-      await run(goIn(context), asked, () => most - before);
+      await run(goIn(context), asked, () => most - before, parts);
     } finally {
       clearInterval(timer);
       await context.close();
@@ -528,6 +529,34 @@ describe('the bodies of a browser’s answers', () => {
       });
     },
   );
+
+  it('end the browser that takes far more memory than was asked for, and no later request', async () => {
+    await browser(async (go, _asked, rise, { bodies, context }) => {
+      const { guard } = (bodies as unknown as { parts: BoundedBodiesParts }).parts;
+      let read: Promise<unknown> = Promise.resolve('nothing was asked for');
+      context.on('requestfinished', (request) => {
+        if (request.url().includes('/log')) {
+          // As if the browser had listed a small one in its place.
+          read = guard
+            .during(7000, async () => (await request.response())?.body())
+            .then(
+              () => 'it was unpacked',
+              () => 'ended',
+            );
+        }
+      });
+      page = scripted(
+        "await (await fetch('/log?mb=100')).arrayBuffer(); await new Promise((resolve) => setTimeout(resolve, 20000))",
+      );
+      await expect(go('/app', { xhr: XHR })).rejects.toThrow();
+      expect(await read).toBe('ended');
+      expect(warned).toContainEqual(expect.objectContaining({ asked_bytes: 7000 }));
+      expect(rise()).toBeLessThan(1500 * MB);
+    });
+    await browser(async (go) => {
+      expect((await go('/log.html?mb=12', { raw: true })).raw_body?.data).toHaveLength(10 * MB);
+    });
+  });
 
   it('are there after a redirect, a request that broke off and a worker of the site', async () => {
     page = scripted(`
