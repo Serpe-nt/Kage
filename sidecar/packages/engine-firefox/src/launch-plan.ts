@@ -1,4 +1,4 @@
-import type { ClaimedOs, OpenContextRequest } from '@kage/contract';
+import type { ClaimedOs, OpenContextRequest, PaperFormat } from '@kage/contract';
 import {
   EngineError,
   formatCpuList,
@@ -24,7 +24,7 @@ const CONFIG_CHUNK = 32_767;
  * (ADR 0008, `docs/runbooks/engine-firefox.md`).
  */
 export interface LaunchPlan {
-  /** The persona's own X display: as large as its screen, and never smaller than its window. */
+  /** The persona's own X display: its screen, which a page reads the size of. */
   readonly display: { readonly width: number; readonly height: number; readonly depth: number };
   /** The keyboard layout of the display: the one people of the persona's locale type on. */
   readonly layout: string;
@@ -45,6 +45,8 @@ export interface LaunchPlan {
    * the browser's own messages above all, would otherwise come too late.
    */
   readonly preferences: Readonly<Record<string, string | number | boolean>>;
+  /** The paper the browser prints on. */
+  readonly paper: PaperFormat;
   /** CPUs the browser may run on. */
   readonly cpus: readonly number[];
   readonly proxy: {
@@ -71,6 +73,68 @@ export const NEVER_APPLIED: readonly string[] = [
   'navigator.doNotTrack',
   'navigator.globalPrivacyControl',
 ];
+
+/**
+ * The screen's size, which the engine does not send either: the browser
+ * reads the persona's display, which is as large. The build gives a
+ * printer the size these keys name, too, and a PDF had pages as large as
+ * the screen, on which no paper preference has any effect (F340).
+ */
+const FROM_THE_DISPLAY: readonly string[] = ['screen.width', 'screen.height'];
+
+/**
+ * The countries whose paper is US Letter: Unicode CLDR, `paperSize
+ * type="US-Letter"` of `supplementalData.xml`, the list GTK has as well.
+ */
+const LETTER_COUNTRIES: ReadonlySet<string> = new Set([
+  'BZ',
+  'CA',
+  'CL',
+  'CO',
+  'CR',
+  'GT',
+  'MX',
+  'NI',
+  'PA',
+  'PH',
+  'PR',
+  'SV',
+  'US',
+  'VE',
+]);
+
+/**
+ * The paper a new Firefox prints on with "Save to PDF" (F340). On Windows
+ * and macOS it is US Letter for everybody, whatever the country (the
+ * defaults of Firefox's `nsPrintSettings`). On Linux GTK says it, by the
+ * country of the system's locale, which is the persona's.
+ *
+ * @param region the region of the persona's locale.
+ */
+export function paperOf(os: ClaimedOs, region: string): PaperFormat {
+  return os !== 'linux' || LETTER_COUNTRIES.has(region) ? 'letter' : 'a4';
+}
+
+/** Each paper as Firefox keeps it for a printer: its name, its unit (0 inches, 1 millimeters) and its size. */
+const PAPERS: Readonly<Record<PaperFormat, readonly [string, number, string, string]>> = {
+  a4: ['iso_a4', 1, '210', '297'],
+  letter: ['na_letter', 0, '8.5', '11'],
+};
+
+/** The printer every print goes to: into a file, without a dialog. */
+const PRINTER = 'print.printer_Mozilla_Save_to_PDF';
+
+/** The preferences that have the browser print on that paper, upright. */
+export function paperPreferences(paper: PaperFormat): Record<string, string | number> {
+  const [id, unit, width, height] = PAPERS[paper];
+  return {
+    [`${PRINTER}.print_paper_id`]: id,
+    [`${PRINTER}.print_paper_size_unit`]: unit,
+    [`${PRINTER}.print_paper_width`]: width,
+    [`${PRINTER}.print_paper_height`]: height,
+    [`${PRINTER}.print_orientation`]: 0,
+  };
+}
 
 /**
  * Preferences every persona runs with.
@@ -110,7 +174,6 @@ export const NEVER_APPLIED: readonly string[] = [
  *   Firefox's at that window size on every start.
  */
 export function basePreferences(pdfPath: string): Record<string, string | number | boolean> {
-  const printer = 'print.printer_Mozilla_Save_to_PDF';
   return {
     'webgl.force-enabled': true,
     'focusmanager.testmode': false,
@@ -125,10 +188,10 @@ export function basePreferences(pdfPath: string): Record<string, string | number
     'network.http.dictionaries.enable': true,
     'print.always_print_silent': true,
     print_printer: 'Mozilla Save to PDF',
-    [`${printer}.print_to_file`]: true,
-    [`${printer}.print_to_filename`]: pdfPath,
-    [`${printer}.print_bgcolor`]: true,
-    [`${printer}.print_bgimages`]: true,
+    [`${PRINTER}.print_to_file`]: true,
+    [`${PRINTER}.print_to_filename`]: pdfPath,
+    [`${PRINTER}.print_bgcolor`]: true,
+    [`${PRINTER}.print_bgimages`]: true,
   };
 }
 
@@ -213,14 +276,15 @@ const MAXIMIZED_FRAME = 16;
 
 /**
  * The persona's window where the build can show it: at the screen's origin,
- * and no wider than the screen (F298, F302).
+ * and no larger than the screen (F298, F302).
  *
  * The recorded devices have their windows anywhere, on a second monitor
  * too, and maximized ones a few pixels larger than what they cover. The
  * pinned build cannot show either without contradicting itself. A window
  * wider than its screen gets the screen's width and loses as much in
- * height, at most a maximized window's border. A height is not held to the
- * screen's: none of Kage's screen classes has a window higher than that.
+ * height, at most a maximized window's border. One that is higher all the
+ * same gets the screen's height: none of Kage's screen classes has one,
+ * and a page would read the display that shows it as its screen (F340).
  *
  * It holds for every persona from its next start on. The document keeps
  * what was recorded, for a build that shows a window where it is told to.
@@ -228,13 +292,18 @@ const MAXIMIZED_FRAME = 16;
 export function shownWindow(config: CamoufoxConfig): CamoufoxConfig {
   const shown: CamoufoxConfig = { ...config, 'window.screenX': 0, 'window.screenY': 0 };
   const width = config['window.outerWidth'];
-  const height = config['window.outerHeight'];
-  const screen = config['screen.width'];
-  if (typeof width === 'number' && typeof screen === 'number' && width > screen) {
-    shown['window.outerWidth'] = screen;
+  let height = config['window.outerHeight'];
+  const screenWidth = config['screen.width'];
+  const screenHeight = config['screen.height'];
+  if (typeof width === 'number' && typeof screenWidth === 'number' && width > screenWidth) {
+    shown['window.outerWidth'] = screenWidth;
     if (typeof height === 'number') {
-      shown['window.outerHeight'] = height - Math.min(width - screen, MAXIMIZED_FRAME);
+      height -= Math.min(width - screenWidth, MAXIMIZED_FRAME);
+      shown['window.outerHeight'] = height;
     }
+  }
+  if (typeof height === 'number' && typeof screenHeight === 'number' && height > screenHeight) {
+    shown['window.outerHeight'] = screenHeight;
   }
   return shown;
 }
@@ -332,7 +401,8 @@ export function localeConfig(request: OpenContextRequest): CamoufoxConfig {
  * What the browser is sent of the document is what the build reads: a key
  * the build declares `removed` (the canvas and glyph-spacing seeds,
  * `disableTheming` and others, which Camoufox 156 dropped) has no effect
- * and is left out, and so are the keys of {@link NEVER_APPLIED}. The
+ * and is left out, and so are the keys of {@link NEVER_APPLIED} and the
+ * screen's size, which the display has ({@link FROM_THE_DISPLAY}). The
  * window goes where the build can show it ({@link shownWindow}), and a touch
  * screen `camoufox-js` drew is a Windows one ({@link shownTouch}). The
  * document itself keeps all of it as it was generated.
@@ -371,30 +441,27 @@ export function launchPlan(
   // The second generator writes the count Firefox 156 shows (ADR 0019); only
   // its documents say which draw they are.
   const shown = generated.draw === undefined ? shownTouch(document.claimed_os, placed) : placed;
+  const locale = localeConfig(request);
   const config: CamoufoxConfig = Object.fromEntries(
-    Object.entries({ ...shown, ...localeConfig(request) }).filter(
-      ([key]) => !host.removedProperties.has(key) && !NEVER_APPLIED.includes(key),
+    Object.entries({ ...shown, ...locale }).filter(
+      ([key]) =>
+        !host.removedProperties.has(key) &&
+        !NEVER_APPLIED.includes(key) &&
+        !FROM_THE_DISPLAY.includes(key),
     ),
   );
   validateConfig(config, host.properties);
-  const side = (key: string, fallback: number) => {
-    const value = config[key];
-    return typeof value === 'number' ? Math.max(fallback, value) : fallback;
-  };
+  const paper = paperOf(document.claimed_os, String(locale['locale:region']));
   const preferences = {
     ...basePreferences(pdfPath),
+    ...paperPreferences(paper),
     'webgl.enable-webgl2': generated.webgl2,
     'intl.locale.requested': firefoxUiLocale(request.locale, host.locales),
     ...webgpuPreferences(document.claimed_os, config),
   };
   return {
-    // The window is no wider than the screen (`shownWindow`). Should one be
-    // higher, the display is as high as it is, so that nothing of it is cut off.
-    display: {
-      width: side('window.outerWidth', screen.width),
-      height: side('window.outerHeight', screen.height),
-      depth: 24,
-    },
+    // No window is larger (`shownWindow`): a page reads this as its screen.
+    display: { width: screen.width, height: screen.height, depth: 24 },
     layout: keyboardLayoutOf(request.locale, document.claimed_os),
     config,
     configEnv: { ...configEnvironment(config), ...preferenceEnvironment(preferences) },
@@ -404,6 +471,7 @@ export function launchPlan(
       host.installDir,
     ),
     preferences,
+    paper,
     cpus: personaCpus(document.seed, document.native.hardware_concurrency, host.cpus),
     proxy: {
       server: request.proxy.server,

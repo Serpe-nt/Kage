@@ -548,7 +548,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
       const pdf = await readFile(path.join(root, 'artifacts', result.pdf?.path ?? ''));
       expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-      // Firefox prints as it was launched, and says so (F340).
+      // Firefox prints on its persona's paper, US Letter here, and says so (F340).
       expect(result.capture_notes.map((note) => [note.capture, note.kind])).toEqual(
         subject.name === 'chromium' ? [] : [['pdf', 'options_ignored']],
       );

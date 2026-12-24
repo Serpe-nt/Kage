@@ -741,11 +741,17 @@ describe('launchPlan', () => {
   it('adds what Kage says about language, time and place, and nothing it looked up', () => {
     const document = generate('windows');
     const plan = launchPlan(document, request(document), host, '/p/page.pdf');
+    const { 'screen.width': _width, 'screen.height': _height, ...recorded } =
+      generatedOf(document).config;
     const sent = Object.fromEntries(
-      Object.entries(generatedOf(document).config).filter(
+      Object.entries(recorded).filter(
         ([key]) => !host.removedProperties.has(key) && !NEVER_APPLIED.includes(key),
       ),
     );
+    // The browser reads its display instead: these size its printer, too (F340).
+    expect([_width, _height]).toEqual([1600, 900]);
+    expect(plan.config).not.toHaveProperty(['screen.width']);
+    expect(plan.config).not.toHaveProperty(['screen.height']);
     expect(plan.config).toMatchObject({
       ...sent,
       // The window alone is put where the build can show it (below).
@@ -807,6 +813,42 @@ describe('launchPlan', () => {
     expect(localeConfig(request(document, { locale: 'en-GB' }))).toMatchObject({
       'locale:region': 'GB',
     });
+  });
+
+  it('prints on the paper of a new Firefox: Letter on Windows and macOS, by the country on Linux (F340)', () => {
+    const paper = (os: ClaimedOs, locale: string) => {
+      const document = generate(os);
+      const plan = launchPlan(document, request(document, { locale }), host, '/p/page.pdf');
+      const printer = 'print.printer_Mozilla_Save_to_PDF';
+      expect(plan.preferences).toMatchObject(
+        plan.paper === 'letter'
+          ? {
+              [`${printer}.print_paper_id`]: 'na_letter',
+              [`${printer}.print_paper_size_unit`]: 0,
+              [`${printer}.print_paper_width`]: '8.5',
+              [`${printer}.print_paper_height`]: '11',
+              [`${printer}.print_orientation`]: 0,
+            }
+          : {
+              [`${printer}.print_paper_id`]: 'iso_a4',
+              [`${printer}.print_paper_size_unit`]: 1,
+              [`${printer}.print_paper_width`]: '210',
+              [`${printer}.print_paper_height`]: '297',
+              [`${printer}.print_orientation`]: 0,
+            },
+      );
+      return plan.paper;
+    };
+    for (const os of ['windows', 'macos'] as const) {
+      expect([paper(os, 'de-DE'), paper(os, 'en-US')]).toEqual(['letter', 'letter']);
+    }
+    // As the pinned build took it from each system locale (measured).
+    for (const locale of ['en-US', 'en-CA', 'fr-CA', 'es-CL', 'es-MX']) {
+      expect(paper('linux', locale), locale).toBe('letter');
+    }
+    for (const locale of ['de-DE', 'en-GB', 'fr-FR', 'es-AR', 'pt-BR', 'pl-PL']) {
+      expect(paper('linux', locale), locale).toBe('a4');
+    }
   });
 
   it('sends loopback through the proxy, keeps WebRTC inside it, and prints to a file', () => {
@@ -934,7 +976,7 @@ describe('launchPlan', () => {
     expect(narrowed).toBeGreaterThan(0);
   }, 60_000);
 
-  it('changes the size of a window wider than its screen, and of no other (F298, F302)', () => {
+  it('changes the size of a window larger than its screen, and of no other (F298, F302, F340)', () => {
     const shown = (outerWidth: number, outerHeight: number, x = 0, y = 0) => {
       const config = shownWindow({
         'screen.width': 1920,
@@ -955,6 +997,9 @@ describe('launchPlan', () => {
     expect(shown(1280, 700, 300, 120)).toEqual([1280, 700]);
     // Spread over two screens: no border accounts for its width.
     expect(shown(3000, 1000)).toEqual([1920, 984]);
+    // Higher: a page reads the display as its screen, which must not be.
+    expect(shown(1280, 1300)).toEqual([1280, 1080]);
+    expect(shown(1936, 1300)).toEqual([1920, 1080]);
     // A document that says nothing of the window gets its place alone.
     expect(shownWindow({ 'screen.width': 1920 })).toEqual({
       'screen.width': 1920,
