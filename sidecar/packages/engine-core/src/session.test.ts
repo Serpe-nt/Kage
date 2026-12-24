@@ -8689,3 +8689,64 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(tabs.opened).toEqual([]);
   }, 20_000);
 });
+
+describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
+  // Expected to fail until the session gives the flow its wait for the first
+  // paint as `FlowHost.heeded`. Take `.fails` away with that line.
+  it.fails('has waited for the first paint before it asks', async () => {
+    const { driver } = scriptedDriver();
+    const did: string[] = [];
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(driver, { holdsFirstPaint: true });
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (!expression.includes("getEntriesByType('paint')")) {
+          return evaluate(expression);
+        }
+        did.push('painted');
+        return Promise.resolve(true);
+      },
+      keyboard: {
+        press: () => {
+          did.push('pressed');
+          return Promise.resolve();
+        },
+      },
+    });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 10_000,
+    });
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'press', key: 'Tab', human: false },
+        ],
+        capture: {
+          dom: false,
+          raw: false,
+          xhr: null,
+          console: false,
+          screenshot: null,
+          pdf: null,
+        },
+      },
+      {
+        artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-asks-to-act-unused')),
+        defaultArtifactPrefix: 'sidecar/test',
+        askToAct: () => {
+          did.push('asked');
+          return Promise.resolve();
+        },
+      },
+      () => undefined,
+    );
+    expect(did.slice(0, 2)).toEqual(['painted', 'asked']);
+    expect(did.at(-1)).toBe('pressed');
+  });
+});

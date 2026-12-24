@@ -264,6 +264,8 @@ pub struct SidecarState {
     pub permitted: Vec<Value>,
     /// Whether a flow has given up by the time it is let act.
     pub gives_up: bool,
+    /// It knows nothing of the permit it is asked about, as one started anew.
+    pub forgets_permits: bool,
     /// How long the next flows take to answer.
     pub flow_delay: Option<Duration>,
     /// Run when the next page or flow is asked for, then dropped.
@@ -813,6 +815,9 @@ impl Respond for SidecarResponder {
         }
         // Beside the flow that waits for it.
         if operation == "flow/permit" {
+            if state.forgets_permits {
+                return refusal(404, "permit_unknown", "no flow asked with it");
+            }
             let taken = !state.gives_up;
             if taken {
                 state.permitted.push(body["permit"].clone());
@@ -919,6 +924,7 @@ impl MockSidecar {
             next_flows: VecDeque::new(),
             permitted: Vec::new(),
             gives_up: false,
+            forgets_permits: false,
             flow_delay: None,
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),
