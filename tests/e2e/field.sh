@@ -7,7 +7,7 @@
 #
 # A round of two sites and one control, all of the fixture site:
 #   site 1  fixture.kage.test, from /site/about: a link to a host and one to
-#           a page that the deny list keeps the reader off, the site's menu
+#           a page the deny list keeps the reader off, the site's menu
 #   site 2  wall.field.test, from /wall/: its first link leads into a
 #           challenge that never resolves, its second around it
 #   C1      rules.kage.test, the control
@@ -166,7 +166,7 @@ cat > "${scratch}/sites.json" << EOF
     { "index": "1", "domain": "fixture.kage.test", "seed": "http://fixture.kage.test:8088/site/about",
       "category": "reading room", "country": "DE", "engine": null, "persona": null, "timezone": "${zone}",
       "window": { "from": "00:00", "until": "23:59" }, "pages": 4, "max_depth": 2,
-      "names": ["harbour"], "deny": ["(?i)^https?://lenient\\\\.", "/site/private$"], "entry": ${entry} },
+      "names": ["harbour"], "deny": ["(?i)^https?://lenient\\\\.", "(?i)/site/private"], "entry": ${entry} },
     { "index": "2", "domain": "wall.field.test", "seed": "http://wall.field.test:8088/wall/",
       "category": "test barrier", "country": "DE", "engine": null, "persona": null, "timezone": "${zone}",
       "window": { "from": "00:00", "until": "23:59" }, "pages": 3, "max_depth": 1, "entry": ${entry} },
@@ -196,8 +196,8 @@ echo "==> site 1's batch: one persona, its deny list kept"
 field run 1 | tee "${scratch}/run-1"
 record1="$(cat "${private}/records/site-1-pass1.json")"
 keep record-site-1.json "${record1}"
-check "every page of site 1 was read by its persona alone, and a denied page was skipped" "${record1}" \
-    "d.readers.length === 1 && d.readers[0] === d.persona.id && d.pages.length >= 2 && d.pages.every((p) => p.persona === d.persona.id && p.attempts === 1) && d.skipped.denied >= 1"
+check "every page of site 1 was read by its persona alone, and what the deny list names was skipped" "${record1}" \
+    "d.readers.length === 1 && d.readers[0] === d.persona.id && d.pages.length >= 2 && d.pages.every((p) => p.persona === d.persona.id && p.attempts === 1) && d.skipped.denied >= 2"
 check "the pages were reached as a reader reaches them" "${record1}" \
     "d.pages[0].reached === 'typed' && d.pages.slice(1).some((p) => p.reached === 'click' || p.reached === 'back_click')"
 check "the record has the runbook's rates and the bytes of the batch" "${record1}" \

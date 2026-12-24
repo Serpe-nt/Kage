@@ -17,8 +17,8 @@ services:
       # A round never replaces an address by itself: a replacement retires
       # the persona that is the measurement. The owner replaces by hand.
       KAGE__PROXIES__REPLACEMENTS_PER_MONTH: "0"
-      # The shipped warm-up without Wikipedia's Special:Random, which
-      # Wikipedia's robots.txt disallows for everybody (follow-up F83).
+      # The shipped warm-up with the weather services of Austria and Italy,
+      # which the shipped list leaves out for their size (follow-up F83).
       KAGE__PERSONAS__WARMUP__SITES: '[{url="https://{language}.wikipedia.org/",countries=[]},{url="https://www.openstreetmap.org/",countries=[]},{url="https://orf.at/",countries=["AT"]},{url="https://www.geosphere.at/",countries=["AT"]},{url="https://www.tagesschau.de/",countries=["DE"]},{url="https://www.dwd.de/",countries=["DE"]},{url="https://www.franceinfo.fr/",countries=["FR"]},{url="https://meteofrance.com/",countries=["FR"]},{url="https://www.bbc.co.uk/news",countries=["GB"]},{url="https://www.metoffice.gov.uk/",countries=["GB"]},{url="https://www.rainews.it/",countries=["IT"]},{url="https://www.meteoam.it/",countries=["IT"]}]'
     volumes:
       - ${KAGE_FIELD_POLICIES:?name the round's private policies directory}:/etc/kage/policies:ro

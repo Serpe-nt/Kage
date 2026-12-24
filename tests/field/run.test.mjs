@@ -320,10 +320,12 @@ test('a persona a site refused is not sent there while it cools', async () => {
   assert.match((await cooled('queue.vendor.test')).said, /refused: the site refused its persona, which cools for queue\.vendor\.test/);
   sites.warmup_hosts = ['www.warm.test'];
   for (const own of ['warm.test', 'visited.test']) assert.equal((await cooled(own)).status, 0, own);
-  // Nor does one of a control it reads besides, or of a site it is the scout of.
+  // Nor does one of a control it reads besides; one of another site of the
+  // round does, which only this site can have sent it to.
   sites.sites.push({ ...sites.sites[0], index: 'C1', domain: 'control.test', seed: 'https://control.test/', control: true, persona: undefined });
-  sites.sites.push({ ...sites.sites[0], index: '8', domain: 'scouted.test', seed: 'https://scouted.test/', persona: '01900000-0000-7000-8000-00000000000b' });
-  for (const other of ['www.control.test', 'www.scouted.test']) assert.equal((await cooled(other)).status, 0, other);
+  sites.sites.push({ ...sites.sites[0], index: '8', domain: 'another.test', seed: 'https://another.test/', persona: '01900000-0000-7000-8000-00000000000b' });
+  assert.equal((await cooled('www.control.test')).status, 0);
+  assert.match((await cooled('www.another.test')).said, /refused: the site refused its persona, which cools for www\.another\.test/);
   // A control's reader has a site of its own, whose refusal is no matter here.
   delete sites.warmup_hosts;
   sites.sites = [{ ...sites.sites[0], index: 'C1', control: true, persona: undefined }];
