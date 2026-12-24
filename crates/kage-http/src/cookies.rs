@@ -8,7 +8,7 @@
 //! browsers follow (RFC 6265bis and Chromium's cookie store):
 //!
 //! - **Storing.** `Domain` must match the host and may not be a public
-//!   suffix; `Secure` and the `__Secure-` and `__Host-` prefixes need a
+//!   suffix; `Secure` and a name with a prefix such as `__Secure-` need a
 //!   secure origin; an insecure origin cannot replace a secure cookie;
 //!   `SameSite=None` needs `Secure`; `Max-Age` wins over `Expires`; a
 //!   lifetime is cut to 400 days; a name and value over 4096 bytes are
@@ -638,6 +638,13 @@ fn admit(
         && !(parsed.secure && secure_origin && host_only && path == "/")
     {
         return Err("a __Host- cookie must be Secure, host-only and for the path /");
+    }
+    if ["__http-", "__host-http-"]
+        .iter()
+        .any(|prefix| name_lower.starts_with(prefix))
+        && !(parsed.secure && secure_origin && parsed.http_only)
+    {
+        return Err("a __Http- or __Host-Http- cookie must be Secure and HttpOnly");
     }
     if parsed.same_site == Some(CookieSameSite::None) && !parsed.secure {
         return Err("SameSite=None needs Secure");
@@ -1759,6 +1766,7 @@ mod tests {
             "__Secure-a=1; Secure",
             "__Secure-a=1",
             "__Host-a=1; Secure; Path=/",
+            "__Http-a=1; Secure; HttpOnly",
         ] {
             assert!(
                 matches!(
@@ -1773,6 +1781,12 @@ mod tests {
             "__Host-a=1; Secure",
             "__Host-a=1; Secure; Path=/; Domain=example.org",
             "__host-b=1; Path=/",
+            "__Http-a=1; Secure",
+            "__HTTP-a=1; HttpOnly",
+            "__Host-Http-a=1; Secure; Path=/",
+            "__host-http-a=1; HttpOnly; Path=/",
+            "__Host-Http-a=1; Secure; HttpOnly",
+            "__Host-Http-a=1; Secure; HttpOnly; Path=/; Domain=example.org",
             "c=1; SameSite=None",
         ] {
             assert!(
@@ -1789,6 +1803,9 @@ mod tests {
             "__Secure-a=1; Secure",
             "__Host-b=1; Secure; Path=/",
             "c=1; SameSite=None; Secure",
+            "__Http-d=1; Secure; HttpOnly; Domain=example.org",
+            "__Host-Http-e=1; Secure; HttpOnly; Path=/",
+            "__Httpf=1",
         ] {
             assert_eq!(
                 stored(&jar, "https://www.example.org/dir/page", header),
@@ -1811,13 +1828,20 @@ mod tests {
                 "https://www.example.org/dir/other",
                 CookieContext::DIRECT
             ),
-            ["__Secure-a", "c", "__Host-b"]
+            [
+                "__Secure-a",
+                "c",
+                "__Http-d",
+                "__Httpf",
+                "__Host-b",
+                "__Host-Http-e"
+            ]
         );
         // Without a Path attribute a cookie belongs to the directory it was
         // set from.
         assert_eq!(
             names(&jar, "https://www.example.org/", CookieContext::DIRECT),
-            ["__Host-b"]
+            ["__Host-b", "__Host-Http-e"]
         );
         // This machine counts as secure, as it does in a browser.
         assert_eq!(

@@ -1501,8 +1501,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   (§13). A hop they refuse is not asked for (F53).
 - **Cookies.** One jar per persona (§6.4; per proxy for a client without a persona), with
   the rules browsers apply (RFC 6265bis): `SameSite` with `Lax` as the
-  default, `Secure`, the `__Secure-` and `__Host-` prefixes, no cookie for a
-  public suffix, no replacing a `Secure` cookie from an insecure origin, 400
+  default, `Secure`, the prefixes `__Secure-`, `__Host-`, `__Http-` and
+  `__Host-Http-` (F448: the last two ask for `Secure` and `HttpOnly`, and the
+  last also for what `__Host-` does), no cookie for a public suffix, no replacing a `Secure` cookie from an insecure origin, 400
   days at most, 180 cookies per site and 3000 in all. The jar is stored in
   Postgres (`http_cookies`, one row per cookie), loaded when the proxy's
   first client is built and saved after every fetch that changed it. Each
