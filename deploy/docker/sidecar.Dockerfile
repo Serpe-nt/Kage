@@ -88,18 +88,20 @@ ARG CAMOUFOX_VERSION=156.0.1
 ARG CAMOUFOX_RELEASE=beta.39
 ARG CAMOUFOX_SHA256=a139582b00393525671528108bdb809ff434d2a9a3ec5becf8aae812b70c3cf8
 
-# The driver's focus change (ADR 0021). The driver inside this build
+# Kage's changes of the driver (ADR 0021). The driver inside this build
 # (Juggler) keeps every page focused and active, so a page hears no `blur`
 # and no `visibilitychange` while another tab is in front of it, as a
 # person's Firefox tells it. `scripts/patch-camoufox-juggler.mjs` takes the
 # two statements out and adds one that gives a page its focus back from a
-# window it opened, inside the build's `omni.ja`: the first checksum is
+# window it opened, and two for each browser window: a print of the
+# shortcut has a file of its own name, and a window on the whole screen is
+# not made smaller. All inside the build's `omni.ja`: the first checksum is
 # that archive as the release ships it, the second what the change must
 # turn it into. The engine refuses to start on any other archive
 # (packages/engine-firefox/src/host.ts names the second one too).
 # `scripts/setup-camoufox.sh` reads both as well.
 ARG CAMOUFOX_OMNI_SHA256=85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc
-ARG CAMOUFOX_OMNI_PATCHED_SHA256=6d572c8182c693f2f8e454c34c76e2fb941674c9afbd87b71522cdda796b5d64
+ARG CAMOUFOX_OMNI_PATCHED_SHA256=683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3
 
 # The model of the Firefox engine's second generator (ADR 0019): recorded
 # devices, from a release of scrapfly/fingerprint-generator, pinned by its
@@ -200,7 +202,7 @@ RUN --mount=type=cache,id=kage-camoufox,target=/var/cache/kage,sharing=locked \
         # the local and the central header, and takes the central (UTF-8)
         # one. Anything above 1 is an error.
         && { unzip -q "${archive}" -d /opt/camoufox || [ "$?" -eq 1 ]; } \
-        # The driver's focus change: fails the build unless the archive is
+        # Kage's changes of the driver: fails the build unless the archive is
         # the pinned one and the result the pinned result.
         && node /tmp/patch-camoufox-juggler.mjs /opt/camoufox \
             --from "${CAMOUFOX_OMNI_SHA256}" --to "${CAMOUFOX_OMNI_PATCHED_SHA256}" \

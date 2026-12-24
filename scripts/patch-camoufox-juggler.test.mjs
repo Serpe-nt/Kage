@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { crc32 } from 'node:zlib';
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), 'patch-camoufox-juggler.mjs');
@@ -34,6 +35,37 @@ const ENTRIES = {
     const result = globalTabAndWindowActivationChain.then(async () => {
       this._window.focus();
       select();
+    });
+    const onOpenWindow = async (appWindow) => {
+      // In persistent mode, window might be opened long ago and might be
+      // already initialized.
+      //
+      // In this case, we want to keep this callback synchronous so that we will call
+      // \`onTabOpenListener\` synchronously and before the sync IPc message \`juggler:content-ready\`.
+      if (domWindow.document.readyState === 'uninitialized' || domWindow.document.readyState === 'loading') {
+        // For non-initialized windows, DOMContentLoaded initializes gBrowser
+        // and starts tab loading (see //browser/base/content/browser.js), so we
+        // are guaranteed to call \`onTabOpenListener\` before the sync IPC message
+        // \`juggler:content-ready\`.
+        await helper.awaitEvent(domWindow, 'DOMContentLoaded');
+      }
+
+      // Firefox 150+: chrome window may report readyState=complete before
+      // gBrowser is populated. Wait for it if missing.
+      if (!domWindow.gBrowser) {
+        await new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            if (domWindow.gBrowser) return resolve();
+            if (Date.now() - start > 15000) return reject(new Error('gBrowser never populated'));
+            domWindow.setTimeout(tick, 50);
+          };
+          tick();
+        });
+      }
+      if (!domWindow.gBrowser)
+        return;
+      const tabContainer = domWindow.gBrowser.tabContainer;
 `,
   'other.js': 'untouched();\n',
 };
@@ -92,7 +124,17 @@ function withArchive(archive, act) {
 const resultOf = (run, from) =>
   /the change gave ([0-9a-f]{64})/.exec(run('--from', from, '--to', '0'.repeat(64)).stderr)?.[1];
 
-test('changes the three statements, keeps every length and writes both checksums', () => {
+/** One entry of such an archive, as text. */
+function entryOf(archive, name) {
+  const header = archive.indexOf(Buffer.from(name)) - 30;
+  const start = header + 30 + name.length;
+  return archive.toString('latin1', start, start + archive.readUInt32LE(header + 22));
+}
+
+/** What the text of the two statements for each window begins and ends with. */
+const WINDOW = /      \/\/ Kage \(ADR 0021\)[^]*?(?=      const tabContainer)/;
+
+test('makes every change, keeps every length and writes both checksums', () => {
   const before = archiveOf(ENTRIES);
   withArchive(before, ({ file, run, left }) => {
     const from = sha256(before);
@@ -110,7 +152,7 @@ test('changes the three statements, keeps every length and writes both checksums
       .replace('docShell.overrideHasFocus = true;', 'void 0; /* Kage: real focus    */')
       .replace('docShell.forceActiveState = true;', 'void 0; /* Kage: real activity */');
     const note = 'One tab switch at a time. Kage: and the page has the focus.';
-    const registry = ENTRIES[REGISTRY].replace(
+    const focus = ENTRIES[REGISTRY].replace(
       /    \/\/ Serialize[^]*?focus\(\);\n/,
       (found) => {
         const rest = `    const result = globalTabAndWindowActivationChain.then(async () => {
@@ -120,6 +162,14 @@ test('changes the three statements, keeps every length and writes both checksums
         return `    // ${note.padEnd(found.length - rest.length - 8)}\n${rest}`;
       },
     );
+    // The comments go, and the statements come where they made room.
+    const added = WINDOW.exec(entryOf(after, REGISTRY))?.[0] ?? '';
+    const [head, waits] = focus.split(/(?<=async \(appWindow\) => \{\n)/);
+    const registry =
+      head +
+      waits
+        .replace(/^ *\/\/.*\n/gm, '')
+        .replace('      const tabContainer', (found) => added + found);
     assert.deepEqual(after, archiveOf({ ...ENTRIES, [MAIN]: main, [REGISTRY]: registry }));
 
     assert.equal(statSync(file).mode & 0o777, 0o644);
@@ -130,6 +180,54 @@ test('changes the three statements, keeps every length and writes both checksums
     assert.match(again.stdout, /already/);
     assert.equal(run('--to', to, '--check').status, 0);
     assert.deepEqual(readFileSync(file), after);
+  });
+});
+
+test('gives a browser window a file for the prints of its keys, and leaves it the whole screen', () => {
+  const before = archiveOf(ENTRIES);
+  withArchive(before, ({ file, run }) => {
+    const from = sha256(before);
+    assert.equal(run('--from', from, '--to', resultOf(run, from)).status, 0);
+    const statements = WINDOW.exec(entryOf(readFileSync(file), REGISTRY))[0];
+    const done = [];
+    const stock = function (context, options) {
+      done.push(['stock', this === domWindow.PrintUtils, context.name, options]);
+      return 'its browser';
+    };
+    const domWindow = {
+      fullScreen: false,
+      resizeBy(x, y) {
+        done.push(['resized', this === domWindow, x, y]);
+      },
+      setTimeout: (act, ms) => done.push(['later', ms, act]),
+      PrintUtils: {
+        startPrintWindow: stock,
+        getPrintSettings: (...asked) => {
+          done.push(['settings', ...asked]);
+          return { toFileName: '/tmp/kage-print-1-0a/page.pdf' };
+        },
+      },
+    };
+    const context = { name: 'tab', browserId: 7, print: ({ toFileName }) => done.push(['print', toFileName]) };
+    runInNewContext(`{${statements}}`, { domWindow });
+    const { PrintUtils } = domWindow;
+
+    // A page's own print is the browser's as before, and what it returns.
+    const own = { windowDotPrintOpenWindowInfo: {} };
+    assert.equal(PrintUtils.startPrintWindow(context, own), 'its browser');
+    assert.deepEqual(done.splice(0), [['stock', true, 'tab', own]]);
+
+    PrintUtils.startPrintWindow(context);
+    const [settings, later] = done.splice(0);
+    assert.deepEqual(settings, ['settings', '', false]);
+    assert.deepEqual(later.slice(0, 2), ['later', 0]);
+    later[2]();
+    assert.deepEqual(done.splice(0), [['print', '/tmp/kage-print-1-0a/keys-7.pdf']]);
+
+    domWindow.resizeBy(1, 2);
+    domWindow.fullScreen = true;
+    domWindow.resizeBy(3, 4);
+    assert.deepEqual(done, [['resized', true, 1, 2]]);
   });
 });
 

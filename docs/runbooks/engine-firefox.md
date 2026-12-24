@@ -320,15 +320,24 @@ front: Camoufox lets the page of a window that just opened take the
 focus, and the window before forgets what had it, so that raising it was
 not enough. That page takes the focus some 55 ms after its window is
 shown; a flow back at its page earlier puts the page in front again, three
-times a go at most, while it has no focus.
+times a go at most, while it has no focus. Two statements more stand in
+`onOpenWindow` of the same file, for every browser window, in the room of
+its comments: a print of the browser's own shortcut goes silently into
+`keys-<tab>.pdf` (F445), and `resizeBy` does nothing while the window has the
+whole screen, which the build's own script would take back in a window's
+first five seconds. Neither may move into the scripts whose work it
+changes: a page can load what is below `chrome://global/content/` and
+`chrome://browser/content/` and read its functions, but no module of the
+driver.
 
 - **The engine runs the changed archive only.** At start it hashes
   `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
   anything else, the build as released included, answers
   `browser_launch_failed`, "is not the pinned build's". Every machine and
   every development container that had the build at `/opt/camoufox` before
-  ADR 0021 therefore runs `just setup-camoufox` once (it changes an
-  installed build in place; it needs `node`, and `sudo` where the folder
+  the last change of ADR 0021 therefore runs `just setup-camoufox` once (it
+  changes a released build in place and unpacks one with earlier changes
+  anew, from `KAGE_CAMOUFOX_ARCHIVE` or a download of 1.3 GB; it needs `node`, and `sudo` where the folder
   is root's). A container made anew from an image that holds the released
   archive needs it again. The Firefox sidecar's image is rebuilt instead.
 - **A profile's startup cache goes with the archive.** Firefox keeps the
@@ -1035,22 +1044,24 @@ need one to.
    `deploy/docker/sidecar.Dockerfile`, and the same three constants in
    `engine-firefox/src/host.ts`. `just setup-camoufox` (with
    `KAGE_CAMOUFOX_ARCHIVE=<path>` it keeps the archive for the next run).
-   It stops at the driver's focus change (ADR 0021): the tool refuses
+   It stops at Kage's changes of the driver (ADR 0021): the tool refuses
    any archive but the one it was written for. Set
    `CAMOUFOX_OMNI_SHA256` in the Dockerfile to the new build's own
    `omni.ja` (`sha256sum /opt/camoufox/omni.ja`), look whether
    `modules/juggler/content/main.js` still forces the focus
    (`overrideHasFocus`, `forceActiveState`) and whether a page has its
    focus back from a window it opened without the statement added to
-   `activateAndRun`, and either adapt
+   `activateAndRun`, whether Ctrl+P still calls
+   `PrintUtils.startPrintWindow` with no `windowDotPrintOpenWindowInfo`,
+   whether that script can still be read by a page, and whether
+   `CamoufoxWindow.sys.mjs` still holds a window's size, and either adapt
    `scripts/patch-camoufox-juggler.mjs` and set
    `CAMOUFOX_OMNI_PATCHED_SHA256` and `CAMOUFOX_OMNI_SHA256` in
-   `host.ts` to what it gives, or, where upstream no longer forces it,
-   delete the tool, its two checksums and its steps, and pin the
-   released archive in `host.ts`. A test keeps the Dockerfile and
+   `host.ts` to what it gives, or take out what upstream
+   no longer needs. A test keeps the Dockerfile and
    `host.ts` at the same values; the parity cases of F282 say whether a
    page hears another tab or window in front as a stock Firefox does. A
-   change of the driver beyond ADR 0021's three statements is the owner's.
+   change of the driver beyond ADR 0021's statements is the owner's.
 2. `just test-node`. The pinned-seed test shows what changed in generated
    fingerprints; the parity suite re-checks the coherence bar, the
    captures, the input path, user activation, a moved persona (a document

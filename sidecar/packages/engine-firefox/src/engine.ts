@@ -109,7 +109,7 @@ export function profilePaths(profileDir: string): ProfilePaths {
  *
  * Firefox keeps the compiled scripts of its own code in the profile and
  * trusts that cache for as long as the build's version and place are the
- * same. The driver's focus change alters its scripts and neither of the
+ * same. Kage's changes of the driver alter its scripts and neither of the
  * two, so a profile that last started under another archive goes on running
  * scripts that are no longer there: measured for `TargetRegistry.js`, on
  * every open. The profile therefore remembers the archive it last started

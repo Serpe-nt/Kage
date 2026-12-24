@@ -158,7 +158,7 @@ describe('engine-firefox pins (fingerprint-critical, see docs/versions.md)', () 
     await expect(detectHost(empty)).rejects.toMatchObject({ code: 'browser_launch_failed' });
   });
 
-  it("runs that build's own archive of its scripts with the driver's focus change and no other (ADR 0021)", async () => {
+  it("runs that build's own archive of its scripts with Kage's changes of the driver and no other (ADR 0021)", async () => {
     expect(host.omniSha256).toBe(CAMOUFOX_OMNI_SHA256);
     // The image and the setup script change the archive to the checksum the engine asks for.
     const dockerfile = await readFile(
