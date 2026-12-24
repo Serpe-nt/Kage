@@ -7174,7 +7174,7 @@
           },
           "key": {
             "type": "string",
-            "description": "The key as `KeyboardEvent.key` names it, for example `Enter`.",
+            "description": "The key as `KeyboardEvent.key` names it, for example `Enter`. With\n`human: false` also a combination, for example `Control+A`. Refused\n(`validation_failed`) are the keys the browser takes for itself: `F1`,\n`F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is\nheld with them, `Alt` with nothing after it, and `Tab` with `Control`.",
             "maxLength": 40,
             "minLength": 1
           },

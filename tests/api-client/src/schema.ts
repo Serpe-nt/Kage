@@ -2867,7 +2867,13 @@ export interface components {
         PressStep: {
             /** @description See `click`. */
             human?: boolean | null;
-            /** @description The key as `KeyboardEvent.key` names it, for example `Enter`. */
+            /**
+             * @description The key as `KeyboardEvent.key` names it, for example `Enter`. With
+             *     `human: false` also a combination, for example `Control+A`. Refused
+             *     (`validation_failed`) are the keys the browser takes for itself: `F1`,
+             *     `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
+             *     held with them, `Alt` with nothing after it, and `Tab` with `Control`.
+             */
             key: string;
             /**
              * Format: int64
