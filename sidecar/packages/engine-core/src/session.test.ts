@@ -2171,7 +2171,7 @@ describe('the tab a request runs in (F96)', () => {
     }, 50);
     const result = await many;
     expect(result.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(result.documents.[0]).toBe(site('/a'));
+    expect(result.documents[0]).toBe(site('/a'));
     // The one that was read has its place whatever is left out.
     expect(result.documents.at(-1)).toBe(site(`/p${String(MAX_PAGE_DOCUMENTS + 4)}`));
     expect(result.documents_truncated).toBe(true);
@@ -2193,7 +2193,7 @@ describe('the tab a request runs in (F96)', () => {
     expect(over.final_url).toBe(site('/short'));
     expect(over.documents).toHaveLength(2);
     expect(over.documents_truncated).toBe(true);
-    expect(URL.canParse(over.documents.[1] ?? '')).toBe(false);
+    expect(URL.canParse(over.documents[1] ?? '')).toBe(false);
     expect(PageResultSchema.parse(over)).toEqual(over);
     // One the tab went on from is left out, and what follows it is listed.
     const passed = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
@@ -2278,8 +2278,8 @@ describe('the tab a request runs in (F96)', () => {
     expect(over.final_url).toBe(site('/ok'));
     expect(over.dom_html).not.toBeNull();
     expect(over.documents).toHaveLength(3);
-    expect([over.documents.[0], over.documents.[2]]).toEqual([site('/start'), site('/204')]);
-    expect(isWords(over.documents.[1])).toBe(true);
+    expect([over.documents[0], over.documents[2]]).toEqual([site('/start'), site('/204')]);
+    expect(isWords(over.documents[1])).toBe(true);
     expect([over.documents_truncated, over.documents_unanswered]).toEqual([true, []]);
     expect(PageResultSchema.parse(over)).toEqual(over);
     // It stands in the last place of a list that is full. (The page answers its reads
@@ -2297,7 +2297,7 @@ describe('the tab a request runs in (F96)', () => {
     }, 50);
     const many = await full;
     expect(many.documents).toHaveLength(MAX_PAGE_DOCUMENTS);
-    expect(many.documents.[0]).toBe(site('/a'));
+    expect(many.documents[0]).toBe(site('/a'));
     expect(many.documents.slice(-3)).toEqual([
       site(`/p${String(MAX_PAGE_DOCUMENTS - 1)}`),
       site('/one'),
@@ -2315,7 +2315,7 @@ describe('the tab a request runs in (F96)', () => {
     };
     const between = await navigate(on, site('/a'));
     expect(between.documents).toHaveLength(3);
-    expect(isWords(between.documents.[1])).toBe(true);
+    expect(isWords(between.documents[1])).toBe(true);
     // As many of them as a result lists are all named. One more, and it says
     // so in place of what it leaves out: the first ones, which the text was
     // likeliest read from, and the last are named.
@@ -6349,7 +6349,7 @@ describe('a page that stops answering (F103)', () => {
       // The timeout is booked where it ran out; the page's own error is
       // the later address's, which the tab still waits for.
       expect(result?.unanswered_url, String(readsWait)).toBe(dead);
-      const unheard = result?.documents_unanswered.map((at) => result.documents.[at]);
+      const unheard = result?.documents_unanswered.map((at) => result.documents[at]);
       expect(unheard, String(readsWait)).toEqual([dead, later]);
       expect(result?.error?.message).toContain(later);
     }

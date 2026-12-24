@@ -2083,11 +2083,11 @@ async fn a_link_answered_with_a_file_is_one_request_and_the_tab_stays() {
             json!({
                 "error": {
                     "code": "aborted",
-                    "message": "the link led to no page: a download is starting, or the answer held no document",
+                    "message": "the answer is a file",
                     "net_error": null,
                 },
                 "status": null, "title": null, "headers": [], "dom_html": null, "raw_body": null,
-                "links": null,
+                "links": null, "download": { "file_name": null },
                 // Over a redirect nothing names: no page sent the tab on.
                 "documents": [Api::url("/bin"), Api::url("/bin.zip")],
                 "documents_unanswered": [], "documents_truncated": false,

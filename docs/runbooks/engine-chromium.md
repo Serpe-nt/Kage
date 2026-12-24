@@ -337,10 +337,7 @@ suite fails on it, because the recorded baseline passed. When the share
 rises, find the trait before touching the threshold: compare with a stock
 browser of the same major on the same host, against a copy of CreepJS served
 locally. Raise the threshold only when the stock browser shows the same. The
-sidecar judges at the threshold the request names (contract 1.12.0), and a
-sidecar of before refuses a run with a `creepjs` page: upgrade both together,
-above all with such a page in `selftest.browser.pages`, whose scheduled runs
-it would refuse as well.
+sidecar judges at the threshold the request names.
 
 ```bash
 kage selftest browser --proxy <proxy id>
