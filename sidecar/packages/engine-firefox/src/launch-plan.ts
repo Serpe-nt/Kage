@@ -239,6 +239,29 @@ export function shownWindow(config: CamoufoxConfig): CamoufoxConfig {
   return shown;
 }
 
+/** The touch points a Windows touch screen reports to Firefox. */
+const TOUCH_SCREEN_POINTS = 10;
+
+/**
+ * The touch screen of a Windows persona as a Windows machine has one: none
+ * or ten points (F62).
+ *
+ * `camoufox-js` draws 1 or 2 points for some Windows devices. Firefox 156
+ * shows a page 0, 1 or 5 (`nsRFPService::CollapseMaxTouchPoints`, on by
+ * default, and the build passes the configured count through it), so ten
+ * read as 5 and a drawn 1 no longer as 1. By Mozilla's source, not measured
+ * on a real Windows Firefox.
+ *
+ * Like {@link shownWindow} it holds from a persona's next start on, and the
+ * document keeps what was drawn.
+ */
+export function shownTouch(os: ClaimedOs, config: CamoufoxConfig): CamoufoxConfig {
+  const points = config['navigator.maxTouchPoints'];
+  return os === 'windows' && typeof points === 'number' && points > 0
+    ? { ...config, 'navigator.maxTouchPoints': TOUCH_SCREEN_POINTS }
+    : config;
+}
+
 /** Splits a text into the chunks of one variable family (`<prefix>1`, `<prefix>2`, …). */
 function chunked(prefix: string, text: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -310,7 +333,8 @@ export function localeConfig(request: OpenContextRequest): CamoufoxConfig {
  * the build declares `removed` (the canvas and glyph-spacing seeds,
  * `disableTheming` and others, which Camoufox 156 dropped) has no effect
  * and is left out, and so are the keys of {@link NEVER_APPLIED}. The
- * window goes where the build can show it ({@link shownWindow}). The
+ * window goes where the build can show it ({@link shownWindow}), and a touch
+ * screen `camoufox-js` drew is a Windows one ({@link shownTouch}). The
  * document itself keeps all of it as it was generated.
  *
  * @param pdfPath where the browser writes a printed page.
@@ -343,8 +367,12 @@ export function launchPlan(
     throw new EngineError('internal', 'the host reports no usable CPU');
   }
   const generated = generatedOf(document);
+  const placed = shownWindow(generated.config);
+  // The second generator writes the count Firefox 156 shows (ADR 0019); only
+  // its documents say which draw they are.
+  const shown = generated.draw === undefined ? shownTouch(document.claimed_os, placed) : placed;
   const config: CamoufoxConfig = Object.fromEntries(
-    Object.entries({ ...shownWindow(generated.config), ...localeConfig(request) }).filter(
+    Object.entries({ ...shown, ...localeConfig(request) }).filter(
       ([key]) => !host.removedProperties.has(key) && !NEVER_APPLIED.includes(key),
     ),
   );

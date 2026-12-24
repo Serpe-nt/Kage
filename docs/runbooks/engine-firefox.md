@@ -289,6 +289,23 @@ Measured in M5 over 200 seeds per system:
   A count the rule does not know leaves the draw as the launcher has it, and
   the sidecar logs `no computer Kage knows has this many processors`: add
   the count there, with its source. A stored persona stays as it is.
+- **Touch screens (F62).** `camoufox-js` draws 0 touch points for 88.6 % of
+  its Windows devices, 2 for 8.6 % and 1 for 2.9 %, from few records. A
+  Windows touch screen has ten, so the launch plan sends 10 for each of the
+  others (`shownTouch`), and a page reads 5: Firefox 156 collapses every
+  count above one (`nsRFPService::CollapseMaxTouchPoints`, on by default),
+  and the build passes its own through the same function. How many personas
+  have a touch screen stays as the generator draws it. With one, the build
+  adds `TouchEvent` and `(any-pointer: coarse)`; `(pointer: fine)` stays and
+  `ontouchstart` is absent, as on a Windows touch laptop. All of it by
+  Mozilla's source and the build's patches, not measured on a real Windows
+  or Mac Firefox.
+- **The colour gamut of a Mac (F62).** A macOS persona with a colour depth of
+  30 does not match `(color-gamut: p3)`, and that is no tell: no Firefox 156
+  does. `Screen::GetColorGamut` (`widget/Screen.cpp`) answers sRGB on every
+  system until Mozilla's bug 1771373 is done. By Mozilla's source, not
+  measured on a real Windows or Mac Firefox. Look again when a new build
+  comes.
 
 M6 decides whether a pool of twenty personas needs more variety than this
 (a screen constraint per persona is the lever that exists).
@@ -383,11 +400,6 @@ probe's check").
   with "EME has been preffed off", where a desktop Firefox fetches the
   module at first use (a follow-up: the preference and a download through
   the proxy).
-- A macOS persona with a colour depth of 30 does not match
-  `(color-gamut: p3)`, which a Mac with such a display does (a follow-up).
-- The generator gives 13 % of its Windows devices a `maxTouchPoints` of 1
-  or 2; a Windows machine reports 0, or 10 with a touch screen (a
-  follow-up, in the generator's data).
 - `pageshow.persisted` is never true after back and forward: the driver
   turns the back-forward cache off (upstream's own list of what remains
   visible, row 106), and `camoufox.cfg` does too.
