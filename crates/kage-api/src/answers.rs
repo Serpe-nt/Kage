@@ -37,8 +37,6 @@ const SOMETIMES_ABSENT: [(&str, &str); 10] = [
     ("PersonaAdminView", "fingerprint"),
     // A problem answered before the request had an id.
     ("Problem", "request_id"),
-    // When the verdict is about another address than the one asked for.
-    ("RobotsView", "url"),
 ];
 
 const SCHEMAS: &str = "#/components/schemas/";

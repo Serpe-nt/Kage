@@ -54,10 +54,7 @@ pub use egress::{
     DEFAULT_PLAIN_USER_AGENT, DirectEgressConfig, EgressConfig, EgressMode, MAX_DIRECT_PERSONAS,
     MAX_PLAIN_USER_AGENT, MAX_PRIVATE_NAMES,
 };
-pub use extract::{
-    CacheConfig, ExtractConfig, MAX_ROBOTS_AGENTS, MAX_ROBOTS_BYTES, MAX_SCOUT_QUARANTINE,
-    RobotsConfig,
-};
+pub use extract::{CacheConfig, ExtractConfig};
 pub use http::{
     BrowserSelftestConfig, ChromiumEngineConfig, EnginesConfig, FirefoxEngineConfig, HttpConfig,
     HttpSelftestConfig, LikeHeadlessWarnConfig, MAX_REDIRECTS_LIMIT, MAX_SELFTEST_PAGES,
@@ -473,9 +470,6 @@ pub struct Config {
     /// Extraction: what `include: ["extract"]` returns.
     #[serde(default)]
     pub extract: ExtractConfig,
-    /// `robots.txt`: how long an answer is kept and whom Kage answers to.
-    #[serde(default)]
-    pub robots: RobotsConfig,
     /// The response cache.
     #[serde(default)]
     pub cache: CacheConfig,
@@ -702,13 +696,8 @@ impl Config {
         egress::validate(&self.egress).map_err(ConfigError::Invalid)?;
         self.host_engines()?;
         self.firefox_generator()?;
-        extract::validate(
-            self.extract,
-            &self.robots,
-            &self.cache,
-            self.artifacts.retention_days,
-        )
-        .map_err(ConfigError::Invalid)?;
+        extract::validate(self.extract, &self.cache, self.artifacts.retention_days)
+            .map_err(ConfigError::Invalid)?;
         self.provider_secret()
     }
 

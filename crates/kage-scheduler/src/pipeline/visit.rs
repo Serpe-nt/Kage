@@ -108,9 +108,8 @@ pub(super) fn of(
     console_asked: bool,
 ) -> Visit {
     let page = last.and_then(|last| last.page.as_deref());
-    // Nothing read from a hop the guard refused is kept (spec §19), nor of
-    // one a `robots.txt` disallows.
-    let readable = !matches!(outcome, Outcome::SsrfDenied | Outcome::RobotsDenied);
+    // Nothing read from a hop the guard refused is kept (spec §19).
+    let readable = outcome != Outcome::SsrfDenied;
     Visit {
         pacing: Some(pacing),
         behavior: last

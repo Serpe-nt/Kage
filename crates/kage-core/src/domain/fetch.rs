@@ -189,34 +189,6 @@ pub struct PersonaSummary {
     pub country: Option<CountryCode>,
 }
 
-/// robots.txt verdict reported on every result (spec §14).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RobotsVerdict {
-    /// Whether robots.txt was fetched (policy `ignore` skips it).
-    pub fetched: bool,
-    /// Whether the URL is allowed.
-    pub allowed: bool,
-    /// The rule that decided, if any.
-    #[serde(default)]
-    pub matched_rule: Option<String>,
-    /// `Crawl-delay` in seconds, if declared.
-    #[serde(default)]
-    pub crawl_delay: Option<f64>,
-    /// The address the verdict is about, when it is not the one that was
-    /// asked for: where a redirect led (F53), or an address of a flow.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-impl RobotsVerdict {
-    /// The same verdict, said to be about `url`.
-    #[must_use]
-    pub fn about(mut self, url: &url::Url) -> Self {
-        self.url = Some(url.to_string());
-        self
-    }
-}
-
 string_enum! {
     /// Which connection a request or its bytes left through (spec §25):
     /// never an address, only which kind.
@@ -631,8 +603,6 @@ pub struct FetchRecord {
     pub persona: Option<PersonaSummary>,
     /// Block report when the outcome is a block.
     pub block: Option<Block>,
-    /// robots.txt verdict.
-    pub robots: Option<RobotsVerdict>,
     /// Whether this result was served from the response cache.
     pub cached: bool,
     /// When the page of a result that was served from the cache was
@@ -667,7 +637,7 @@ mod tests {
         ArtifactEncoding, ArtifactKind, ArtifactRef, BehaviorDone, CaptureNote, ConsoleEntry,
         ContentHash, FetchRecord, Header, InvalidContentHash, MAX_CONSOLE_ENTRIES,
         MAX_CONSOLE_TEXT_BYTES, MissingPart, PacingApplied, PersonaSummary, REDACTED_COOKIE,
-        RobotsVerdict, SavedFile, Timing, Visit, redact_set_cookie,
+        SavedFile, Timing, Visit, redact_set_cookie,
     };
     use crate::domain::{ClaimedOs, Engine};
     use crate::ids::{ArtifactId, PersonaId, RequestId, ResultId};
@@ -733,22 +703,6 @@ mod tests {
 
     #[test]
     fn stored_json_shapes_round_trip() {
-        let robots = RobotsVerdict {
-            fetched: true,
-            allowed: false,
-            matched_rule: Some("Disallow: /private".to_owned()),
-            crawl_delay: Some(2.0),
-            url: None,
-        };
-        let json = serde_json::to_string(&robots).unwrap();
-        assert_eq!(
-            serde_json::from_str::<RobotsVerdict>(&json).unwrap(),
-            robots
-        );
-        let minimal: RobotsVerdict =
-            serde_json::from_str(r#"{"fetched":false,"allowed":true}"#).unwrap();
-        assert_eq!(minimal.matched_rule, None);
-
         let persona = PersonaSummary {
             id: PersonaId::new(),
             engine: Engine::Firefox,
@@ -838,7 +792,6 @@ mod tests {
             ],
             persona: None,
             block: None,
-            robots: None,
             cached: false,
             cached_at: None,
             reason: None,

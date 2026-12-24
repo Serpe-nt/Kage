@@ -98,9 +98,6 @@ pub enum Left {
     /// The guard against requests into private networks refuses it (spec
     /// §19): it is never asked for.
     Guard,
-    /// The site's `robots.txt` disallows it and the site's policy keeps
-    /// to the file (spec §14): it is never asked for.
-    Robots,
     /// No request can be made for it: an address longer than a request
     /// may name (F139). It is never asked for.
     InvalidUrl,
@@ -113,7 +110,6 @@ impl Left {
             Self::Scope(skip) => skip.as_str(),
             Self::AlreadyRead => "already_read",
             Self::Guard => "ssrf_denied",
-            Self::Robots => "robots_denied",
             Self::InvalidUrl => "invalid_url",
         }
     }
@@ -125,9 +121,6 @@ impl Left {
         }
         if name == "ssrf_denied" {
             return Some(Self::Guard);
-        }
-        if name == "robots_denied" {
-            return Some(Self::Robots);
         }
         if name == "invalid_url" {
             return Some(Self::InvalidUrl);
@@ -632,14 +625,6 @@ impl Frontier {
     /// Returns whether it was waiting.
     pub fn refuse(&mut self, id: EntryId) -> bool {
         self.leave(id, Left::Guard)
-    }
-
-    /// Leaves out a page that waits because the site's `robots.txt`
-    /// disallows its address and the site's policy keeps to the file: it
-    /// is never asked for and does not count against `max_pages`. Returns
-    /// whether it was waiting.
-    pub fn disallow(&mut self, id: EntryId) -> bool {
-        self.leave(id, Left::Robots)
     }
 
     /// Leaves out a page that waits and no request can be made for (its

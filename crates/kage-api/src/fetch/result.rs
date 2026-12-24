@@ -24,8 +24,7 @@ use chrono::{DateTime, Utc};
 use kage_browser::contract::{BodyEncoding, PageResult, ScrollEnd};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ClaimedOs, ConsentDone, ConsoleEntry, Exit,
-    FetchRecord, Header, Level, PacingApplied, PersonaSummary, Render, RobotsVerdict, Timing,
-    Visit,
+    FetchRecord, Header, Level, PacingApplied, PersonaSummary, Render, Timing, Visit,
 };
 use kage_core::ids::{ApiKeyId, ArtifactId, PersonaId, RequestId};
 use kage_core::outcome::{Block, Outcome};
@@ -80,8 +79,6 @@ pub(crate) enum OutcomeField {
     Timeout,
     /// The guard refused a redirect hop.
     SsrfDenied,
-    /// robots.txt disallows the URL and the policy enforces it.
-    RobotsDenied,
 }
 
 impl From<Outcome> for OutcomeField {
@@ -97,7 +94,6 @@ impl From<Outcome> for OutcomeField {
             Outcome::ProviderError => Self::ProviderError,
             Outcome::Timeout => Self::Timeout,
             Outcome::SsrfDenied => Self::SsrfDenied,
-            Outcome::RobotsDenied => Self::RobotsDenied,
         }
     }
 }
@@ -220,10 +216,8 @@ pub(crate) struct AttemptView {
     /// proxy's), `too_many_redirects` (more redirects than
     /// `http.max_redirects`, at every level), `redirect_denied` (a
     /// redirect to an address a crawl's `deny` names: not followed at
-    /// levels 0 and 1), `robots_unavailable` (a redirect to a site whose
-    /// enforced `robots.txt` was not known: not followed, and the attempt
-    /// made again once it is), `redirect_scout` (a level-1 redirect to a
-    /// site whose `robots.txt` scout the persona is, or that knows its
+    /// levels 0 and 1), `redirect_scout` (a level-1 redirect to a site whose
+    /// scout, which reads none of its pages, the persona is, or that knows its
     /// address as a plain exit: not followed, and the attempt made again by
     /// another persona), `cors_refused` (the site does not let the page's
     /// script send its request, or follow its redirect, to another origin, or
@@ -581,9 +575,7 @@ pub(crate) struct FetchResult {
     /// `domain_paused`,
     /// `server_errors` (the site paused itself with its own 5xx and
     /// timeouts, at any level: the pause ends after the fetch would have
-    /// waited; `retry_at` is its end), `crawl_delay` (level 0 keeps to
-    /// the `Crawl-delay` of the site's enforced robots.txt, and the next
-    /// page may start only after the fetch would have waited),
+    /// waited; `retry_at` is its end),
     /// `egress_unsafe`,
     /// `bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the
     /// persona's proxy refused the tunnel to the target: nothing was
@@ -593,31 +585,24 @@ pub(crate) struct FetchResult {
     /// redirects than `http.max_redirects`, at every level),
     /// `redirect_denied` (a crawl's page redirected to an address its
     /// `deny` names, `final_url`: nothing of it is kept),
-    /// `robots_unavailable` (the `robots.txt` of an address the request
-    /// reached, `final_url`, could not be had; a `POST` that a redirect
-    /// led to one whose file nobody had ends so at once: it is never sent
-    /// again), `redirect_scout` (a redirect led to a site whose
-    /// `robots.txt` scout the persona is, or that knows its address as a
-    /// plain exit: the request was a `POST`, or no other persona could make
-    /// it),
-    /// `cors_refused` (the site does not let the page's script send its
-    /// request, or follow its redirect, to another origin, or a redirect
-    /// leads a page on `https` to plain `http`),
-    /// `tab_closed` (a flow whose tab closed before it was done, as a page
-    /// can in Firefox: not tried again), `flow_interrupted` (a flow cut off
-    /// under it once it had acted on a page: not tried again, so that
-    /// nothing is sent twice), `browser_ended` (the same before it had),
+    /// `redirect_scout` (a redirect led to a site whose scout the persona is,
+    /// or that knows its address as a plain exit: the request was a `POST`, or
+    /// no other persona could make it), `cors_refused` (the site does not let
+    /// the page's script send its request, or follow its redirect, to another
+    /// origin, or a redirect leads a page on `https` to plain `http`),
+    /// `tab_closed` (a flow whose tab closed before it was done, as a page can
+    /// in Firefox: not tried again), `flow_interrupted` (a flow cut off under
+    /// it once it had acted on a page: not tried again, so that nothing is
+    /// sent twice), `browser_ended` (the same before it had),
     /// `answer_too_large` (what the browser captured of the page, or of all
     /// the steps of a flow, is more than the 128 MiB Kage reads of it: nothing
     /// of it is kept, and it is not tried again. The site was asked, and what
     /// a flow had clicked or sent by then is done. Ask for less: fewer steps
-    /// that capture, a smaller `xhr.max_bytes`),
-    /// `timeout`, `interrupted`
-    /// (the server stopped while the page was being read), `worker_lost`
-    /// (its job lost five workers in a row),
-    /// `hop_exit_unavailable` (a level-0 redirect to another site whose own
-    /// plain exit could not carry traffic now: the hop was not asked for,
-    /// and never from another address) and others.
+    /// that capture, a smaller `xhr.max_bytes`), `timeout`, `interrupted` (the
+    /// server stopped while the page was being read), `worker_lost` (its job
+    /// lost five workers in a row), `hop_exit_unavailable` (a level-0 redirect
+    /// to another site whose own plain exit could not carry traffic now: the
+    /// hop was not asked for, and never from another address) and others.
     pub(crate) reason: Option<String>,
     /// When asking again is worth it, when Kage knows: the end of a
     /// domain's pause or of a persona's cooldown.
@@ -695,9 +680,6 @@ pub(crate) struct FetchResult {
     pub(crate) attempts: Vec<AttemptView>,
     /// Who blocked and how, when the outcome is a block.
     pub(crate) block: Option<BlockView>,
-    /// What the site's `robots.txt` says of the address. Null for a
-    /// request that ended before it was looked at (a refused URL).
-    pub(crate) robots: Option<RobotsView>,
     /// The pacing that applied to the request. For a result served from
     /// the cache it is the request's own, which waited for nobody.
     pub(crate) pacing: Option<PacingView>,
@@ -721,49 +703,6 @@ pub(crate) struct FetchResult {
     /// of a job never have it, and a page served from the cache is no visit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) advisories: Vec<Advisory>,
-}
-
-/// What the site's `robots.txt` says of the address (spec §14).
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
-pub(crate) struct RobotsView {
-    /// Whether the verdict is the file's. False when nothing is known of
-    /// it: the site's policy never asks for it (the default), the request
-    /// said `ignore`, or the site's scout has not brought it yet; and when
-    /// the file could not be had (it is kept as unreachable for
-    /// `robots.error_ttl`, or no scout could bring it), which disallows the
-    /// address.
-    pub(crate) fetched: bool,
-    /// Whether the file allows the address; true when nothing is known,
-    /// false when the file could not be had (RFC 9309 §2.3.1.4): every page
-    /// refused `robots_unavailable` or `robots_no_scout` where the file is
-    /// enforced, and a page of a site that reports a file kept as
-    /// unreachable. Under `report` a page that is not allowed is fetched all
-    /// the same.
-    pub(crate) allowed: bool,
-    /// The line that decided, as `Allow: <pattern>` or `Disallow:
-    /// <pattern>`; null when no rule matched.
-    #[schema(example = "Disallow: /private")]
-    pub(crate) matched_rule: Option<String>,
-    /// The `Crawl-delay` of the group that applies, in seconds. Kept to
-    /// only where the file is enforced.
-    pub(crate) crawl_delay: Option<f64>,
-    /// The address the verdict is about, when it is not the one that was
-    /// asked for: one a redirect led to, a later `goto` of a flow, or
-    /// where the flow ended. Left out otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) url: Option<String>,
-}
-
-impl From<&RobotsVerdict> for RobotsView {
-    fn from(verdict: &RobotsVerdict) -> Self {
-        Self {
-            fetched: verdict.fetched,
-            allowed: verdict.allowed,
-            matched_rule: verdict.matched_rule.clone(),
-            crawl_delay: verdict.crawl_delay,
-            url: verdict.url.clone(),
-        }
-    }
 }
 
 /// A heading of a page's main content.
@@ -1304,7 +1243,6 @@ pub(crate) fn from_report(
             .map(|attempt| viewer.attempt(attempt))
             .collect(),
         block: report.block.as_ref().map(BlockView::from),
-        robots: report.robots.as_ref().map(RobotsView::from),
         pacing: visit.pacing,
         behavior: visit.behavior,
         session_id: session.map(str::to_owned),
@@ -1372,7 +1310,6 @@ pub(crate) fn from_stored(
             .map(|attempt| viewer.attempt(attempt))
             .collect(),
         block: record.block.as_ref().map(BlockView::from),
-        robots: record.robots.as_ref().map(RobotsView::from),
         pacing: visit.pacing,
         behavior: visit.behavior,
         session_id: session.map(str::to_owned),
@@ -1392,8 +1329,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ARTIFACT_PREFIX, ExtractView, FetchAccepted, RobotsView, Viewer, artifact_handle,
-        artifacts_of, extract_of, parse_artifact, xhr_of,
+        ARTIFACT_PREFIX, ExtractView, FetchAccepted, Viewer, artifact_handle, artifacts_of,
+        extract_of, parse_artifact, xhr_of,
     };
     use crate::handle::Handles;
 
@@ -1571,32 +1508,6 @@ mod tests {
         // Nothing stored, or something this release cannot read: null.
         assert!(extract_of(None).is_none());
         assert!(extract_of(Some(&json!({ "title": "x" }))).is_none());
-    }
-
-    #[test]
-    fn a_robots_verdict_is_returned_as_it_was_reported() {
-        let verdict = kage_core::domain::RobotsVerdict {
-            fetched: true,
-            allowed: false,
-            matched_rule: Some("Disallow: /private".to_owned()),
-            crawl_delay: Some(2.5),
-            url: None,
-        };
-        assert_eq!(
-            serde_json::to_value(RobotsView::from(&verdict)).unwrap(),
-            json!({
-                "fetched": true,
-                "allowed": false,
-                "matched_rule": "Disallow: /private",
-                "crawl_delay": 2.5,
-            })
-        );
-        // One of another address than the one asked for says which.
-        let hop = url::Url::parse("https://example.org/private/a").unwrap();
-        assert_eq!(
-            serde_json::to_value(RobotsView::from(&verdict.about(&hop))).unwrap()["url"],
-            "https://example.org/private/a"
-        );
     }
 
     #[test]

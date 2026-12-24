@@ -54,7 +54,7 @@ pub struct CrawlConfig {
     #[serde(default = "default_near_duplicate_bits")]
     pub near_duplicate_bits: u32,
     /// Most sitemap files a crawl with `use_sitemaps` reads per site: the
-    /// one at `/sitemap.xml` and those an index or a `robots.txt` names.
+    /// one at `/sitemap.xml` and those an index names.
     #[serde(default = "default_max_sitemaps")]
     pub max_sitemaps: u32,
     /// Most addresses read from one sitemap file.
