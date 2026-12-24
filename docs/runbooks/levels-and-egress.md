@@ -563,7 +563,7 @@ caller.
    which the breaker never counts); a query or rule of your own that says
    `render="browser"` reads `level=~"2|3"`, and `render="http"`
    `level=~"0|1"`. `kage_scheduler_in_flight` keeps its `render`.
-7. **The response cache starts empty in effect.** Its key is at version 2
+7. **The response cache starts empty in effect.** Its key changed with 2.0
    (the level replaces the render): no entry of 1.x is served.
 8. Apply the migrations (the compose stack's `migrate` service does it;
    0017 adds `requests.level`, `attempts.exit` and
