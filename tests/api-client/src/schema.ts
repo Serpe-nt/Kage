@@ -1428,8 +1428,8 @@ export interface components {
             duplicates: number;
             /**
              * @description Why the crawl stopped reading: `completed` (nothing inside its
-             *     scope is left), `max_pages`, `cancelled` or `expired`; null while it
-             *     goes on.
+             *     scope is left), `max_pages`, `cancelled` or `expired`; null until the
+             *     job has ended.
              * @example completed
              */
             ended: string | null;

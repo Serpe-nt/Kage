@@ -218,7 +218,8 @@ version's date is the day, in UTC, its tag was made.
 - **An answer that shows a job before its end no longer lists the event of
   that end (F404).** A job that ended while `GET /v1/jobs/{id}` was answered
   could be shown as `running` or `paused` with its `job.completed` already
-  delivered.
+  delivered. Nor does such an answer say in `crawl.ended` why a crawl stopped
+  reading before the crawl's job has ended (F419).
 - **A flow's request does not stay open for good when the store fails as it
   is ended (F383).** A flow that was cancelled, expired or could not be run
   ended without its request when that request could not be read or ended:

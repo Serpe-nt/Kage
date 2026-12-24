@@ -5316,7 +5316,9 @@ of its last attempt (the error when the receiver did not answer:
 `tls` for a handshake the receiver's TLS refused or whose certificate Kage
 refused, F208, `unresolved`, `address_denied`, `transport`); every attempt is a row of the store
 (`webhook_attempts`), which the log reads (jobs-10). An answer that shows
-the job before its end does not list the event of that end (F404). What waits survives a
+the job before its end does not list the event of that end (F404), nor does
+it say why a crawl stopped reading: `crawl.ended` is null until the job has
+ended (F419). What waits survives a
 restart.
 
 **Retention.** A finished job, its items, their requests, results and
