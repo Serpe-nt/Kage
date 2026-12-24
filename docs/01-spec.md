@@ -5427,7 +5427,10 @@ every tab is taken) is waited out, and where the pace of a site is slow and
 sound jobs want it too, two of these jobs may give way to each other several
 times. A job that is over (cancelled, past its deadline) is claimed beside any
 other to be ended, and counts beside others only while its last pages are
-finished. Kage drops the pages that runner had under way, a fetch it carried
+finished. That holds for one that lost five workers or more as well: if the
+ending of a job itself took the server down, nothing would bound that, and a
+job on its last chance beside it would end with it (F472).
+Kage drops the pages that runner had under way, a fetch it carried
 on included; a browser finishes the step it is in, which the next claim's
 visit may meet. The records
 of a request (its attempts, its result) are not the job's and are written
