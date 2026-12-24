@@ -800,6 +800,10 @@ version's date is the day, in UTC, its tag was made.
   `scheduler.breaker_trial_timeout` (10 min) and then gave it back ended the
   trial of the request let through after it, and a third request went to the
   site at once.
+- **Two servers on one database send one trial to a paused site, not two
+  (F451).** Each could choose a request as the trial at the same moment, and
+  both went. The one that comes second is refused `domain_paused` now, with
+  the moment to ask again, and a job's item waits for it.
 
 ## [2.2.0] - 2026-12-23
 

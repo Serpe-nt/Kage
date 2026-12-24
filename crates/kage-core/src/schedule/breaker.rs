@@ -105,6 +105,17 @@ impl DomainBreaker {
         self.updated_at = now;
     }
 
+    /// Makes the request that leaves at `now` the trial when the breaker
+    /// lets one through, and says what the breaker says to it: `Paused` when
+    /// another request took the trial first.
+    pub fn take_trial(&mut self, now: DateTime<Utc>, rules: &BreakerRules) -> Admission {
+        let admission = self.admission(now, rules);
+        if admission == Admission::Trial {
+            self.begin_trial(now);
+        }
+        admission
+    }
+
     /// The pause the breaker would open with now: the first pause, doubled
     /// for every time it opened since the domain last answered well, at
     /// most the longest pause.

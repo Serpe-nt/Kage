@@ -15,6 +15,7 @@ use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{BreakerState, DomainBreaker, IDLE_DOMAIN, Render};
 use kage_core::outcome::Outcome;
 use kage_core::persona::place;
+use kage_core::schedule::breaker::{Admission, BreakerChange};
 use kage_core::schedule::planner::{Completion, Leg, Refusal, Work};
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
@@ -207,8 +208,7 @@ async fn a_turn_that_nobody_used_leaves_nothing_behind() {
 }
 
 /// F440: a turn gives back its own trial of a paused site, not the one of a
-/// later request that was let through once the first one's time was up, nor
-/// one that another server's request began first.
+/// later request that was let through once the first one's time was up.
 #[tokio::test(start_paused = true)]
 async fn a_turn_gives_back_no_trial_but_its_own() {
     let site = "a.example";
@@ -243,30 +243,120 @@ async fn a_turn_gives_back_no_trial_but_its_own() {
     drop(second);
     settle().await;
     assert_eq!(trial(&world), None);
+    world.shut_down().await;
+}
 
-    // Another server's request is the trial while this one is counted.
-    tokio::time::sleep(Duration::from_hours(1)).await;
+/// F451: another server's request takes the trial of a paused site after
+/// this one was chosen as it: this one does not leave, is told what it
+/// would have been told a moment later, and leaves nothing behind, on none
+/// of a flow's sites. Where the site has answered the other meanwhile, this
+/// one goes.
+#[tokio::test(start_paused = true)]
+async fn a_request_whose_trial_another_server_took_does_not_leave() {
+    let sites = ["a.example", "b.example"];
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let rules = world.verdicts.breaker_rules(sites[0]);
+    for site in sites {
+        for _ in 0..rules.threshold {
+            let now = world.now();
+            let blocked = world.backend.breaker_block(site, &rules, now).await;
+            blocked.unwrap();
+        }
+    }
+    tokio::time::sleep(Duration::from_hours(3)).await;
+    let page = |world: &World| world.work(sites[0], Render::Browser, Priority::Sync);
+    let flow = |world: &World, from: &str, to: &str| {
+        let work = world.work(from, Render::Browser, Priority::Sync);
+        let later = Leg {
+            domain: to.to_owned(),
+            pacing: work.pacing,
+            active_hours: work.active_hours,
+            breaker_threshold: work.breaker_threshold,
+            breaker_pause: work.breaker_pause,
+            gap_floor: None,
+        };
+        Work {
+            legs: vec![later],
+            ..work
+        }
+    };
+    let trials =
+        |world: &World| sites.map(|it| world.backend.breaker(it).unwrap().trial_started_at);
+    let read = |world: &World| {
+        sites.map(|site| {
+            let state = world.backend.domain_state(id(0), site);
+            state.map_or((0, None), |state| {
+                (state.requests_today, state.last_request_at)
+            })
+        })
+    };
+    // Asks for `work`, and has another server's request take the trial of
+    // `site` while this one is counted on its first site. An hour on, the
+    // sites' own pacing holds nothing back.
+    let overtaken = async |world: &World, work: Work, site: &str, answers: bool| {
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        let counting = Arc::new(Notify::new());
+        world.backend.hold_counting(Some(Arc::clone(&counting)));
+        let scheduler = Arc::clone(&world.scheduler);
+        let caller = tokio::spawn(async move { scheduler.acquire(work).await });
+        settle().await;
+        assert_eq!(world.scheduler.in_flight(Render::Browser), 1);
+        world.backend.hold_counting(None);
+        let other = world.now();
+        let taken = world.backend.dispatched(id(9), site, Some(rules), other);
+        assert_eq!(taken.await.unwrap().admission, Some(Admission::Trial));
+        if answers {
+            let closed = world.backend.breaker_success(site, other).await;
+            assert_eq!(closed.unwrap(), BreakerChange::Closed);
+        }
+        counting.notify_one();
+        (caller.await.unwrap(), other)
+    };
+    let timeout = Span::from_std(rules.trial_timeout).unwrap();
+
+    // Two flows that cross take the sites' trials in one order, so that
+    // they cannot each keep the other from its second one.
     let counting = Arc::new(Notify::new());
     world.backend.hold_counting(Some(Arc::clone(&counting)));
     let scheduler = Arc::clone(&world.scheduler);
-    let asked = work(&world);
-    let caller = tokio::spawn(async move { scheduler.acquire(asked).await });
+    let work = flow(&world, sites[1], sites[0]);
+    let caller = tokio::spawn(async move { scheduler.acquire(work).await });
     settle().await;
-    assert_eq!(world.scheduler.in_flight(Render::Browser), 1);
-    world.backend.hold_counting(None);
-    let other = world.now();
-    world
-        .backend
-        .dispatched(id(9), site, Some(rules), other)
-        .await
-        .unwrap();
-    assert_eq!(trial(&world), Some(other));
     counting.notify_one();
-    let late = caller.await.unwrap().unwrap();
-    assert!(late.dispatch().trial && late.dispatch().at < other);
-    drop(late);
     settle().await;
-    assert_eq!(trial(&world), Some(other));
+    assert!(matches!(trials(&world), [Some(_), None]));
+    world.backend.hold_counting(None);
+    counting.notify_one();
+    drop(caller.await.unwrap().unwrap());
+    settle().await;
+    assert_eq!(trials(&world), [None; 2]);
+
+    // The second site of a flow: the first one's trial goes back as well.
+    let work = flow(&world, sites[0], sites[1]);
+    let (answer, other) = overtaken(&world, work, sites[1], false).await;
+    let refused = answer.unwrap_err();
+    assert_eq!(refused.reason, Refusal::DomainPaused);
+    assert_eq!(refused.retry_at, Some(other + timeout));
+    settle().await;
+    assert_eq!(trials(&world), [None, Some(other)]);
+    assert_eq!(read(&world), [(0, None); 2]);
+    assert_eq!(world.scheduler.in_flight(Render::Browser), 0);
+
+    let work = page(&world);
+    let (answer, other) = overtaken(&world, work, sites[0], false).await;
+    let refused = answer.unwrap_err();
+    assert_eq!(refused.reason, Refusal::DomainPaused);
+    assert_eq!(refused.retry_at, Some(other + timeout));
+    settle().await;
+    assert_eq!(trials(&world)[0], Some(other));
+    assert_eq!(read(&world)[0], (0, None));
+
+    // The other server's request came back with an answer.
+    let work = page(&world);
+    let (answer, _) = overtaken(&world, work, sites[0], true).await;
+    let grant = answer.unwrap();
+    assert_eq!(read(&world)[0], (1, Some(grant.dispatch().at)));
+    grant.complete(ANSWERED);
     world.shut_down().await;
 }
 

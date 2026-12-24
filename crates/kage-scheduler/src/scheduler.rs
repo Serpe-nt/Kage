@@ -601,7 +601,9 @@ impl Scheduler {
             reported: false,
         };
         // Counted before the next pass plans: the daily cap and the trial
-        // of a half-open breaker hold for whatever is decided next.
+        // of a half-open breaker hold for whatever is decided next. One
+        // whose trial another server's request took first does not leave,
+        // and what it was counted as goes back (F451).
         let counted = self.book(&mut grant, now).await;
         let sender = self.inner().waiting.remove(&ticket);
         match (counted, sender) {
@@ -620,14 +622,10 @@ impl Scheduler {
                 // gives the persona back and what was counted.
                 let _ = sender.send(Answer::Go(grant));
             }
-            (Err(error), sender) => {
-                tracing::warn!(%error, "an attempt could not be counted and does not leave");
+            (Err(refused), sender) => {
                 drop(grant);
                 if let Some(sender) = sender {
-                    let _ = sender.send(Answer::Refused(Refused {
-                        reason: Refusal::NoPersona,
-                        retry_at: None,
-                    }));
+                    let _ = sender.send(Answer::Refused(refused));
                 }
             }
             (Ok(()), None) => drop(grant),
@@ -636,25 +634,45 @@ impl Scheduler {
 
     /// Counts an attempt that leaves at `now` on its site and, for a flow,
     /// on every later one as a request of its own (F101), and keeps on the
-    /// grant what to take back.
-    async fn book(&self, grant: &mut Grant, now: DateTime<Utc>) -> Result<(), SchedulerError> {
+    /// grant what to take back. An attempt that was to be the trial of a
+    /// site's breaker, and finds it paused when it takes the trial, is
+    /// refused as the planner would refuse it now (F451). The sites are
+    /// taken by name, so that of two flows that cross each other's sites one
+    /// gets every trial.
+    async fn book(&self, grant: &mut Grant, now: DateTime<Utc>) -> Result<(), Refused> {
         let dispatch = &grant.dispatch;
         let own = (&dispatch.domain, dispatch.trial, dispatch.breaker);
         let legs = dispatch.legs.iter();
-        let sites =
-            std::iter::once(own).chain(legs.map(|leg| (&leg.domain, leg.trial, leg.breaker)));
+        let mut sites: Vec<_> = std::iter::once(own)
+            .chain(legs.map(|leg| (&leg.domain, leg.trial, leg.breaker)))
+            .collect();
+        sites.sort_unstable_by_key(|(domain, ..)| *domain);
         for (domain, trial, breaker) in sites {
-            let before = self
+            let counted = self
                 .backend
                 .dispatched(dispatch.persona, domain, trial.then_some(breaker), now)
-                .await?;
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "an attempt could not be counted and does not leave");
+                    Refused {
+                        reason: Refusal::NoPersona,
+                        retry_at: None,
+                    }
+                })?;
             grant.booked.push(Booked {
                 persona: dispatch.persona,
                 domain: domain.clone(),
                 at: now,
-                before,
-                trial,
+                before: counted.before,
+                trial: counted.admission == Some(Admission::Trial),
             });
+            if let Some(Admission::Paused { until }) = counted.admission {
+                tracing::debug!(%domain, "another server's request is the site's trial");
+                return Err(Refused {
+                    reason: Refusal::DomainPaused,
+                    retry_at: until,
+                });
+            }
         }
         Ok(())
     }

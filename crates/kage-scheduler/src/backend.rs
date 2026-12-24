@@ -50,6 +50,18 @@ pub struct CacheHit {
     pub filled_by: Option<ApiKeyId>,
 }
 
+/// What [`Backend::dispatched`] found when it counted a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dispatched {
+    /// When the persona had last asked the domain before.
+    pub before: Option<DateTime<Utc>>,
+    /// What the domain's breaker said when the request was to be its trial,
+    /// asked again in the step that takes the trial: another server's
+    /// request may have taken it since the facts were read (F451). `None`
+    /// for any other request.
+    pub admission: Option<Admission>,
+}
+
 /// See the module documentation.
 #[async_trait]
 pub trait Backend: Send + Sync + fmt::Debug {
@@ -67,16 +79,16 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn egress_unsafe(&self) -> Result<bool, SchedulerError>;
 
     /// Counts a request of a persona to a domain that leaves at `at`, on
-    /// the day of the persona's own zone, and notes the trial of a
-    /// half-open breaker. Returns when the persona had last asked the
-    /// domain before.
+    /// the day of the persona's own zone, and takes the trial of a
+    /// half-open breaker when the request is to be it (`trial`) and nobody
+    /// has it.
     async fn dispatched(
         &self,
         persona: PersonaId,
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<Option<DateTime<Utc>>, SchedulerError>;
+    ) -> Result<Dispatched, SchedulerError>;
 
     /// Counts a page of `domain` that a persona was led to and has read,
     /// as [`Self::dispatched`] counts one it asks for: written of an answer,
@@ -502,7 +514,7 @@ impl Backend for StoreBackend {
         domain: &str,
         trial: Option<BreakerRules>,
         at: DateTime<Utc>,
-    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+    ) -> Result<Dispatched, SchedulerError> {
         let today = self.day_of(persona, at).await?;
         let before = self
             .store
@@ -513,17 +525,16 @@ impl Backend for StoreBackend {
                 before
             })
             .await?;
-        if let Some(rules) = trial {
-            self.store
-                .domain_breakers()
-                .modify(domain, at, |breaker| {
-                    if breaker.admission(at, &rules) == Admission::Trial {
-                        breaker.begin_trial(at);
-                    }
-                })
-                .await?;
-        }
-        Ok(before)
+        let admission = match trial {
+            Some(rules) => Some(
+                self.store
+                    .domain_breakers()
+                    .modify(domain, at, |breaker| breaker.take_trial(at, &rules))
+                    .await?,
+            ),
+            None => None,
+        };
+        Ok(Dispatched { before, admission })
     }
 
     async fn read_since(
