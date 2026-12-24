@@ -1794,8 +1794,8 @@ picture or print), `unreadable` (a picture the browser could not draw at
 all among them), `not_kept` (the browser no longer held the
 body), `print_unavailable` (a flow's final PDF the browser could not
 print, or a page's whose print waited for an image that did not come,
-F345), `timeout` (the request's time was over before the body was read)
-and `download_held` (a file, above).
+F345, or that wrote itself anew, F405), `timeout` (the request's time was
+over before the body was read) and `download_held` (a file, above).
 A navigation that failed lists none: its error says why. A picture that
 was cut and a PDF made without an option are there, so `missing` names
 neither; `capture_notes` does (below).
@@ -2867,7 +2867,12 @@ that wrote itself anew (`document.open()`) goes without that word. Every tab and
 frame is asked as the wait begins and once the file is there; a document
 that stopped listening, went without its word or does not answer, a tab
 that opened and went, and one the driver does not report leave the PDF
-out. One exception, Kage's own: a
+out. A navigation fails then, and another browser may do better. Not so
+where the open page is why, and nothing else may be: it or a frame of it
+wrote itself anew, as it would in any browser. Such a page is kept without
+its PDF, and `capture_notes` says so (F405). What was there as the open
+page began is none of its own: a list a crawl came through, the page a
+visit was entered by, one that sent the tab on. One exception, Kage's own: a
 crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
 share it, so that the next page is reached by a click on the page before
 (§13); a navigation of another name, or of none, replaces the tab first.

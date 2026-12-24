@@ -267,9 +267,13 @@ export class PdfPrinter {
       throw this.refuse('a tab did not answer while a print waited for its images', true);
     }
     if (this.prints.lapsed) {
+      const { rewrote } = this.prints;
       throw this.refuse(
-        'the page’s print waits for its images, and another document may have printed unheard',
+        rewrote
+          ? 'the page’s print waits for its images, and the page or a frame of it wrote itself anew and may have printed unheard'
+          : 'the page’s print waits for its images, and another document may have printed unheard',
         true,
+        rewrote,
       );
     }
   }
@@ -279,10 +283,13 @@ export class PdfPrinter {
     return (await this.prints.arm()) && !this.prints.hidden && !this.prints.lapsed;
   }
 
-  /** Fails a print whose file nobody can be sure of, and every later one of this browser. */
-  private refuse(why: string, sent: boolean): PrintUnavailable {
+  /**
+   * Fails a print whose file nobody can be sure of, and every later one of
+   * this browser; `itself` where the page would do the same in another (F405).
+   */
+  private refuse(why: string, sent: boolean, itself = false): PrintUnavailable {
     this.gone = `${why}: whose file Firefox wrote is not certain, so none is taken`;
-    return new PrintUnavailable(this.gone, sent);
+    return new PrintUnavailable(this.gone, sent, itself);
   }
 
   /**
