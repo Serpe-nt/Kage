@@ -1294,6 +1294,30 @@ ${
     html(res, page('Opens a file', `<p><a id="file" target="_blank" rel="noopener" href="${attribute(url.searchParams.get('to') ?? '/download?endless&popup')}" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>`)),
   '/downloads/given-up': (_req, res) => json(res, givenUp),
   '/status/404': (_req, res) => html(res, page('Not found', '<h1>404</h1>'), {}, 404),
+  // A page that hides itself, as some do until a script of theirs is done:
+  // nothing of it is painted. `shown=1` shows it, `late=<ms>` sends the body
+  // that long after the head. `data-heard` says what the page heard, each
+  // with the milliseconds since it loaded (F421).
+  '/input/bare': (_req, res, url) => {
+    const [head, body] = page(
+      'Bare',
+      `<a id="bare" href="#there" style="display:block;width:520px;height:48px"></a><p>Something to see</p>
+<script>
+const root = document.documentElement;
+root.dataset.heard = '';
+for (const type of ['mousedown', 'click', 'keydown']) addEventListener(type, () => {
+  const { loadEventStart } = performance.getEntriesByType('navigation')[0];
+  root.dataset.heard += type + ':' + Math.round(performance.now() - loadEventStart) + ' ';
+}, true);
+</script>`,
+      url.searchParams.has('shown') ? '' : '<style>body{opacity:0}</style>',
+    ).split('</head>');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    // Enough of it for the browser to go to the page before its body comes.
+    res.write(`${head}${' '.repeat(4096)}</head>`);
+    const timer = setTimeout(() => res.end(body), Number(url.searchParams.get('late') ?? '0'));
+    res.on('close', () => clearTimeout(timer));
+  },
   // Links of one pixel's height or width, and which of them was pressed, or
   // `beside` for a press that met none of them (F426).
   '/input/thin': (_req, res) => {
