@@ -338,8 +338,8 @@ export const PermitFlowResponseSchema = z
     taken: z
       .boolean()
       .describe(
-        'Whether this call let the flow go on. False: no flow of the context waits for this `permit` (it gave up, it is over, or it was let go on before), and the call changed nothing.',
+        'Whether the flow that asked with this `permit` was let act, by this call or an earlier one, also when it is over by now. False: it was not and never will be, as it had given up waiting. The answer to one `permit` never changes. Any other answer, or none, says nothing of the flow: it may have acted.',
       ),
   })
-  .meta({ id: 'PermitFlowResponse', description: 'Whether the flow was still waiting.' });
+  .meta({ id: 'PermitFlowResponse', description: 'Whether the flow was let act.' });
 export type PermitFlowResponse = z.infer<typeof PermitFlowResponseSchema>;
