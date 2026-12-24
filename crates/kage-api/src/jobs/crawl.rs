@@ -540,8 +540,7 @@ pub(crate) struct SitemapView {
     /// scout's browser cannot show what it is: a gzipped file in Chrome,
     /// or no sitemap at all), `failed` (the request did not get through),
     /// `no_scout` (no persona but the site's reader could have asked: it
-    /// was not asked for), `robots_denied` (the site's `robots.txt`
-    /// disallows it under `enforce`: it was not asked for), or `not_read`
+    /// was not asked for), or `not_read`
     /// (the crawl ended first, or the site has more files than
     /// `crawl.max_sitemaps`: up to 1000 of those are listed).
     #[schema(example = "read")]
@@ -632,8 +631,7 @@ pub(crate) struct CrawlView {
     /// Addresses the crawl knows and does not read, by reason: `off_site`,
     /// `too_deep`, `denied`, `not_allowed`, `not_a_page` (a file),
     /// `hidden` (no reader can see the link), `already_read` (another
-    /// address redirected there), `ssrf_denied`, `robots_denied` (the
-    /// site's `robots.txt` disallows it and its policy keeps to the file),
+    /// address redirected there), `ssrf_denied`,
     /// `invalid_url` (no request can be made for it: longer than 8192
     /// bytes).
     #[schema(value_type = FreeForm, example = json!({ "too_deep": 12, "hidden": 1 }))]

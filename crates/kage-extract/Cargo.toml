@@ -1,6 +1,6 @@
 [package]
 name = "kage-extract"
-description = "HTML to text, markdown, metadata, links and JSON-LD; robots.txt parsing."
+description = "HTML to text, markdown, metadata, links and JSON-LD."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,9 +27,3 @@ url = { workspace = true }
 [dev-dependencies]
 # The encoding a test document is parsed in.
 encoding_rs = { workspace = true }
-# The meaning of a robots.txt pattern, said as a regular expression.
-regex = { workspace = true }
-# A port of the robots.txt library Google published: the oracle the
-# verdicts are compared with, on files it reads rightly. Never used on a
-# file a site sends (see src/robots.rs).
-robotstxt = { workspace = true }

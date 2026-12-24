@@ -211,11 +211,6 @@ const BREAKERS = `
 SELECT breaker.domain, breaker.state, breaker.block_count_1h, breaker.paused_until
 FROM domain_breakers breaker
 WHERE breaker.domain = :'domain' OR right(breaker.domain, length(:'domain') + 1) = '.' || :'domain'`;
-// A scout is the registrable domain's; a round's policy key is that domain
-// or one of its hosts.
-const SCOUT = `
-SELECT scout.persona_id, scout.since FROM site_scouts scout
-WHERE scout.site = :'domain' OR right(:'domain', length(scout.site) + 1) = '.' || scout.site`;
 // Every live persona's warm-up: the visits made and skipped, and when it
 // was warmed (follow-up F85: Kage's own verdicts on them mean nothing).
 const WARMUP = `
@@ -233,10 +228,6 @@ ORDER BY 1`;
 const WARMED_AT = `
 SELECT DISTINCT event.details ->> 'domain' AS host FROM health_events event
 WHERE event.kind = 'persona_warmup_visit' AND event.subject_id::text = :'persona' AND event.details ->> 'domain' IS NOT NULL`;
-const ROBOTS = `
-SELECT cache.origin, cache.status, cache.fetched_at
-FROM robots_cache cache
-WHERE cache.origin ~ ('^https?://([a-z0-9-]+\\.)*' || replace(:'domain', '.', '\\.') || '(:[0-9]+)?$')`;
 
 function loadRound() {
   return parseSites(readFileSync(env('KAGE_FIELD_SITES'), 'utf8'));
@@ -485,12 +476,6 @@ async function watch(round, site, pinned, batch, started) {
       }
     }
     if (!cancel && now >= end) cancel = `the site's day ended at ${site.window.until} ${site.timezone}`;
-    // Under `enforce` a robots.txt that could not be had holds the batch,
-    // and the scout would ask the site again every `robots.error_ttl`: a
-    // refusal is the site's answer for the day.
-    if (!cancel && view.paused?.reason === 'robots_unavailable') {
-      cancel = 'its robots.txt could not be had by the scout (robots_unavailable), so nothing may be read under enforce';
-    }
     if (!cancel && view.paused?.until && Date.parse(view.paused.until) >= end.getTime()) {
       cancel = `the batch waits until ${view.paused.until} (${view.paused.reason}), past the site's day`;
     }
@@ -679,7 +664,6 @@ async function record(round, site, { job, session = null, started = null, ended 
         thin_content: result.extract?.thin_content ?? null,
         lang: result.extract?.lang ?? null,
         title: result.extract?.title ?? null,
-        robots: result.robots ?? null,
         vendors: vendorHints(result.headers),
         cookies: cookieNames(result.headers),
         redirects: result.redirects?.length ?? 0,
@@ -703,10 +687,6 @@ async function record(round, site, { job, session = null, started = null, ended 
   const before = bytesBefore ?? begun?.bytes_before ?? null;
   if (before === null) say("WARNING: no count of the site's bytes from before the batch: its hour's earlier traffic is in the figure");
   const bytes = Math.max(0, siteBytes(site, from, to) - (before ?? 0));
-  const robotsRows = sql(ROBOTS, { domain: site.domain });
-  const scout = sql(SCOUT, { domain: site.domain })[0] ?? null;
-  const fetched = pages.filter((page) => page.robots?.fetched).length;
-  const disallowed = pages.filter((page) => page.robots && page.robots.allowed === false).length;
   const blocks = pages.filter((page) => page.block).map((page) => ({ ...page.block, outcome: page.outcome }));
   const readers = [...new Set(pages.map((page) => page.persona).filter(Boolean))];
   // A wall a person meets too (a page behind a sign-in, a consent wall) is
@@ -737,8 +717,6 @@ async function record(round, site, { job, session = null, started = null, ended 
     metrics,
     crawl: view.crawl ?? null,
     skipped: view.crawl?.skipped ?? {},
-    robots: `${robotsRows.length} origin(s) asked by the scout, ${fetched} of ${pages.length} results with a verdict, ${disallowed} disallowed`,
-    scout: scout ? { persona: scout.persona_id, since: scout.since, is_reader: scout.persona_id === site.persona } : null,
     ended: ended ?? `${view.state}${view.crawl?.ended ? ` (${view.crawl.ended})` : ''}`,
     pacing: `${site.entry.pacing} (locked)`,
     bytes,

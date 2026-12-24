@@ -22,11 +22,6 @@
 //   /site/only-1, /only-2  pages nothing links to: only the sitemap names them
 //   /site/slow/<n>?ms=     a chain of pages that take their time
 //   /sitemap.xml           a sitemap index: one plain sitemap, one gzipped
-//   /sitemaps/index.xml    the same index under the address robots.txt names:
-//                          whoever read robots.txt asks for this one, whoever
-//                          guessed asks for /sitemap.xml
-//   /robots.txt            names /sitemaps/index.xml and disallows
-//                          /site/private
 //   /read/essay            an essay with what extraction returns (spec §14):
 //                          a description, a canonical address, OpenGraph and
 //                          JSON-LD with its dates, headings, a list, code, a
@@ -271,10 +266,6 @@ export function crawlRoute(req, res, url) {
   const html = (body, status = 200, headers = {}) => send(status, 'text/html; charset=utf-8', body, headers);
   const path = url.pathname;
 
-  if (path === '/robots.txt') {
-    send(200, 'text/plain; charset=utf-8', `User-agent: *\nDisallow: /site/private\n\nSitemap: http://${host}/sitemaps/index.xml\n`);
-    return true;
-  }
   if (path === '/read/essay') {
     html(essay());
     return true;
@@ -283,7 +274,7 @@ export function crawlRoute(req, res, url) {
     html(prices());
     return true;
   }
-  if (path === '/sitemap.xml' || path === '/sitemaps/index.xml') {
+  if (path === '/sitemap.xml') {
     send(200, 'application/xml; charset=utf-8', sitemapIndex(host));
     return true;
   }
@@ -315,9 +306,9 @@ export function crawlRoute(req, res, url) {
     return true;
   }
   if (path === '/site/views') {
-    // One view of an app: its script writes an address into the bar that
-    // the site's robots.txt disallows, and the browser keeps nothing of the
-    // page once it is left, so that going back to it asks for that address.
+    // One view of an app: its script writes an address into the bar that a
+    // crawl may deny, and the browser keeps nothing of the page once it is
+    // left, so that going back to it asks for that address.
     html(
       layout(
         'The views',

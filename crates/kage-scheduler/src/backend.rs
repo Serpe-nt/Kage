@@ -28,7 +28,7 @@ use kage_core::schedule::selection::Network;
 use kage_persona::identity::{http_spec, profile_for};
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
-use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
 use tokio::time::Instant;
 
 use crate::SchedulerError;
@@ -167,9 +167,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
 
     /// Stores a request that belongs to a page a site has answered already:
-    /// a page a flow captured, or a scout's request, which such a page may
-    /// wait for. What is written of an answer waits longer for a locked
-    /// table than what comes before one (F365).
+    /// a page a flow captured. What is written of an answer waits longer for
+    /// a locked table than what comes before one (F365).
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
 
     /// Stores a finished attempt.
@@ -182,12 +181,6 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// `lease`: fails with [`kage_store::StoreError::LeaseLost`], and
     /// writes nothing, when it is not.
     async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError>;
-
-    /// What is kept of the `robots.txt` of an origin, however old.
-    async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError>;
-
-    /// Keeps what a scout brought back, in place of what was kept.
-    async fn save_robots(&self, entry: &RobotsCacheEntry) -> Result<(), SchedulerError>;
 
     /// The persona that asks a site for what no reader asks for, when the
     /// site has one that lives.
@@ -659,14 +652,6 @@ impl Backend for StoreBackend {
 
     async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError> {
         Ok(self.store.results().insert_under(record, lease).await?)
-    }
-
-    async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError> {
-        Ok(self.store.robots_cache().get(origin).await?)
-    }
-
-    async fn save_robots(&self, entry: &RobotsCacheEntry) -> Result<(), SchedulerError> {
-        Ok(self.store.robots_cache().put(entry).await?)
     }
 
     async fn scout(&self, site: &str) -> Result<Option<PersonaId>, SchedulerError> {

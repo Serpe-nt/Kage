@@ -248,8 +248,8 @@ pub fn document(url: &str, html: &str) -> AttemptOutput {
     )
 }
 
-/// What a browser brings back of a file it shows as text (a
-/// `robots.txt`): the body as the site sent it, with `status`.
+/// What a browser brings back of a file it shows as text (a sitemap): the
+/// body as the site sent it, with `status`.
 pub fn file(url: &str, status: u16, body: &str) -> AttemptOutput {
     page(
         url,
@@ -411,7 +411,7 @@ impl Script {
 
     /// Every attempt `rule` has an answer for gets that answer, whenever
     /// it comes and before anything scripted in order: for what is asked
-    /// for beside the pages of a test (a `robots.txt`).
+    /// for beside the pages of a test (a sitemap).
     pub fn when(&self, rule: impl Fn(&AttemptJob) -> Option<AttemptOutput> + Send + 'static) {
         self.rules.lock().unwrap().push(Box::new(rule));
     }
@@ -652,7 +652,6 @@ impl World {
             not_before: None,
             give_up_at: None,
             wall_ends: None,
-            gap_floor: None,
             plain: false,
             scout: false,
             legs: Vec::new(),

@@ -34,7 +34,7 @@ async fn persona_of(api: &Api, session: &str) -> uuid::Uuid {
         .unwrap()
 }
 
-/// The `robots.txt` scout of the lab's site, when it has one.
+/// The scout of the lab's site, when it has one.
 async fn scout_of_site(api: &Api) -> Option<uuid::Uuid> {
     sqlx::query_scalar("SELECT persona_id FROM site_scouts WHERE site = 'kage.test'")
         .fetch_optional(api.lab.store().pool())
@@ -43,11 +43,11 @@ async fn scout_of_site(api: &Api) -> Option<uuid::Uuid> {
 }
 
 /// QA round four's pool0-04: a session for a site was pinned to the
-/// site's `robots.txt` scout and read the site as a person, from the
+/// site's scout and read the site as a person, from the
 /// address its level 0 leaves by (spec §14, §25). A session for the
 /// site is never pinned to its scout, and one whose persona is the
 /// scout fetches nothing there: `409 session_persona_conflict`,
-/// `robots.scout`, for a fetch and for a job.
+/// `site.scout`, for a fetch and for a job.
 #[tokio::test]
 async fn the_sites_scout_is_never_a_sessions_persona_there() {
     let mut api = Api::start(2, 149, FAST).await;
@@ -104,7 +104,7 @@ async fn the_sites_scout_is_never_a_sessions_persona_there() {
         )
         .await;
     let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
-    assert_eq!(problem["constraint"], "robots.scout");
+    assert_eq!(problem["constraint"], "site.scout");
     assert_eq!(problem["session_id"], "early");
     let job = api
         .post(
@@ -119,7 +119,7 @@ async fn the_sites_scout_is_never_a_sessions_persona_there() {
         )
         .await;
     let problem = job.problem(StatusCode::CONFLICT, "session_persona_conflict");
-    assert_eq!(problem["constraint"], "robots.scout");
+    assert_eq!(problem["constraint"], "site.scout");
     // The job accepted before: its item is refused when it runs.
     let work = api.work();
     let done = api
@@ -145,7 +145,7 @@ async fn the_sites_scout_is_never_a_sessions_persona_there() {
         .await;
     assert_eq!(
         reply.problem(StatusCode::CONFLICT, "session_persona_conflict")["constraint"],
-        "robots.scout"
+        "site.scout"
     );
 
     // A new session for the site is never pinned to its scout.
@@ -183,7 +183,7 @@ async fn the_sites_scout_is_never_a_sessions_persona_there() {
 
 /// QA round four's F248: a session opened for a site before the site had
 /// a scout could get its own persona made the scout later, and then read
-/// nothing more of the site (`robots.scout`). The session records its
+/// nothing more of the site (`site.scout`). The session records its
 /// domain, and while it is open its persona is never chosen as the site's
 /// scout: the operator's word gives the site the other persona, and then
 /// nobody, and the session reads the site.
@@ -526,157 +526,26 @@ async fn a_fetch_in_a_session_is_made_by_its_persona_and_never_opens_or_moves_on
     api.shut_down().await;
 }
 
-/// The lab's site with its `robots.txt` enforced, one host of it left
-/// alone.
-const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore }\ndomains:\n  \
-                        kage.test: { robots: enforce }\n  \
-                        free.kage.test: { robots: ignore }\n";
-
-async fn serve_robots(api: &Api) {
-    Mock::given(method("GET"))
-        .and(path("/robots.txt"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/plain")
-                .set_body_string("User-agent: *\nDisallow: /private\n"),
-        )
-        .mount(&api.lab.site)
-        .await;
-}
-
 /// Opens a session of `token` under `id` for `host`.
 async fn open(api: &Api, token: &str, id: &str, host: &str) -> common::Reply {
     let body = json!({ "id": id, "domain": host });
     api.post(token, "/v1/sessions", &body).await
 }
 
-/// F264: one key's sessions for a site on every persona left the site
-/// without a `robots.txt` scout, and where the file is enforced no key
-/// could fetch it. The scout is chosen before the first session takes a
-/// persona, and the sessions share the rest.
-#[tokio::test]
-async fn one_keys_sessions_never_close_a_site_for_another_key() {
-    let mut api = Api::start(3, 149, ENFORCED).await;
-    let holder = api.key(&[Scope::Sessions, Scope::Fetch]).await;
-    let other = api.key(&[Scope::Fetch]).await;
-    serve(&api, "/a").await;
-    serve_robots(&api).await;
-    for id in ["s1", "s2", "s3", "s4"] {
-        let opened = open(&api, &holder, id, "www.kage.test").await;
-        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
-    }
-
-    let page = json!({ "url": Api::url("/a"), "level": 1 });
-    let reply = api.post(&other, "/v1/fetch", &page).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
-    // The sessions go on as well: none of them is the scout's.
-    let scout = scout_of_site(&api).await.unwrap();
-    for id in ["s1", "s2", "s3", "s4"] {
-        assert_ne!(persona_of(&api, id).await, scout, "{id}");
-    }
-    let mut mine = page;
-    mine["session_id"] = json!("s1");
-    let reply = api.post(&holder, "/v1/fetch", &mine).await;
-    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
-    api.shut_down().await;
-}
-
-/// F264: whoever opens sessions at the same moment, on whatever host of
-/// the site, the site has one scout and no session has its persona.
-#[tokio::test]
-async fn two_keys_that_open_sessions_at_once_leave_the_site_its_scout() {
-    let mut api = Api::start(3, 149, ENFORCED).await;
-    let first = api.key(&[Scope::Sessions]).await;
-    let second = api.key(&[Scope::Sessions]).await;
-    let names: Vec<String> = (0..12).map(|number| format!("s{number}")).collect();
-    let opened = futures_util::future::join_all(names.iter().enumerate().map(|(at, name)| {
-        let token = if at % 2 == 0 { &first } else { &second };
-        let host = if at % 3 == 0 {
-            "shop.kage.test"
-        } else {
-            "kage.test"
-        };
-        open(&api, token, name, host)
-    }))
-    .await;
-    for reply in opened {
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    }
-    let scout = scout_of_site(&api).await.unwrap();
-    for name in &names {
-        assert_ne!(persona_of(&api, name).await, scout, "{name}");
-    }
-    api.shut_down().await;
-}
-
-/// F264: the scout chosen before a session is another persona than the one
-/// the session's hints allow, so no session is refused for it.
-#[tokio::test]
-async fn a_sessions_hints_keep_their_one_persona_from_being_the_scout() {
-    // Whichever of the two it is.
-    for order in ["ASC", "DESC"] {
-        let mut api = Api::start(2, 149, ENFORCED).await;
-        let token = api.key(&[Scope::Sessions]).await;
-        let french: uuid::Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "UPDATE personas SET country = 'FR' \
-             WHERE id = (SELECT id FROM personas ORDER BY id {order} LIMIT 1) RETURNING id"
-        )))
-        .fetch_one(api.lab.store().pool())
-        .await
-        .unwrap();
-        let body = json!({
-            "id": "s1", "domain": "kage.test", "persona": { "countries": ["FR"] },
-        });
-        let opened = api.post(&token, "/v1/sessions", &body).await;
-        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
-        assert_eq!(persona_of(&api, "s1").await, french);
-        let scout = scout_of_site(&api).await.unwrap();
-        assert_ne!(scout, french);
-        api.shut_down().await;
-    }
-}
-
-/// F264: a host whose policy leaves `robots.txt` alone gets no scout for a
-/// session, and no session is refused for it; nor is one in a pool of one
-/// persona, which has nobody to ask with or without it.
-#[tokio::test]
-async fn a_session_where_no_scout_is_needed_or_possible_is_opened_as_before() {
-    let mut api = Api::start(2, 149, ENFORCED).await;
-    let token = api.key(&[Scope::Sessions]).await;
-    let mut held = std::collections::BTreeSet::new();
-    for id in ["f1", "f2"] {
-        let opened = open(&api, &token, id, "free.kage.test").await;
-        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
-        held.insert(persona_of(&api, id).await);
-    }
-    assert_eq!(held.len(), 2);
-    assert_eq!(scout_of_site(&api).await, None);
-    api.shut_down().await;
-
-    let mut alone = Api::start(1, 149, ENFORCED).await;
-    let token = alone.key(&[Scope::Sessions]).await;
-    let opened = open(&alone, &token, "s1", "kage.test").await;
-    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
-    assert_eq!(scout_of_site(&alone).await, None);
-    alone.shut_down().await;
-}
-
-/// F264: sessions of a host that ignores the file hold every persona of
-/// the site. Another host of it enforces the file: the persona of one of
-/// the sessions is its scout, every key's fetches go on, and that one
-/// session is told so.
+/// F264: sessions hold every persona of the site, and level 0 needs an
+/// address to leave by: the persona of one of the sessions is the site's
+/// scout from then on, every key's fetches go on, and that one session is
+/// told so.
 #[tokio::test]
 async fn a_site_whose_every_persona_is_in_a_session_takes_its_scout_from_one() {
-    let mut api = Api::start(2, 149, ENFORCED).await;
+    let mut api = Api::start(2, 149, FAST).await;
     let holder = api.key(&[Scope::Sessions, Scope::Fetch]).await;
     let other = api.key(&[Scope::Fetch]).await;
     serve(&api, "/a").await;
-    serve_robots(&api).await;
     for id in ["f1", "f2"] {
         open(&api, &holder, id, "free.kage.test").await;
     }
-    let page = json!({ "url": Api::url("/a"), "level": 1 });
+    let page = json!({ "url": Api::url("/a"), "level": 0 });
     let reply = api.post(&other, "/v1/fetch", &page).await;
     assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
     let scout = scout_of_site(&api).await.unwrap();
@@ -684,7 +553,7 @@ async fn a_site_whose_every_persona_is_in_a_session_takes_its_scout_from_one() {
         let reply = open(&api, &holder, id, "free.kage.test").await;
         if persona_of(&api, id).await == scout {
             let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
-            assert_eq!(problem["constraint"], "robots.scout");
+            assert_eq!(problem["constraint"], "site.scout");
         } else {
             assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
         }
@@ -782,32 +651,6 @@ async fn one_keys_sessions_never_close_a_sites_level_0() {
     api.shut_down().await;
 }
 
-/// Review of #122: a session refused at the cap left the site it named
-/// with a scout, so a key at its cap could mark a persona for any name.
-#[tokio::test]
-async fn a_session_refused_at_the_cap_chooses_no_scout() {
-    const ALL: &str = "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\n";
-    let mut api = Api::start_with(3, 149, ALL, |config| {
-        config.sessions.max_open_per_key = 1;
-    })
-    .await;
-    let token = api.key(&[Scope::Sessions]).await;
-    let first = open(&api, &token, "one", "kage.test").await;
-    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
-    for number in 0..5 {
-        let domain = format!("made-up-{number}.example");
-        open(&api, &token, &format!("s{number}"), &domain)
-            .await
-            .problem(StatusCode::TOO_MANY_REQUESTS, "sessions_limited");
-    }
-    let sites: Vec<String> = sqlx::query_scalar("SELECT site FROM site_scouts")
-        .fetch_all(api.lab.store().pool())
-        .await
-        .unwrap();
-    assert_eq!(sites, ["kage.test"]);
-    api.shut_down().await;
-}
-
 /// Makes the persona of the session `id` the scout of the lab's site once
 /// a turn of it on the site was counted, as a choice that was made before
 /// then does: it holds the site's choice meanwhile.
@@ -884,7 +727,7 @@ async fn a_session_whose_persona_becomes_the_scout_meanwhile_is_a_conflict() {
         choose_late(&api, "visit")
     );
     let problem = reply.problem(StatusCode::CONFLICT, "session_persona_conflict");
-    assert_eq!(problem["constraint"], "robots.scout");
+    assert_eq!(problem["constraint"], "site.scout");
     assert_eq!(problem["session_id"], "visit");
     assert!(api.lab.received("/a").await.is_empty());
     api.shut_down().await;

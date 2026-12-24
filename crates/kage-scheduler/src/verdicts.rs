@@ -279,9 +279,7 @@ pub fn read_nothing(page: &PageResult) -> bool {
 pub const fn courtesy_of(outcome: Outcome, status: Option<u16>) -> Courtesy {
     match (outcome, status) {
         (Outcome::Timeout, _) | (Outcome::ProviderError, Some(500..=599)) => Courtesy::ServerError,
-        (Outcome::ProviderError | Outcome::SsrfDenied | Outcome::RobotsDenied, _) => {
-            Courtesy::NotTheSite
-        }
+        (Outcome::ProviderError | Outcome::SsrfDenied, _) => Courtesy::NotTheSite,
         _ => Courtesy::Answered,
     }
 }
@@ -932,10 +930,6 @@ mod tests {
             Courtesy::NotTheSite
         );
         assert_eq!(courtesy_of(Outcome::SsrfDenied, None), Courtesy::NotTheSite);
-        assert_eq!(
-            courtesy_of(Outcome::RobotsDenied, None),
-            Courtesy::NotTheSite
-        );
         for answered in [
             Outcome::Ok,
             Outcome::ChallengePassed,

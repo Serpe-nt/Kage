@@ -55,22 +55,6 @@ pub const MIN_DWELL_BOUNDS: (Duration, Duration) =
 pub const MAX_RETRIES: u32 = 10;
 
 string_enum! {
-    /// What to do with robots.txt (spec §14, decision D15). A reader never
-    /// asks for `/robots.txt`, so the request marks the address that makes
-    /// it: a site's file is asked for only where its policy says so, and
-    /// then by a persona that never reads the site.
-    pub enum RobotsMode {
-        /// Ask for it and report the verdict; never refuse.
-        Report => "report",
-        /// Ask for it, refuse disallowed URLs with `robots_denied`, and
-        /// keep to its `Crawl-delay`.
-        Enforce => "enforce",
-        /// Do not ask for it: the default.
-        Ignore => "ignore",
-    }
-}
-
-string_enum! {
     /// What a persona answers a site's consent dialog (spec §10.4, F89,
     /// D56). The answer is a click of the persona's own hand on the
     /// control, and the site keeps it in the persona's profile.
@@ -348,8 +332,7 @@ impl Cooldowns {
             | Outcome::ChallengePassed
             | Outcome::ProviderError
             | Outcome::Timeout
-            | Outcome::SsrfDenied
-            | Outcome::RobotsDenied => return None,
+            | Outcome::SsrfDenied => return None,
         };
         Some(cooldown.get())
     }
@@ -392,9 +375,6 @@ pub struct DomainRule {
     /// When true, a request cannot choose its own pacing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pacing_locked: Option<bool>,
-    /// robots.txt handling.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub robots: Option<RobotsMode>,
     /// The response cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheRule>,
@@ -583,8 +563,6 @@ pub struct EffectivePolicy {
     pub pacing_source: PacingSource,
     /// Whether requests may not choose their own pacing.
     pub pacing_locked: bool,
-    /// robots.txt handling.
-    pub robots: RobotsMode,
     /// The response cache.
     pub cache: CachePolicy,
     /// How the first navigation arrives.
@@ -861,7 +839,6 @@ impl DomainPolicies {
                 .unwrap_or_else(|| PacingProfiles::DEFAULT.to_owned()),
             pacing_source,
             pacing_locked: inherited(&rules, defaults, |rule| rule.pacing_locked).unwrap_or(false),
-            robots: inherited(&rules, defaults, |rule| rule.robots).unwrap_or(RobotsMode::Ignore),
             cache: CachePolicy {
                 shared: inherited(&rules, defaults, |rule| {
                     rule.cache.and_then(|cache| cache.shared)
@@ -991,8 +968,7 @@ mod tests {
 
     use super::{
         ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, PacingRequest,
-        PacingSource, PolicyError, PolicyMatch, RefererStrategy, Retired, RobotsMode,
-        normalize_host,
+        PacingSource, PolicyError, PolicyMatch, RefererStrategy, Retired, normalize_host,
     };
     use crate::domain::{Engine, Level};
     use crate::duration::HumanDuration;
@@ -1003,7 +979,6 @@ mod tests {
     const SPEC_DOMAINS: &str = r#"
 defaults:
   pacing: human
-  robots: report
   retries: 2
   breaker_threshold: 5
   breaker_pause: 30m
@@ -1014,7 +989,6 @@ domains:
     engines: ["chromium", "firefox"]
     pacing: human
     pacing_locked: false
-    robots: enforce
     referer_strategy: search_engine
     cooldowns: { rate_limited: 2h, forbidden: 24h }
   "api.lenient.example":
@@ -1053,11 +1027,6 @@ fast:
 
     #[test]
     fn enum_names_are_the_spec_names() {
-        assert_string_enum(
-            RobotsMode::ALL,
-            RobotsMode::as_str,
-            &["report", "enforce", "ignore"],
-        );
         assert_string_enum(
             RefererStrategy::ALL,
             RefererStrategy::as_str,
@@ -1164,7 +1133,6 @@ domains:
         assert_eq!(policy.pacing, "human");
         assert_eq!(policy.pacing_source, PacingSource::Domain);
         assert!(!policy.pacing_locked);
-        assert_eq!(policy.robots, RobotsMode::Enforce);
         assert_eq!(policy.referer_strategy, RefererStrategy::SearchEngine);
         // Unset in the entry: taken from `defaults`.
         assert_eq!(policy.retries, 2);
@@ -1197,7 +1165,6 @@ domains:
                 "{host}"
             );
             assert_eq!(policy.min_level, Level::Human);
-            assert_eq!(policy.robots, RobotsMode::Enforce);
         }
 
         let lenient = policies.resolve("v2.api.lenient.example");
@@ -1212,12 +1179,10 @@ domains:
     const CASCADE: &str = "
 defaults:
   retries: 4
-  robots: report
   cooldowns: { soft_block: 3h }
 domains:
   example.org:
     min_level: 1
-    robots: enforce
     retries: 1
     countries: [DE, AT]
     pacing: fast
@@ -1248,7 +1213,6 @@ domains:
         assert_eq!(cart.retries, 0); // its own
         assert!(!cart.pacing_locked); // its own, overriding the lock above
         assert_eq!(cart.min_level, Level::Human); // from shop.example.org
-        assert_eq!(cart.robots, RobotsMode::Enforce); // from example.org
         assert_eq!(cart.pacing, "fast"); // from example.org
         assert_eq!(cart.pacing_source, PacingSource::Domain);
         assert_eq!(
@@ -1264,7 +1228,6 @@ domains:
             assert_eq!(shop.min_level, Level::Human, "{host}");
             assert_eq!(shop.retries, 1, "{host}"); // from example.org, not defaults
             assert!(shop.pacing_locked, "{host}"); // the lock covers subdomains
-            assert_eq!(shop.robots, RobotsMode::Enforce, "{host}");
         }
         assert_eq!(
             policies.resolve("eu.shop.example.org").matched,
@@ -1435,7 +1398,6 @@ domains:
         assert_eq!(policy.min_level, Level::Plain);
         assert_eq!(policy.pacing, "human");
         assert_eq!(policy.pacing_source, PacingSource::Default);
-        assert_eq!(policy.robots, RobotsMode::Report);
         assert_eq!(policy.retries, 2);
         assert_eq!(policy.breaker_threshold, 5);
         assert_eq!(policy.breaker_pause, HumanDuration::from_mins(30));
@@ -1468,7 +1430,6 @@ domains:
             "
 defaults:
   min_level: 1
-  robots: ignore
   retries: 0
   breaker_threshold: 9
   breaker_pause: 1h
@@ -1483,7 +1444,6 @@ defaults:
 
         let policy = policies.resolve("anything.test");
         assert_eq!(policy.min_level, Level::Emulated);
-        assert_eq!(policy.robots, RobotsMode::Ignore);
         assert_eq!(policy.retries, 0);
         assert_eq!(policy.breaker_threshold, 9);
         assert_eq!(policy.breaker_pause, HumanDuration::from_hours(1));
@@ -1844,7 +1804,7 @@ defaults:
     fn invalid_documents_are_parse_errors() {
         for text in [
             "defaults: [",
-            "defaults:\n  robots: maybe\n",
+            "defaults:\n  consent: maybe\n",
             "defaults:\n  breaker_pause: soon\n",
             "defaults:\n  retries: -1\n",
             "defaults:\n  colour: blue\n",

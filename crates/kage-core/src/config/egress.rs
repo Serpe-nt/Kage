@@ -9,9 +9,12 @@
 //! are never used for one site by turns, and the configuration refuses both
 //! crossings of `egress.plain`.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{CountryCode, Engine, Exit};
+use crate::duration::HumanDuration;
 use crate::macros::string_enum;
 use crate::policy::normalize_host;
 
@@ -24,6 +27,10 @@ pub const MAX_PRIVATE_NAMES: usize = 64;
 
 /// The longest `User-Agent` an operator may give the plain client.
 pub const MAX_PLAIN_USER_AGENT: usize = 256;
+
+/// The longest `egress.scout_quarantine` may be: ten years, which is never
+/// for a pool.
+const MAX_SCOUT_QUARANTINE: Duration = Duration::from_hours(3650 * 24);
 
 /// The `User-Agent` of the plain client unless the operator or a request
 /// says otherwise: a client that says who it is.
@@ -43,7 +50,7 @@ string_enum! {
 }
 
 /// Egress: the operator's choice, global.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressConfig {
     /// `proxies` (the default) or `direct`.
@@ -59,9 +66,32 @@ pub struct EgressConfig {
     /// contact address: `kage/2.0.0 (+https://example.org/bot)`.
     #[serde(default)]
     pub plain_user_agent: Option<String>,
+    /// How long a persona that read a page of a site is kept from being
+    /// its scout, whose address asks for the site's sitemaps and may be its
+    /// level 0 exit (spec §25). After it a persona that read the site may
+    /// scout it: else a site would never have a scout again once every
+    /// persona has read it.
+    #[serde(default = "default_scout_quarantine")]
+    pub scout_quarantine: HumanDuration,
     /// The personas of the host's own connection, under `direct`.
     #[serde(default)]
     pub direct: DirectEgressConfig,
+}
+
+const fn default_scout_quarantine() -> HumanDuration {
+    HumanDuration::from_hours(30 * 24)
+}
+
+impl Default for EgressConfig {
+    fn default() -> Self {
+        Self {
+            mode: EgressMode::default(),
+            plain: None,
+            plain_user_agent: None,
+            scout_quarantine: default_scout_quarantine(),
+            direct: DirectEgressConfig::default(),
+        }
+    }
 }
 
 /// The persona, or few personas, that stand for the host's own connection
@@ -175,6 +205,14 @@ pub(super) fn validate(egress: &EgressConfig) -> Result<(), String> {
             ));
         }
     }
+    let quarantine = egress.scout_quarantine.get();
+    if quarantine < Duration::from_hours(24) || quarantine > MAX_SCOUT_QUARANTINE {
+        return Err(
+            "egress.scout_quarantine must be between 1d and 3650d: a persona that read a site is \
+             kept from scouting it for that long"
+                .to_owned(),
+        );
+    }
     let direct = &egress.direct;
     if direct.personas == 0 || direct.personas > MAX_DIRECT_PERSONAS {
         return Err(format!(
@@ -234,6 +272,7 @@ mod tests {
         MAX_DIRECT_PERSONAS, MAX_PRIVATE_NAMES, validate,
     };
     use crate::domain::{Engine, Exit};
+    use crate::duration::HumanDuration;
 
     fn with(change: impl FnOnce(&mut EgressConfig)) -> Result<(), String> {
         let mut egress = EgressConfig::default();
@@ -249,6 +288,7 @@ mod tests {
         assert_eq!(egress.plain_exit(), Exit::Pool);
         assert_eq!(egress.plain_user_agent(), DEFAULT_PLAIN_USER_AGENT);
         assert!(DEFAULT_PLAIN_USER_AGENT.starts_with("kage/"));
+        assert_eq!(egress.scout_quarantine, HumanDuration::from_hours(720));
         assert_eq!(egress.direct, DirectEgressConfig::default());
         assert_eq!(egress.direct.personas, 1);
         assert_eq!(validate(&egress), Ok(()));
@@ -330,6 +370,22 @@ mod tests {
                 with(|egress| egress.plain_user_agent = Some(bad.to_owned())).is_err(),
                 "{bad:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_reader_is_kept_from_scouting_for_a_day_to_ten_years() {
+        let day = 86_400;
+        for inside in [day, 3650 * day] {
+            assert_eq!(
+                with(|egress| egress.scout_quarantine = HumanDuration::from_secs(inside)),
+                Ok(())
+            );
+        }
+        for outside in [day - 1, 3650 * day + 1] {
+            let said = with(|egress| egress.scout_quarantine = HumanDuration::from_secs(outside))
+                .unwrap_err();
+            assert!(said.starts_with("egress.scout_quarantine"), "{said}");
         }
     }
 

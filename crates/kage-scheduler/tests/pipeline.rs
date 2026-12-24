@@ -937,8 +937,7 @@ async fn a_synchronous_fetch_that_outlasts_its_wall_time_runs_on() {
 /// nothing is asked of the site, not even the file it is to keep to.
 #[tokio::test(start_paused = true)]
 async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
-    let rules = "defaults: { pacing: fast, active_hours: ignore }\n\
-                 domains:\n  shop.example: { robots: enforce }\n";
+    let rules = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
     let page = || at(Level::Human, "https://shop.example/a");
     let cooling = |world: &World, first: Span| {
         let back = world.now() + first;
@@ -971,20 +970,13 @@ async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
     assert_eq!(refused(&world).await, Some(back));
     world.shut_down().await;
 
-    // Nor does the site's scout, which is free, ask for the file
-    // afterwards, where it is only reported.
-    let mut world = World::new(
-        4,
-        "defaults: { pacing: fast, active_hours: ignore }\n\
-         domains:\n  shop.example: { robots: report }\n",
-    );
+    // The site's scout is free, and no reader.
+    let mut world = World::new(4, rules);
     let chosen = world.now();
     let scout = world.backend.set_scout("shop.example", id(3), chosen).await;
     scout.unwrap();
     let back = cooling(&world, Span::seconds(181));
     assert_eq!(refused(&world).await, Some(back));
-    tokio::time::sleep(Duration::from_mins(20)).await;
-    assert_eq!(world.script.urls(), Vec::<String>::new());
     world.shut_down().await;
 
     // Everyone has read their day.

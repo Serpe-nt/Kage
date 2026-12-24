@@ -8,7 +8,7 @@
 //!    session and never moves one: a persona that changed under an id
 //!    would show a site one visitor changing address in the middle of a
 //!    visit.
-//! 3. What the request says about `robots.txt`, the cache and extraction
+//! 3. What the request says about the cache and extraction
 //!    is settled against the policy of its site ([`terms`]).
 //! 4. The page counts against the key's daily budget, unless the response
 //!    cache holds it: a page that is not fetched is no page of the budget.
@@ -98,9 +98,12 @@ pub(crate) fn conflict_of(
 /// site knows as a plain exit (spec §25, F74).
 pub(crate) const FORMER_EXIT: &str = "egress.plain_exit";
 
-/// The constraint a session's persona fails as the `robots.txt` scout of
-/// a site the request reaches (its page, or a `goto` of its flow):
-/// `robots.scout`. The scout reads none of the site's pages, and its
+/// The constraint a session's persona fails as the scout of a site the
+/// session or the request reaches (its page, or a `goto` of its flow).
+pub(crate) const SCOUT: &str = "site.scout";
+
+/// The constraint a session's persona fails at the sites a request reaches,
+/// if any. [`SCOUT`]: the scout reads none of the site's pages, and its
 /// address may be the site's level 0 exit, which never reads it as a
 /// person (spec §14, §25; QA round four's pool0-04). [`FORMER_EXIT`] for
 /// one whose address was that exit before (F74). The scheduler's
@@ -130,7 +133,7 @@ async fn conflict_at(
     for url in urls {
         let scout = engine.pipeline.scout_at(url).await?;
         if scout == Some(persona.id) {
-            return Ok(Some("robots.scout"));
+            return Ok(Some(SCOUT));
         }
         let former = engine.pipeline.former_exits_at(url).await?;
         if former.contains(&persona.id) {
@@ -205,7 +208,7 @@ fn excluded(
     constraint: &str,
     viewer: &Viewer<'_>,
 ) -> ApiError {
-    let way_out = if constraint == "robots.scout" {
+    let way_out = if constraint == SCOUT {
         "open another session for the site (POST /v1/sessions with its domain), which is \
          never pinned to its scout"
     } else if constraint == FORMER_EXIT {
@@ -493,7 +496,7 @@ pub(crate) async fn fetch(
                         .await
                         .map_err(|error| failed(&error))?,
                 }
-                .unwrap_or("robots.scout");
+                .unwrap_or(SCOUT);
                 return Err(excluded(session, &found.persona, constraint, &viewer));
             }
             let session = session.as_ref().map(SessionId::as_str);

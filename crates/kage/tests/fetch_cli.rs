@@ -422,11 +422,6 @@ async fn fetch_returns_what_the_page_says_and_the_cache_answers_the_second_time(
             .contains("The council met on Tuesday"),
         "{first}"
     );
-    // Nobody asks this site for its robots.txt, and the answer says so.
-    assert_eq!(
-        first["robots"],
-        json!({ "fetched": false, "allowed": true, "matched_rule": null, "crawl_delay": null })
-    );
     assert_eq!(std::fs::read_to_string(&first_file).unwrap(), page);
     assert_eq!(lab.received("/read").await.len(), 1);
 
@@ -491,22 +486,18 @@ async fn fetch_returns_what_the_page_says_and_the_cache_answers_the_second_time(
     assert_eq!(other["extract"], Value::Null);
     assert_eq!(lab.received("/read").await.len(), 2);
 
-    // What the site's policy does not allow is refused before anything
-    // starts: nobody asks this site for its robots.txt, and results are
-    // not served for longer than a day.
-    for (flag, value, said) in [
-        ("--robots", "enforce", "robots_ignored"),
-        ("--cache-ttl", "2d", "--cache-ttl is at most 1d"),
-    ] {
-        let refused = cli.run(&["fetch", &url, "--level", "1", flag, value]).await;
-        assert!(!refused.status.success());
-        assert!(
-            text(&refused.stderr).contains(said),
-            "{}",
-            text(&refused.stderr)
-        );
-        assert_eq!(text(&refused.stdout), "");
-    }
+    // Results are not served for longer than a day, which is refused before
+    // anything starts.
+    let refused = cli
+        .run(&["fetch", &url, "--level", "1", "--cache-ttl", "2d"])
+        .await;
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("--cache-ttl is at most 1d"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(text(&refused.stdout), "");
     assert_eq!(lab.received("/read").await.len(), 2);
     lab.shut_down().await;
 }

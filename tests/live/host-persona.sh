@@ -14,7 +14,7 @@
 # `selftest.browser.third_party_pages` (bot.sannysoft.com and CreepJS) and
 # what they load, once per engine; and the browser's own background traffic
 # while it runs (docs/runbooks/engine-chromium.md). No proxy provider, no
-# target site, no robots.txt, no webhook; warm-up is off, so the persona
+# target site, no webhook; warm-up is off, so the persona
 # visits nothing by itself.
 #
 # It shows the operator's own address to those parties, so it runs only on

@@ -1506,9 +1506,7 @@ async fn a_crawls_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves(
 #[tokio::test]
 async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
     const OTHER: &str = "shop.other.test";
-    const IGNORED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                           domains:\n  shop.other.test: { robots: ignore }\n";
-    let mut api = Api::start_with(3, 149, IGNORED, |config| {
+    let mut api = Api::start_with(3, 149, FAST, |config| {
         quick(config);
         config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
     })
@@ -2158,48 +2156,114 @@ async fn a_link_answered_with_a_file_is_one_request_and_the_tab_stays() {
     api.shut_down().await;
 }
 
-/// [`BROWSER_FAST`], with the site's `robots.txt` enforced.
-const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms }\ndomains:\n  kage.test: { robots: enforce }\n";
-
 /// F53: a page a `deny` pattern names is not read by way of a redirect
-/// either.
+/// either: `/go` leads to `/closed/door`. Levels 0 and 1 do not ask for it;
+/// a browser follows by itself, and its page is dropped. Nothing of the page
+/// is stored, and no link of it is followed.
 #[tokio::test]
 async fn a_redirect_to_what_deny_names_is_not_followed_and_its_page_not_kept() {
-    let deny = json!(["/closed/"]);
-    led_to_a_closed_page(
-        BROWSER_FAST,
-        &deny,
-        ("provider_error", json!("redirect_denied")),
-    )
-    .await;
-}
+    for level in [0, 1, 3] {
+        let mut api = Api::start_with(3, 149, BROWSER_FAST, quick).await;
+        let closed = leaf("/closed/door", &["/behind"]);
+        let site = vec![
+            leaf("/", &["/go", "/after"]),
+            closed.clone(),
+            leaf("/behind", &[]),
+            leaf("/after", &[]),
+        ];
+        serve(&api, &site, Duration::ZERO).await;
+        Mock::given(method("GET"))
+            .and(path("/go"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", Api::url("/closed/door")),
+            )
+            .mount(&api.lab.site)
+            .await;
+        show(&api, &site);
+        api.lab.chromium.with(|sidecar| {
+            let hop = json!({
+                "url": Api::url("/go"), "status": 302, "location": Api::url("/closed/door"),
+            });
+            sidecar.pages.insert(
+                Api::url("/go"),
+                json!({
+                    "final_url": Api::url("/closed/door"), "redirects": [hop],
+                    "dom_html": closed.html(), "links": closed.seen(),
+                }),
+            );
+        });
+        let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3,
+            "deny": ["/closed/"], "defaults": { "level": level, "cache_ttl_s": 600 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
 
-/// F53: nor is one the site's enforced `robots.txt` disallows.
-#[tokio::test]
-async fn a_redirect_to_what_robots_txt_disallows_is_not_followed_and_its_page_not_kept() {
-    led_to_a_closed_page(ENFORCED, &json!([]), ("robots_denied", Value::Null)).await;
-}
-
-/// Serves the site's `robots.txt`, which disallows `/closed/`.
-async fn closing(api: &Api) {
-    let rules = "User-agent: *\nDisallow: /closed/\n";
-    Mock::given(method("GET"))
-        .and(path("/robots.txt"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(rules, "text/plain"))
-        .mount(&api.lab.site)
-        .await;
-    api.lab.chromium.with(|sidecar| {
-        sidecar.pages.insert(
-            Api::url("/robots.txt"),
-            json!({
-                "dom_html": format!("<html><body><pre>{rules}</pre></body></html>"),
-                "raw_body": {
-                    "data": rules, "encoding": "utf8", "bytes": rules.len(),
-                    "truncated": false,
-                },
-            }),
+        let items = api.job_items(&token, &id).await;
+        let read: BTreeSet<String> = paths(&items).into_iter().collect();
+        let expected = ["/", "/after", "/go"].map(str::to_owned);
+        assert_eq!(
+            read,
+            BTreeSet::from(expected),
+            "level {level}: the crawl followed the links of a page it may not read"
         );
-    });
+        assert_eq!(done["state"], "partial", "level {level}: {done}");
+        let go = items.iter().find(|item| path_of(item) == "/go").unwrap();
+        assert_eq!(
+            (&go["state"], &go["outcome"], &go["error"]),
+            (
+                &json!("failed"),
+                &json!("provider_error"),
+                &json!("redirect_denied")
+            ),
+            "level {level}: {go}"
+        );
+        assert_eq!(done["crawl"]["failed"], 1, "level {level}: {done}");
+        let result = api
+            .get(
+                &token,
+                &format!("/v1/results/{}", go["request_id"].as_str().unwrap()),
+            )
+            .await
+            .json();
+        assert_eq!(
+            (&result["outcome"], &result["reason"]),
+            (&json!("provider_error"), &json!("redirect_denied")),
+            "{result}"
+        );
+        assert_eq!(result["final_url"], Api::url("/closed/door"), "{result}");
+        assert_eq!(result["attempts"].as_array().unwrap().len(), 1, "{result}");
+        assert!(!result.to_string().contains("xclosedxdoor"), "{result}");
+        // Nothing of it is stored, where the pages that may be read are,
+        // and the cache holds only those.
+        for (item, kept) in items.iter().map(|item| (item, path_of(item) != "/go")) {
+            let request: uuid::Uuid = item["request_id"].as_str().unwrap().parse().unwrap();
+            let stored: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM artifacts WHERE request_id = $1")
+                    .bind(request)
+                    .fetch_one(api.lab.store().pool())
+                    .await
+                    .unwrap();
+            assert_eq!(stored > 0, kept, "level {level}: {item}");
+        }
+        let cached: i64 = sqlx::query_scalar("SELECT count(*) FROM response_cache")
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+        assert_eq!(cached, 2, "level {level}");
+        // The site was not asked for it where Kage follows the redirects.
+        let sent = asked(&api).await;
+        assert!(!sent.contains(&"/closed/door".to_owned()), "{sent:?}");
+        if level < 3 {
+            assert!(sent.contains(&"/go".to_owned()), "{sent:?}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
 }
 
 /// F53: an address a page's script only wrote into the address bar is what
@@ -2217,46 +2281,43 @@ async fn a_reader_does_not_go_back_over_an_address_that_may_not_be_read() {
         vec![leaf("/", &["/open", "/two"]), leaf("/open", &["/one"])],
         "/two",
     );
-    for (domains, deny) in [(ENFORCED, json!([])), (BROWSER_FAST, json!(["/closed/"]))] {
-        for (mut site, last) in [one_behind.clone(), two_behind.clone()] {
-            let mut api = Api::start_with(2, 149, domains, quick).await;
-            closing(&api).await;
-            site.extend([leaf("/one", &[]), leaf("/two", &[])]);
-            show(&api, &site);
-            api.lab.chromium.with(|sidecar| {
-                let page = sidecar.pages.get_mut(&Api::url("/open")).unwrap();
-                page["final_url"] = json!(Api::url(view));
-                page["documents"] = json!([Api::url("/open")]);
-            });
-            let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
-            let body = json!({
-                "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3,
-                "deny": deny, "defaults": { "level": 3 },
-            });
-            let reply = api.post(&token, "/v1/jobs", &body).await;
-            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-            let id = reply.json()["id"].as_str().unwrap().to_owned();
-            let work = api.work();
-            let done = api.job_until(&token, &id, ended).await;
-            assert_eq!(done["state"], "succeeded", "{done}");
+    for (mut site, last) in [one_behind, two_behind] {
+        let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+        site.extend([leaf("/one", &[]), leaf("/two", &[])]);
+        show(&api, &site);
+        api.lab.chromium.with(|sidecar| {
+            let page = sidecar.pages.get_mut(&Api::url("/open")).unwrap();
+            page["final_url"] = json!(Api::url(view));
+            page["documents"] = json!([Api::url("/open")]);
+        });
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3,
+            "deny": ["/closed/"], "defaults": { "level": 3 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
 
-            let items = api.job_items(&token, &id).await;
-            let reached = by_path(&items, "reached");
-            assert_eq!(reached["/open"], "click");
-            // Its link is clicked while the page is open: nothing is loaded.
-            assert_eq!(reached["/one"], "click");
-            assert_eq!(reached[last], "typed", "{domains}");
-            let navigated = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
-            let entry = |path: &str| {
-                let at = Api::url(path);
-                let asked = navigated.iter().find(|asked| asked["url"] == at).unwrap();
-                asked["behavior"]["entry"].clone()
-            };
-            assert_eq!(entry("/one")["from_url"], Api::url(view));
-            assert_eq!(entry(last), json!({ "strategy": "direct" }));
-            work.stop().await;
-            api.shut_down().await;
-        }
+        let items = api.job_items(&token, &id).await;
+        let reached = by_path(&items, "reached");
+        assert_eq!(reached["/open"], "click");
+        // Its link is clicked while the page is open: nothing is loaded.
+        assert_eq!(reached["/one"], "click");
+        assert_eq!(reached[last], "typed");
+        let navigated = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
+        let entry = |path: &str| {
+            let at = Api::url(path);
+            let asked = navigated.iter().find(|asked| asked["url"] == at).unwrap();
+            asked["behavior"]["entry"].clone()
+        };
+        assert_eq!(entry("/one")["from_url"], Api::url(view));
+        assert_eq!(entry(last), json!({ "strategy": "direct" }));
+        work.stop().await;
+        api.shut_down().await;
     }
 }
 
@@ -2673,115 +2734,6 @@ async fn a_page_tried_while_its_worker_stops_leaves_no_record_of_the_tab() {
     api.shut_down().await;
 }
 
-/// A crawl of a site whose page `/go` redirects to `/closed/door`, which
-/// may not be read. Levels 0 and 1 do not ask for it; a browser follows by
-/// itself, and its page is dropped. The item fails with `told` (its outcome
-/// and the reason), nothing of the page is stored, and no link of it is
-/// followed.
-async fn led_to_a_closed_page(domains: &str, deny: &Value, told: (&str, Value)) {
-    for level in [0, 1, 3] {
-        let mut api = Api::start_with(3, 149, domains, quick).await;
-        closing(&api).await;
-        let closed = leaf("/closed/door", &["/behind"]);
-        let site = vec![
-            leaf("/", &["/go", "/after"]),
-            closed.clone(),
-            leaf("/behind", &[]),
-            leaf("/after", &[]),
-        ];
-        serve(&api, &site, Duration::ZERO).await;
-        Mock::given(method("GET"))
-            .and(path("/go"))
-            .respond_with(
-                ResponseTemplate::new(302).insert_header("location", Api::url("/closed/door")),
-            )
-            .mount(&api.lab.site)
-            .await;
-        show(&api, &site);
-        api.lab.chromium.with(|sidecar| {
-            let hop = json!({
-                "url": Api::url("/go"), "status": 302, "location": Api::url("/closed/door"),
-            });
-            sidecar.pages.insert(
-                Api::url("/go"),
-                json!({
-                    "final_url": Api::url("/closed/door"), "redirects": [hop],
-                    "dom_html": closed.html(), "links": closed.seen(),
-                }),
-            );
-        });
-        let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-        let body = json!({
-            "type": "crawl", "seeds": [Api::url("/")], "max_depth": 3,
-            "deny": deny, "defaults": { "level": level, "cache_ttl_s": 600 },
-        });
-        let reply = api.post(&token, "/v1/jobs", &body).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-        let id = reply.json()["id"].as_str().unwrap().to_owned();
-        let work = api.work();
-        let done = api.job_until(&token, &id, ended).await;
-
-        let items = api.job_items(&token, &id).await;
-        let read: BTreeSet<String> = paths(&items).into_iter().collect();
-        let expected = ["/", "/after", "/go"].map(str::to_owned);
-        assert_eq!(
-            read,
-            BTreeSet::from(expected),
-            "level {level}: the crawl followed the links of a page it may not read"
-        );
-        assert_eq!(done["state"], "partial", "level {level}: {done}");
-        let go = items.iter().find(|item| path_of(item) == "/go").unwrap();
-        // An item without a reason names its outcome.
-        let error = told.1.as_str().unwrap_or(told.0);
-        assert_eq!(
-            (&go["state"], &go["outcome"], &go["error"]),
-            (&json!("failed"), &json!(told.0), &json!(error)),
-            "level {level}: {go}"
-        );
-        assert_eq!(done["crawl"]["failed"], 1, "level {level}: {done}");
-        let result = api
-            .get(
-                &token,
-                &format!("/v1/results/{}", go["request_id"].as_str().unwrap()),
-            )
-            .await
-            .json();
-        assert_eq!(
-            (&result["outcome"], &result["reason"]),
-            (&json!(told.0), &told.1),
-            "{result}"
-        );
-        assert_eq!(result["final_url"], Api::url("/closed/door"), "{result}");
-        assert_eq!(result["attempts"].as_array().unwrap().len(), 1, "{result}");
-        assert!(!result.to_string().contains("xclosedxdoor"), "{result}");
-        // Nothing of it is stored, where the pages that may be read are,
-        // and the cache holds only those.
-        for (item, kept) in items.iter().map(|item| (item, path_of(item) != "/go")) {
-            let request: uuid::Uuid = item["request_id"].as_str().unwrap().parse().unwrap();
-            let stored: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM artifacts WHERE request_id = $1")
-                    .bind(request)
-                    .fetch_one(api.lab.store().pool())
-                    .await
-                    .unwrap();
-            assert_eq!(stored > 0, kept, "level {level}: {item}");
-        }
-        let cached: i64 = sqlx::query_scalar("SELECT count(*) FROM response_cache")
-            .fetch_one(api.lab.store().pool())
-            .await
-            .unwrap();
-        assert_eq!(cached, 2, "level {level}");
-        // The site was not asked for it where Kage follows the redirects.
-        let sent = asked(&api).await;
-        assert!(!sent.contains(&"/closed/door".to_owned()), "{sent:?}");
-        if level < 3 {
-            assert!(sent.contains(&"/go".to_owned()), "{sent:?}");
-        }
-        work.stop().await;
-        api.shut_down().await;
-    }
-}
-
 /// QA round three's crawl-02: a link the site answers with no content
 /// (204) ends its item `ok` with its status, by one request of the reader,
 /// reached by its click; the tab still shows the page the link stands on:
@@ -3008,15 +2960,13 @@ fn neighbours(api: &Api) {
 /// F306: the headers of a crawl's defaults go to the origins of its seeds.
 /// Another port, another host and another site that a link or a sitemap
 /// names get only what is known to carry no credential, and what the crawl
-/// asks for by itself (a `robots.txt`, a sitemap) has none of them. F307: at
+/// asks for by itself (a sitemap) has none of them. F307: at
 /// level 0 the caller's `User-Agent` goes everywhere and its `Referer` only
 /// home; at level 1 the `Referer` goes on, shortened as a browser does it.
 #[tokio::test]
 async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
     for level in [0, 1] {
-        let rules =
-            "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\ndomains: {}\n";
-        let mut api = Api::start_with(3, 149, rules, quick).await;
+        let mut api = Api::start_with(3, 149, FAST, quick).await;
         neighbours(&api);
         let site = [
             leaf(
@@ -3091,8 +3041,6 @@ async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
         if level == 0 {
             others.push("maps.kage.test/listed");
             assert_eq!(with("shop.kage.test/sitemap.xml"), (None, None));
-            assert_eq!(with("shop.kage.test/robots.txt"), (None, None));
-            assert_eq!(with("maps.kage.test/robots.txt"), (None, None));
         }
         for other in others {
             assert_eq!(with(other), (None, Some("kage-test")), "{level}: {other}");
@@ -3169,7 +3117,6 @@ async fn a_sitemap_whose_write_was_cut_is_asked_for_once() {
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
     let mut asked = asked(&api).await;
-    asked.retain(|path| path != "/robots.txt");
     asked.sort();
     assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
     work.stop().await;

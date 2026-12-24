@@ -6,9 +6,8 @@
 # Nothing here needs or reaches the internet.
 #
 # A round of two sites and one control, all of the fixture site:
-#   site 1  fixture.kage.test, from /site/about: a link to a host the deny
-#           list keeps the reader off, a link its robots.txt disallows, the
-#           site's menu
+#   site 1  fixture.kage.test, from /site/about: a link to a host and one to
+#           a page that the deny list keeps the reader off, the site's menu
 #   site 2  wall.field.test, from /wall/: its first link leads into a
 #           challenge that never resolves, its second around it
 #   C1      rules.kage.test, the control
@@ -19,8 +18,8 @@
 #     draw that is written down, and `policies` puts the round's entries in
 #     force;
 #   - site 1's batch: a session pinned to the site's persona, every page read
-#     by that persona alone, the robots.txt asked for from another address
-#     and kept to, the deny list kept, the record and the section written;
+#     by that persona alone, no robots.txt and no sitemap asked for, the
+#     deny list kept, the record and the section written;
 #   - the same site again the same day is refused before anything is asked;
 #   - site 2's batch: the second page is a block, the persona is not
 #     replaced, the runner ends the batch at once, and the page that was
@@ -167,7 +166,7 @@ cat > "${scratch}/sites.json" << EOF
     { "index": "1", "domain": "fixture.kage.test", "seed": "http://fixture.kage.test:8088/site/about",
       "category": "reading room", "country": "DE", "engine": null, "persona": null, "timezone": "${zone}",
       "window": { "from": "00:00", "until": "23:59" }, "pages": 4, "max_depth": 2,
-      "names": ["harbour"], "deny": ["(?i)^https?://lenient\\\\."], "entry": ${entry} },
+      "names": ["harbour"], "deny": ["(?i)^https?://lenient\\\\.", "/site/private$"], "entry": ${entry} },
     { "index": "2", "domain": "wall.field.test", "seed": "http://wall.field.test:8088/wall/",
       "category": "test barrier", "country": "DE", "engine": null, "persona": null, "timezone": "${zone}",
       "window": { "from": "00:00", "until": "23:59" }, "pages": 3, "max_depth": 1, "entry": ${entry} },
@@ -189,24 +188,24 @@ check "each site has a persona of its own, of the world's, with that persona's e
 field policies
 call_policy="$(curl --silent --show-error --fail --header "Authorization: Bearer ${token}" "${base}/v1/policies/domains/fixture.kage.test")"
 check "the round's entry is in force for site 1" "{\"view\":${call_policy},\"sites\":${sites}}" \
-    "d.view.policy.robots === 'enforce' && d.view.min_level === 3 && JSON.stringify(d.view.policy.engines) === JSON.stringify([d.sites.sites[0].engine]) && JSON.stringify(d.view.policy.countries) === '[\"DE\"]' && d.view.policy.pacing_locked === true"
+    "d.view.min_level === 3 && JSON.stringify(d.view.policy.engines) === JSON.stringify([d.sites.sites[0].engine]) && JSON.stringify(d.view.policy.countries) === '[\"DE\"]' && d.view.policy.pacing_locked === true"
 field check 1 | tee "${scratch}/check-1"
 grep --quiet "the batch may begin: 4 pages" "${scratch}/check-1" || fail "the preflight of site 1 did not pass"
 
-echo "==> site 1's batch: one persona, its robots.txt kept to, its deny list kept"
+echo "==> site 1's batch: one persona, its deny list kept"
 field run 1 | tee "${scratch}/run-1"
 record1="$(cat "${private}/records/site-1-pass1.json")"
 keep record-site-1.json "${record1}"
-check "every page of site 1 was read by its persona alone, and a page was skipped for robots.txt" "${record1}" \
-    "d.readers.length === 1 && d.readers[0] === d.persona.id && d.pages.length >= 2 && d.pages.every((p) => p.persona === d.persona.id && p.attempts === 1) && d.skipped.robots_denied >= 1"
-check "the pages were reached as a reader reaches them, and the scout was not the reader" "${record1}" \
-    "d.pages[0].reached === 'typed' && d.pages.slice(1).some((p) => p.reached === 'click' || p.reached === 'back_click') && d.scout && d.scout.is_reader === false"
+check "every page of site 1 was read by its persona alone, and a denied page was skipped" "${record1}" \
+    "d.readers.length === 1 && d.readers[0] === d.persona.id && d.pages.length >= 2 && d.pages.every((p) => p.persona === d.persona.id && p.attempts === 1) && d.skipped.denied >= 1"
+check "the pages were reached as a reader reaches them" "${record1}" \
+    "d.pages[0].reached === 'typed' && d.pages.slice(1).some((p) => p.reached === 'click' || p.reached === 'back_click')"
 check "the record has the runbook's rates and the bytes of the batch" "${record1}" \
     "d.rates.length >= 1 && d.rates.every((r) => r.level === 3 && r.engine === d.persona.engine) && d.bytes > 0 && d.decision.startsWith('keep')"
 seen="$(got "http://fixture.kage.test:8088/__kage/requests")"
 keep site-requests.json "${seen}"
-check "the site saw its pages from one address, robots.txt from another, and never the disallowed page or the denied host" "${seen}" \
-    "(() => { const pages = d.filter((r) => r.host.startsWith('fixture.kage.test') && r.path.startsWith('/site/')); const robots = d.filter((r) => r.host.startsWith('fixture.kage.test') && r.path === '/robots.txt'); const readers = new Set(pages.map((r) => r.from)); return pages.length >= 2 && readers.size === 1 && robots.length >= 1 && robots.every((r) => !readers.has(r.from)) && !d.some((r) => r.path.startsWith('/site/private')) && !d.some((r) => r.host.startsWith('lenient.')); })()"
+check "the site saw its pages from one address, and never the denied page, the denied host, a robots.txt or a sitemap" "${seen}" \
+    "(() => { const pages = d.filter((r) => r.host.startsWith('fixture.kage.test') && r.path.startsWith('/site/')); const readers = new Set(pages.map((r) => r.from)); return pages.length >= 2 && readers.size === 1 && !d.some((r) => r.path === '/robots.txt' || r.path.includes('sitemap')) && !d.some((r) => r.path.startsWith('/site/private')) && !d.some((r) => r.host.startsWith('lenient.')); })()"
 
 echo "==> the same site again the same day is refused before anything is asked"
 asked="$(value "${seen}" "d.length")"

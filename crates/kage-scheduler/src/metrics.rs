@@ -14,8 +14,6 @@
 //! | `kage_bandwidth_bytes_total` | `direction`, `egress` | bytes through the forwarder, by the exit they left through (`pool`, `host`) |
 //! | `kage_bandwidth_budget_ratio` | | the share of the bandwidth cap that is used |
 //! | `kage_cache_requests_total` | `result` | what the response cache did for a request: `hit`, `miss`, `stored`, `bypass`, `joined` |
-//! | `kage_robots_requests_total` | `result` | what came of asking for a `robots.txt`: `file`, `missing`, `unreachable`, `not_asked`, `no_scout` |
-//! | `kage_robots_denied_total` | `reason` | fetches that ended `robots_denied`: `rule`, `robots_unavailable`, `robots_no_scout`, `robots_enforced`, `robots_ignored` |
 //! | `kage_extract_duration_seconds` | | how long reading a page's document took |
 //! | `kage_consent_dialogs_total` | `engine`, `platform`, `outcome`, `layer` | what came of a persona's look for a consent dialog at level 3 (F89): `not_seen`, `answered`, `no_control`, `not_on_control`, `still_shown`; the platform is one `consent-dialogs.yaml` names, `text`, `none` when no dialog showed, `other` for a name it does not; `layer` is `1`, `2` where the persona opened the settings layer, `none` where no dialog showed |
 //!
@@ -174,22 +172,9 @@ const NO_VENDOR: &str = "none";
 /// The values of `kage_cache_requests_total{result}` (see [`cache`]).
 pub const CACHE_RESULTS: [&str; 5] = ["hit", "miss", "stored", "bypass", "joined"];
 
-/// The values of `kage_robots_requests_total{result}` (see [`robots`]).
-pub const ROBOTS_RESULTS: [&str; 5] = ["file", "missing", "unreachable", "not_asked", "no_scout"];
-
-/// The values of `kage_robots_denied_total{reason}` (see [`robots_denied`]).
-pub const ROBOTS_DENIED_REASONS: [&str; 5] = [
-    "rule",
-    "robots_unavailable",
-    "robots_no_scout",
-    "robots_enforced",
-    "robots_ignored",
-];
-
 /// Registers at zero every counter of this module whose label values are
 /// known before any event: the refusals by reason, the bytes by direction
-/// and exit, the cache, the `robots.txt` asked for and the robots denials
-/// by result. A Prometheus series is born with its first sample, and
+/// and exit, the cache by result. A Prometheus series is born with its first sample, and
 /// `increase()` never counts that one; a counter that exists from zero
 /// shows its first event as a change (F110). `kage_requests_total` and
 /// `kage_attempts_total` carry a domain, which arrives with the event, so
@@ -215,12 +200,6 @@ pub fn register() {
     }
     for result in CACHE_RESULTS {
         metrics::counter!("kage_cache_requests_total", "result" => result).increment(0);
-    }
-    for result in ROBOTS_RESULTS {
-        metrics::counter!("kage_robots_requests_total", "result" => result).increment(0);
-    }
-    for reason in ROBOTS_DENIED_REASONS {
-        metrics::counter!("kage_robots_denied_total", "reason" => reason).increment(0);
     }
 }
 
@@ -351,16 +330,6 @@ pub fn cache(result: &'static str) {
     metrics::counter!("kage_cache_requests_total", "result" => result).increment(1);
 }
 
-/// What came of asking for a `robots.txt`.
-pub fn robots(result: &'static str) {
-    metrics::counter!("kage_robots_requests_total", "result" => result).increment(1);
-}
-
-/// A fetch ended `robots_denied`.
-pub fn robots_denied(reason: &'static str) {
-    metrics::counter!("kage_robots_denied_total", "reason" => reason).increment(1);
-}
-
 /// Reading a page's document (its links, its text, its extraction) took
 /// this long.
 pub fn extracted(took: Duration) {
@@ -469,8 +438,6 @@ mod tests {
         super::bandwidth(Exit::Host, 0, 0);
         super::budget(0.41);
         super::cache("hit");
-        super::robots("file");
-        super::robots_denied("rule");
         super::extracted(Duration::from_millis(12));
     }
 }

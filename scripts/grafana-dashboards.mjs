@@ -132,14 +132,12 @@ const DASHBOARDS = [
     ],
   },
   {
-    uid: 'kage-cache-robots',
-    title: 'Kage · cache and robots.txt',
-    description: 'The response cache, the sites whose robots.txt is asked for, and what it kept from being fetched.',
+    uid: 'kage-cache',
+    title: 'Kage · cache and extraction',
+    description: 'The response cache, and how long reading a document takes.',
     panels: [
       series('Cache by result, per hour', 'short', ['sum by (result) (increase(kage_cache_requests_total[1h]))', '{{result}}']),
       series('Cache hit share', 'percentunit', ['sum(rate(kage_cache_requests_total{result="hit"}[1h])) / sum(rate(kage_cache_requests_total{result=~"hit|miss"}[1h]))', 'hits']),
-      series('robots.txt asked for, by result, per hour', 'short', ['sum by (result) (increase(kage_robots_requests_total[1h]))', '{{result}}']),
-      series('Not fetched because of robots.txt, by reason, per hour', 'short', ['sum by (reason) (increase(kage_robots_denied_total[1h]))', '{{reason}}']),
       series('Reading a document p95', 's', [quantile(0.95, 'kage_extract_duration_seconds', ''), 'p95']),
     ],
   },

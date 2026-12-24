@@ -19,7 +19,7 @@ kage-browser = { workspace = true }
 kage-core = { workspace = true }
 # What a site is, and the tree a page's document is read from once.
 kage-crawl = { workspace = true }
-# Extraction, and what a robots.txt says of an address.
+# Extraction.
 kage-extract = { workspace = true }
 # The http path.
 kage-http = { workspace = true }

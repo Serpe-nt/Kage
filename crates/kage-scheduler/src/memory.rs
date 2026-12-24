@@ -23,7 +23,7 @@ use kage_core::schedule::planner::{DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::{http_spec, profile_for};
 use kage_store::StoreError;
-use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry, RobotsCacheEntry};
+use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
 use tokio::sync::Notify;
 
 use crate::SchedulerError;
@@ -37,7 +37,6 @@ struct State {
     requests: Vec<RequestRecord>,
     attempts: Vec<Attempt>,
     records: Vec<FetchRecord>,
-    robots: HashMap<String, RobotsCacheEntry>,
     scouts: HashMap<String, PersonaId>,
     /// The scouts that lost their role: see
     /// [`MemoryBackend::scouts_taken_off`].
@@ -287,16 +286,6 @@ impl MemoryBackend {
     /// Every result that was stored, in order.
     pub fn records(&self) -> Vec<FetchRecord> {
         self.state().records.clone()
-    }
-
-    /// What is kept of the `robots.txt` of an origin.
-    pub fn robots_entry(&self, origin: &str) -> Option<RobotsCacheEntry> {
-        self.state().robots.get(origin).cloned()
-    }
-
-    /// Puts an answer about an origin's `robots.txt` in place.
-    pub fn put_robots(&self, entry: RobotsCacheEntry) {
-        self.state().robots.insert(entry.origin.clone(), entry);
     }
 
     /// The scout of a site, when it has one.
@@ -613,15 +602,6 @@ impl Backend for MemoryBackend {
             return Err(StoreError::LeaseLost { job: lease.job }.into());
         }
         self.finish(record).await
-    }
-
-    async fn robots(&self, origin: &str) -> Result<Option<RobotsCacheEntry>, SchedulerError> {
-        Ok(self.robots_entry(origin))
-    }
-
-    async fn save_robots(&self, entry: &RobotsCacheEntry) -> Result<(), SchedulerError> {
-        self.put_robots(entry.clone());
-        Ok(())
     }
 
     async fn plain_exit(&self, persona: PersonaId) -> Result<Option<ProxyId>, SchedulerError> {
