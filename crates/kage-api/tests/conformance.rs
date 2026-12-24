@@ -271,9 +271,8 @@ async fn a_refusal_while_reading_names_its_member_its_step_and_its_item() {
 
     // A null or a number where a name of an enumeration belongs.
     for (extra, member) in [
-        (json!({ "robots": null }), "robots"),
-        (json!({ "robots": 5 }), "robots"),
         (json!({ "request_kind": null }), "request_kind"),
+        (json!({ "request_kind": 5 }), "request_kind"),
         (json!({ "wait": { "until": null } }), "wait.until"),
         (json!({ "wait": { "until": 5 } }), "wait.until"),
         (

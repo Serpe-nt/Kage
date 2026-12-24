@@ -240,6 +240,12 @@ egress:
   # The User-Agent of a level-0 request that names none. null: kage/<version>.
   # A deployment may name itself, as kage/2.0.0 (+https://example.org/bot).
   plain_user_agent: null
+  # How long a persona that read a page of a site is kept from being its
+  # scout (1d to 3650d): the one that asks for the site's sitemaps, and whose
+  # proxy its level 0 leaves by where the pool has no plain exit of its own.
+  # After that a persona that read the site may scout it, or a site would
+  # have no scout again once every persona has read it.
+  scout_quarantine: 30d
   direct:
     # Personas that stand for the host's connection (1 to 4).
     personas: 1
@@ -775,8 +781,8 @@ crawl:
   # word in a hundred changed and no two unrelated pages; 3 is stricter.
   near_duplicate_bits: 6
   # With use_sitemaps: most sitemap files read per site (the one at
-  # /sitemap.xml and those an index or a robots.txt names) and most
-  # addresses read from one file.
+  # /sitemap.xml and those an index names) and most addresses read from
+  # one file.
   max_sitemaps: 10
   max_sitemap_urls: 50000
   # Endings of addresses that are files and not pages, without the dot. A
@@ -795,30 +801,6 @@ extract:
   # to nothing: thin_content in its result. On the http path that is a page
   # scripts would have filled, or a wall; it is true of a short page too.
   thin_words: 80
-
-# robots.txt (spec §14). Whether a site's file is ever asked for is that
-# site's policy (robots: ignore | report | enforce in policies/domains.yaml,
-# ignore unless said): a reader never asks for /robots.txt, so the request
-# marks the address that makes it. Where a policy says report or enforce, a
-# persona that never reads the site asks, once per ttl.
-robots:
-  # How long an answer is kept before the file is asked for again, when a
-  # request needs it; moved by up to a tenth per site.
-  ttl: 1d
-  # How long a site is left alone after its robots.txt could not be had (a
-  # server error, a timeout, a block). Under enforce nothing of the site is
-  # fetched for that long.
-  error_ttl: 1h
-  # How much of a robots.txt is read, in bytes.
-  max_bytes: 524288
-  # The product tokens Kage answers to besides "*": a group that names one
-  # of them applies in place of the group for everybody.
-  agents: [kage]
-  # How long a persona that read a page of a site is kept from asking it
-  # for its robots.txt as its scout (1d to 3650d). After that one address
-  # may both have read the site and asked, which is better than a site
-  # that nobody may ask once every persona has read it.
-  scout_quarantine: 30d
 
 # The response cache (spec §15). A result is served from it only to a request
 # that asks (cache_ttl_s, or the cache.ttl of the site's policy), and by

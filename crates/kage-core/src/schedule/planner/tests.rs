@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     Completion, Decision, Dispatch, DomainFacts, Held, Leg, PROXY_SUSPICION, PersonaView,
-    PlainDispatch, Planner, PlannerRules, Refusal, RetryPause, Visitors, Work, floored,
+    PlainDispatch, Planner, PlannerRules, Refusal, RetryPause, Visitors, Work,
 };
 use crate::domain::{BreakerState, CountryCode, DomainBreaker, Engine, PersonaDomainState, Render};
 use crate::ids::PersonaId;
@@ -171,7 +171,6 @@ fn work(domain: &str) -> Work {
         not_before: None,
         give_up_at: None,
         wall_ends: None,
-        gap_floor: None,
         plain: false,
         scout: false,
         legs: Vec::new(),
@@ -1753,10 +1752,8 @@ fn refusal_names_are_the_reasons_callers_get() {
             "domain_paused",
             "no_persona",
             "shutting_down",
-            "robots_unavailable",
             "plain_exit_unavailable",
             "server_errors",
-            "crawl_delay",
             "level_unavailable",
             "known_as_plain_exit",
         ],
@@ -3323,69 +3320,6 @@ fn on_the_http_path_the_gap_is_still_the_floor_and_the_rest_counts_from_the_end(
     assert!(by_rest > 100, "{by_rest}");
 }
 
-#[test]
-fn a_gap_with_a_floor_is_never_shorter_and_never_a_constant() {
-    let secs = StdDuration::from_secs;
-    let seed = Seed::from_u64(7);
-    // Without a floor, and at or above one, a gap is as it was drawn.
-    assert_eq!(floored(secs(3), None, &seed, 1), secs(3));
-    assert_eq!(floored(secs(10), Some(secs(10)), &seed, 1), secs(10));
-    assert_eq!(floored(secs(11), Some(secs(10)), &seed, 1), secs(11));
-    // Under it, the floor and up to a fifth more, another for every page.
-    let mut drawn = Vec::new();
-    for page in 1..=200 {
-        let gap = floored(secs(3), Some(secs(10)), &seed, page);
-        assert!(gap >= secs(10) && gap <= secs(12), "{gap:?}");
-        // The same page, the same gap: a visit replays.
-        assert_eq!(floored(secs(3), Some(secs(10)), &seed, page), gap);
-        drawn.push(gap);
-    }
-    drawn.sort_unstable();
-    drawn.dedup();
-    assert!(drawn.len() > 190, "{} different gaps", drawn.len());
-    assert!(drawn[0] < StdDuration::from_millis(10_100));
-    assert!(drawn[drawn.len() - 1] > StdDuration::from_millis(11_900));
-    // Another persona, other gaps.
-    assert_ne!(
-        floored(secs(3), Some(secs(10)), &Seed::from_u64(8), 1),
-        floored(secs(3), Some(secs(10)), &seed, 1)
-    );
-    // The gap one millisecond under the floor is floored too.
-    assert!(floored(StdDuration::from_millis(9_999), Some(secs(10)), &seed, 1) >= secs(10));
-}
-
-#[test]
-fn a_site_that_asks_for_a_delay_gets_it_between_two_pages_of_a_persona() {
-    // Twelve pages for one persona under a brisk profile, whose own gaps
-    // are far shorter than the 20 s the site asks for.
-    let floor = StdDuration::from_secs(20);
-    let run = |gap_floor: Option<StdDuration>| {
-        let mut sim = Sim::new(personas(1));
-        for _ in 0..12 {
-            sim.submit(Work {
-                gap_floor,
-                ..work("slow.example")
-            });
-        }
-        sim.run_until(noon() + Duration::hours(2));
-        let starts: Vec<DateTime<Utc>> = sim.log.iter().map(|(at, _)| *at).collect();
-        assert_eq!(starts.len(), 12);
-        starts
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).to_std().unwrap())
-            .collect::<Vec<_>>()
-    };
-    let free = run(None);
-    assert!(free.iter().any(|gap| *gap < floor), "{free:?}");
-    let held = run(Some(floor));
-    assert!(held.iter().all(|gap| *gap >= floor), "{held:?}");
-    // And they are not all alike.
-    let mut different = held.clone();
-    different.sort_unstable();
-    different.dedup();
-    assert!(different.len() > 6, "{held:?}");
-}
-
 // --- A plain client (level 0, spec §25) -------------------------------------
 
 fn plain(domain: &str) -> Work {
@@ -3950,137 +3884,6 @@ fn a_synchronous_request_no_visitor_could_take_starts_a_visit_of_its_own() {
     assert!(sim.log[1].0 < noon() + secs(10), "{:?}", sim.log[1].0);
 }
 
-/// A site's `Crawl-delay` under `enforce` holds the plain client of level 0
-/// as it holds a persona (F99): from the start of one of its pages on the
-/// domain to the start of the next, the floor and up to a fifth of it more,
-/// no two gaps alike; without a floor nothing holds it.
-#[test]
-fn a_site_that_asks_for_a_delay_gets_it_between_two_pages_of_the_plain_client() {
-    let floor = StdDuration::from_secs(20);
-    let run = |gap_floor: Option<StdDuration>| {
-        let mut planner = Planner::new(rules(), Seed::from_u64(9));
-        planner.set_personas(Vec::new());
-        for _ in 0..8 {
-            planner.submit(
-                Work {
-                    gap_floor,
-                    ..plain("slow.example")
-                },
-                noon(),
-            );
-        }
-        let mut starts = Vec::new();
-        let mut now = noon();
-        // When the planner names the moment the floor ends, the plain
-        // client leaves at that moment and not a tick later.
-        let mut named = None;
-        while starts.len() < 8 && now < noon() + Duration::hours(1) {
-            for decision in planner.plan(now, &facts_for(&["slow.example"])) {
-                if let Decision::Plain(left) = decision {
-                    if let Some(at) = named.filter(|_| gap_floor.is_some() && !starts.is_empty()) {
-                        assert_eq!(now, at, "the plain client left later than its floor ended");
-                    }
-                    starts.push(now);
-                    named = None;
-                    planner.complete(
-                        left.grant,
-                        now,
-                        Completion {
-                            courtesy: Courtesy::Answered,
-                            blocked: false,
-                            proxy_failed: false,
-                        },
-                    );
-                }
-            }
-            // The moment is kept until the client leaves: a client that
-            // was still held at it leaves a tick later, which is too late.
-            let wake = planner.wake_at().filter(|at| *at > now);
-            if wake.is_some() {
-                named = wake;
-            }
-            now = wake.unwrap_or(now + secs(1));
-        }
-        assert_eq!(starts.len(), 8);
-        starts
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).to_std().unwrap())
-            .collect::<Vec<_>>()
-    };
-    let free = run(None);
-    assert!(free.iter().all(|gap| *gap < floor), "{free:?}");
-    let held = run(Some(floor));
-    assert!(
-        held.iter()
-            .all(|gap| *gap >= floor && *gap <= floor.mul_f64(1.2) + StdDuration::from_secs(1)),
-        "{held:?}"
-    );
-    let mut different = held.clone();
-    different.sort_unstable();
-    different.dedup();
-    assert!(different.len() > 4, "{held:?}");
-}
-
-/// A site that asks for an hour between two pages does not hold a plain
-/// client's request in the queue past its patience: it is refused with the
-/// moment the floor ends, as a persona's would be, and one that may wait
-/// that long waits for it.
-#[test]
-fn a_plain_client_that_would_wait_past_its_patience_for_the_delay_is_refused_with_the_moment() {
-    let hour = StdDuration::from_hours(1);
-    let mut planner = Planner::new(rules(), Seed::from_u64(10));
-    planner.set_personas(Vec::new());
-    let floored = |give_up_at| Work {
-        gap_floor: Some(hour),
-        give_up_at,
-        ..plain("slow.example")
-    };
-    planner.submit(floored(None), noon());
-    let decisions = planner.plan(noon(), &facts_for(&["slow.example"]));
-    let [Decision::Plain(first)] = decisions.as_slice() else {
-        panic!("{decisions:?}");
-    };
-    planner.complete(
-        first.grant,
-        noon(),
-        Completion {
-            courtesy: Courtesy::Answered,
-            blocked: false,
-            proxy_failed: false,
-        },
-    );
-
-    let impatient = planner.submit(floored(Some(noon() + Duration::minutes(5))), noon());
-    let decisions = planner.plan(noon() + secs(1), &facts_for(&["slow.example"]));
-    let [
-        Decision::Refuse {
-            work,
-            reason,
-            retry_at: Some(retry_at),
-        },
-    ] = decisions.as_slice()
-    else {
-        panic!("{decisions:?}");
-    };
-    // What holds it is the site's `Crawl-delay`, not a persona (QA round
-    // three, level0-02): level 0 has none.
-    assert_eq!((*work, *reason), (impatient, Refusal::CrawlDelay));
-    assert!(*retry_at >= noon() + Duration::hours(1), "{retry_at}");
-    assert!(*retry_at <= noon() + Duration::minutes(72), "{retry_at}");
-
-    let patient = planner.submit(floored(Some(noon() + Duration::hours(2))), noon());
-    assert_eq!(
-        planner.plan(noon() + secs(2), &facts_for(&["slow.example"])),
-        []
-    );
-    assert_eq!(planner.wake_at(), Some(*retry_at));
-    let decisions = planner.plan(*retry_at, &facts_for(&["slow.example"]));
-    assert!(
-        matches!(decisions.as_slice(), [Decision::Plain(left)] if left.work == patient),
-        "{decisions:?}"
-    );
-}
-
 // --- a flow that reaches more than one site (F101) ---------------------
 
 fn leg(domain: &str) -> Leg {
@@ -4090,7 +3893,6 @@ fn leg(domain: &str) -> Leg {
         active_hours: ActiveHoursMode::Ignore,
         breaker_threshold: 5,
         breaker_pause: StdDuration::from_mins(30),
-        gap_floor: None,
     }
 }
 
@@ -4996,8 +4798,7 @@ fn the_redirect_hold_spares_the_scout_and_ends_a_day_after_the_last_redirect() {
     // #73's review of F219: a persona cooling for three days on the wall a
     // fetch of the shop was redirected to was held from the shop for all
     // three, though the redirect is remembered for a day; and the shop's
-    // robots.txt scout, the same persona, could not ask for the file
-    // meanwhile, so an enforcing site was `robots_unavailable`.
+    // scout, the same persona, could not ask for its sitemap meanwhile.
     let mut planner = Planner::new(rules(), Seed::from_u64(5));
     planner.set_personas(personas(1));
     let mut facts = facts_for(&["shop.test", "wall.test"]);
@@ -5019,7 +4820,7 @@ fn the_redirect_hold_spares_the_scout_and_ends_a_day_after_the_last_redirect() {
         .or_insert_with(|| PersonaDomainState::new(walled, "wall.test"))
         .cooldown_until = Some(now + Duration::days(3));
 
-    // The scout asks for the shop's file now.
+    // The scout asks for the shop's sitemap now.
     now += Duration::minutes(2);
     planner.submit(
         Work {

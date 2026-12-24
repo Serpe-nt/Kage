@@ -152,7 +152,7 @@ impl DomainStates {
     /// `last_before` are what [`Self::count_request`] answered for it, the
     /// latter when the persona had last asked before. It is restored too,
     /// or the persona would pass for a reader of the site: it could not be
-    /// its scout for `robots.scout_quarantine`.
+    /// its scout for `egress.scout_quarantine`.
     ///
     /// # Errors
     ///

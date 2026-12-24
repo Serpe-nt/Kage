@@ -21,7 +21,6 @@ import {
   readJob,
   readJobItems,
   readResult,
-  robotsDenial,
   waitForJob,
   type CrawlProgress,
   type Extract,
@@ -93,7 +92,6 @@ function result(over: Partial<FetchResult>): FetchResult {
     console: null,
     block: null,
     extract: null,
-    robots: null,
     persona: null,
     session_id: null,
     pacing: null,
@@ -291,32 +289,6 @@ describe('the generated client', () => {
                 ],
               }),
             );
-          } else if (asked.url.endsWith('/private/ledger')) {
-            // The site's robots.txt is enforced and disallows the address.
-            json(
-              200,
-              result({
-                outcome: 'robots_denied',
-                status: null,
-                robots: {
-                  fetched: true,
-                  allowed: false,
-                  matched_rule: 'Disallow: /private',
-                  crawl_delay: 2.5,
-                },
-              }),
-            );
-          } else if (asked.url.endsWith('/unknown')) {
-            json(
-              200,
-              result({
-                outcome: 'robots_denied',
-                status: null,
-                reason: 'robots_unavailable',
-                retry_at: '2026-10-11T13:00:00Z',
-                robots: { fetched: false, allowed: false, matched_rule: null, crawl_delay: null },
-              }),
-            );
           } else if (asked.url.endsWith('/too-long')) {
             json(
               422,
@@ -340,7 +312,6 @@ describe('the generated client', () => {
               result({
                 final_url: asked.url,
                 extract: extract({ canonical: asked.url, thin_content: false, word_count: 300 }),
-                robots: { fetched: false, allowed: true, matched_rule: null, crawl_delay: null },
                 ...(again ? { cached: true, cached_at: '2026-10-11T11:58:00Z' } : {}),
               }),
             );
@@ -556,7 +527,7 @@ describe('the generated client', () => {
     assert.equal(blocked.outcome, 'forbidden');
   });
 
-  it('asks for what a page says, for the cache and about robots.txt, as the document types them', async () => {
+  it('asks for what a page says and for the cache, as the document types them', async () => {
     const client = createKageClient({ baseUrl, token: TOKEN });
     const asking = {
       url: 'https://example.org/budget',
@@ -564,7 +535,6 @@ describe('the generated client', () => {
       include: ['headers', 'extract'],
       extract: { markdown: true, links: false },
       cache_ttl_s: 600,
-      robots: 'report',
     } as const;
 
     const first = await fetchPage(client, { ...asking, include: [...asking.include] });
@@ -575,10 +545,7 @@ describe('the generated client', () => {
     assert.equal(said.canonical, 'https://example.org/budget');
     assert.equal(said.headings[0]?.level, 1);
     assert.equal(said.thin_content, false);
-    assert.equal(first.robots?.fetched, false);
-    assert.equal(first.robots?.allowed, true);
     assert.equal(cachedAt(first), undefined);
-    assert.equal(robotsDenial(first), undefined);
 
     // The same again is answered from the cache, and says since when.
     const second = await fetchPage(client, { ...asking, include: [...asking.include] });
@@ -610,29 +577,6 @@ describe('the generated client', () => {
         return true;
       },
     );
-  });
-
-  it('says why a page was not fetched for the sake of robots.txt', async () => {
-    const client = createKageClient({ baseUrl, token: TOKEN });
-
-    // A rule of the file: the result is a result, and names the rule.
-    const denied = await fetchPage(client, {
-      url: 'https://example.org/private/ledger',
-      level: 3,
-      robots: 'enforce',
-    });
-    assert.ok(isResult(denied));
-    assert.equal(denied.outcome, 'robots_denied');
-    assert.deepEqual(robotsDenial(denied), { rule: 'Disallow: /private' });
-    assert.equal(denied.robots?.crawl_delay, 2.5);
-
-    // A file that could not be had: why, and when to ask again.
-    const unknown = await fetchPage(client, { url: 'https://example.org/unknown', level: 3 });
-    assert.ok(isResult(unknown));
-    const why = robotsDenial(unknown);
-    assert.equal(why?.rule, undefined);
-    assert.equal(why?.reason, 'robots_unavailable');
-    assert.equal(why?.retryAt?.toISOString(), '2026-10-11T13:00:00.000Z');
   });
 
   it('is told of a file the browser saved, and of what a result lacks', async () => {

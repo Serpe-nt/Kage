@@ -196,11 +196,6 @@ struct FetchArgs {
     /// API key reads them.
     #[arg(long, value_name = "DURATION")]
     cache_ttl: Option<HumanDuration>,
-    /// What to do about the site's robots.txt: policy (what the
-    /// domain policy says), report, enforce or ignore. More care than
-    /// the policy takes may be asked for, never less.
-    #[arg(long, default_value = "policy", value_parser = fetch_cmd::parse_robots)]
-    robots: kage_scheduler::RobotsWish,
 }
 
 impl From<FetchArgs> for fetch_cmd::FetchOptions {
@@ -217,7 +212,6 @@ impl From<FetchArgs> for fetch_cmd::FetchOptions {
             json: args.json,
             extract: args.extract,
             cache_ttl: args.cache_ttl.map(HumanDuration::get),
-            robots: args.robots,
         }
     }
 }
@@ -1121,7 +1115,6 @@ mod tests {
     use kage_core::domain::{ClaimedOs, Engine, Level, PersonaState, ProxyState};
     use kage_core::duration::HumanDuration;
     use kage_core::ids::ProxyId;
-    use kage_scheduler::RobotsWish;
 
     use super::{
         COMPONENTS, Cli, Command, ConfigCommand, CookiesCommand, EchoCommand, PersonaCommand,
@@ -1195,11 +1188,8 @@ mod tests {
             (plain.pacing, plain.output, plain.json),
             (None, None, false)
         );
-        // Nothing is extracted, the cache and robots.txt are the policy's.
-        assert_eq!(
-            (plain.extract, plain.cache_ttl, plain.robots),
-            (false, None, RobotsWish::Policy)
-        );
+        // Nothing is extracted, and the cache is the policy's.
+        assert_eq!((plain.extract, plain.cache_ttl), (false, None));
 
         let cli = Cli::try_parse_from([
             "kage",
@@ -1268,7 +1258,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_says_what_a_request_may_say_about_extraction_the_cache_and_robots_txt() {
+    fn fetch_says_what_a_request_may_say_about_extraction_and_the_cache() {
         let cli = Cli::try_parse_from([
             "kage",
             "fetch",
@@ -1278,8 +1268,6 @@ mod tests {
             "--extract",
             "--cache-ttl",
             "10m",
-            "--robots",
-            "enforce",
         ])
         .unwrap();
         let Command::Fetch(asked) = cli.command else {
@@ -1289,12 +1277,11 @@ mod tests {
         let options = crate::fetch_cmd::FetchOptions::from(asked);
         assert!(options.extract);
         assert_eq!(options.cache_ttl, Some(Duration::from_mins(10)));
-        assert_eq!(options.robots, RobotsWish::Enforce);
         assert_eq!(options.url.as_str(), "https://shop.example/page");
         assert_eq!(options.level, Level::Emulated);
         assert_eq!((options.timeout, options.retries), (None, None));
-        // A word that is none of the four, and a time that is none.
-        for refused in [["--robots", "obey"], ["--cache-ttl", "soon"]] {
+        // An option Kage does not have, and a time that is none.
+        for refused in [["--robots", "enforce"], ["--cache-ttl", "soon"]] {
             let mut arguments = vec!["kage", "fetch", "https://shop.example/page", "--level", "0"];
             arguments.extend(refused);
             assert!(Cli::try_parse_from(arguments).is_err(), "{refused:?}");

@@ -26,10 +26,7 @@ pub use assets::{
     MAX_ASSET_VALIDATOR_BYTES, MAX_ASSET_VARIED_BYTES, MAX_ASSETS,
 };
 pub use bandwidth::{BandwidthRepo, Traffic};
-pub use caches::{
-    KeptFrom, ResponseCacheEntry, ResponseCacheRepo, RobotsCacheEntry, RobotsCacheRepo,
-    SiteExitRepo, SiteScoutRepo,
-};
+pub use caches::{KeptFrom, ResponseCacheEntry, ResponseCacheRepo, SiteExitRepo, SiteScoutRepo};
 pub use cookies::{Cleared, HttpCookieRepo, JarCookie};
 pub use events::{BreakerRepo, HealthEventRepo, SelftestRepo};
 pub use fetch::{AttemptRepo, RequestRepo, ResultRepo};

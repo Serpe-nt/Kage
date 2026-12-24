@@ -373,7 +373,6 @@ async fn read_item(api: &Api, item: &kage_core::domain::JobItem, key: ApiKeyId) 
             artifacts: Vec::new(),
             persona: None,
             block: None,
-            robots: None,
             cached: false,
             cached_at: None,
             reason: None,

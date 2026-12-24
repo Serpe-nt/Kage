@@ -29,7 +29,7 @@ use kage_core::ids::PersonaId;
 use kage_core::policy::{PacingRequest, PolicySet, PolicyStore};
 use kage_core::schedule::queue::Priority;
 use kage_extract::Options as ExtractOptions;
-use kage_scheduler::{CachePlan, Conflict, FetchOrder, FetchReport, Keep, RobotsWish, robots};
+use kage_scheduler::{CachePlan, FetchOrder, FetchReport, Keep};
 use kage_store::ArtifactStore;
 use serde_json::{Value, json};
 use url::Url;
@@ -63,8 +63,6 @@ pub(crate) struct FetchOptions {
     /// For how long the result may be answered from the response cache;
     /// the policy of the site decides when `None` (spec §15).
     pub(crate) cache_ttl: Option<Duration>,
-    /// What the command says about the site's `robots.txt` (spec §14).
-    pub(crate) robots: RobotsWish,
 }
 
 /// Bytes the forwarder of this command relayed.
@@ -85,34 +83,6 @@ struct Shown {
     /// For how long the result may be answered from the cache, when the
     /// cache has a part in the fetch.
     cache_ttl: Option<Duration>,
-    /// Whether the command itself said something about `robots.txt`.
-    robots_asked: bool,
-}
-
-/// `--robots`: one of the four words a request of the API may say.
-///
-/// # Errors
-///
-/// A sentence that names the four words.
-pub(crate) fn parse_robots(word: &str) -> Result<RobotsWish, String> {
-    match word {
-        "policy" => Ok(RobotsWish::Policy),
-        "report" => Ok(RobotsWish::Report),
-        "enforce" => Ok(RobotsWish::Enforce),
-        "ignore" => Ok(RobotsWish::Ignore),
-        other => Err(format!(
-            "{other:?} is not one of policy, report, enforce or ignore"
-        )),
-    }
-}
-
-const fn robots_word(wish: RobotsWish) -> &'static str {
-    match wish {
-        RobotsWish::Policy => "policy",
-        RobotsWish::Report => "report",
-        RobotsWish::Enforce => "enforce",
-        RobotsWish::Ignore => "ignore",
-    }
 }
 
 /// What the command refuses before anything is opened, asked or stored, as
@@ -269,7 +239,6 @@ async fn run(
         relayed: Relayed { up, down },
         document_bytes: document.len(),
         cache_ttl,
-        robots_asked: options.robots != RobotsWish::Policy,
     };
     if options.json {
         serde_json::to_writer_pretty(&mut *out, &json_report(&report, &shown))?;
@@ -296,15 +265,15 @@ async fn run(
     Ok(())
 }
 
-/// The order of the command: what was asked, with what it says about
-/// `robots.txt`, the response cache and extraction settled against the
-/// policy of the page's site, as a request of the API is (spec §14, §15).
+/// The order of the command: what was asked, with what it says about the
+/// response cache and extraction settled against the policy of the page's
+/// site, as a request of the API is (spec §14, §15).
 ///
 /// # Errors
 ///
-/// When the command asks for less care about `robots.txt` than the policy
-/// takes, for a file the policy never has asked for, or for a longer life
-/// in the cache than results of the site may have.
+/// When the command asks for a level the site or the installation does not
+/// have, or for a longer life in the cache than results of the site may
+/// have.
 fn order(
     options: &FetchOptions,
     config: &Config,
@@ -319,21 +288,6 @@ fn order(
     let level = options.level;
 
     check_level(options, &policy, config, &host)?;
-
-    if let Err(conflict) = robots::mode(policy.robots, options.robots) {
-        match conflict {
-            Conflict::Enforced => bail!(
-                "the policy for {host} enforces its robots.txt, and --robots cannot ask for \
-                 less ({}): leave it out, or say enforce",
-                conflict.as_str()
-            ),
-            Conflict::Ignored => bail!(
-                "the policy for {host} never asks for its robots.txt, so nothing could be \
-                 enforced ({}): set robots for the site in the domain policies",
-                conflict.as_str()
-            ),
-        }
-    }
 
     let extract = options.extract.then(|| ExtractOptions {
         markdown: true,
@@ -400,7 +354,6 @@ fn order(
         max_retries: options.retries,
         pacing: options.pacing.clone().map(PacingRequest::Profile),
         keep,
-        robots: options.robots,
         extract,
         cache,
         spec: json!({
@@ -408,7 +361,6 @@ fn order(
             "level": level.number(),
             "extract": options.extract,
             "cache_ttl_s": options.cache_ttl.map(|ttl| ttl.as_secs()),
-            "robots": robots_word(options.robots),
             "source": "cli",
         }),
         ..FetchOrder::get(options.url.clone(), Priority::Sync)
@@ -586,9 +538,6 @@ fn json_report(report: &FetchReport, shown: &Shown) -> Value {
         "title": page.and_then(|page| page.title.clone()),
         // What the page says, when --extract asked (spec §14).
         "extract": report.extract,
-        // What the site's robots.txt says of the address; `fetched: false`
-        // where nobody asks for the file.
-        "robots": report.robots,
         // Whether the answer came from the response cache, when its page
         // was fetched, and for how long the result may be served from it.
         "cached": report.cached.is_some(),
@@ -597,33 +546,6 @@ fn json_report(report: &FetchReport, shown: &Shown) -> Value {
         // Everything this command's forwarder relayed for the request.
         "relayed_bytes": { "up": relayed.up, "down": relayed.down },
     })
-}
-
-/// What the site's `robots.txt` says of the address, in a sentence.
-fn robots_sentence(verdict: &kage_core::domain::RobotsVerdict) -> String {
-    if !verdict.fetched {
-        return "robots.txt: not asked for".to_owned();
-    }
-    let word = if verdict.allowed {
-        "allowed"
-    } else {
-        "disallowed"
-    };
-    let rule = verdict
-        .matched_rule
-        .as_ref()
-        .map(|rule| format!(" by \"{rule}\""))
-        .unwrap_or_default();
-    let delay = verdict
-        .crawl_delay
-        .map(|delay| format!("; crawl-delay {delay} s"))
-        .unwrap_or_default();
-    let address = verdict
-        .url
-        .as_ref()
-        .map(|url| format!(" (of {url}, where a redirect led)"))
-        .unwrap_or_default();
-    format!("robots.txt: {word}{rule}{delay}{address}")
 }
 
 /// What was extracted, in a sentence: the title, the words of the main
@@ -721,13 +643,6 @@ fn write_report(out: &mut impl Write, report: &FetchReport, shown: &Shown) -> an
             last.cookies_to_http.unwrap_or(0)
         )?;
     }
-    // The file is mentioned when it was asked for, by the policy or by the
-    // command; where nobody asks, every result says the same nothing.
-    if let Some(verdict) = &report.robots
-        && (verdict.fetched || shown.robots_asked)
-    {
-        writeln!(out, "{}", robots_sentence(verdict))?;
-    }
     if let Some(stored) = &report.cached {
         match stored.cached_at {
             Some(at) => writeln!(
@@ -769,7 +684,7 @@ mod tests {
 
     use chrono::{TimeZone, Utc};
     use kage_core::config::Config;
-    use kage_core::domain::{ArtifactKind, ArtifactRef, FetchRecord, RobotsVerdict};
+    use kage_core::domain::{ArtifactKind, ArtifactRef, FetchRecord};
     use kage_core::domain::{Attempt, Engine, Exit, Level, PersonaSummary, Render, Timing};
     use kage_core::ids::ArtifactId;
     use kage_core::ids::{AttemptId, PersonaId, RequestId, ResultId};
@@ -779,13 +694,13 @@ mod tests {
     use kage_core::schedule::politeness::Courtesy;
     use kage_core::schedule::queue::Priority;
     use kage_extract::Options as ExtractOptions;
-    use kage_scheduler::{AttemptOutput, FetchReport, PacingReport, RobotsWish};
+    use kage_scheduler::{AttemptOutput, FetchReport, PacingReport};
     use serde_json::json;
     use uuid::Uuid;
 
     use super::{
-        FetchOptions, Relayed, Shown, document_of, json_report, kilobytes, order, parse_robots,
-        stored_document, write_report,
+        FetchOptions, Relayed, Shown, document_of, json_report, kilobytes, order, stored_document,
+        write_report,
     };
 
     const PACING: &str = "
@@ -812,8 +727,6 @@ fast:
 
     const DOMAINS: &str = "
 domains:
-  enforced.example: { robots: enforce }
-  reported.example: { robots: report }
   short.example: { cache: { max_ttl: 5m } }
   kept.example: { cache: { ttl: 2m } }
 ";
@@ -856,7 +769,6 @@ domains:
             relayed: RELAYED,
             document_bytes: 0,
             cache_ttl: None,
-            robots_asked: false,
         }
     }
 
@@ -880,7 +792,6 @@ domains:
             json: false,
             extract: false,
             cache_ttl: None,
-            robots: RobotsWish::Policy,
         }
     }
 
@@ -949,7 +860,6 @@ domains:
                 waited: Duration::from_millis(700),
             },
             extract: None,
-            robots: None,
             page: None,
             reading: None,
             cached: None,
@@ -1241,21 +1151,19 @@ domains:
     }
 
     #[test]
-    fn the_order_carries_what_was_asked_about_extraction_the_cache_and_robots_txt() {
+    fn the_order_carries_what_was_asked_about_extraction_and_the_cache() {
         let (config, policies) = (config(), policies());
-        // Nothing asked: nothing extracted, nothing of the cache, the
-        // policy's word on robots.txt, and nothing kept in the store.
+        // Nothing asked: nothing extracted, nothing of the cache, and
+        // nothing kept in the store.
         let plain = order(&options(), &config, &policies).unwrap();
         assert_eq!((plain.extract, plain.cache.clone()), (None, None));
-        assert_eq!(plain.robots, RobotsWish::Policy);
         assert!(plain.keep.is_nothing());
 
         let asked = order(
             &FetchOptions {
                 extract: true,
                 cache_ttl: Some(Duration::from_mins(10)),
-                robots: RobotsWish::Enforce,
-                ..at("https://reported.example/a?utm_source=x#top")
+                ..at("https://stored.example/a?utm_source=x#top")
             },
             &config,
             &policies,
@@ -1269,20 +1177,18 @@ domains:
                 thin_words: 80,
             })
         );
-        assert_eq!(asked.robots, RobotsWish::Enforce);
         let cache = asked.cache.expect("a lifetime was named");
         assert_eq!(cache.ttl, Duration::from_mins(10));
         // The command line's entries are no key's, and it reads them.
         assert_eq!((cache.scope, cache.read), (None, true));
         assert_eq!(cache.key.len(), 64);
-        assert_eq!(cache.url_key, "https://reported.example/a");
+        assert_eq!(cache.url_key, "https://stored.example/a");
         // An answer from the cache can only return what was stored: the
         // document of the level's path is kept.
         assert!(asked.keep.dom && !asked.keep.raw);
         assert!(!(asked.keep.xhr || asked.keep.screenshot || asked.keep.pdf));
         assert_eq!(asked.spec["extract"], true);
         assert_eq!(asked.spec["cache_ttl_s"], 600);
-        assert_eq!(asked.spec["robots"], "enforce");
 
         let kept = |level| {
             let order = order(
@@ -1326,40 +1232,6 @@ domains:
         let refused = |options: FetchOptions| {
             format!("{:#}", order(&options, &config, &policies).unwrap_err())
         };
-        // Nobody asks this site for its robots.txt: nothing could be
-        // enforced.
-        let ignored = refused(FetchOptions {
-            robots: RobotsWish::Enforce,
-            ..options()
-        });
-        assert!(ignored.contains("robots_ignored"), "{ignored}");
-        assert!(ignored.contains("shop.example"), "{ignored}");
-        // A command asks for more care than the policy, never for less.
-        for wish in [RobotsWish::Report, RobotsWish::Ignore] {
-            let enforced = refused(FetchOptions {
-                robots: wish,
-                ..at("https://enforced.example/a")
-            });
-            assert!(enforced.contains("robots_enforced"), "{enforced}");
-        }
-        for (url, wish) in [
-            ("https://enforced.example/a", RobotsWish::Enforce),
-            ("https://reported.example/a", RobotsWish::Enforce),
-            ("https://reported.example/a", RobotsWish::Report),
-            ("https://reported.example/a", RobotsWish::Ignore),
-            ("https://shop.example/a", RobotsWish::Report),
-            ("https://shop.example/a", RobotsWish::Ignore),
-        ] {
-            let options = FetchOptions {
-                robots: wish,
-                ..at(url)
-            };
-            assert!(
-                order(&options, &config, &policies).is_ok(),
-                "{url} {wish:?}"
-            );
-        }
-
         // Longer than results of the site may be served: refused, not cut.
         let too_long = refused(FetchOptions {
             cache_ttl: Some(Duration::from_secs(86_401)),
@@ -1449,59 +1321,17 @@ domains:
         assert_eq!(keys.len(), count);
     }
 
-    /// F53.
     #[test]
-    fn a_verdict_of_where_a_redirect_led_names_the_address() {
-        let mut led = report(Outcome::RobotsDenied);
-        led.robots = Some(RobotsVerdict {
-            fetched: true,
-            allowed: false,
-            matched_rule: Some("Disallow: /private".to_owned()),
-            crawl_delay: None,
-            url: Some("https://other.example/private/a".to_owned()),
-        });
-        let text = said(&led, &shown());
-        assert!(
-            text.contains(
-                "robots.txt: disallowed by \"Disallow: /private\" (of \
-                 https://other.example/private/a, where a redirect led)\n"
-            ),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn what_was_extracted_the_cache_and_robots_txt_are_shown() {
-        // Nothing asked and nothing known: none of the three is mentioned.
-        let mut plain = report(Outcome::Ok);
-        plain.robots = Some(RobotsVerdict {
-            fetched: false,
-            allowed: true,
-            matched_rule: None,
-            crawl_delay: None,
-            url: None,
-        });
+    fn what_was_extracted_and_the_cache_are_shown() {
+        // Nothing asked: neither is mentioned.
+        let plain = report(Outcome::Ok);
         let text = said(&plain, &shown());
         assert!(
-            !text.contains("robots.txt") && !text.contains("cache:") && !text.contains("extract:"),
+            !text.contains("cache:") && !text.contains("extract:"),
             "{text}"
         );
-        // Asked of a site whose file nobody asks for: the answer says so.
-        let asked = Shown {
-            robots_asked: true,
-            ..shown()
-        };
-        let text = said(&plain, &asked);
-        assert!(text.contains("robots.txt: not asked for\n"), "{text}");
 
         let mut read = report(Outcome::Ok);
-        read.robots = Some(RobotsVerdict {
-            fetched: true,
-            allowed: true,
-            matched_rule: Some("Allow: /page".to_owned()),
-            crawl_delay: Some(2.5),
-            url: None,
-        });
         read.extract = Some(json!({
             "title": "The shop",
             "word_count": 335,
@@ -1514,10 +1344,6 @@ domains:
         };
         let text = said(&read, &kept);
         assert!(
-            text.contains("robots.txt: allowed by \"Allow: /page\"; crawl-delay 2.5 s\n"),
-            "{text}"
-        );
-        assert!(
             text.contains("extract: \"The shop\", 335 words, 2 links\n"),
             "{text}"
         );
@@ -1526,7 +1352,6 @@ domains:
             "{text}"
         );
         let document = json_report(&read, &kept);
-        assert_eq!(document["robots"]["matched_rule"], "Allow: /page");
         assert_eq!(document["extract"]["word_count"], 335);
         assert_eq!(document["cached"], false);
         assert_eq!(document["cached_at"], serde_json::Value::Null);
@@ -1549,25 +1374,6 @@ domains:
         let text = said(&report(Outcome::Forbidden), &kept);
         assert!(
             text.contains("cache: not in the cache; not kept: the page was not fetched\n"),
-            "{text}"
-        );
-
-        // Disallowed: nothing was asked of the site.
-        let mut denied = report(Outcome::RobotsDenied);
-        denied.attempts.clear();
-        denied.last = None;
-        denied.block = None;
-        denied.robots = Some(RobotsVerdict {
-            fetched: true,
-            allowed: false,
-            matched_rule: Some("Disallow: /private".to_owned()),
-            crawl_delay: None,
-            url: None,
-        });
-        let text = said(&denied, &shown());
-        assert!(text.starts_with("robots_denied  -  -\n"), "{text}");
-        assert!(
-            text.contains("robots.txt: disallowed by \"Disallow: /private\"\n"),
             "{text}"
         );
     }
@@ -1608,7 +1414,6 @@ domains:
             artifacts: hit.artifacts.clone(),
             persona: None,
             block: None,
-            robots: None,
             cached: true,
             cached_at: Some(at),
             reason: None,
@@ -1640,18 +1445,5 @@ domains:
         // The document of a browser before the body a server sent.
         assert_eq!(stored_document(&hit), Some(stored));
         assert_eq!(stored_document(&report(Outcome::Ok)), None);
-    }
-
-    #[test]
-    fn robots_is_one_of_four_words() {
-        assert_eq!(parse_robots("policy"), Ok(RobotsWish::Policy));
-        assert_eq!(parse_robots("report"), Ok(RobotsWish::Report));
-        assert_eq!(parse_robots("enforce"), Ok(RobotsWish::Enforce));
-        assert_eq!(parse_robots("ignore"), Ok(RobotsWish::Ignore));
-        assert!(
-            parse_robots("obey")
-                .unwrap_err()
-                .contains("policy, report, enforce or ignore")
-        );
     }
 }

@@ -1166,8 +1166,7 @@ pub(crate) async fn reload_policies(State(state): State<ApiState>) -> ApiResult<
 pub(crate) struct SiteScoutView {
     /// The site: the registrable domain of the host that was named.
     pub(crate) site: String,
-    /// The persona that asks the site for its `robots.txt` and its
-    /// sitemaps from now on.
+    /// The persona that asks the site for its sitemaps from now on.
     #[schema(value_type = String, format = Uuid)]
     pub(crate) scout: PersonaId,
     /// The scout the site had, when it had one that lives. Once it has
@@ -1176,10 +1175,11 @@ pub(crate) struct SiteScoutView {
     pub(crate) previous: Option<PersonaId>,
 }
 
-/// Give a site another scout: the persona that asks it for its
-/// `robots.txt` and its sitemaps. For a site whose scout is not ready (its
-/// proxy is down, it is cooling) and that enforces its file, so is closed
-/// until the scout is back. The new one is chosen as Kage chooses a scout,
+/// Give a site another scout: the persona that asks it for its sitemaps,
+/// and whose proxy is the site's level 0 exit where the pool has no plain
+/// exit of its own. For a site whose scout is not ready (its proxy is down,
+/// it is cooling), so that crawls go without its sitemaps, or level 0
+/// waits, until the scout is back. The new one is chosen as Kage chooses a scout,
 /// never the one the site had: one address more has then asked the site.
 #[utoipa::path(
     post,

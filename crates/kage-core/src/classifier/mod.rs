@@ -1149,8 +1149,8 @@ fn unique(items: Vec<String>) -> Vec<String> {
 }
 
 /// Outcomes a rule may give. The others are produced elsewhere: `timeout`
-/// by the executor, `ssrf_denied` and `robots_denied` before any request,
-/// and `challenge_passed` from the browser's interstitial signals.
+/// by the executor, `ssrf_denied` before any request, and
+/// `challenge_passed` from the browser's interstitial signals.
 const fn rule_outcome_allowed(outcome: Outcome) -> bool {
     matches!(
         outcome,

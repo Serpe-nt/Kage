@@ -432,7 +432,6 @@ pub(super) struct ResultRow {
     artifacts: serde_json::Value,
     persona: Option<serde_json::Value>,
     block: Option<serde_json::Value>,
-    robots: Option<serde_json::Value>,
     cached: bool,
     cached_at: Option<DateTime<Utc>>,
     reason: Option<String>,
@@ -460,7 +459,6 @@ impl TryFrom<ResultRow> for FetchRecord {
             artifacts: from_json((TABLE, "artifacts"), row.artifacts)?,
             persona: from_json_opt((TABLE, "persona"), row.persona)?,
             block: from_json_opt((TABLE, "block"), row.block)?,
-            robots: from_json_opt((TABLE, "robots"), row.robots)?,
             cached: row.cached,
             cached_at: row.cached_at,
             reason: row.reason,
@@ -540,10 +538,10 @@ async fn insert_result(
     const TABLE: &str = "results";
     sqlx::query!(
         "INSERT INTO results (id, request_id, outcome, status, headers, final_url, redirects,
-                                  extract, xhr, artifacts, persona, block, robots, cached,
+                                  extract, xhr, artifacts, persona, block, cached,
                                   cached_at, reason, visit, reading, created_at, truncated)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                     $17, $18, $19, $20)",
+                     $17, $18, $19)",
         record.id.as_uuid(),
         record.request_id.as_uuid(),
         record.outcome.as_str(),
@@ -556,7 +554,6 @@ async fn insert_result(
         to_json((TABLE, "artifacts"), &record.artifacts)?,
         to_json_opt((TABLE, "persona"), record.persona.as_ref())?,
         to_json_opt((TABLE, "block"), record.block.as_ref())?,
-        to_json_opt((TABLE, "robots"), record.robots.as_ref())?,
         record.cached,
         record.cached_at,
         record.reason,
@@ -583,7 +580,7 @@ impl ResultRepo<'_> {
         sqlx::query_as!(
             ResultRow,
             "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,
-                    extract, xhr, artifacts, persona, block, robots, cached, cached_at, reason,
+                    extract, xhr, artifacts, persona, block, cached, cached_at, reason,
                     visit, reading, created_at
              FROM results WHERE id = $1",
             id.as_uuid(),
@@ -623,7 +620,7 @@ impl ResultRepo<'_> {
         sqlx::query_as!(
             ResultRow,
             "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,
-                    extract, xhr, artifacts, persona, block, robots, cached, cached_at, reason,
+                    extract, xhr, artifacts, persona, block, cached, cached_at, reason,
                     visit, reading, created_at
              FROM results WHERE request_id = $1",
             request_id.as_uuid(),

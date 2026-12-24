@@ -110,7 +110,14 @@ fn session_id(text: &str) -> ApiResult<SessionId> {
         .map_err(|error| ApiError::new(ErrorCode::InvalidSessionId, error.to_string()))
 }
 
-/// The `robots.txt` scout of the site of `page`, when it has one.
+/// The address of a host's site, which a scout and a former exit are looked
+/// up by.
+fn page_of(host: &str) -> ApiResult<url::Url> {
+    url::Url::parse(&format!("https://{host}/"))
+        .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))
+}
+
+/// The scout of the site of `page`, when it has one.
 async fn scout_of(engine: &EngineParts, page: &url::Url) -> ApiResult<Option<PersonaId>> {
     engine
         .pipeline
@@ -119,10 +126,10 @@ async fn scout_of(engine: &EngineParts, page: &url::Url) -> ApiResult<Option<Per
         .map_err(|error| scout_not_looked_up(&error))
 }
 
-/// What a site's scout that could not be looked up (or chosen) for a new
-/// session is answered with: a database out of reach is `503
-/// unavailable`, since no session was opened and nothing was asked of the
-/// site; any other failure is `500 internal` (F267).
+/// What a site's scout that could not be looked up for a new session is
+/// answered with: a database out of reach is `503 unavailable`, since no
+/// session was opened and nothing was asked of the site; any other failure is
+/// `500 internal` (F267).
 fn scout_not_looked_up(error: &kage_scheduler::SchedulerError) -> ApiError {
     if error.is_store_unreachable() {
         tracing::warn!(%error, "the database cannot be reached: the request is answered 503");
@@ -142,8 +149,8 @@ struct Wanted {
     countries: Vec<CountryCode>,
     engines: Vec<Engine>,
     policy: Option<EffectivePolicy>,
-    /// The `robots.txt` scout of the domain's site, which reads none of
-    /// its pages (spec §14; QA round four's pool0-04).
+    /// The scout of the domain's site, which reads none of its pages
+    /// (spec §14; QA round four's pool0-04).
     scout: Option<PersonaId>,
     /// The personas whose address the domain's site knows as a plain exit:
     /// they read none of its pages either (spec §25, F74).
@@ -174,8 +181,7 @@ impl Wanted {
             Some(domain) => {
                 let host = normalize_host(domain)
                     .ok_or_else(|| ApiError::field("domain", "a host name, without a scheme"))?;
-                let site = url::Url::parse(&format!("https://{host}/"))
-                    .map_err(|_| ApiError::field("domain", "a host name, without a scheme"))?;
+                let site = page_of(&host)?;
                 let scout = scout_of(engine, &site).await?;
                 let former_exits = engine
                     .pipeline
@@ -203,7 +209,7 @@ impl Wanted {
     /// The first condition a persona fails.
     fn failed_by(&self, persona: &Persona) -> Option<&'static str> {
         self.asked_by(persona)
-            .or_else(|| (self.scout == Some(persona.id)).then_some("robots.scout"))
+            .or_else(|| (self.scout == Some(persona.id)).then_some(crate::fetch::SCOUT))
     }
 
     /// The first condition of the hints, the domain's policy and the
@@ -261,16 +267,13 @@ fn too_many(open: u64, most: u32) -> ApiError {
 ///
 /// `201` for a new session, `200` for one that is open under the id. The
 /// persona is the ready one with the fewest open sessions among those the
-/// hints and the domain's policy allow, and never the `robots.txt` scout of
-/// the domain's site, which reads none of its pages (`robots.scout`), nor
-/// one whose address was the site's level 0 exit before
-/// (`egress.plain_exit`). Where
-/// the domain's policy enforces `robots.txt` and its site has no scout, one
-/// is chosen first, so that a session never takes the last persona that
-/// could ask. While a session for a domain is open its persona becomes the
-/// scout of the domain's site only if the site cannot do without one (its
-/// file is enforced, or level 0 leaves by the scout's proxy) and nobody
-/// else is left; it is then one the fewest keys hold, the key with the most
+/// hints and the domain's policy allow, and never the scout of the domain's
+/// site, the persona that asks it for sitemaps and reads none of its pages
+/// (`site.scout`), nor one whose address was the site's level 0 exit before
+/// (`egress.plain_exit`). While a session for a domain is open its persona
+/// becomes the scout of the domain's site only if the site cannot do
+/// without one (level 0 leaves by the scout's proxy) and nobody else is
+/// left; it is then one the fewest keys hold, the key with the most
 /// sessions for the site not counted, so where that key puts its sessions
 /// does not move the draw (other keys can still raise the odds against one
 /// persona by opening sessions on the others: its session is then refused
@@ -306,7 +309,7 @@ pub(crate) async fn open(
         SessionError::NoPersona => ApiError::new(
             ErrorCode::NoMatchingPersona,
             "no persona that is ready matches the hints and the domain's policy, other \
-             than the robots.txt scout of the domain's site and those whose address the site \
+             than the scout of the domain's site and those whose address the site \
              knows as a plain exit",
         ),
         SessionError::TooMany { open, most } => too_many(open, most),
@@ -322,21 +325,12 @@ pub(crate) async fn open(
     let pinned = match (opening, &wanted.host) {
         (Opening::Open(pinned), _) => *pinned,
         // No scout is chosen for the site between the look at its scout
-        // and the session stored (F248), and a site that needs one has it
-        // before the session takes a persona (F264). Only that is done
-        // under the site's lock: the personas were ranked before (review
-        // of #113).
+        // and the session stored (F248). Only that is done under the
+        // site's lock: the personas were ranked before (review of #113).
         (Opening::New(prepared), Some(host)) => {
             let site = kage_crawl::site::of_host(host);
-            let choosing = engine.pipeline.choosing_scouts(&site).await;
-            let scout = match prepared.first() {
-                Some(reader) => engine
-                    .pipeline
-                    .scout_for_session(&choosing, host, reader)
-                    .await
-                    .map_err(|error| scout_not_looked_up(&error))?,
-                None => None,
-            };
+            let _choosing = engine.pipeline.choosing_scouts(&site).await;
+            let scout = scout_of(engine, &page_of(host)?).await?;
             sessions
                 .open_prepared(caller.key.id, prepared, Some(host.clone()), |persona| {
                     scout != Some(persona.id)
@@ -525,7 +519,7 @@ mod tests {
             scout: Some(german_chrome.id),
             ..wanted(&[], &[], None)
         };
-        assert_eq!(scouted.failed_by(&german_chrome), Some("robots.scout"));
+        assert_eq!(scouted.failed_by(&german_chrome), Some("site.scout"));
         assert_eq!(scouted.failed_by(&german_firefox), None);
     }
 }

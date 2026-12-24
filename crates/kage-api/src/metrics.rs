@@ -157,7 +157,7 @@ const MIXED_LEVELS: &str = "mixed";
 /// The reasons of `kage_crawl_skipped_total{reason}` that are not the
 /// scope's ([`kage_crawl::scope::Skip`]): the frontier's own
 /// ([`kage_crawl::frontier::Left`]).
-const CRAWL_FRONTIER_REASONS: [&str; 3] = ["already_read", "ssrf_denied", "robots_denied"];
+const CRAWL_FRONTIER_REASONS: [&str; 2] = ["already_read", "ssrf_denied"];
 
 /// The values of `kage_crawl_duplicates_total{kind}`.
 const CRAWL_DUPLICATE_KINDS: [&str; 2] = ["exact", "near"];
@@ -313,14 +313,6 @@ fn describe() {
     metrics::describe_counter!(
         "kage_cache_requests_total",
         "What the response cache did for a request: hit, miss, stored, bypass"
-    );
-    metrics::describe_counter!(
-        "kage_robots_requests_total",
-        "What came of asking for a robots.txt: file, missing, unreachable, not_asked, no_scout"
-    );
-    metrics::describe_counter!(
-        "kage_robots_denied_total",
-        "Fetches that ended robots_denied, by reason"
     );
     metrics::describe_histogram!(
         "kage_extract_duration_seconds",
@@ -570,21 +562,16 @@ mod tests {
             // Three kinds, three states an item ends in, four levels.
             ("kage_job_items_total", 3 * 3 * 4),
             ("kage_crawl_pages_total", 4),
-            // Six reasons of the scope, three of the frontier.
-            ("kage_crawl_skipped_total", 9),
+            // Six reasons of the scope, two of the frontier.
+            ("kage_crawl_skipped_total", 8),
             ("kage_crawl_duplicates_total", 2),
             ("kage_api_refusals_total", 12),
-            // Eleven reasons of the planner's (`server_errors` and
-            // `crawl_delay` since level0-02, `level_unavailable` since level
-            // 1, ADR 0017, `known_as_plain_exit` since F74);
-            // and the pipeline's `session_persona_conflict` (the review of
-            // #123, L1).
-            ("kage_scheduler_refusals_total", 12),
+            // Nine reasons of the planner's, and the pipeline's
+            // `session_persona_conflict` (the review of #123, L1).
+            ("kage_scheduler_refusals_total", 10),
             // Up and down, through the pool and the host.
             ("kage_bandwidth_bytes_total", 4),
             ("kage_cache_requests_total", 5),
-            ("kage_robots_requests_total", 5),
-            ("kage_robots_denied_total", 5),
             ("kage_replacements_total", 3),
         ] {
             assert_eq!(zeros(family), expected, "{family}\n{text}");
@@ -594,7 +581,6 @@ mod tests {
             "kage_webhook_deliveries_total{event=\"job.completed\",result=\"failed\"} 0",
             "kage_scheduler_refusals_total{reason=\"domain_paused\"} 0",
             "kage_scheduler_refusals_total{reason=\"server_errors\"} 0",
-            "kage_scheduler_refusals_total{reason=\"crawl_delay\"} 0",
             "kage_scheduler_refusals_total{reason=\"session_persona_conflict\"} 0",
             "kage_bandwidth_bytes_total{direction=\"down\",egress=\"pool\"} 0",
             "kage_api_refusals_total{code=\"rate_limited\"} 0",
@@ -603,7 +589,7 @@ mod tests {
             "kage_replacements_total{reason=\"unreachable\"} 0",
             "kage_jobs_accepted_total{job_type=\"batch\",level=\"mixed\"} 0",
             "kage_job_items_total{job_type=\"crawl\",state=\"failed\",level=\"3\"} 0",
-            "kage_crawl_skipped_total{reason=\"robots_denied\"} 0",
+            "kage_crawl_skipped_total{reason=\"already_read\"} 0",
             "kage_crawl_pages_total{reached=\"back_click\"} 0",
         ] {
             assert!(text.contains(line), "{line}\n{text}");

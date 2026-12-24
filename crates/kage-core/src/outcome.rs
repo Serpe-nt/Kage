@@ -45,13 +45,11 @@ pub enum Outcome {
     Timeout,
     /// The SSRF guard refused the URL or a redirect hop.
     SsrfDenied,
-    /// robots.txt disallows the URL and the domain policy enforces it.
-    RobotsDenied,
 }
 
 impl Outcome {
     /// Every outcome, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::Ok,
         Self::ChallengePassed,
         Self::ChallengeFailed,
@@ -62,7 +60,6 @@ impl Outcome {
         Self::ProviderError,
         Self::Timeout,
         Self::SsrfDenied,
-        Self::RobotsDenied,
     ];
 
     /// The stable `snake_case` name.
@@ -78,7 +75,6 @@ impl Outcome {
             Self::ProviderError => "provider_error",
             Self::Timeout => "timeout",
             Self::SsrfDenied => "ssrf_denied",
-            Self::RobotsDenied => "robots_denied",
         }
     }
 
@@ -308,7 +304,6 @@ mod tests {
                 "provider_error",
                 "timeout",
                 "ssrf_denied",
-                "robots_denied",
             ]
         );
     }
@@ -332,7 +327,6 @@ mod tests {
             ]
         );
         assert!(!Outcome::SsrfDenied.is_retryable());
-        assert!(!Outcome::RobotsDenied.is_retryable());
         assert!(!Outcome::Ok.is_retryable());
     }
 

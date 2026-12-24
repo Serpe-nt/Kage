@@ -20,9 +20,9 @@ use kage_core::schedule::queue::Priority;
 use kage_scheduler::{Backend, FetchOrder, FlowPlan, SESSION_PERSONA_CONFLICT};
 use url::Url;
 
-/// Every site read at any hour, and one whose file is enforced.
+/// Every site read at any hour.
 const SITES: &str = "defaults: { pacing: fast, active_hours: ignore, retries: 3 }\n\
-                     domains:\n  enforced.example: { robots: enforce }\n";
+                     domains: {}\n";
 
 fn get(level: Level, url: &str) -> FetchOrder {
     FetchOrder {
@@ -119,33 +119,27 @@ async fn a_session_on_the_address_of_a_sites_former_exit_reads_nothing_there() {
     world.shut_down().await;
 }
 
-/// The persona is never the site's scout, which asks in its browser: not
-/// on the operator's word either, with nobody else to ask.
+/// The persona is never the site's scout, which asks for its sitemap in a
+/// browser: not on the operator's word either, with nobody else to ask.
 #[tokio::test(start_paused = true)]
 async fn the_address_of_a_former_exit_never_scouts_the_site() {
     let mut world = World::new(0, SITES);
-    world.persona_on_former_exit_of("enforced.example", 9).await;
-    let chosen = world.pipeline.replace_scout("enforced.example").await;
+    world.persona_on_former_exit_of("shop.example", 9).await;
+    let chosen = world.pipeline.replace_scout("shop.example").await;
     assert!(chosen.unwrap().is_none());
-    let report = world
-        .pipeline
-        .fetch(get(Level::Human, "https://enforced.example/a"))
-        .await
-        .unwrap();
-    assert_ne!(report.outcome, Outcome::Ok);
-    // Told as what it is, not as a file that may be had later.
-    assert_eq!(report.reason.as_deref(), Some("known_as_plain_exit"));
-    assert_eq!(report.retry_at, None);
-    assert!(world.script.seen().is_empty(), "{:?}", world.script.urls());
-    assert_eq!(world.backend.scout_of("enforced.example"), None);
-
+    let sitemap = Url::parse("https://shop.example/sitemap.xml").unwrap();
+    for level in [Level::Plain, Level::Human] {
+        let scout = world.pipeline.scout_for(&sitemap, &[], 1, level).await;
+        assert_eq!(scout.unwrap(), None, "{level:?}");
+    }
+    assert_eq!(world.backend.scout_of("shop.example"), None);
     world.shut_down().await;
 
     // Of any other site it may be, and somebody else of this one.
     let mut world = World::new(2, SITES);
-    let former = world.persona_on_former_exit_of("enforced.example", 9).await;
+    let former = world.persona_on_former_exit_of("shop.example", 9).await;
     for _ in 0..3 {
-        let chosen = world.pipeline.replace_scout("enforced.example").await;
+        let chosen = world.pipeline.replace_scout("shop.example").await;
         assert_ne!(chosen.unwrap().unwrap().scout, former);
     }
     world.shut_down().await;
