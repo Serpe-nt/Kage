@@ -14,9 +14,7 @@ publish = false
 
 # Every dependency is pinned to an exact version (`=x.y.z`); see
 # docs/versions.md for the policy and the verification log. Crates inherit
-# with `workspace = true` and choose their own features. Entries that no
-# crate uses yet are pinned here so later milestones do not re-resolve them;
-# they enter Cargo.lock when first used.
+# with `workspace = true` and choose their own features.
 [workspace.dependencies]
 # --- Internal crates ------------------------------------------------------
 kage-api = { path = "crates/kage-api", version = "2.2.0" }
