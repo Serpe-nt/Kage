@@ -756,6 +756,62 @@ async fn a_plain_request_is_relayed_with_the_providers_credentials() {
     rig.stop().await;
 }
 
+/// A site that hangs up in the middle of every answer: 4 bytes of 1000.
+async fn breaks_off() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !asked.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk).await {
+                    Ok(read) if read > 0 => asked.extend_from_slice(&chunk[..read]),
+                    _ => break,
+                }
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart")
+                .await;
+        }
+    });
+    address
+}
+
+/// The browser must hear that a site hung up: it would wait for the rest of
+/// a file for as long as its connection stands (F389).
+#[tokio::test]
+async fn a_site_that_hangs_up_in_the_middle_of_its_answer_ends_the_clients_connection() {
+    let mut rig = Rig::start(settings()).await;
+    let site = breaks_off().await;
+    rig.provider.route("shop.kage.test:443", site);
+    rig.provider.route("shop.kage.test:80", site);
+
+    let (mut tunnel, head) = rig.tunnel(id(0), "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    tunnel
+        .send("GET /file HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n")
+        .await;
+    let mut plain = rig.client().await;
+    plain
+        .send(&format!(
+            "GET http://shop.kage.test/file HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {}\r\n\r\n",
+            rig.credential(id(0))
+        ))
+        .await;
+
+    for (kind, mut client) in [("tunnel", tunnel), ("plain", plain)] {
+        client.until("\r\n\r\npart").await;
+        // The end of the connection itself, not a client that gave up.
+        let mut more = [0_u8; 16];
+        let read = tokio::time::timeout(Duration::from_secs(10), client.stream.read(&mut more))
+            .await
+            .unwrap_or_else(|_| panic!("{kind}: the connection stays open"));
+        assert_eq!(read.unwrap(), 0, "{kind}");
+    }
+    rig.stop().await;
+}
+
 /// Every request a [`KeepAlive`] proxy saw: its head and its body.
 type Requests = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
