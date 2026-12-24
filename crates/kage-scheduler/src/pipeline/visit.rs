@@ -147,7 +147,6 @@ pub(super) fn of(
 pub(super) fn missing(page: &PageResult) -> Vec<MissingPart> {
     page.missing
         .iter()
-        .flatten()
         .map(|part| MissingPart {
             what: part.what.as_str().to_owned(),
             reason: part.reason.as_str().to_owned(),
@@ -159,7 +158,6 @@ pub(super) fn missing(page: &PageResult) -> Vec<MissingPart> {
 pub(super) fn capture_notes(page: &PageResult) -> Vec<CaptureNote> {
     page.capture_notes
         .iter()
-        .flatten()
         .map(|note| CaptureNote {
             capture: note.capture.as_str().to_owned(),
             kind: note.kind.as_str().to_owned(),

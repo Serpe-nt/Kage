@@ -387,7 +387,7 @@ async fn every_address_on_the_way_is_judged_and_not_only_the_last() {
 /// A page of the enforced site that a script wrote another address for.
 const OPEN: &str = "https://enforced.example/open";
 
-/// What a browser of contract 1.11.0 brings back: the page asked for at
+/// What a browser brings back: the page asked for at
 /// `from`, the documents its tab asked for, and the address it showed.
 fn shown(from: &str, documents: &[&str], at: &str, cut: bool) -> AttemptOutput {
     page_with(
@@ -418,9 +418,8 @@ async fn a_page_a_script_only_wrote_a_disallowed_address_for_is_kept() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_page_whose_sidecar_names_no_documents_or_not_all_is_judged_where_it_was_shown() {
+async fn a_page_that_names_no_documents_or_not_all_is_judged_where_it_was_shown() {
     for over in [
-        json!({ "final_url": PRIVATE, "redirects": [] }),
         json!({ "final_url": PRIVATE, "redirects": [], "documents": [] }),
         json!({
             "final_url": PRIVATE, "redirects": [], "documents": [OPEN],
@@ -469,7 +468,7 @@ async fn a_fragment_makes_the_last_document_no_hop() {
     let mut world = World::new(4, SITES);
     rules(&world);
     let part = format!("{OPEN}#part");
-    for documents in [json!([START, OPEN]), Value::Null] {
+    for documents in [json!([START, OPEN]), json!([])] {
         world.script.then(page_with(
             START,
             &json!({
@@ -1077,9 +1076,9 @@ fn unsaid() -> [(&'static str, AttemptOutput); 3] {
         ),
         (
             "a redirect",
-            // As a sidecar of before 1.11.0 says it: only the failure does.
+            // No document names it: only the failure does.
             refused(json!({
-                "documents": null, "documents_unanswered": null,
+                "documents": [], "documents_unanswered": [],
                 "redirects": [{ "url": OPEN, "status": 302, "location": SILENT }],
                 "final_url": SILENT, "status": null, "dom_html": null, "error": error,
             })),

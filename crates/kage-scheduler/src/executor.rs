@@ -36,8 +36,8 @@
 //! is the script's failure, which no other persona would change.
 //!
 //! **Level 2** (spec §25) is the browser path as a still visit: the
-//! persona's browser loads the page and nothing else (contract 1.5.0,
-//! `behavior.mode: still`): a typed entry, no input of any kind, no
+//! persona's browser loads the page and nothing else (`behavior.mode:
+//! still`): a typed entry, no input of any kind, no
 //! scrolling, no patience, and a dwell drawn above the policy's
 //! `min_dwell` ([`still_dwell`]). A crawl's next page at level 2 is still
 //! clicked (the hand travels to the link and clicks, and nothing else).
@@ -252,17 +252,17 @@ impl Way {
         }
     }
 
-    /// The way by the documents the page's tab went through (`documents`,
-    /// since contract 1.11.0), `hops` being the way its redirects and the
-    /// address it showed tell: `hops` itself where it names none.
+    /// The way by the documents the page's tab went through (`documents`),
+    /// `hops` being the way its redirects and the address it showed tell:
+    /// `hops` itself where it names none.
     fn by_documents(hops: Self, page: &PageResult) -> Self {
-        let listed = page.documents.as_deref().unwrap_or_default();
-        let parsed: Vec<Url> = listed
+        let parsed: Vec<Url> = page
+            .documents
             .iter()
             .filter_map(|url| Url::parse(url).ok())
             .collect();
         // One that cannot be read is one the list does not name.
-        let all_named = page.documents_truncated != Some(true) && parsed.len() == listed.len();
+        let all_named = !page.documents_truncated && parsed.len() == page.documents.len();
         let asked: Vec<Url> = parsed
             .into_iter()
             .filter(|url| matches!(url.scheme(), "http" | "https"))
@@ -913,30 +913,11 @@ impl AttemptOutput {
     }
 
     /// Whether a browser saved the answer as a file and showed no page of
-    /// it (the reason `download`, F120).
+    /// it (the reason `download`, F120). The raw body of the page is that
+    /// file then, read from the browser's own download, in both engines
+    /// alike (F225).
     pub fn saved_file(&self) -> bool {
         self.page.is_some() && self.reason.as_deref() == Some("download")
-    }
-
-    /// Whether the raw body of the page is the file the browser saved, read
-    /// from the browser's own download (contract 1.13.0, F225): the body of
-    /// the result, in both engines alike.
-    pub fn brought_file(&self) -> bool {
-        self.saved_file()
-            && self
-                .page
-                .as_deref()
-                .is_some_and(|page| page.download.is_some())
-    }
-
-    /// Whether the raw body of the page is no body of the result: of a
-    /// saved file an older sidecar names no download for. Its Firefox
-    /// handed some files over and its Chrome none, so none is returned or
-    /// stored (QA round three, crawl-04). [`AttemptOutput::sent_body`]
-    /// still has the bytes, for what Kage reads of a file itself (a scout's
-    /// gzipped sitemap).
-    pub fn withholds_file(&self) -> bool {
-        self.saved_file() && !self.brought_file()
     }
 
     /// Whether the body of the response was cut at `max_body_bytes`
@@ -957,12 +938,11 @@ impl AttemptOutput {
     /// The addresses the attempt went through: `start`, the one it asked
     /// for, then every one it was led to, the last being where it ended or
     /// was stopped. For a browser these are the documents its tab asked for
-    /// (`documents`, since contract 1.11.0) and the hops of their
-    /// redirects; an address a script only wrote into the address bar
-    /// (`history.pushState`) asked the site for nothing and is none of
-    /// them. Where a sidecar names no documents, or not all of them, the
-    /// address shown at capture is taken as one the tab went to, beside
-    /// those it does name (F53). So is a flow's page, whose documents are
+    /// (`documents`) and the hops of their redirects; an address a script only
+    /// wrote into the address bar (`history.pushState`) asked the site for
+    /// nothing and is none of them. Where the page names no documents, or not
+    /// all of them, the address shown at capture is taken as one the tab went
+    /// to, beside those it does name (F53). So is a flow's page, whose documents are
     /// those of every step: the flow's legs account for their sites.
     pub(crate) fn chain(&self, start: &Url) -> Vec<Url> {
         self.way(start).chain
@@ -1339,28 +1319,22 @@ pub fn consent_options(dialogs: &ConsentDialogs, policy: ConsentPolicy) -> Optio
                 dialog: platform.dialog.clone(),
                 reject: platform.reject.clone(),
                 accept: platform.accept.clone(),
-                settings: named(&platform.settings),
-                panel: named(&platform.panel),
-                panel_reject: named(&platform.panel_reject),
-                panel_save: named(&platform.panel_save),
-                choices: named(&platform.choices),
+                settings: platform.settings.clone(),
+                panel: platform.panel.clone(),
+                panel_reject: platform.panel_reject.clone(),
+                panel_save: platform.panel_save.clone(),
+                choices: platform.choices.clone(),
             })
             .collect(),
         text: dialogs.text.as_ref().map(|text| ConsentText {
             container: text.container.clone(),
             reject: text.reject.clone(),
             accept: text.accept.clone(),
-            settings: named(&text.settings),
-            panel_reject: named(&text.panel_reject),
-            save: named(&text.save),
+            settings: text.settings.clone(),
+            panel_reject: text.panel_reject.clone(),
+            save: text.save.clone(),
         }),
     })
-}
-
-/// A list of selectors or phrases as the contract takes an optional one:
-/// absent where empty.
-fn named(list: &[String]) -> Option<Vec<String>> {
-    (!list.is_empty()).then(|| list.to_vec())
 }
 
 /// The platform label of `kage_consent_dialogs_total` for a page (F89):
@@ -2324,6 +2298,10 @@ pub const CONTEXT_CONFLICT: &str = "context_conflict";
 /// nothing, as it counts [`CONTEXT_BUSY`] (review of #98).
 pub const STORE_UNAVAILABLE: &str = "store_unavailable";
 
+/// The reason of an attempt whose sidecar speaks another contract than Kage:
+/// nothing was asked of it, and nothing left (spec §10.2).
+pub const OTHER_CONTRACT: &str = "other_contract";
+
 /// The reason of a script's request (level 1) that its site did not let go
 /// to another origin, by the answer to the preflight or by a redirect
 /// without permission: a browser goes no further, and the page's script gets
@@ -2342,6 +2320,8 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
         PersonaError::Browser(browser) if browser.is_at_capacity() => ("context_limit", true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
+        // The other engine's sidecar may be of this release.
+        PersonaError::Browser(BrowserError::OtherContract { .. }) => (OTHER_CONTRACT, true),
         PersonaError::Browser(BrowserError::AnswerTooLarge {
             operation: "navigate" | "flow",
             ..
@@ -2900,7 +2880,7 @@ impl PathExecutor {
                     paced_ms,
                     error,
                     capture: capture.map(Box::new),
-                    opened_tabs: opened_tabs.unwrap_or_default(),
+                    opened_tabs,
                 }),
                 FlowEvent::Final { ok, result, .. } => last = Some((ok, Box::new(result))),
             }
@@ -5289,6 +5269,7 @@ mod tests {
         let mut page: PageResult =
             serde_json::from_value(examples["PageResult"][0].clone()).unwrap();
         page.url = "https://shop.example/start".to_owned();
+        page.documents = Vec::new();
         page.redirects = vec![kage_browser::contract::RedirectHop {
             url: "https://shop.example/start".to_owned(),
             status: 302,
@@ -5418,6 +5399,7 @@ mod tests {
         let mut page: PageResult =
             serde_json::from_value(examples["PageResult"][0].clone()).unwrap();
         page.url = "https://shop.example/c-0".to_owned();
+        page.documents = Vec::new();
         page.redirects = (0..3)
             .map(|index| kage_browser::contract::RedirectHop {
                 url: format!("https://shop.example/c-{index}"),
