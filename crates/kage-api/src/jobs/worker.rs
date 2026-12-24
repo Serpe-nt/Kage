@@ -254,6 +254,13 @@ impl JobsHub {
         self.wake();
     }
 
+    /// The jobs this server works. No claim of its own takes one of them,
+    /// whatever its lease says (F407).
+    fn worked(&self) -> Vec<JobId> {
+        let nudges = self.nudges.lock().unwrap_or_else(PoisonError::into_inner);
+        nudges.keys().copied().collect()
+    }
+
     /// The nudge of the runner of `job` that begins now: its own, in
     /// place of one an earlier claim of the job on this server left.
     fn watch(&self, job: JobId) -> Arc<Notify> {
@@ -291,6 +298,29 @@ impl JobsHub {
         if let Some(sender) = sender {
             sender.wake();
         }
+    }
+}
+
+/// A job this server works, until its runner is done with it.
+struct Worked {
+    state: ApiState,
+    job: JobId,
+    nudge: Arc<Notify>,
+}
+
+impl Worked {
+    fn new(state: &ApiState, job: JobId) -> Self {
+        Self {
+            state: state.clone(),
+            job,
+            nudge: state.jobs().watch(job),
+        }
+    }
+}
+
+impl Drop for Worked {
+    fn drop(&mut self) {
+        self.state.jobs().unwatch(self.job, &self.nudge);
     }
 }
 
@@ -2832,12 +2862,28 @@ impl Runner {
     }
 }
 
+/// The run of a job that was just claimed. The job is this server's from this
+/// call on, before the run begins: no later claim takes it (F407).
+fn take_up(
+    (state, engine): (&ApiState, &EngineParts),
+    (job, token): (Job, Uuid),
+    stopping: &watch::Receiver<bool>,
+) -> impl Future<Output = ()> + Send + use<> {
+    let worked = Worked::new(state, job.id);
+    run_job(
+        state.clone(),
+        engine.clone(),
+        (job, token, worked),
+        stopping.clone(),
+    )
+}
+
 /// Works one claimed job to its end, or until it is given back. `token`
 /// is the claim's: the job is held under it (F249).
 async fn run_job(
     state: ApiState,
     engine: EngineParts,
-    (job, token): (Job, Uuid),
+    (job, token, worked): (Job, Uuid, Worked),
     stopping: watch::Receiver<bool>,
 ) {
     let id = job.id;
@@ -2875,11 +2921,10 @@ async fn run_job(
     } else {
         Signal::Run
     });
-    let nudge = state.jobs().watch(id);
     let lease = tokio::spawn(keep_lease(
         work.clone(),
         signal_tx,
-        Arc::clone(&nudge),
+        Arc::clone(&worked.nudge),
         stopping,
     ));
     let mut runner = Runner::new(work, job, signal);
@@ -2892,7 +2937,6 @@ async fn run_job(
         }
     }
     lease.abort();
-    state.jobs().unwatch(id, &nudge);
 }
 
 /// Runs the job worker until `shutdown` resolves: claims jobs nobody
@@ -2929,18 +2973,14 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                     crate::stored(now),
                     later(now, config.lease.get()),
                     u32::try_from(free).unwrap_or(u32::MAX),
+                    &state.jobs().worked(),
                 )
                 .await;
             match claimed {
                 Ok(jobs) => {
                     for job in jobs {
                         tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a job is taken up");
-                        runners.spawn(run_job(
-                            state.clone(),
-                            engine.clone(),
-                            (job, token),
-                            stopping.clone(),
-                        ));
+                        runners.spawn(take_up((&state, &engine), (job, token), &stopping));
                     }
                 }
                 Err(error) => tracing::warn!(%error, "jobs could not be claimed"),
@@ -2963,6 +3003,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                     crate::stored(now),
                     later(now, config.lease.get()),
                     OVER_AT_ONCE,
+                    &state.jobs().worked(),
                 )
                 .await
         };
@@ -2970,12 +3011,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
             Ok(jobs) => {
                 for job in jobs {
                     tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a job that is over is taken up to end it");
-                    runners.spawn(run_job(
-                        state.clone(),
-                        engine.clone(),
-                        (job, token),
-                        stopping.clone(),
-                    ));
+                    runners.spawn(take_up((&state, &engine), (job, token), &stopping));
                 }
             }
             Err(error) => tracing::warn!(%error, "jobs that are over could not be claimed"),
@@ -3077,6 +3113,9 @@ pub(crate) async fn carry_on(
         started_at: Some(now),
         finished_at: None,
     };
+    // Before it is written: a claim that waits for the same table is then
+    // told of it as well (F407).
+    let worked = Worked::new(state, job.id);
     // The carried job's lease is new, as every claim's is (F249). The
     // request is made the job's with it, in one transaction (review of
     // #113).
@@ -3101,7 +3140,8 @@ pub(crate) async fn carry_on(
         .carried
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let counted = Carried(state.clone());
-    let carrying = carried(state.clone(), Arc::clone(key), (job, token), item, running);
+    let held = (job, token, worked);
+    let carrying = carried(state.clone(), Arc::clone(key), held, item, running);
     tokio::spawn(async move {
         carrying.await;
         drop(counted);
@@ -3161,7 +3201,7 @@ async fn adopt_carried(state: &ApiState, job: JobId, item: &JobItem) {
 async fn carried(
     state: ApiState,
     key: Arc<ApiKey>,
-    (job, token): (Job, Uuid),
+    (job, token, worked): (Job, Uuid, Worked),
     item: JobItem,
     running: Running,
 ) {
@@ -3180,11 +3220,10 @@ async fn carried(
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
-    let nudge = state.jobs().watch(id);
     let lease = tokio::spawn(keep_lease(
         work.clone(),
         signal_tx,
-        Arc::clone(&nudge),
+        Arc::clone(&worked.nudge),
         stopping,
     ));
     let told = signal.clone();
@@ -3251,7 +3290,7 @@ async fn carried(
         }
     }
     lease.abort();
-    state.jobs().unwatch(id, &nudge);
+    drop(worked);
     state.jobs().wake();
 }
 

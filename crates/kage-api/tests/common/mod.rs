@@ -76,6 +76,18 @@ pub struct Held {
     go: std::sync::mpsc::Sender<()>,
 }
 
+impl Held {
+    /// Waits until the mock was asked.
+    pub async fn asked(&mut self) {
+        (&mut self.asked).await.unwrap();
+    }
+
+    /// Lets the mock answer.
+    pub fn go(self) {
+        self.go.send(()).unwrap();
+    }
+}
+
 /// Something a mock runs before it answers, on its own thread: it says that
 /// it was asked, and answers when the test lets it.
 pub fn hold_back() -> (impl FnOnce() + Send + 'static, Held) {

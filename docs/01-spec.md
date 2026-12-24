@@ -5127,7 +5127,10 @@ nothing tried again; the one that holds the lease takes the items up as
 it finds them. A write that was under way when the lease changed hands
 is refused too: the claim waits for the row it locks, or the write waits
 for the claim's and finds the token changed. A lease that ran out and
-that nobody claimed is still its runner's. The records of a request (its
+that nobody claimed is still its runner's. A server claims no job it works
+itself, whatever the job's lease says (F407): behind a lock on `jobs` that
+outlasts the lease, the renewal and a claim wait together, and the claim may
+be let through first. The records of a request (its
 attempts, its result) are not the job's and are written whoever holds
 it: they are what the next holder finds the page came to. Of the results
 that end a request, only one is written under the lease: the one that
@@ -5781,8 +5784,9 @@ open items a job may have). Three kinds of work have limits of their own:
   waits for it. The limit is the statement's, no promise about the page: these
   writes hold their connections meanwhile, so a long lock on one of these
   tables can still take the whole pool, and whoever then finds no connection
-  within `database.connect_timeout` fails, such a write too; and a job whose
-  lease (`jobs.lease`) runs out behind a lock on `jobs` may be claimed again.
+  within `database.connect_timeout` fails, such a write too. A job whose
+  lease (`jobs.lease`) runs out behind a lock on `jobs` stays with the server
+  that works it (F407, §16.6).
   All of them, cut or refused, end as when the database goes away at that
   point (§16.6): the page is asked for again. What is only read after an
   answer keeps the 30 s: nothing but an `ACCESS EXCLUSIVE` lock (`VACUUM

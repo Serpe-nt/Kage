@@ -224,7 +224,7 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
 
     // Oldest first, as many as asked for; a queued job is running once
     // claimed.
-    let claimed = jobs.claim(alice, at, lease, 2).await.unwrap();
+    let claimed = jobs.claim(alice, at, lease, 2, &[]).await.unwrap();
     assert_eq!(
         claimed.iter().map(|job| job.id).collect::<Vec<_>>(),
         [first.id, second.id]
@@ -232,12 +232,15 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     assert!(claimed.iter().all(|job| job.state == JobState::Running));
     assert!(claimed.iter().all(|job| job.started_at == Some(at)));
     // What is leased is not there for another worker; the rest is.
-    let others = jobs.claim(bob, at, lease, 10).await.unwrap();
+    let others = jobs.claim(bob, at, lease, 10, &[]).await.unwrap();
     assert_eq!(
         others.iter().map(|job| job.id).collect::<Vec<_>>(),
         [third.id]
     );
-    assert_eq!(jobs.claim(bob, at, lease, 10).await.unwrap(), Vec::new());
+    assert_eq!(
+        jobs.claim(bob, at, lease, 10, &[]).await.unwrap(),
+        Vec::new()
+    );
 
     // A lease that is renewed holds; one that ran out is anybody's.
     let renewed = jobs
@@ -247,8 +250,18 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
         .unwrap();
     assert_eq!(renewed.id, first.id);
     let after_lease = lease + Duration::seconds(1);
+    // But not its own holder's, which names what it works (F407).
+    let held = [second.id, third.id];
+    let own = jobs.claim(bob, after_lease, after_lease, 10, &held).await;
+    assert_eq!(own.unwrap(), Vec::new());
     let taken = jobs
-        .claim(bob, after_lease, after_lease + Duration::seconds(60), 10)
+        .claim(
+            bob,
+            after_lease,
+            after_lease + Duration::seconds(60),
+            10,
+            &[],
+        )
         .await
         .unwrap();
     // The one the first worker let go of, and the second worker's own,
@@ -282,7 +295,13 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
         .await
         .unwrap();
     let back = jobs
-        .claim(bob, after_lease, after_lease + Duration::seconds(60), 10)
+        .claim(
+            bob,
+            after_lease,
+            after_lease + Duration::seconds(60),
+            10,
+            &[],
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -308,7 +327,7 @@ async fn two_workers_claiming_at_once_never_get_the_same_job() {
             loop {
                 let got = store
                     .jobs()
-                    .claim(worker, at, at + Duration::seconds(60), 3)
+                    .claim(worker, at, at + Duration::seconds(60), 3, &[])
                     .await
                     .unwrap();
                 if got.is_empty() {
@@ -343,7 +362,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     let worker = Uuid::now_v7();
     let lease = |at: DateTime<Utc>| at + Duration::seconds(60);
     assert_eq!(
-        jobs.claim(worker, start, lease(start), 1)
+        jobs.claim(worker, start, lease(start), 1, &[])
             .await
             .unwrap()
             .len(),
@@ -365,13 +384,18 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
 
     let early = start + Duration::minutes(29);
     assert_eq!(
-        jobs.claim(worker, early, lease(early), 1).await.unwrap(),
+        jobs.claim(worker, early, lease(early), 1, &[])
+            .await
+            .unwrap(),
         []
     );
     // A cancel is a reason to look at it before its time.
     let cancelled = jobs.request_cancel(waiting.id).await.unwrap().unwrap();
     assert!(cancelled.cancel_requested);
-    let taken = jobs.claim(worker, early, lease(early), 1).await.unwrap();
+    let taken = jobs
+        .claim(worker, early, lease(early), 1, &[])
+        .await
+        .unwrap();
     assert_eq!(taken.len(), 1);
     // It is still paused until its worker says otherwise.
     assert_eq!(taken[0].state, JobState::Paused);
@@ -395,7 +419,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     let another = job(key.id, start, 1);
     jobs.create(&another, &[], start).await.unwrap();
     assert_eq!(
-        jobs.claim(worker, start, lease(start), 5)
+        jobs.claim(worker, start, lease(start), 5, &[])
             .await
             .unwrap()
             .len(),
@@ -409,7 +433,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     .unwrap();
     let at_deadline = start + Duration::days(7);
     let due = jobs
-        .claim(Uuid::now_v7(), at_deadline, lease(at_deadline), 5)
+        .claim(Uuid::now_v7(), at_deadline, lease(at_deadline), 5, &[])
         .await
         .unwrap();
     assert!(due.iter().any(|job| job.id == another.id));
@@ -438,11 +462,14 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     };
     jobs.create(&worked, &[], start).await.unwrap();
     let holder = Uuid::now_v7();
-    let held = jobs.claim(holder, start, lease, 1).await.unwrap();
+    let held = jobs.claim(holder, start, lease, 1, &[]).await.unwrap();
     assert_eq!(held.len(), 1);
     jobs.create(&paused, &[], start).await.unwrap();
     let first = Uuid::now_v7();
-    assert_eq!(jobs.claim(first, start, lease, 1).await.unwrap().len(), 1);
+    assert_eq!(
+        jobs.claim(first, start, lease, 1, &[]).await.unwrap().len(),
+        1
+    );
     jobs.release(
         Lease::new(paused.id, first),
         Some((start + Duration::days(1), "no_persona")),
@@ -458,7 +485,7 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     let over = async |at: DateTime<Utc>, limit: u32| {
         let until = at + Duration::minutes(3);
         ids(jobs
-            .claim_over(Uuid::now_v7(), at, until, limit)
+            .claim_over(Uuid::now_v7(), at, until, limit, &[])
             .await
             .unwrap())
     };
@@ -473,6 +500,10 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     assert_eq!(over(second - Duration::milliseconds(1), 5).await, []);
     assert_eq!(over(second, 5).await, [paused.id]);
     let last = start + Duration::minutes(5);
+    // None that the server that claims works itself (F407).
+    let held = [worked.id, paused.id, queued.id, cancelled.id];
+    let own = jobs.claim_over(Uuid::now_v7(), last, last, 5, &held).await;
+    assert_eq!(own.unwrap(), Vec::new());
     // The oldest first, as many as asked for.
     assert_eq!(over(last, 1).await, [worked.id]);
     assert_eq!(over(last, 1).await, [paused.id]);
@@ -496,7 +527,7 @@ async fn a_job_that_is_over_waits_after_a_run_that_failed() {
     one.deadline = Some(start);
     jobs.create(&one, &[], start).await.unwrap();
     let over = async |worker: Uuid, at: DateTime<Utc>| {
-        let taken = jobs.claim_over(worker, at, at + Duration::minutes(1), 5);
+        let taken = jobs.claim_over(worker, at, at + Duration::minutes(1), 5, &[]);
         taken.await.unwrap().len()
     };
     let worker = Uuid::now_v7();
@@ -521,7 +552,7 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
     let again = start + Duration::seconds(30);
     let worker = Uuid::now_v7();
     let claimed = async |at: DateTime<Utc>| {
-        let taken = jobs.claim(worker, at, at + Duration::minutes(1), 5);
+        let taken = jobs.claim(worker, at, at + Duration::minutes(1), 5, &[]);
         taken
             .await
             .unwrap()
@@ -712,7 +743,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     assert_eq!(
         db.store
             .jobs()
-            .claim(Uuid::now_v7(), later, later + Duration::minutes(1), 5)
+            .claim(Uuid::now_v7(), later, later + Duration::minutes(1), 5, &[])
             .await
             .unwrap(),
         []
@@ -1584,7 +1615,10 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     // out without a renewal, and B claims the job: no clock is waited for.
     let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
     let lease = start + Duration::seconds(60);
-    assert_eq!(jobs.claim(alice, start, lease, 1).await.unwrap().len(), 1);
+    assert_eq!(
+        jobs.claim(alice, start, lease, 1, &[]).await.unwrap().len(),
+        1
+    );
     let old = Lease::new(parent.id, alice);
     assert!(items.start(old, all[0].id, None, start).await.unwrap());
     frontier
@@ -1593,7 +1627,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
         .unwrap();
     let after = lease + Duration::seconds(1);
     let taken = jobs
-        .claim(bob, after, after + Duration::seconds(60), 1)
+        .claim(bob, after, after + Duration::seconds(60), 1, &[])
         .await
         .unwrap();
     assert_eq!(taken.len(), 1);
@@ -2411,7 +2445,13 @@ async fn what_an_open_crawl_has_left_is_told_without_its_items() {
     jobs.create(&crawl, &[], start).await.unwrap();
     let worker = Uuid::now_v7();
     let until = start + Duration::minutes(1);
-    assert_eq!(jobs.claim(worker, start, until, 1).await.unwrap().len(), 1);
+    assert_eq!(
+        jobs.claim(worker, start, until, 1, &[])
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     let left = async || {
         let open = jobs.open_crawls_of_key(key.id, None, 1000).await.unwrap();
         open.iter().map(|crawl| crawl.left).collect::<Vec<_>>()
