@@ -324,7 +324,7 @@ impl PersonaManager {
         let (counted, last_before) = domains.count_request(persona, &domain).await?;
         let timeout_ms =
             u64::try_from(self.config.selftest.browser.page_timeout.get().as_millis()).ok();
-        let consent = self.gate().and_then(|gate| gate.consent(&domain));
+        let consent = self.gate().and_then(|gate| gate.consent());
         let navigation = sidecar
             .navigate_checked(
                 context,
@@ -531,7 +531,8 @@ mod tests {
         // site's options, the visit asks for them as they are (F89).
         assert_eq!(behavior.consent, None);
         let options = kage_browser::contract::ConsentOptions {
-            answer: kage_browser::contract::ConsentAnswer::Reject,
+            answer: kage_browser::contract::ConsentSetting::Reject,
+            sites: Vec::new(),
             look_ms: Some(0),
             platforms: Vec::new(),
             text: None,

@@ -127,7 +127,14 @@ essential unless the site's policy says to accept.
    (migration 0025, once set aside for one, went to F268: what a job's
    item waits for).
 6. **Who answers.** Human visits at level 3 and warm-up visits, each as
-   the site's own policy says (owner, 2026-12-21: "Level 3 only": human
+   the policy of the site that shows the dialog says, also after a
+   redirect or a client redirect to another site (owner, 2026-12-24, F313:
+   "The box belongs to the site that shows it, so its own setting
+   applies."; before 3.0 it was that of the site that was asked for). Where
+   the tab goes on to another site while the hand is on its way to a
+   control, nothing is pressed there for the site before: the persona looks
+   anew, as the new site says, within the time of one answer (a read that
+   the navigation cuts ends the hand's work, as ever: F192) (owner, 2026-12-21: "Level 3 only": human
    visits and warm-up visits answer the dialog; level 2 visits stay
    still, as they do today, and leave it). A still visit (level 2) sends
    no input and answers nothing; the sidecar contract refuses consent

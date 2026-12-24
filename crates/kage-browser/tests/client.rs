@@ -1162,7 +1162,9 @@ fn a_navigation_may_take_what_reaching_the_page_the_patience_and_the_dwell_take(
     // after it, the same as the sidecar's own bound adds (F89).
     let consenting = |look: Option<u64>| {
         with(&|request| {
-            let mut consent = json!({ "answer": "reject", "platforms": [], "text": null });
+            let mut consent = json!({
+                "answer": "reject", "sites": [], "platforms": [], "text": null
+            });
             if let Some(look) = look {
                 consent["look_ms"] = json!(look);
             }

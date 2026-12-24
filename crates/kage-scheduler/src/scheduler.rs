@@ -819,8 +819,8 @@ impl BrowserGate for SchedulerGate {
         }
     }
 
-    fn consent(&self, domain: &str) -> Option<kage_browser::contract::ConsentOptions> {
-        self.verdicts.consent(domain)
+    fn consent(&self) -> Option<kage_browser::contract::ConsentOptions> {
+        self.verdicts.consent()
     }
 
     fn note_consent(

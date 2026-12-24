@@ -544,12 +544,24 @@ impl SidecarResponder {
         }
         let tab = state.tabs.entry(context.to_owned()).or_default();
         // A consent dialog is answered only where the navigation asked
-        // (F89): the lab's pages show one, which the persona refuses or
-        // accepts as asked.
+        // (F89): the lab's pages show one, which the persona refuses,
+        // accepts or leaves as asked for the site that shows it (F313).
         if page["behavior"].is_object() {
             page["behavior"]["consent"] = Value::Null;
         }
-        if let Some(answer) = behavior["consent"]["answer"].as_str() {
+        let shown = Url::parse(page["final_url"].as_str().unwrap_or(&url)).ok();
+        let host = shown.as_ref().and_then(Url::host_str).unwrap_or_default();
+        let setting = behavior["consent"]["sites"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|site| {
+                let domain = site["domain"].as_str().unwrap();
+                host == domain || host.ends_with(&format!(".{domain}"))
+            })
+            .max_by_key(|site| site["domain"].as_str().map(str::len))
+            .map_or(&behavior["consent"]["answer"], |site| &site["answer"]);
+        if let Some(answer) = setting.as_str().filter(|answer| *answer != "leave") {
             page["behavior"]["consent"] = json!({
                 "outcome": "answered", "platform": "onetrust",
                 "asked": answer, "answered": answer, "layer": 2,
