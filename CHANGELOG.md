@@ -236,6 +236,13 @@ version's date is the day, in UTC, its tag was made.
 - **The request of a crawl's page that failed inside Kage ends with it
   (F394).** Its item was `failed` and `GET /v1/results/{id}` answered from it,
   but the request itself stayed open for good. A batch ended it already.
+- **A write that the database cuts no longer cuts the other pages of its job
+  (F416).** When one write of a batch or a crawl failed, the job was given
+  back at once and its pages under way were dropped, though their sites may
+  have been asked: the job asked them again when it went on. They are finished
+  first now, and recorded when the database takes it by then. A crawl that
+  goes on, and ends an item then whose page it had recorded, writes the item's
+  `crawl` too.
 - **An item whose page was read ends by its result, whatever ends its job
   (F393).** When the result was stored and the item could not be written with
   it, and the job was then cancelled, expired or had its key disabled, the

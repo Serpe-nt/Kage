@@ -3109,6 +3109,69 @@ async fn a_crawls_headers_stay_with_the_origins_of_its_seeds() {
     }
 }
 
+/// F416: the write of a sitemap that was read is cut, and no other comes
+/// after it. The sitemap is not asked for again when the crawl goes on.
+#[tokio::test]
+async fn a_sitemap_whose_write_was_cut_is_asked_for_once() {
+    let mut api = Api::start_with(3, 149, FAST, quick).await;
+    serve(
+        &api,
+        &[leaf("/", &[]), leaf("/listed", &[])],
+        Duration::ZERO,
+    )
+    .await;
+    let map = format!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+         <url><loc>{}</loc></url></urlset>",
+        Api::url("/listed")
+    );
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
+        .mount(&api.lab.site)
+        .await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE SEQUENCE refused",
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('refused') = 1 THEN
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '40001';
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse BEFORE UPDATE OF crawl ON jobs FOR EACH ROW
+         WHEN (NEW.crawl->'progress'->'sitemaps' @> '[{\"state\": \"read\"}]')
+         EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let given_back = |job: &Value| ended(job) || job["paused"]["reason"] == "error";
+    let cut = api.job_until(&token, &id, given_back).await;
+    assert_eq!(cut["state"], "paused", "{cut}");
+    sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let mut asked = asked(&api).await;
+    asked.retain(|path| path != "/robots.txt");
+    asked.sort();
+    assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F306: a page that waited when its worker stopped is asked for with the
 /// headers its origin may have, one an earlier release wrote down with all
 /// of them too.

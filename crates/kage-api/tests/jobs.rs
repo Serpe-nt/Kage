@@ -4616,11 +4616,12 @@ enum EndedBy {
 }
 
 /// F393: the page of a job is read and its result stored, and the database
-/// refuses `refused` once, so that the item is not written with it. The job
-/// is given back and is over at its next claim. Its page's item ends by the
-/// result all the same, and nothing is asked for again. The page is answered
-/// with `status`; a flow whose status is an error stops at its second step,
-/// and a job that denies addresses is led to one of them.
+/// refuses `refused` until the job is given back, so that the item is not
+/// written with it. The job is given back and is over at its next claim. Its
+/// page's item ends by the result all the same, and nothing is asked for
+/// again. The page is answered with `status`; a flow whose status is an error
+/// stops at its second step, and a job that denies addresses is led to one of
+/// them.
 /// Returns the job's items.
 async fn read_before_its_job_was_over(
     body: &Value,
@@ -4657,7 +4658,9 @@ async fn read_before_its_job_was_over(
             .chromium
             .with(|sidecar| sidecar.next_flows.push_back(fail));
     }
-    refuse_first(&api, refused).await;
+    // A crawl tries once more to record its page before it is given back.
+    let times = if refused == "crawl_frontier" { 2 } else { 1 };
+    refuse(&api, refused, times).await;
     let work = api.work();
     let given_back = api.job_until(&token, &job, ended_or_given_back).await;
     assert_eq!(given_back["state"], "paused", "{by:?} {given_back}");
@@ -4742,28 +4745,43 @@ async fn read_before_its_job_was_over(
 }
 
 /// Has the database refuse the first write that ends an item (`job_items`),
-/// or that records a page of a crawl (`crawl_frontier`).
-async fn refuse_first(api: &Api, table: &str) {
-    let refuse = if table == "job_items" {
-        "CREATE TRIGGER refuse_end BEFORE UPDATE ON job_items FOR EACH ROW
-         WHEN (NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse_end()"
-    } else {
-        "CREATE TRIGGER refuse_end BEFORE INSERT ON crawl_frontier FOR EACH ROW
-         WHEN (NEW.state IN ('done', 'failed')) EXECUTE FUNCTION refuse_end()"
+/// that records a page of a crawl (`crawl_frontier`), or that adds a crawl's
+/// third page to its items (`third_item`).
+async fn refuse_first(api: &Api, what: &str) {
+    refuse(api, what, 1).await;
+}
+
+/// The same for the first `times` of them.
+async fn refuse(api: &Api, what: &str, times: u32) {
+    let trigger = match what {
+        "job_items" => {
+            "CREATE TRIGGER refuse_end BEFORE UPDATE ON job_items FOR EACH ROW
+             WHEN (NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse_end()"
+        }
+        "crawl_frontier" => {
+            "CREATE TRIGGER refuse_end BEFORE INSERT ON crawl_frontier FOR EACH ROW
+             WHEN (NEW.state IN ('done', 'failed')) EXECUTE FUNCTION refuse_end()"
+        }
+        "third_item" => {
+            "CREATE TRIGGER refuse_end BEFORE INSERT ON job_items FOR EACH ROW
+             WHEN (NEW.seq = 2) EXECUTE FUNCTION refuse_end()"
+        }
+        other => panic!("nothing is refused for {other}"),
     };
-    for statement in [
-        "CREATE SEQUENCE refused_ends",
+    let function = format!(
         "CREATE FUNCTION refuse_end() RETURNS trigger LANGUAGE plpgsql AS
          $$ BEGIN
-             IF nextval('refused_ends') = 1 THEN
+             IF nextval('refused_ends') <= {times} THEN
                  RAISE EXCEPTION 'refused' USING ERRCODE = '40001';
              END IF;
              RETURN NEW;
-         END $$",
-        refuse,
-    ] {
-        let pool = api.lab.store().pool();
-        sqlx::query(statement).execute(pool).await.unwrap();
+         END $$"
+    );
+    for statement in ["CREATE SEQUENCE refused_ends", &function, trigger] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.to_owned()))
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
     }
 }
 
@@ -5036,6 +5054,91 @@ async fn an_item_ends_by_the_result_that_is_stored_as_its_request_ends() {
     assert_eq!(items[0]["outcome"], "ok", "{items:?}");
     work.stop().await;
     api.shut_down().await;
+}
+
+/// F416: a write of one page is cut (`refused`) while the site of another is
+/// answering. The other page is finished and recorded before the job is given
+/// back, and its site is asked for it once.
+async fn cut_while_another_page_is_read(kind: &str, refused: &str, cancelled: bool) {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    also_serves(&api, "shop.other.test");
+    for (prefix, seconds) in [("/read", 0), ("/slow", 5)] {
+        let link = format!("<a href=\"{prefix}/2\">more</a></body>");
+        let linked = ResponseTemplate::new(200).set_body_raw(
+            article(prefix).replace("</body>", &link),
+            "text/html; charset=utf-8",
+        );
+        let answer = linked.set_delay(Duration::from_secs(seconds));
+        pages(&api, prefix, answer).await;
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let addresses = json!([Api::url("/read/1"), "http://shop.other.test/slow/1"]);
+    let named = if kind == "crawl" { "seeds" } else { "urls" };
+    let mut body = json!({ "type": kind, "defaults": { "level": 1 } });
+    body[named] = addresses;
+    refuse_first(&api, refused).await;
+    // The first page stays under way, its result unwritten, until the other's
+    // site was asked and the job is cancelled.
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE results IN SHARE MODE")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let created = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    until_asked(&api, "/slow", 1).await;
+    until_asked(&api, "/read", 1).await;
+    if cancelled {
+        let cancel = format!("/v1/jobs/{job}/cancel");
+        let answer = api.post(&token, &cancel, &json!({})).await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    }
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let case = format!("{kind}, {refused}, cancelled: {cancelled}");
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{case}: {given_back}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[1]["state"], "succeeded", "{case}: {items:?}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    let items = api.job_items(&token, &job).await;
+    for item in &items {
+        assert_eq!(item["state"], "succeeded", "{case}: {done} {item}");
+        assert_eq!(item["crawl"].is_object(), kind == "crawl", "{case}: {item}");
+    }
+    // The crawl goes on to the link on each page, unless it was cancelled.
+    let count = if kind == "crawl" && !cancelled { 2 } else { 1 };
+    for prefix in ["/read", "/slow"] {
+        let once: Vec<String> = (1..=count).map(|n| format!("{prefix}/{n}")).collect();
+        assert_eq!(asked(&api, prefix).await, once, "{case}: {done}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+#[tokio::test]
+async fn a_cut_write_of_a_batch_does_not_cut_its_other_page() {
+    cut_while_another_page_is_read("batch", "job_items", false).await;
+}
+
+#[tokio::test]
+async fn a_cut_write_of_a_crawl_does_not_cut_its_other_page() {
+    for refused in ["job_items", "crawl_frontier", "third_item"] {
+        cut_while_another_page_is_read("crawl", refused, false).await;
+    }
+}
+
+#[tokio::test]
+async fn a_cut_write_as_a_crawl_ends_does_not_cut_its_other_page() {
+    for refused in ["job_items", "crawl_frontier"] {
+        cut_while_another_page_is_read("crawl", refused, true).await;
+    }
 }
 
 /// F406: a job's end is held up in the database, and the job's row with it.

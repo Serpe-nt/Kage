@@ -79,10 +79,10 @@ const AFTER_ASK: &str = "10min";
 
 /// Begins a transaction for a write that follows what a site was asked: an
 /// attempt and what it says of the site, a result and what it keeps, and
-/// every write under a job's lease, whose failure drops the job's pages under
-/// way. What such a write says is nowhere else, and the page would be asked
-/// for again: it waits out a lock that others are cut at (F365), though not
-/// one without an end. An operator's longer limit stands.
+/// every write under a job's lease, whose failure gives the job back. What
+/// such a write says is nowhere else, and a page would be asked for again: it
+/// waits out a lock that others are cut at (F365), though not one without an
+/// end. An operator's longer limit stands.
 pub(crate) async fn begin_after_ask(
     pool: &PgPool,
 ) -> Result<Transaction<'static, Postgres>, StoreError> {
