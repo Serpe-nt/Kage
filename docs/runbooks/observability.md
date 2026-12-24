@@ -48,6 +48,13 @@ also inside an error's message or stack. For a line written inside a fetch,
 its `trace_id` leads to Kage's lines, which name the request's id: the
 address asked for is with the request in the store (`requests.url`).
 
+An error nobody caught, or one that keeps it from starting, ends a sidecar
+with exit code 1, and compose starts it again. Its last line, on standard
+error, has the level `FATAL`, the text `an error nobody caught ends the
+sidecar` or `the sidecar failed to start`, and the error under
+`fields.error`: its type, the first 2,000 characters of its message and the
+first 8,000 of its stack with its causes.
+
 ## Traces
 
 Every request is one trace:

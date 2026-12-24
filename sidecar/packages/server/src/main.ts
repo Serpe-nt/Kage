@@ -12,8 +12,10 @@ import { loadConfig } from './config.js';
 import { loadEngine } from './engine-loader.js';
 import { line } from './log.js';
 import { createTracer } from './tracing.js';
+import { lastLine, logUncaught } from './uncaught.js';
 import { startWatchdog } from './watchdog.js';
 
+logUncaught();
 let audio: AudioServer | null = null;
 try {
   const config = loadConfig(process.env);
@@ -95,9 +97,7 @@ try {
 
   await server.listen({ host: config.host, port: config.port });
 } catch (error) {
-  const reason = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`sidecar failed to start: ${reason}
-`);
+  process.stderr.write(`${lastLine(error, 'the sidecar failed to start')}\n`);
   process.exitCode = 1;
   // Left running, the sound server would keep this process alive without a
   // server in it, and no restart policy would ever see it end.
