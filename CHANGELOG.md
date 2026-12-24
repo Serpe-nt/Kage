@@ -837,6 +837,11 @@ version's date is the day, in UTC, its tag was made.
   reached the site. The trial of a paused site, the page of the persona's day
   and the time it last asked there go back. The attempt is `proxy_failed` and
   retried as before.
+- **Nor does one whose proxy could not be connected to, or may no longer be
+  used; and a browser's page counts as level 1's does (F459).** An attempt at
+  level 2 or 3 gives the same back when the tunnel to its own `https` page
+  fails in one of these ways, unless something else of its browser may have
+  reached a site meanwhile.
 - **A trial of a paused site that is given back is only its own (F440).** A
   request that held the trial for longer than
   `scheduler.breaker_trial_timeout` (10 min) and then gave it back ended the

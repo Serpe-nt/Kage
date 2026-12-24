@@ -1310,9 +1310,11 @@ with `reason: domain_paused` immediately. The breaker is half-open: when
 the pause ends one trial request goes through on one persona; success
 closes it, a block reopens it with the pause doubled (at most 6 h) and a
 success resets the length; a trial whose browser did not open, whose
-client was not made or whose proxy refused the login for the tunnel to an
-`https` page at level 1 goes back, and the next request is the trial (§10.1, F422, F439, F450). A trial given back after its time (`breaker_trial_timeout`)
-leaves the one another request has begun since (F440). Servers that share a
+client was not made or whose tunnel to an `https` page certainly went no
+further than its proxy (§10.1 says when) goes back, and the next request is
+the trial (F422, F439, F450, F459). A trial given back after its time
+(`breaker_trial_timeout`) leaves the one another request has begun since
+(F440). Servers that share a
 database share the breaker: a request chosen as the trial that finds
 another server's request to be it when it takes the trial does not leave,
 and is refused `domain_paused` like any other (F451). The trial and the
@@ -1751,14 +1753,23 @@ whose browser did not open ran no step, and may be run (F422). An attempt
 at level 1 that fails before its client is made is booked the same way
 (F439): the persona's proxy cannot be used, it has lost its http path, or
 its cookies cannot be read for another reason than a store that cannot be
-reached. So is one whose proxy answered `407` to the tunnel of its client's
-first request, when no other tunnel of the persona to that target was open
-meanwhile (F450): the forwarder reads that answer itself, so the site was
-certainly asked nothing. Any other `proxy_failed` counts as before: a
+reached. So is one, at any of the levels 1 to 3, that is `proxy_failed`
+as the tunnel to its own `https` page went no further than its proxy: the
+proxy answered it with `407` (F450), could not be connected to, or may no
+longer be used (F459). The forwarder sees each of them itself, so the site
+was certainly asked nothing by that tunnel. At level 1 it must be the
+client's only request, with no other tunnel of the persona to that target
+open meanwhile. A browser opens connections of its own accord: no other of
+the persona's may be open when the attempt ends, on its way to the proxy
+included, nor any have closed while it ran, to whatever host; only those the
+proxy was asked nothing on, and tunnels it answered with `407`, may have. A
+flow gives back the turn on each of its sites by the same rule, which its
+first page alone can meet. Any other `proxy_failed` counts as before: a
 proxy that does not answer does not say what it did, and the `407` of a
-plain `http://` page may be the site's own. Requests and responses are validated against the
-contract in both directions; errors are `{code, message}` with the stable
-codes of the contract.
+plain `http://` page may be the site's own; for such a page no
+`proxy_failed` gives anything back. Requests and responses are validated
+against the contract in both directions; errors are `{code, message}` with
+the stable codes of the contract.
 
 ### 10.2 Contract (v1)
 
