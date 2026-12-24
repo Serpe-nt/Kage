@@ -33,6 +33,7 @@ export * from './selftest/findings.js';
 export * from './selftest/pages.js';
 export * from './selftest/probe.js';
 export * from './selftest/run.js';
+export * from './turns.js';
 export * from './x11/connection.js';
 export * from './x11/focus.js';
 export * from './x11/input.js';

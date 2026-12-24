@@ -263,6 +263,13 @@ export interface DriverTab {
   url(): string;
 }
 
+/** The body of an answer as far as it was read. */
+export interface ReadBody {
+  readonly body: Uint8Array;
+  /** How many bytes the whole has: at least as many as `body`, exact where that is known. */
+  readonly size: number;
+}
+
 /** What only an engine knows how to do with its browser. */
 export interface SessionDriver {
   readonly page: DriverPage;
@@ -380,6 +387,21 @@ export interface SessionDriver {
    * out.
    */
   unshownAnswer?(url: string): ShownHead | null;
+  /**
+   * The body of an answer once it ended, or its beginning of at least
+   * `limit` bytes; `null` where it cannot be had with bounded memory.
+   * An engine whose driver bounds what it unpacks (Chrome) leaves it out:
+   * the driver's own body is read there.
+   *
+   * @param signal says that nobody waits for it any more.
+   */
+  boundedBody?(
+    response: DriverResponse,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<ReadBody | null>;
+  /** Says whether the request captures bodies of answers to scripts, before its page asks for any. */
+  wantBodies?(wanted: boolean): void;
   /**
    * The body of the page the browser kept and shows where it revalidated
    * it and its driver gives no body (Firefox's gives only the wire's `304`
@@ -3340,10 +3362,14 @@ export class PageSession {
       const most = Math.max(...wanting.map((filter) => filter.max_bytes));
       // The body is read now: after the next navigation the browser no longer holds it.
       const body = room
-        ? response.body().then(
+        ? this.bodyOf(response, most).then(
             (read) => {
-              record.size = read.byteLength;
-              record.body = bodyStart(read, most);
+              if (read === null) {
+                letGoOfBody(response);
+                return;
+              }
+              record.size = read.size;
+              record.body = bodyStart(read.body, most);
               const page = asker?.state ?? state;
               page.bytes += record.body.byteLength;
               if (page.bytes > MAX_XHR_BODIES) {
@@ -3361,9 +3387,33 @@ export class PageSession {
     }
   }
 
+  /**
+   * The body of an answer, as much of it as is kept at least, read so that
+   * an answer much larger unpacked than sent takes no more memory than its
+   * limit asks for (see {@link SessionDriver.boundedBody}).
+   */
+  private async bodyOf(
+    response: DriverResponse,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<ReadBody | null> {
+    const { driver } = this.parts;
+    if (driver.boundedBody !== undefined) {
+      return driver.boundedBody(response, limit, signal);
+    }
+    const body = await response.body();
+    return { body, size: body.byteLength };
+  }
+
+  /** Keeps what the filters ask for of the answers from here on. */
+  private wants(filters: readonly (XhrCapture | null)[]): void {
+    this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
+    this.parts.driver.wantBodies?.(this.filters.length > 0);
+  }
+
   /** Starts collecting for a new document, for the request's XHR filters. */
   private begin(filters: readonly (XhrCapture | null)[]): void {
-    this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
+    this.wants(filters);
     if (this.document.response !== null) {
       letGoOfBody(this.document.response);
     }
@@ -4862,13 +4912,16 @@ export class PageSession {
       return kept == null ? null : captureBody(kept, maxBody);
     };
     const until = this.wholeEnd(extra.deadline ?? this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+    const over = new AbortController();
     const rawBody =
       options.raw && response !== null
-        ? await this.wholeBy(() => response.body(), until, hold).then(
-            (body) => (body === null ? keptBody(response) : captureBody(body, maxBody)),
+        ? await this.wholeBy(() => this.bodyOf(response, maxBody, over.signal), until, hold).then(
+            (read) =>
+              read === null ? keptBody(response) : captureBody(read.body, maxBody, read.size),
             () => keptBody(response),
           )
         : null;
+    over.abort();
     // The head the tab shows, where the driver's says otherwise (F178, F190).
     const readHead = driver.shownHead?.bind(driver);
     const shownHead =
@@ -5568,7 +5621,7 @@ export class PageSession {
       request.capture.xhr,
       ...request.actions.map((action) => (action.action === 'extract' ? action.capture.xhr : null)),
     ];
-    this.filters = filters.filter((filter): filter is XhrCapture => filter !== null);
+    this.wants(filters);
     this.freshOnNavigation = 'always';
     const left = new Map<string, DocumentState>();
     this.remembered = left;

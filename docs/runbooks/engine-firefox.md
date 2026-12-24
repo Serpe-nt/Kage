@@ -767,6 +767,62 @@ F178 case, which asks a real Camoufox for the kept body (plain and
 gzipped), shows that a new build still writes the format this reads. Run
 it when Camoufox moves.
 
+## Large bodies and messages
+
+Firefox's driver unpacks a response's body whole, inside the browser's own
+process, and takes some thirty times its unpacked size in memory for it
+(measured: 100 MB took 2.7 GB). The engine
+(`engine-firefox/src/bounded-body.ts`) therefore learns the unpacked size
+first and then takes the first of these that applies:
+
+1. Up to 8 MB, or not packed at all: the driver is asked. Never for a body
+   with several codings, which it undoes one by one, each whole.
+2. In the browser's HTTP cache (`cache2/entries`): the entry is unpacked
+   from the disk as a stream, no further than the request's limit.
+3. Up to 16 MB: the driver is asked.
+4. Otherwise the body is left out, and the log says `a body is left out`,
+   with `packed_bytes` and, where it is known, `bytes`. The result has
+   `raw_body: null`, or a script's answer with `bytes: null`.
+
+The driver is asked for 16 MB at one time over all browsers of the sidecar,
+and each browser has one body in that line; more waits for its turn, 10 s at
+most, and is left out after that. One of up to 256 kB waits for none.
+
+The size is the browser's own (`decodedBodySize` of its timing entries),
+read in the driver's isolated world, which a page cannot look into. For the
+answers of scripts an observer collects them there, only while a request has
+`capture.xhr`. A size of 0, or the same as sent, says nothing (another
+site's answer without `Timing-Allow-Origin` or CORS, or a coding the browser
+did not undo) and counts as unknown. Of a body that was cut, `bytes` is the
+least it has where the browser did not tell its size in time.
+
+A page makes its own requests, and its server the answers, so the engine
+takes a size only where nothing else can have told it: the browser has to
+list as many answers of that address and length as the driver saw end, for
+the document that asked. The size of a compressed answer is unknown
+
+- where a script asked the address with `OPTIONS` (the driver tells of
+  none), or the browser has seen more than 65,536 addresses asked so;
+- where a service worker gave it; the driver has no body of one in any case,
+  nor is it looked for in the cache;
+- where a worker asked for it (the page's list has none of its answers);
+- where another request for the same address broke off, went through a
+  redirect that led nowhere or was answered `304`, unless the address is of
+  the document's own origin (a sandboxed one has none), no request for it was
+  redirected, and the browser told of every answer it had;
+- where the browser hides the size of any answer of the address, or lists one
+  that had none (a request that broke off before its answer, a `204`);
+- where it lists more answers of the address than the driver saw end: the
+  driver never hears of a request with `keepalive`;
+- where one address had more than 256 answers in a document, or the document
+  more than 4,096 answers or addresses;
+- in a document the browser brought back from its history, and in the first
+  page of a frame whose empty document had asked for something;
+- where the answer ended before the driver told of its page, on any but the
+  first page of a tab or frame;
+- where the page does not answer in time: 3 s, and 0.5 s where the cache has
+  the body.
+
 One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
 (`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that

@@ -14,6 +14,7 @@ import {
   DisplayPool,
   EngineError,
   KeptHeads,
+  Turns,
   boundMessages,
   majorOfVersion,
   parseFingerprint,
@@ -27,6 +28,7 @@ import {
 } from '@kage/engine-core';
 import { firefox, type BrowserContext } from 'playwright-core';
 
+import { BODY_LIMITS, BoundedBodies, TURN_HOLD_MS } from './bounded-body.js';
 import { FirefoxContext } from './context.js';
 import { generateFingerprint, upgradeFingerprint } from './fingerprint.js';
 import type { HostFacts } from './host.js';
@@ -88,6 +90,8 @@ export class FirefoxEngine implements Engine {
   readonly name = 'firefox' as const;
   private readonly displays = new DisplayPool();
   private readonly open = new Set<EngineContext>();
+  /** By which every browser of the sidecar is asked for bodies. */
+  private readonly bodyTurns = new Turns(BODY_LIMITS.together, TURN_HOLD_MS);
 
   constructor(
     private readonly options: EngineOptions,
@@ -213,11 +217,19 @@ export class FirefoxEngine implements Engine {
           ...plan.configEnv,
         },
       });
+      const bodies = new BoundedBodies({
+        cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
+        turns: this.bodyTurns,
+        log: this.options.log,
+      });
       gone = boundMessages(
         browser,
         request.persona_id,
         this.options.log,
         this.options.messageLimits,
+        (message) => {
+          bodies.heard(message);
+        },
       );
       const page = browser.pages()[0] ?? (await browser.newPage());
       // No window manager gives the window the keyboard focus: the engine
@@ -248,6 +260,7 @@ export class FirefoxEngine implements Engine {
         keptHeads: KeptHeads.parse(await readFile(paths.keptHeads, 'utf8').catch(() => null)),
         keptHeadsPath: paths.keptHeads,
         cacheEntries: path.join(paths.userData, 'cache2', 'entries'),
+        bodies,
         browserVersion: this.host.version,
         applied,
         personaSeed: document.seed,

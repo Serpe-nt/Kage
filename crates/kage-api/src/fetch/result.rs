@@ -508,7 +508,11 @@ pub(crate) struct XhrView {
     /// The responses that matched the request's filter: each with `url`,
     /// `method`, `kind` (`xhr` or `fetch`), `status`, `content_type`,
     /// `bytes`, `truncated`, and its body as `body` (text, when it is at
-    /// most 256 kB) or as `body_artifact` (an artifact's id).
+    /// most 256 kB) or as `body_artifact` (an artifact's id). `bytes` is
+    /// null where the body could not be had, as for one of a Firefox
+    /// persona's page that is too large once unpacked: above 16 MB, or of
+    /// a size the browser does not tell, where the browser's cache does not
+    /// hold it either.
     #[schema(value_type = Vec<FreeForm>)]
     pub(crate) responses: Vec<Value>,
     /// Matching responses that were not kept because the page had more
@@ -608,7 +612,10 @@ pub(crate) struct FetchResult {
     /// `include: ["raw"]`, and on the http path with `include: ["dom"]`
     /// too. Null when the body is not text: `artifacts.raw_body` has its
     /// bytes, always. Null, with no artifact, for a file a browser saved
-    /// (the reason `download`), in either engine.
+    /// (the reason `download`), in either engine, and for a body of a
+    /// Firefox persona's page that is too large once unpacked: above 16 MB,
+    /// or of a size the browser does not tell, where the browser's cache
+    /// does not hold it either. The page is not affected.
     pub(crate) raw_body: Option<String>,
     /// Whether the body of the main response was cut at `max_body_bytes`
     /// (the request's, or `http.max_body_bytes` of the configuration):
