@@ -945,7 +945,10 @@ first and then takes the first of these that applies:
 3. Up to 16 MB: the driver is asked.
 4. Otherwise the body is left out, and the log says `a body is left out`,
    with `packed_bytes` and, where it is known, `bytes`. The result has
-   `raw_body: null`, or a script's answer with `bytes: null`.
+   `raw_body: null`, named in `missing` (`not_kept`, or `timeout` where the time
+   to read the page was over by the end of the capture), or a script's answer
+   with `bytes: null`. A result that lacks its raw body is not put into the
+   response cache.
 
 The driver is asked for 16 MB at one time over all browsers of the sidecar,
 and each browser has one body in that line; more waits for its turn, 10 s at
@@ -960,10 +963,9 @@ site's answer without `Timing-Allow-Origin` or CORS, or a coding the browser
 did not undo) and counts as unknown. Of a body that was cut, `bytes` is the
 least it has where the browser did not tell its size in time.
 
-A page makes its own requests, and its server the answers, so the engine
-takes a size only where nothing else can have told it: the browser has to
-list as many answers of that address and length as the driver saw end, for
-the document that asked. The size of a compressed answer is unknown
+The engine takes a size only where it is certain which answer it is of: the
+browser has to list as many answers of that address and length as the driver
+saw end, for the document that asked. The size of a compressed answer is unknown
 
 - where a script asked the address with `OPTIONS` (the driver tells of
   none), or the browser has seen more than 65,536 addresses asked so;
@@ -976,8 +978,7 @@ the document that asked. The size of a compressed answer is unknown
   redirected, and the browser told of every answer it had;
 - where the browser hides the size of any answer of the address, or lists one
   that had none (a request that broke off before its answer, a `204`);
-- where it lists more answers of the address than the driver saw end: the
-  driver never hears of a request with `keepalive`;
+- where it lists more answers of the address than the driver saw end;
 - where one address had more than 256 answers in a document, or the document
   more than 4,096 answers or addresses;
 - in a document the browser brought back from its history, and in the first
@@ -987,9 +988,8 @@ the document that asked. The size of a compressed answer is unknown
 - where the page does not answer in time: 3 s, and 0.5 s where the cache has
   the body.
 
-An address may have an entry of another answer as long as this one: an older
-one, where the page asked with `cache: 'no-store'`, or a newer one, where it
-asked again before the body was read. So an entry is read only
+An address may have an entry of another answer, an older or a newer one. So
+an entry is read only
 (`engine-firefox/src/answer-log.ts`) where its head has the answer's `Date`,
 `ETag`, `Last-Modified`, `Content-Length` and `Content-Encoding`, and
 
@@ -1010,12 +1010,11 @@ cannot be told apart, and neither is read; nor are two such entries, one for
 requests with cookies and one for those without (for an answer of the cache,
 two as long as each other, whatever they say); nor any entry on a file
 system that does not say when a file was made (ext4, XFS, Btrfs and overlay
-do). The comparison covers the answers the driver tells the sidecar of; in
-rare cases one it does not tell of may be taken for another.
+do). The comparison covers the answers the driver tells the sidecar of.
 
 Where the size came from that list, the browser's own memory is watched
-while its driver unpacks the body (`engine-firefox/src/body-guard.ts`), in
-case a page made the list say something else. Once it takes 1 GB more than as
+while its driver unpacks the body (`engine-firefox/src/body-guard.ts`),
+since the list is no count of the driver's own. Once it takes 1 GB more than as
 that body was asked for, and forty times the bytes asked for since (24 MB of
 them count at most), that browser is ended, and the log says `a
 body takes far more memory than its size`, with `bytes` (what it took) and
@@ -1023,14 +1022,14 @@ body takes far more memory than its size`, with `bytes` (what it took) and
 `provider_error`: no block, nothing booked against the site, and the persona
 does not cool), and the next one starts the browser again on the same profile.
 A page request with a retry left is tried again by another persona, as after
-any such end; a flow that was in one of its steps ends `flow_step_failed` and
-is not tried again. That other persona keeps its browser: for a day, or until
-the sidecar starts again, no size told on a page of that site is believed, by
-the host the request named or a flow's `goto` steps do, and by the one the tab
-showed. A body that needs such a size is read from the cache or left out. This
-holds for every persona that comes to the site, also where a frame of another
-site in its page was the cause, and for the exact host only. Browsers that
-unpack a body of the site at that moment may each be ended.
+any such end. A flow ends as any whose browser ended (`browser_ended`): it is
+tried again only where it had not yet clicked, typed or done anything else on
+a page, and else its result says `flow_acted` (F388). The next persona on the site
+keeps its browser: for a day, or until the sidecar starts again, no size told
+on a page of that site is believed, by the host the request named or a flow's
+`goto` steps do, and by the one the tab showed. A body that needs such a size
+is read from the cache or left out. This holds for every persona that comes to
+the site, and for the exact host only.
 
 One such line is a page to look at, not a fault of the host. Honest pages stay
 far below: only growth while such a body is being unpacked counts, and with
