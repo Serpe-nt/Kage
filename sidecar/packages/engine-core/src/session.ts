@@ -6017,7 +6017,7 @@ export class PageSession {
       /**
        * Whether the capture goes on without a PDF the browser could not
        * print. Unsaid, for a navigation of its own: only where the page
-       * itself holds its print up (F345) or wrote itself anew (F405), so
+       * itself holds its print up (F345) or its keys back (F445), so
        * that no other try would do better.
        */
       readonly spareThePdf?: boolean;

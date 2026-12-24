@@ -53,14 +53,20 @@ import type { BrowserContext, Page, Response } from 'playwright-core';
 
 import { keptBody as readKeptBody } from './cache-entry.js';
 import { cookieNameForDriver, cookieNameFromDriver } from './cookie-names.js';
-import { keptTab, type OtherTab } from './other-tabs.js';
-import type { PageProcesses } from './page-processes.js';
+import { endsWithin } from './ends-within.js';
+import { keptTab, tabNumber, type OtherTab } from './other-tabs.js';
 import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
-import { PdfPrinter, ignoredPdfOptions, pressPrint } from './pdf-printer.js';
+import {
+  LISTEN_TO_PRINT,
+  PRINT_ANSWER,
+  PdfPrinter,
+  ignoredPdfOptions,
+  pressPrint,
+  type PrintAnswer,
+} from './pdf-printer.js';
 import { READ_DOCUMENT_SIZE, isTooLarge, pictureOf, type PictureSize } from './picture-size.js';
-import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, printDirBytes } from './print-dir.js';
+import { PRINT_DIR_LIMIT_BYTES, dropPrintDir, keysFile, printDirBytes } from './print-dir.js';
 import { SentOrder } from './sent-order.js';
-import { PrintWatch, endsWithin } from './print-watch.js';
 
 /** How long the page of a window that just opened is given to take the focus, and how often it is asked. */
 const SETTLE_LIMIT_MS = 500;
@@ -156,15 +162,8 @@ export function joinedHeaders(
   );
 }
 
-/**
- * How long the processes of the pages before may take to end before they are
- * ended, and as long again (F262). One whose tab closed ends within some
- * 0.1 s by itself; a service worker would hold it for 30 s.
- */
-const PROCESS_GRACE_MS = 1_000;
-
-/** How many tabs are opened to find one in a process of its own. */
-const FRESH_TABS = 3;
+/** How long the tabs that are to close may take, and a page that is put in front to have the focus. */
+const CLOSE_LIMIT_MS = 1_000;
 
 /** How often the tabs are looked at while some are to close. */
 const CLOSE_LOOK_MS = 10;
@@ -180,8 +179,6 @@ export interface FirefoxContextParts {
   readonly printDir: string;
   /** The paper it prints on. */
   readonly paper: PaperFormat;
-  /** The browser's processes that hold pages. */
-  readonly processes: Pick<PageProcesses, 'now' | 'since' | 'outlive'>;
   /** Every tab of the browser besides that one, those the driver has not reported included; `null` where it cannot tell. */
   readonly otherTabs: (page: Page) => readonly OtherTab[] | null;
   /** Calls the listener whenever Firefox opens a tab, before the driver reports it; whether it can. */
@@ -264,28 +261,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private readonly left = new WeakSet<Page>();
   /** Whether this context itself is opening a tab: its report is no page's (F184). */
   private opening = false;
-  /** Whether an operation that loads pages came to this browser. */
-  private used = false;
-  /** Whether the operation that runs asks for a PDF. */
-  private prints = false;
-  /** Whether it may click, so that a page it loads may open a tab. */
-  private clicks = false;
-  /** The name of the tab the last operation ran in; `null` for a tab of its own. */
-  private tabName: string | null = null;
-  /** Sees the prints of the open tab, and knows its own words in the console. */
-  private watch: PrintWatch | null = null;
-  /**
-   * Prints the open page, one print at a time (F252); `null` where the open
-   * tab was not listened to from its first page on, or may not be the only
-   * one whose prints still come (F262): whose a file is would not be certain.
-   */
-  private printer: PdfPrinter | null = null;
-  /** How many tabs the browser opened since the prints are listened to, less those known to print nothing more. */
-  private openedTabs = 0;
+  /** Prints the open page, one print at a time (F252). */
+  private readonly printer: PdfPrinter;
   /** When the browser told of each tab a page opened, those that are gone included (F382). */
   private readonly tabsCame: number[] = [];
-  /** How many of the tabs that opened since then are gone and known to print nothing more: one of their prints may still wait for images (F345). */
-  private settledTabs = 0;
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
@@ -301,6 +280,26 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       cancel: (id) => cancelById(parts.context, id),
       brokeOff: () => this.messageIn(),
     });
+    this.printer = new PdfPrinter(
+      {
+        file: () => {
+          const tab = tabNumber(this.current);
+          return tab === null ? null : keysFile(parts.printDir, tab);
+        },
+        ready: async () => {
+          if (!(await this.holdsKeys())) {
+            throw new PrintUnavailable('a window in front of the page has the keys that print it');
+          }
+        },
+        listen: () => this.current.evaluate(LISTEN_TO_PRINT),
+        answer: () => this.current.evaluate<PrintAnswer>(PRINT_ANSWER),
+      },
+      // Through the gate, as every key of the persona's: a `pdf` step whose
+      // time ran out presses nothing once its grant is revoked (review of #96).
+      async (sent) => {
+        await pressPrint(new GatedInput(await this.device()), sleep, sent);
+      },
+    );
     // From every tab, the open one and those pages opened. Firefox writes a
     // file in its place from the start.
     parts.context.on('request', (request) => {
@@ -331,7 +330,6 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     parts.context.on('close', ended);
     // Before the session's own: what that does as it hears of one finds it counted.
     parts.onTabOpened(() => {
-      this.openedTabs += 1;
       if (!this.opening) {
         this.tabsCame.push(performance.now());
       }
@@ -379,14 +377,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       }
     });
     page.on('console', (message) => {
-      const text = message.text();
-      if (PrintWatch.tells(text)) {
-        return;
-      }
       this.console.add({
         level: CONSOLE_LEVELS[message.type()] ?? 'info',
         source: 'console-api',
-        text,
+        text: message.text(),
         url: message.location().url || null,
       });
       letGoOfMessage(page, message);
@@ -401,36 +395,12 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * Replaces the open tab by a fresh one of the same window (F96). The new
    * tab is there before the old one goes: a window whose last tab closes
    * closes itself.
-   *
-   * A page of the request before may have a print under way that begins long
-   * after its tab closed, and may be another caller's (F262). For an
-   * operation that asks for a PDF the fresh tab is listened to, and prints
-   * only once no process is left in which such a print could begin.
    */
   async freshPage(): Promise<void> {
-    // A print nobody knows the end of is the browser's, whatever tab is open.
-    this.spent ??= this.printer?.worn ?? null;
-    this.printer?.close();
-    this.printer = null;
-    this.watch?.close();
-    if (!this.prints) {
-      const previous = this.current;
-      await this.openTab();
-      await previous.close().catch(() => undefined);
-    } else if (await this.openOnlyTab()) {
-      await this.watchPrints();
-    } else {
-      this.wearOut(
-        'a tab or a process of the pages before a PDF was asked for did not end, and may still print',
-      );
-    }
+    const previous = this.current;
+    await this.openTab();
+    await previous.close().catch(() => undefined);
     await this.refocus();
-  }
-
-  /** Nothing is printed in this browser any more. */
-  private wearOut(reason: string): void {
-    this.spent ??= reason;
-    this.parts.log.warn({ reason: this.spent }, 'nothing is printed in this browser any more');
   }
 
   private async openTab(): Promise<void> {
@@ -456,45 +426,9 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     await this.parts.windows.adopt(before);
   }
 
-  /**
-   * Opens a fresh tab and ends every other, its process too. Whether the
-   * fresh tab is the only one of the browser, its process the only one left
-   * that holds a page, and held none before it.
-   *
-   * The tabs go first, one that waits for its document too: a site may answer
-   * it in this very moment, and it would move into a process that is not there
-   * yet. Once its tab is gone, an answer brings no page any more.
-   */
-  private async openOnlyTab(): Promise<boolean> {
-    const { processes, log } = this.parts;
-    for (let nth = 0; nth < FRESH_TABS; nth += 1) {
-      const before = processes.now();
-      await this.openTab();
-      const { current } = this;
-      const fresh = processes.since(before).length > 0;
-      if (
-        (await this.closeOthers()) &&
-        // Else it shares a process that was there: while it holds that one,
-        // the next tab gets another. So does the next where a page before
-        // moved into another process meanwhile.
-        fresh &&
-        (await processes.outlive(before, PROCESS_GRACE_MS, ({ pid, name }) => {
-          log.info({ pid, name }, 'a process that outlived its pages was ended');
-        })) &&
-        // The browser has handled what came of them by the time it answers.
-        (await endsWithin(current.evaluate('0'), PROCESS_GRACE_MS)) &&
-        this.parts.otherTabs(current)?.length === 0 &&
-        processes.now().length === 1
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /** Closes every tab besides the open one. Whether none is left. */
   private async closeOthers(): Promise<boolean> {
-    const until = performance.now() + PROCESS_GRACE_MS;
+    const until = performance.now() + CLOSE_LIMIT_MS;
     for (;;) {
       const others = this.parts.otherTabs(this.current);
       if (others === null || others.length === 0 || performance.now() >= until) {
@@ -508,132 +442,6 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       }
       await sleep(CLOSE_LOOK_MS);
     }
-  }
-
-  /**
-   * Whether a tab is open whose prints may be another request's: any that
-   * the open tab did not lead to, and any at all where nothing was clicked,
-   * since no page opens one by itself then.
-   */
-  private foreignTab(): boolean {
-    const others = this.parts.otherTabs(this.current);
-    return others === null || others.some((tab) => !this.clicks || !tab.own);
-  }
-
-  /**
-   * How many tabs that opened since the prints are listened to are gone, and
-   * are not known to print nothing more (F346). None where nobody can tell
-   * the tabs: nothing is printed then anyway.
-   */
-  private goneTabs(): number {
-    const others = this.parts.otherTabs(this.current);
-    return others === null ? 0 : this.openedTabs - others.length;
-  }
-
-  /** The refusal of a PDF where such a tab may still print, which makes the browser one to replace. */
-  private mayStillPrint(): PrintUnavailable {
-    const why = 'a tab a page opened is gone, and its page may still print';
-    this.wearOut(why);
-    return new PrintUnavailable(why);
-  }
-
-  /**
-   * Whether no print can begin any more of a tab that opened since the
-   * prints are listened to and is gone, whoever closed it (F346). A print
-   * begins in the process of its page: so the open tab's is the only process
-   * left, and the open page answers, which it does not while a script of
-   * another page holds that process.
-   */
-  private async goneTabsPrintNoMore(): Promise<boolean> {
-    const gone = this.goneTabs();
-    if (gone <= 0) {
-      return true;
-    }
-    const alone = async () => {
-      const until = performance.now() + PROCESS_GRACE_MS;
-      while (this.parts.processes.now().length !== 1) {
-        if (performance.now() >= until) {
-          return false;
-        }
-        await sleep(CLOSE_LOOK_MS);
-      }
-      return true;
-    };
-    const ended = await Promise.all([
-      alone(),
-      endsWithin(this.current.evaluate('0'), PROCESS_GRACE_MS),
-    ]);
-    if (ended.includes(false)) {
-      return false;
-    }
-    this.openedTabs -= gone;
-    this.settledTabs += gone;
-    return true;
-  }
-
-  /** Listens to the prints of the open tab, which has loaded nothing yet, and prints its pages. */
-  private async watchPrints(): Promise<void> {
-    let watch: PrintWatch;
-    try {
-      watch = await PrintWatch.of(
-        this.parts.context,
-        this.parts.printDir,
-        () => this.current,
-        () => this.foreignTab(),
-        () => {
-          const others = this.parts.otherTabs(this.current);
-          return others === null || others.length >= this.parts.context.pages().length;
-        },
-        () => this.settledTabs + this.goneTabs() > 0,
-      );
-    } catch (error) {
-      const why = error instanceof Error ? error.message.split('\n')[0] : String(error);
-      this.watch = null;
-      this.wearOut(
-        `the browser did not take the listener (${why ?? ''}): a page may still print unheard`,
-      );
-      return;
-    }
-    this.watch = watch;
-    this.openedTabs = 0;
-    this.settledTabs = 0;
-    // Through the gate, as every key of the persona's: a `pdf` step whose
-    // time ran out presses nothing once its grant is revoked (review of #96).
-    this.printer = new PdfPrinter(watch, async (sent) => {
-      if (!(await this.holdsKeys())) {
-        throw new PrintUnavailable('a window in front of the page has the keys that print it');
-      }
-      if (this.goneTabs() > 0) {
-        // It went while the page was waited for to have the keys (F346).
-        throw this.mayStillPrint();
-      }
-      await pressPrint(new GatedInput(await this.device()), sleep, sent);
-    });
-  }
-
-  /**
-   * Runs an operation that loads pages in the tab of that name, or in one of
-   * its own; `prints` says whether it asks for a PDF, `clicks` whether it
-   * may click on a page.
-   */
-  private async loads<T>(
-    { prints, clicks, tab }: { prints: boolean; clicks: boolean; tab: string | null },
-    work: () => Promise<T>,
-  ): Promise<T> {
-    this.prints = prints;
-    this.clicks = clicks;
-    const kept = this.used && tab !== null && tab === this.tabName;
-    this.tabName = tab;
-    if (prints && !this.used) {
-      await this.watchPrints();
-    }
-    this.used = true;
-    // The session may still replace a tab of that name (one that answers
-    // nothing, or whose load it could not stop): its printer goes with it.
-    if (kept && this.printer !== null) {
-      await this.watch?.vouch();
-    }
-    return work();
   }
 
   /**
@@ -663,8 +471,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   /**
    * Closes every tab of the browser besides the open one, those the driver
    * has not reported included (F280), within 1 s. A tab that stays, or tabs
-   * nobody can tell, make the browser one to replace: nothing is printed in
-   * it any more.
+   * nobody can tell, make the browser one to replace.
    */
   async closeOtherTabs(): Promise<void> {
     if (this.opening) {
@@ -675,9 +482,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return;
     }
     if (!(await this.closeOthers())) {
-      this.wearOut(
-        'a tab a page opened did not close, or nobody can tell the tabs of the browser, and one may still print',
-      );
+      this.spent ??=
+        'a tab a page opened did not close, or nobody can tell the tabs of the browser';
     }
     // As after a fresh tab: the driver may never have reported them.
     await this.refocus();
@@ -784,7 +590,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    */
   private async holdsKeys(): Promise<boolean> {
     const { windows } = this.parts;
-    const until = performance.now() + 2 * PROCESS_GRACE_MS;
+    const until = performance.now() + 2 * CLOSE_LIMIT_MS;
     for (let seen = 0; ;) {
       const asked = this.current.evaluate<boolean>('document.hasFocus()');
       if (!(await endsWithin(asked, SETTLE_LIMIT_MS))) {
@@ -800,7 +606,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         if (performance.now() >= until || (await windows.withheld())) {
           return false;
         }
-        await endsWithin(this.front(), PROCESS_GRACE_MS);
+        await endsWithin(this.front(), CLOSE_LIMIT_MS);
       }
       await new Promise((resolve) => setTimeout(resolve, KEYS_REST_MS));
     }
@@ -859,14 +665,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     this.parts.context.on('page', (page) => {
       if (page.isClosed() && this.closedTabs.has(keptTab(page) ?? this)) {
         // One this context closed before its first document began, which
-        // the driver reports as it closes (F280): it had no page that could
-        // print. One that began is judged as any other.
+        // the driver reports as it closes (F280).
         return;
       }
       if (!this.opening && page !== this.current) {
-        if (!this.clicks || this.foreignTab()) {
-          this.watch?.estrange();
-        }
         // A tab or a window a page opened: once it closes (the session
         // closes it outside a flow), the browser's window gets the focus back.
         page.once('close', () => void this.refocus());
@@ -979,12 +781,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   /**
    * Why the browser is to be replaced: a print nobody knows the end of (the
-   * reviews of #116), a PDF that could not be told from another page's, or
-   * more printed than a browser's directory is to hold (F262), or a file it
+   * reviews of #116), more printed than a browser's directory is to hold (F262), or a file it
    * did not give up (F225).
    */
   get worn(): string | null {
-    const known = this.spent ?? this.printer?.worn ?? this.downloads.worn;
+    const known = this.spent ?? this.printer.worn ?? this.downloads.worn;
     if (known !== null) {
       return known;
     }
@@ -996,10 +797,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   /**
    * Prints the page to a file with the keyboard shortcut a person uses.
-   * The profile is set to print without a dialog into one file; the page
-   * sees `beforeprint` and `afterprint`, as for any print. A tab whose
-   * prints were not listened to from its first page on prints nothing
-   * (F262), and the browser is replaced for the next request.
+   * The profile is set to print without a dialog into a file; the page sees
+   * `beforeprint` and `afterprint`, as for any print.
    *
    * No option is followed: a page is the paper the persona's Firefox
    * prints on, upright and with backgrounds, whatever is asked (F340).
@@ -1012,30 +811,16 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     imagesMs?: number,
   ): Promise<{ data: Buffer; sideEffects: SideEffect[]; ignored?: string }> {
     const ignored = ignoredPdfOptions(options, this.parts.paper);
-    if (this.printer === null || this.spent !== null) {
-      // A tab that did not close, for one, may print (F280).
-      this.spent ??=
-        'a PDF is asked for in a tab kept from before, and whose prints this browser runs is not certain';
-      throw new PrintUnavailable(this.spent);
-    }
     const asked = performance.now();
-    const [quiet] = await Promise.all([
-      this.goneTabsPrintNoMore(),
-      // One the page opened may be in front without the session knowing of it
-      // (its site has not answered yet), and would be given the keys. Its
-      // window has them where it opened at a size of its own (F282), and a
-      // dialog of the browser's may have them with no tab (a colour to
-      // choose). Twice the time: the waits of a tab alone may take 1 s.
-      this.parts.otherTabs(this.current)?.length === 0
-        ? this.refocus()
-        : endsWithin(this.front(), 2 * PROCESS_GRACE_MS),
-    ]);
-    if (!quiet) {
-      throw this.mayStillPrint();
-    }
-    const data = await this.printer.print(
-      imagesMs === undefined ? undefined : imagesMs - (performance.now() - asked),
-    );
+    // A tab the page opened may be in front without the session knowing of it
+    // (its site has not answered yet), and would be given the keys. Its
+    // window has them where it opened at a size of its own (F282), and a
+    // dialog of the browser's may have them with no tab (a colour to
+    // choose). Twice the time: the waits of a tab alone may take 1 s.
+    await (this.parts.otherTabs(this.current)?.length === 0
+      ? this.refocus()
+      : endsWithin(this.front(), 2 * CLOSE_LIMIT_MS));
+    const data = await this.printer.print(imagesMs, asked);
     return {
       data,
       sideEffects: ['beforeprint', 'afterprint'],
@@ -1117,28 +902,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
-    return this.loads(
-      {
-        prints: request.capture.pdf !== null,
-        // On its way in, and to answer a consent dialog: otherwise a visit
-        // moves, scrolls and rests on the page itself.
-        clicks:
-          request.behavior?.entry !== undefined || request.behavior?.consent !== undefined,
-        tab: request.tab ?? null,
-      },
-      () => this.pageSession.navigate(request, env),
-    );
+    return this.pageSession.navigate(request, env);
   }
 
   flow(request: FlowRequest, env: OperationEnv, emit: (event: FlowEvent) => void): Promise<void> {
-    const prints =
-      request.capture.pdf !== null ||
-      request.actions.some(
-        (step) => step.action === 'pdf' || (step.action === 'extract' && step.capture.pdf !== null),
-      );
-    return this.loads({ prints, clicks: true, tab: null }, () =>
-      this.pageSession.flow(request, env, emit),
-    );
+    return this.pageSession.flow(request, env, emit);
   }
 
   async exportState(request: ExportStateRequest): Promise<ExportStateResponse> {
@@ -1151,9 +919,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   selftest(request: SelftestRequest, env: OperationEnv): Promise<SelftestResponse> {
-    return this.loads({ prints: false, clicks: false, tab: null }, () =>
-      this.pageSession.selftest(request, env),
-    );
+    return this.pageSession.selftest(request, env);
   }
 
   /** Writes the kept heads into the profile, whole or not at all (F178). */
@@ -1174,8 +940,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
     this.closed = true;
     this.browserEnded = true;
-    this.printer?.close();
-    this.watch?.end();
+    this.printer.close();
     // The windows go now: none of them is to have the focus.
     this.parts.windows.end();
     try {
