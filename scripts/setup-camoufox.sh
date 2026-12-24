@@ -14,10 +14,11 @@
 # place is replaced, so that a machine that ran the earlier pin moves to this
 # one.
 #
-# The build then gets the driver's focus change (ADR 0021,
-# scripts/patch-camoufox-juggler.mjs): the same bytes the image runs. A
-# build unpacked before the change existed is changed in place; the engine
-# refuses one that is not. That step needs `node`.
+# The build then gets Kage's changes of its driver (ADR 0021,
+# scripts/patch-camoufox-juggler.mjs): the same bytes the image runs. One
+# that has the changes of an earlier Kage is unpacked anew from its release,
+# since the changes are made to nothing else; the engine refuses a build that
+# has others or none. That step needs `node`.
 #
 #   KAGE_CAMOUFOX_DIR   where the build is unpacked, /opt/camoufox when not
 #                       set. The engine looks there too; tell it about
@@ -70,17 +71,22 @@ if [ "$(id -u)" -ne 0 ]; then
     sudo="sudo"
 fi
 
-# Whether the build's archive has the driver's focus change; says nothing.
+# Whether the build's archive has the changes; says nothing.
 changed() {
     node scripts/patch-camoufox-juggler.mjs "${dir}" --to "${patched}" --check > /dev/null 2>&1
 }
 
-# Applies the driver's focus change. The tool refuses an archive that is
+# Whether it is as the release has it, so that the changes can be made.
+released() {
+    echo "${omni}  ${dir}/omni.ja" | sha256sum --check --strict --status 2> /dev/null
+}
+
+# Makes the changes. The tool refuses an archive that is
 # neither the pinned build's nor the changed one. A build that belongs to
 # root is changed under sudo, which has a PATH of its own: node goes by its
 # path.
 change() {
-    echo "==> applying the driver's focus change to ${dir}/omni.ja"
+    echo "==> applying Kage's changes of the driver to ${dir}/omni.ja"
     if [ -w "${dir}" ] && [ -w "${dir}/omni.ja" ]; then
         node scripts/patch-camoufox-juggler.mjs "${dir}" --from "${omni}" --to "${patched}"
     else
@@ -90,7 +96,7 @@ change() {
 }
 
 if ! command -v node > /dev/null; then
-    echo "error: the driver's focus change needs node (\`just setup-node\` installs the pinned one)" >&2
+    echo "error: the changes of the driver need node (\`just setup-node\` installs the pinned one)" >&2
     exit 1
 fi
 
@@ -133,15 +139,16 @@ install_model() {
 
 unpacked=""
 if [ -x "${camoufox}" ] && [ -r "${dir}/version.json" ] \
-    && [ "$(tr -d '[:space:]' < "${dir}/version.json")" = "${stamp}" ]; then
+    && [ "$(tr -d '[:space:]' < "${dir}/version.json")" = "${stamp}" ] \
+    && { changed || released; }; then
     unpacked=1
 fi
 if [ -n "${unpacked}" ] && [ "$(reported)" = "${build}" ] \
     && command -v Xvfb > /dev/null && command -v setxkbmap > /dev/null; then
     if changed; then
-        echo "Camoufox ${build} with the driver's focus change, Xvfb and setxkbmap are already installed"
+        echo "Camoufox ${build} with Kage's changes of the driver, Xvfb and setxkbmap are already installed"
     else
-        # Everything is there but the change: a build unpacked before it existed.
+        # Everything is there but the changes.
         change
     fi
     install_model

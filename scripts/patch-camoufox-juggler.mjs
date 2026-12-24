@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Gives the pages of the pinned Camoufox build the focus a person's Firefox
-// gives them (ADR 0021, F282): two statements of its driver are taken out
-// and one is added, as ADR 0010 once took four out of the build before.
+// Kage's changes of the driver inside the pinned Camoufox build (ADR 0021).
+// Its pages have the focus a person's Firefox gives them (F282): two
+// statements are taken out and one is added. And each browser window gets two
+// more as the driver first sees it (F445).
 //
 //   node scripts/patch-camoufox-juggler.mjs <camoufox directory> \
 //       --from <sha256 of the build's omni.ja> --to <sha256 after the change>
@@ -21,11 +22,22 @@
 // before then forgets what had the focus in it: raising it gives the focus
 // to nothing. `activateAndRun` in `modules/juggler/TargetRegistry.js`, which
 // puts a tab in front, therefore gives the focus to the tab's browser too,
-// as `newPage` does. Nothing else changes.
+// as `newPage` does.
+//
+// In `onOpenWindow` of the same file, for every browser window: a print of
+// the browser's own shortcut goes silently into `keys-<tab>.pdf`, with the
+// number the driver names the tab by, while a page's `window.print()` goes where the profile says (`page.pdf`), as before; and a
+// window that has the whole screen is not made smaller by the build's own
+// script, which holds a new window's size for its first five seconds.
+//
+// Both stand here and not in the scripts they change the work of: a page can
+// load whatever is below `chrome://global/content/` and
+// `chrome://browser/content/`, `printUtils.js` for one, and read the text of
+// its functions. No page can load the driver's modules.
 //
 // `omni.ja` is a zip archive and both entries are stored in it uncompressed.
-// What is replaced keeps its length (the added statement takes the room of a
-// comment), so every offset in the archive stays what it was, and each
+// What is replaced keeps its length (what is added takes the room of
+// comments), so every offset in the archive stays what it was, and each
 // entry's CRC-32 is written anew in its two places. Nothing is repacked.
 //
 // The tool only ever turns the one pinned archive into the one pinned
@@ -46,6 +58,30 @@ const REGISTRY = 'modules/juggler/TargetRegistry.js';
 const ACTIVATION = `    const result = globalTabAndWindowActivationChain.then(async () => {
       this._window.focus();
 `;
+
+/** How the driver waits for a new window to be ready, without its comments. */
+const WINDOW_READY = [
+  `      if (domWindow.document.readyState === 'uninitialized' || domWindow.document.readyState === 'loading') {
+`,
+  `        await helper.awaitEvent(domWindow, 'DOMContentLoaded');
+      }
+
+`,
+  `      if (!domWindow.gBrowser) {
+        await new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            if (domWindow.gBrowser) return resolve();
+            if (Date.now() - start > 15000) return reject(new Error('gBrowser never populated'));
+            domWindow.setTimeout(tick, 50);
+          };
+          tick();
+        });
+      }
+      if (!domWindow.gBrowser)
+        return;
+`,
+];
 
 /**
  * What is replaced in which entry, how often it occurs there, and what takes
@@ -75,6 +111,35 @@ ${ACTIVATION}`,
 ${ACTIVATION}      this._linkedBrowser.focus();
 `,
     note: 'One tab switch at a time. Kage: and the page has the focus.',
+    count: 1,
+  },
+  {
+    entry: REGISTRY,
+    needle: `      // In persistent mode, window might be opened long ago and might be
+      // already initialized.
+      //
+      // In this case, we want to keep this callback synchronous so that we will call
+      // \`onTabOpenListener\` synchronously and before the sync IPc message \`juggler:content-ready\`.
+${WINDOW_READY[0]}        // For non-initialized windows, DOMContentLoaded initializes gBrowser
+        // and starts tab loading (see //browser/base/content/browser.js), so we
+        // are guaranteed to call \`onTabOpenListener\` before the sync IPC message
+        // \`juggler:content-ready\`.
+${WINDOW_READY[1]}      // Firefox 150+: chrome window may report readyState=complete before
+      // gBrowser is populated. Wait for it if missing.
+${WINDOW_READY[2]}`,
+    with: (note) => `${WINDOW_READY.join('')}      // ${note}
+      const { PrintUtils, resizeBy } = domWindow;
+      const { startPrintWindow } = PrintUtils;
+      PrintUtils.startPrintWindow = (context, options) => {
+        if (options?.windowDotPrintOpenWindowInfo)
+          return startPrintWindow.call(PrintUtils, context, options);
+        const settings = PrintUtils.getPrintSettings('', false);
+        settings.toFileName = settings.toFileName.replace('page.pdf', \`keys-\${context.browserId}.pdf\`);
+        domWindow.setTimeout(() => context.print(settings), 0);
+      };
+      domWindow.resizeBy = (x, y) => domWindow.fullScreen || resizeBy.call(domWindow, x, y);
+`,
+    note: "Kage (ADR 0021): a file for the keys' print, and a whole screen stays.",
     count: 1,
   },
 ];
@@ -165,7 +230,7 @@ function change(archive, name) {
 }
 
 /**
- * The archive with the driver's focus change, as a new buffer.
+ * The archive with the changes, as a new buffer.
  *
  * @throws when an entry is not what the pinned build holds.
  */
@@ -200,11 +265,11 @@ function main(argv) {
   }
   const found = sha256(archive);
   if (found === to) {
-    console.log(`${file} has the driver's focus change already (${to})`);
+    console.log(`${file} has Kage's changes of the driver already (${to})`);
     return;
   }
   if (check) {
-    fail(`${file} is ${found}, not the build with the driver's focus change (${to})`);
+    fail(`${file} is ${found}, not the build with Kage's changes of the driver (${to})`);
   }
   if (found !== from) {
     fail(
@@ -234,7 +299,7 @@ function main(argv) {
     rmSync(beside, { force: true });
     fail(`cannot write ${file}: ${error.message}`);
   }
-  console.log(`${file}: the driver's focus change applied (${from} -> ${to})`);
+  console.log(`${file}: Kage's changes of the driver applied (${from} -> ${to})`);
 }
 
 // Always the command: a guard on the script's own path would let a symbolic
