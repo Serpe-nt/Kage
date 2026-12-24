@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Turns, type DriverMessage, type EngineLog, type ReadBody } from '@kage/engine-core';
 import type { Frame, Page, Request, Response } from 'playwright-core';
 
+import type { BodyGuard } from './body-guard.js';
 import {
   answerEntry,
   answerKeys,
@@ -201,6 +202,8 @@ export interface BoundedBodiesParts {
   readonly cacheEntries: string;
   /** The turns every browser of the sidecar asks by, `together` bytes at a time. */
   readonly turns: Turns;
+  /** Watches the browser's memory while its driver unpacks a body whose size the browser told. */
+  readonly guard: Pick<BodyGuard, 'during'>;
   readonly log: EngineLog;
   readonly limits?: BodyLimits;
   /** How long the page is asked for a size, where not {@link SIZE_MS}. */
@@ -366,7 +369,10 @@ export class BoundedBodies {
     const codings = codingsOf(named.join(','));
     // The driver's own body, `weight` bytes unpacked at most, once it is its turn.
     const ask = async (weight: number, known: number | null = null): Promise<ReadBody | null> => {
-      const body = await this.inTurn(weight, signal, () => response.body());
+      const body = await this.inTurn(weight, signal, () =>
+        // A page has a say in the size the browser tells, and in no other.
+        known === null ? response.body() : this.parts.guard.during(known, () => response.body()),
+      );
       if (body === null && !isOver()) {
         this.leftOut(packed, known);
       }

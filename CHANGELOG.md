@@ -30,6 +30,12 @@ version's date is the day, in UTC, its tag was made.
   to a `POST`, one with `Cache-Control: no-store`, one of more than some 45
   MB. For a Chrome persona a page's body above some 16 MB unpacked, and a
   script's answer above some 20 MB, stay null; the API's description says so.
+- **A browser whose memory grows far past the size of the body it was asked
+  for is ended (Firefox).** A page has a say in what the browser tells of its
+  answers' sizes. Should one ever get a large body unpacked as a small one,
+  the browser is ended once it takes 1 GB, and forty times the body's size,
+  more than before; its running request fails, and the next one starts it
+  again on the same profile. No other browser is touched.
 - **Large messages of several browsers at the same time no longer add up
   without end.** One message was limited to 192 MiB, but every browser of a
   sidecar could have one under way. Once they have 192 MB together, only the
