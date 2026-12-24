@@ -1313,11 +1313,14 @@ async fn a_job_whose_event_could_not_be_stored_ends_and_reports_at_the_next_clai
         .execute(&pool)
         .await
         .unwrap();
+        // An answer reads the job before its deliveries: the event of an end
+        // can be in one that still shows the job as it was before.
         let done = api
             .job_until(&token, &id, |job| {
-                ends(&job["webhook"]["deliveries"])
-                    .iter()
-                    .any(|event| event["state"] == "delivered")
+                ended(job)
+                    && ends(&job["webhook"]["deliveries"])
+                        .iter()
+                        .any(|event| event["state"] == "delivered")
             })
             .await;
         assert_eq!((&done["state"], &done["error"]), (&json!(state), error));
