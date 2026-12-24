@@ -1737,10 +1737,18 @@ impl Runner {
     /// Fails everything that is left of a job for one reason.
     async fn fail_all(&mut self, reason: &str) -> Result<(), WorkError> {
         if self.job.kind == JobKind::Flow {
-            // Its items are steps, and tell nothing of the request (F323).
+            // Its items are steps, and tell nothing of the request (F323):
+            // none of them is ended as if it were one (F384).
             let open = self.store().job_items().open(self.job.id).await?;
             let request = open.iter().find_map(|item| item.request_id);
             self.end_flow_request(request, reason, Next::Ends).await?;
+            let ends: Vec<JobItem> = open
+                .into_iter()
+                .map(|item| self.over(item, JobItemState::Failed, None, Some(reason.to_owned())))
+                .collect();
+            self.finish_items(&ends, Some(reason)).await?;
+            self.finalize(Some(reason)).await?;
+            return Ok(());
         }
         self.end_queued(JobItemState::Failed, reason, &HashMap::new())
             .await?;
@@ -2485,9 +2493,6 @@ impl Runner {
         if result.is_some() {
             return Ok(());
         }
-        let Ok(JobRequest::Flow(flow)) = stored_request(&self.job.spec) else {
-            return Ok(());
-        };
         let policies = self.work.state.policies().current();
         let checks = Checks {
             config: self.work.state.config(),
@@ -2495,9 +2500,17 @@ impl Runner {
             resolver: self.work.state.resolver(),
             key: self.work.key.id,
         };
-        let order = match plan_flow(&flow, checks).await {
-            Ok(planned) => Some(planned.planned.order),
-            Err(_) => flow_as_stored(&flow, &record, &policies.pacing),
+        let order = match stored_request(&self.job.spec) {
+            Ok(JobRequest::Flow(flow)) => match plan_flow(&flow, checks).await {
+                Ok(planned) => Some(planned.planned.order),
+                Err(_) => flow_as_stored(&flow, &record, &policies.pacing),
+            },
+            // Its steps cannot be read any more: under its address alone. A
+            // site they name is then taken for one it was led to.
+            _ => url::Url::parse(&record.url).ok().map(|url| FetchOrder {
+                level: record.level.unwrap_or(Level::Human),
+                ..FetchOrder::get(url, Priority::Job)
+            }),
         };
         let Some(order) = order else {
             return Ok(());

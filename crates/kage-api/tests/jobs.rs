@@ -3626,9 +3626,10 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
 /// F323: a flow goes to a second site; its server went away once the attempt
 /// was stored, and its key was disabled before the next one began. Its
 /// request ends with the flow's steps known, so that the page of the second
-/// site, counted when the attempt began, is not counted again.
-#[tokio::test]
-async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
+/// site, counted when the attempt began, is not counted again. Nor is it
+/// when the request cannot be ended, now or ever (F384): the flow's first
+/// step is not taken for a page then.
+async fn flow_of_a_disabled_key(refused: &str) {
     const OTHER: &str = "shop.other.test";
     let mut api = Api::start_with(1, 149, FAST, quick).await;
     let (key, token) = api.key_with(&[Scope::Jobs], common::ROOMY).await;
@@ -3691,6 +3692,7 @@ async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
             .unwrap();
         assert_eq!(changed.rows_affected(), 1, "{change}");
     }
+    refuse_one(&api, "results", refused).await;
 
     let work = api.work();
     let mut end: Option<(Option<String>, Option<String>)> = None;
@@ -3710,8 +3712,6 @@ async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let why = Some("key_disabled".to_owned());
-    assert_eq!(end, Some((why.clone(), why)));
     let counted: Vec<(String, i32)> = sqlx::query_as(
         "SELECT domain, requests_today FROM persona_domain_state
          WHERE persona_id = $1 AND domain = ANY($2) ORDER BY domain",
@@ -3725,8 +3725,27 @@ async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
     let mut both = [once(SITE), once(OTHER)];
     both.sort();
     assert_eq!(counted, both);
+    let why = Some("key_disabled".to_owned());
+    // The next claim ended both, or the flow ended without its request.
+    let (told, tries) = if refused == NOT_NOW {
+        (why.clone(), 2)
+    } else {
+        (None, 1)
+    };
+    assert_eq!(end, Some((why, told)));
+    assert_eq!(tried(&api, "results").await, tries);
     work.stop().await;
     api.shut_down().await;
+}
+
+#[tokio::test]
+async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
+    flow_of_a_disabled_key(NOT_NOW).await;
+}
+
+#[tokio::test]
+async fn a_flow_of_a_disabled_key_that_ends_without_its_request_counts_no_page_twice() {
+    flow_of_a_disabled_key(NEVER).await;
 }
 
 /// Has the site's one persona read a page: it reads no other for a minute.
