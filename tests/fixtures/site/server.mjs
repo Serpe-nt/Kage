@@ -1062,6 +1062,21 @@ ${
   document.cookie = 'half\\ud83dname=1; path=/';
   document.body.dataset.ready = '1';
 </script>`)),
+  // Cookies whose names are not written in ASCII, by a header and by a
+  // script, and one by a header in Latin-1 (F399).
+  '/named-cookies.html': (_req, res) =>
+    html(res, page('Names', `<h1>Names</h1>
+<script>
+  document.cookie = 'script-\\u00f6=\\u00f6; path=/';
+  document.cookie = 'script-\\u20ac=\\u00f6; path=/';
+  document.body.dataset.ready = '1';
+</script>`), {
+      // Node writes a character of a header as one byte.
+      'set-cookie': [
+        ...['header-\u00f6', 'header-\u{1f600}'].map((name) => Buffer.from(`${name}=\u00f6; Path=/`, 'utf8').toString('latin1')),
+        'latin-\u00f6=1; Path=/',
+      ],
+    }),
   // A page that sets the cookies its `set` parameters name and goes on
   // asking the site for news as long as it is open: what the answers to
   // that set, `/jar/news` says (cookies renewed in the background).

@@ -50,6 +50,7 @@ import {
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
 import { keptBody as readKeptBody } from './cache-entry.js';
+import { cookieNameForDriver, cookieNameFromDriver } from './cookie-names.js';
 import { PageKeyEar } from './key-ear.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
@@ -1004,7 +1005,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   async cookies(): Promise<BrowserCookie[]> {
-    return this.parts.context.cookies();
+    const listed = await this.parts.context.cookies();
+    return listed.map((cookie) => ({ ...cookie, name: cookieNameFromDriver(cookie.name) }));
   }
 
   async setCookie(cookie: Cookie): Promise<boolean> {
@@ -1013,7 +1015,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     const param = toBrowserCookieParam(cookie);
     delete param.url;
     await this.parts.context.addCookies([
-      { ...param, domain: cookie.host_only ? cookie.domain : `.${cookie.domain}` },
+      {
+        ...param,
+        name: cookieNameForDriver(cookie.name),
+        domain: cookie.host_only ? cookie.domain : `.${cookie.domain}`,
+      },
     ]);
     return true;
   }
