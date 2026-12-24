@@ -1805,7 +1805,8 @@ when it is Kage's again. `/readyz` lists such a sidecar in
 | `POST /v1/contexts` | open a persona context: persona id, fingerprint, proxy, locale, timezone, geolocation, screen, profile dir; returns context id |
 | `DELETE /v1/contexts/{id}` | close, flush profile |
 | `POST /v1/contexts/{id}/navigate` | url, wait, behavior, capture → page result |
-| `POST /v1/contexts/{id}/flow` | actions[] → NDJSON stream of step results, final page result |
+| `POST /v1/contexts/{id}/flow` | actions[] → NDJSON stream of step results, final page result; one line more, with a permit, when the flow is about to act for the first time (§10.5) |
+| `POST /v1/contexts/{id}/flow/permit` | lets the flow that waits with this permit act, while the context is busy with it; says whether it still waited |
 | `POST /v1/contexts/{id}/state/export` | cookies and storage for an origin |
 | `POST /v1/contexts/{id}/state/import` | cookies for an origin |
 | `POST /v1/contexts/{id}/selftest` | run the detection page set, return findings and score |
@@ -3353,14 +3354,31 @@ short or every step had succeeded and only the last page could not be read
 as in Firefox a page may close the tab whose first page it is. It is not
 tried again: the page would do the same. (Firefox quits with its last tab, a
 moment later; a sidecar held up just then takes it for the next case.)
-`browser_ended`: the browser ended
-and the tab with it, before the flow had begun a step that acts on its page
-(`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); it is tried
-again. `flow_interrupted`: the same once such a step had begun, the one cut
-short included; it is not tried again, as what the step sent may not be sent
-twice by itself. The step that was cut short says in its error what went
+`browser_ended`: the browser ended and the tab with it; it is tried again
+unless the flow had acted. The step that was cut short says in its error what went
 (`tab_closed: …`, `browser_ended: …`), not the time it had. A step
 that was done as its tab went (a click that closes it) stays `ok`.
+
+**A flow that has acted is never run again by itself** (D63, ADR 0026),
+whatever ended it. `click`, `type`, `press` and `select` act, by the
+persona's hand or by the driver; opening a page, going back, scrolling,
+hovering, waiting, capturing and asserting do what a visit does and do not.
+Once the element of the first acting step was found, and after every wait for
+the page, the sidecar sends a line with a permit in the flow's answer and
+sends no input. Kage writes `requests.acted_at` in one statement that checks
+the lease of the job, and calls `permit_flow` with the permit, which counts
+for this run of this flow alone; the flow asks no more after that. The
+sidecar waits 10 s, or what the step has left where that is less. Then the
+step fails with `flow_not_permitted` and the flow has not acted: nothing is
+booked to the site, and it may be run again. A permit that comes later
+changes nothing, and Kage takes its mark back. Where Kage cannot tell whether
+the permit was taken, the mark stays. A flow in a session asks as any other.
+
+A flow with the mark ends with the attempt that stopped it. Where it would
+have been tried again but for the mark, the result keeps that attempt's
+outcome (`captcha`, `timeout`, `provider_error`) and has the reason
+`flow_acted`; the attempt keeps its own reason. One that ends for good
+anyway (`flow_step_failed`, `tab_closed`) says so as before.
 
 A navigation the last step began (a form it submitted, a link it clicked,
 a `select` whose page goes on by itself) is not waited for beyond what the
@@ -4616,7 +4634,13 @@ four's api-05).
 lists the jobs of every key, or of one, newest first, from the store: what
 each is, whose, its state, its counters and what it waits for, and no
 address of a page or a webhook. It only reads and may run next to a server
-(F40).
+(F40). `kage job end-flows [--dry-run] [--json]` is for a restored backup,
+which does not know what its open flows did after it was taken: it ends
+every open flow with a step that acts (§10.5) with the reason
+`backup_restored`, tells its webhook and prints which they were. A flow whose
+result is stored, one that only reads, and every other job stay as they are.
+It holds the database's server lock (§16.6), so it refuses while a server
+runs, and writes the audit event `jobs.end_flows` (ADR 0026).
 
 Keys are made, listed, disabled and rotated through the admin endpoints or
 `kage key create|list|revoke|rotate`, which works on the store and needs no
@@ -5135,15 +5159,15 @@ like any other; the last item is the flow's own request with its attempts.
 Steps after one that failed are `failed` with `not_run`. The items of a
 flow end in one write, and a flow that is over is not run a second time
 because what it came to was not written down (F374). One taken up again
-with its result stored ends by that result. One without, whose last stored
-attempt nobody would have made again (a success, a step that failed for
-good, a tab that closed, a flow cut off once it had acted (F336), an
-address or a chain of redirects that is refused, a wall that asks for a
-login, a consent or scripts), ends its request as any request with no
-attempt left, as that attempt ended or, after a success, with
-`interrupted`, whatever is left of its retries. Its steps then say no more
-than that: what they did is not known any more, and what they captured is
-named by none of them. A flow's attempt is written before anything else it
+with its result stored ends by that result. One without that had acted
+(§10.5) ends with the outcome of its last attempt, or `provider_error` where
+that is not known or was a success, and the reason `flow_acted`. Any other
+request without its result, a page's as a flow's, ends as its last attempt
+did where that attempt said that none was to follow (`attempts.is_final`,
+F455), whatever is left of its retries. After a success whose result was lost
+it is asked for again: nobody has what was read. The steps of a flow that
+ends so say no more than that: what they did is not known any more, and what
+they captured is named by none of them. A flow's attempt is written before anything else it
 leads to, and the write of such a one is tried again three times while the
 database cannot be reached. The persona does not wait for those (F398): behind
 a locked table each try may take 10 minutes, and before them its wait for a
@@ -5834,7 +5858,9 @@ workers in a row it lost (`lost_leases`, migration 0031; §16.6); an item its
 site, the time before which it is not to be taken up, how often it was
 taken up, its outcome and what a flow's step reported. `job_items.request_id`
 is not a foreign key: an item names its request before the request is
-written (§16.6). An attempt
+written (§16.6). A request says since when its flow may have acted (`acted_at`,
+migration 0033; §10.5). An attempt says whether none was to follow it
+(`is_final`, F455). It
 stores its seed (`attempts.seed`: the persona's, the request's id and the
 attempt's number, from which its behavior and its pauses are drawn), the
 patience it had with its page (`patience_ms`, so that a visit replays
