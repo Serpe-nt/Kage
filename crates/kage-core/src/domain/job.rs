@@ -123,6 +123,9 @@ impl Job {
     /// pages would be asked for again each time.
     pub const MAX_LOST_LEASES: u32 = 5;
 
+    /// The count of a job on its last chance: the next worker it loses ends it.
+    pub const LAST_CHANCE: u32 = Self::MAX_LOST_LEASES - 1;
+
     /// Items that are over, however they ended.
     pub const fn items_finished(&self) -> u32 {
         self.items_succeeded

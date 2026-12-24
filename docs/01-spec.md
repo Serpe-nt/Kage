@@ -5302,13 +5302,32 @@ webhook included (F434); a job that is cancelled or past its deadline ends as
 that instead, unless that costs five more workers. A page that takes its
 server down each time would otherwise be asked for until the job's deadline.
 Whether it was the job's doing nobody can tell, so a server killed five times
-during one long page counts as well, for every job it was working, and so does
-a give-back the database was away for. Kage drops the pages that runner had
-under way, a fetch it carried on included; a browser finishes the step it is
-in, which the next claim's visit may meet. The records of a request (its
-attempts, its result) are not the job's and are written whoever holds
-it: they are what the next holder finds the page came to. Of the results
-that end a request, only one is written under the lease: the one that
+during one long page counts as well, and so does a give-back the database was
+away for, a claim whose answer was lost, or a server that lost its lock on the
+database. The count is the job's and not a page's: in a large batch a page
+that takes the server down can cost about as many restarts as other items
+still end. A killed server loses every job it was working, so a job that
+counts four or more is claimed before any other, one with five or more after
+those with four, and only by a server that works none whose count is above 0;
+while it is worked, or waits for that, none of those is claimed (F449). A job
+on its last chance is so never beside one known to have been there when a
+server went; one that lost no worker yet, or whose item just ended, is not
+known. None is kept back for a job that waits itself. As long as one of these
+jobs waits for another, a page of the other is refused by the scheduler for a
+wait known to be longer than 30 s instead of five minutes, and the job is
+given back once all it has left waits, however short the wait; one that is
+worked when the other begins to wait is given back at once, its pages under
+way finished first. A wait whose end nobody knows (every place at the site or
+every tab is taken) is waited out, and where the pace of a site is slow and
+sound jobs want it too, two of these jobs may give way to each other several
+times. A job that is over (cancelled, past its deadline) is claimed beside any
+other to be ended, and counts beside others only while its last pages are
+finished. Kage drops the pages that runner had under way, a fetch it carried
+on included; a browser finishes the step it is in, which the next claim's
+visit may meet. The records
+of a request (its attempts, its result) are not the job's and are written
+whoever holds it: they are what the next holder finds the page came to. Of the
+results that end a request, only one is written under the lease: the one that
 ends a request the site never answered because its job's worker gave it
 up (an item cancelled, expired or failed by the worker before its
 attempt, F109), which says nothing the site said. A runner that lost the

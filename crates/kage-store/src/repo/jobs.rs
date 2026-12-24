@@ -676,6 +676,16 @@ impl JobRepo<'_> {
     /// A job that still carries a claim was not given back: its worker was
     /// lost, and the claim counts it ([`Job::lost_leases`]).
     ///
+    /// A job on its last chance ([`Job::LAST_CHANCE`]) is claimed before any
+    /// other, and only while the caller works none that lost a worker and has
+    /// ended no item since: one of those may be what takes the server down,
+    /// and would end this job with it (F449). While it is worked, or waits for
+    /// that, no other job that lost a worker is claimed. One that lost more
+    /// waits its turn as well, after those: it is only to be ended, but that may
+    /// be what takes the server down. One that is over is
+    /// claimed all the same: nothing more of it is asked for. One of `held` that
+    /// is over counts until it has ended, since its page under way is finished.
+    ///
     /// None of `held` is claimed, the jobs the caller works itself: behind a
     /// lock on `jobs` their leases run out while their renewals wait, and a
     /// claim that waited there too may be let through first (F407).
@@ -694,22 +704,41 @@ impl JobRepo<'_> {
         let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
         sqlx::query_as!(
             JobRow,
-            "UPDATE jobs
+            "WITH fallen AS (
+                 SELECT id, created_at, lost_leases + (worker IS NOT NULL)::integer AS lost
+                 FROM jobs
+                 WHERE state IN ('queued', 'running', 'paused')
+                   AND (lease_until IS NULL OR lease_until <= $2)
+                   AND (paused_until IS NULL OR paused_until <= $2)
+                   AND NOT cancel_requested AND (deadline IS NULL OR deadline > $2)
+                   AND lost_leases + (worker IS NOT NULL)::integer > 0
+                   AND id <> ALL($5)
+             ), turn AS (
+                 SELECT (SELECT id FROM fallen WHERE lost >= $6
+                         ORDER BY lost, created_at, id LIMIT 1) AS next,
+                        (SELECT COALESCE(max(lost_leases), 0) FROM jobs
+                         WHERE id = ANY($5) AND finished_at IS NULL) AS beside
+             )
+             UPDATE jobs
              SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
                  lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
-                 SELECT id FROM jobs
+                 SELECT jobs.id FROM jobs, turn
                  WHERE state IN ('queued', 'running', 'paused')
                    AND (lease_until IS NULL OR lease_until <= $2)
                    AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL
                         OR paused_until <= $2 OR deadline <= $2)
                    AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
                         OR paused_until <= $2)
-                   AND id <> ALL($5)
-                 ORDER BY created_at, id
+                   AND jobs.id <> ALL($5)
+                   AND (cancel_requested OR deadline <= $2
+                        OR lost_leases + (worker IS NOT NULL)::integer = 0
+                        OR CASE WHEN next IS NULL THEN beside < $6
+                                ELSE beside = 0 AND jobs.id = next END)
+                 ORDER BY jobs.id IS NOT DISTINCT FROM next DESC, created_at, jobs.id
                  LIMIT $4
-                 FOR UPDATE SKIP LOCKED)
+                 FOR UPDATE OF jobs SKIP LOCKED)
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
@@ -720,6 +749,7 @@ impl JobRepo<'_> {
             lease_until,
             page_limit(limit),
             &held,
+            to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
         )
         .fetch_all(self.pool)
         .await?
@@ -730,6 +760,55 @@ impl JobRepo<'_> {
             jobs.sort_by_key(|job| (job.created_at, job.id));
             jobs
         })
+    }
+
+    /// The job on its last chance for whose sake [`Self::claim`] leaves jobs
+    /// alone at `now`, and how many others they are. That job is one of `held`,
+    /// or it waits itself, for those of `held` that lost a worker, and may be
+    /// the only one (0). `None` when no job waits so.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails or a count is out of range.
+    pub async fn held_back(
+        &self,
+        now: DateTime<Utc>,
+        held: &[JobId],
+    ) -> Result<Option<(JobId, u64)>, StoreError> {
+        let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
+        let row = sqlx::query!(
+            r#"WITH fallen AS (
+                   SELECT id, created_at, lost_leases + (worker IS NOT NULL)::integer AS lost
+                   FROM jobs
+                   WHERE state IN ('queued', 'running', 'paused')
+                     AND (lease_until IS NULL OR lease_until <= $1)
+                     AND (paused_until IS NULL OR paused_until <= $1)
+                     AND NOT cancel_requested AND (deadline IS NULL OR deadline > $1)
+                     AND lost_leases + (worker IS NOT NULL)::integer > 0
+                     AND id <> ALL($2)
+               ), first AS (
+                   SELECT COALESCE(
+                       (SELECT id FROM jobs
+                        WHERE id = ANY($2) AND finished_at IS NULL AND lost_leases >= $3
+                        ORDER BY lost_leases, created_at, id LIMIT 1),
+                       (SELECT id FROM fallen WHERE lost >= $3
+                        ORDER BY lost, created_at, id LIMIT 1)) AS id
+               )
+               SELECT first.id AS "id!",
+                      count(*) FILTER (WHERE fallen.id <> first.id) AS "others!"
+               FROM first JOIN fallen ON first.id IS NOT NULL
+               GROUP BY first.id"#,
+            now,
+            &held,
+            to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
+        )
+        .fetch_optional(self.pool)
+        .await?;
+        row.map(|row| {
+            let others = to_u64(("jobs", "count"), row.others)?;
+            Ok((JobId::from_uuid(row.id), others))
+        })
+        .transpose()
     }
 
     /// Claims up to `limit` jobs that are over and that nobody works:
