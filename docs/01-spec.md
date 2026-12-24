@@ -6269,6 +6269,8 @@ gzip-compressed on disk.
   sidecar's line names every address (`http`, `https`, `ws`, `wss`) by its
   origin only, at every level, in its text, its fields and an error's
   message and stack alike; what a sidecar answers Kage is not cut.
+  An error nobody caught is a line of this shape too, level `FATAL`, on
+  standard error, before the sidecar ends with exit code 1.
   `RUST_LOG` and `LOG_LEVEL` reach Kage and the sidecars through the
   shipped compose file.
 - Metrics (Prometheus): `kage_requests_total{domain,level,outcome,vendor}`,
