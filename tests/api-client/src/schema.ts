@@ -2586,7 +2586,8 @@ export interface components {
              * @description Why, a stable name. `no_document`: the site answered with a file or
              *     with no content, so there was no page to read, picture or print.
              *     `unreadable`: the page did not let itself be read or pictured.
-             *     `not_kept`: the browser no longer held the body.
+             *     `not_kept`: the browser no longer held the body, or it is too large
+             *     to be read.
              *     `print_unavailable`: the browser could not print the page.
              *     `timeout`: the time of the request was over before the body was read.
              *     `download_held`: the browser held the file back for a person to
