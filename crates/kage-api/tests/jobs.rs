@@ -30,12 +30,13 @@ use kage_core::domain::{
 };
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{
-    AttemptId, JobId, JobItemId, PersonaId, RequestId, ResultId, WebhookDeliveryId,
+    ApiKeyId, AttemptId, JobId, JobItemId, PersonaId, RequestId, ResultId, WebhookDeliveryId,
 };
 use kage_core::outcome::Outcome;
 use kage_core::schedule::breaker::BreakerRules;
 use kage_proxy::{Clock, CredentialCipher, ManualClock};
 use kage_scheduler::Backend;
+use kage_store::Store;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{Connection, PgConnection};
@@ -4845,6 +4846,167 @@ async fn an_item_whose_request_ended_with_its_job_ends_as_the_job_does() {
     }
 }
 
+/// A job of each kind for a page that [`persona_has_read`]'s persona is not
+/// free for.
+fn one_of_each_kind() -> [Value; 3] {
+    let pacing = one_seat(60_000);
+    let defaults = json!({ "level": 1, "pacing": pacing });
+    [
+        json!({ "type": "batch", "urls": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({
+            "type": "flow", "level": 3, "pacing": pacing,
+            "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+        }),
+    ]
+}
+
+/// The state, the error and the outcome of a job's items, once it has ended.
+async fn ends_of(api: &Api, job: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let pool = api.lab.store().pool();
+    for _ in 0..600 {
+        let over: bool =
+            sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM jobs WHERE id = $1::uuid")
+                .bind(job)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        if over {
+            return sqlx::query_as(
+                "SELECT state, error, outcome FROM job_items WHERE job_id = $1::uuid",
+            )
+            .bind(job)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the job did not end");
+}
+
+/// F434 with F393: the request of a job that lost its workers was ended with
+/// it, and the item could not be written. That result is no page's either: the
+/// key is disabled before the next claim, and the item ends as its job does.
+#[tokio::test]
+async fn an_item_whose_request_says_worker_lost_ends_as_the_job_does() {
+    for body in one_of_each_kind() {
+        let mut api = Api::start_with(1, 149, FAST, |config| {
+            quick(config);
+            // The claim whose write fails is followed by the test's word only.
+            config.jobs.lease = HumanDuration::from_secs(600);
+        })
+        .await;
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let pool = api.lab.store().pool().clone();
+        let work = api.work();
+        persona_has_read(&api, &token).await;
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        let request = first_request(&api, &job).await;
+        work.stop().await;
+        refuse_first(&api, "job_items").await;
+        let lost = "UPDATE jobs SET lost_leases = 5, state = 'running', paused_until = NULL
+                    WHERE finished_at IS NULL";
+        sqlx::query(lost).execute(&pool).await.unwrap();
+        let work = api.work();
+        let mut refused = false;
+        for _ in 0..600 {
+            // Its end was tried and refused: a sequence takes nothing back.
+            refused = sqlx::query_scalar("SELECT is_called FROM refused_ends")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if refused {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(refused, "{body}");
+        let said = reason_of(&api, &request).await;
+        assert_eq!(said.as_deref(), Some("worker_lost"), "{body}");
+
+        for next in [
+            "UPDATE api_keys SET disabled_at = now()",
+            "UPDATE jobs SET lease_until = now() - interval '1 hour' WHERE finished_at IS NULL",
+        ] {
+            sqlx::query(next).execute(&pool).await.unwrap();
+        }
+        for end in ends_of(&api, &job).await {
+            let as_the_job = ("failed".to_owned(), Some("key_disabled".to_owned()), None);
+            assert_eq!(end, as_the_job, "{body}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F434: a job of any kind that lost its workers ends, and one that is
+/// cancelled or past its deadline by then ends as that.
+#[tokio::test]
+async fn a_job_of_any_kind_that_lost_its_workers_ends_as_what_ended_it() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let mut jobs = Vec::new();
+    for body in one_of_each_kind() {
+        let lost = json!("worker_lost");
+        for (over, state, error, said) in [
+            ("lost_leases = 4", "failed", lost.clone(), "worker_lost"),
+            (
+                "lost_leases = 8, cancel_requested = true",
+                "cancelled",
+                Value::Null,
+                "cancelled",
+            ),
+            // To end it as that took five more workers down.
+            (
+                "lost_leases = 9, cancel_requested = true",
+                "failed",
+                lost,
+                "worker_lost",
+            ),
+            (
+                "lost_leases = 8, deadline = now() - interval '1 second'",
+                "failed",
+                Value::Null,
+                "expired: waiting",
+            ),
+        ] {
+            let created = api.post(&token, "/v1/jobs", &body).await;
+            assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+            let job = created.json()["id"].as_str().unwrap().to_owned();
+            // As the last worker left it.
+            let left = format!(
+                "UPDATE jobs SET {over}, state = 'running', worker = gen_random_uuid(),
+                        lease_until = now() - interval '1 hour'
+                 WHERE id = '{job}'"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(left))
+                .execute(api.lab.store().pool())
+                .await
+                .unwrap();
+            jobs.push((job, over, state, error, said));
+        }
+    }
+    let work = api.work();
+    for (job, over, state, error, said) in jobs {
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], state, "{over}: {done}");
+        // A crawl says that its deadline came (F360).
+        if done["type"] != "crawl" {
+            assert_eq!(done["error"], error, "{over}: {done}");
+        }
+        for item in api.job_items(&token, &job).await {
+            assert_eq!(item["state"], state, "{over}: {item}");
+            assert_eq!(item["error"], said, "{over}: {item}");
+        }
+    }
+    assert_eq!(asked(&api, "/visit").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F393: an item that is only just begun as its job is cancelled finds the
 /// result its request was ended with, and the database cut the write that
 /// ended the item. It ends as its job does, not as a page that failed.
@@ -5862,22 +6024,16 @@ async fn a_carried_fetch_whose_request_is_no_jobs_ends_interrupted() {
     carried_and_lost(false).await;
 }
 
-async fn carried_and_lost(adopted: bool) {
-    // F109 (auth-03): a fetch at level 0 with the caller's cookie, carried
-    // on as a job; its server was killed while the page was being read.
-    // What is left is what such a server leaves: the request, the job in
-    // the hands of a worker that is gone, its item `running`, and the
-    // cookie never kept. The next worker cannot make the request again as
-    // it was asked; the item ends `interrupted`, and so does the request:
-    // `GET /v1/results` answers 200, never 202 for an hour.
-    let mut api = Api::start_with(2, 149, FAST, quick).await;
-    let (key, token) = api
-        .key_with(&[Scope::Fetch, Scope::Jobs], common::ROOMY)
-        .await;
-    let store = api.lab.store();
+/// What a server that was killed while it carried a fetch on as a job leaves:
+/// the request, the job in the hands of a worker that is gone, its item
+/// `running`.
+async fn left_by_a_carrier(
+    store: &Store,
+    key: ApiKeyId,
+    level: Level,
+    spec: Value,
+) -> (JobId, RequestId) {
     let now = Utc::now();
-    let url = Api::url("/kept");
-    let spec = json!({ "url": url, "level": 0, "headers": { "Cookie": "[redacted]" } });
     let request = RequestId::new();
     let job = JobId::new();
     store
@@ -5887,11 +6043,11 @@ async fn carried_and_lost(adopted: bool) {
             api_key_id: Some(key),
             job_id: None,
             session_id: None,
-            url: url.clone(),
+            url: spec["url"].as_str().unwrap().to_owned(),
             method: "GET".to_owned(),
             domain: SITE.to_owned(),
             render: RenderMode::Http,
-            level: Some(Level::Plain),
+            level: Some(level),
             spec: spec.clone(),
             created_at: now,
             finished_at: None,
@@ -5915,6 +6071,7 @@ async fn carried_and_lost(adopted: bool) {
         items_succeeded: 0,
         items_failed: 0,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: Some(now + chrono::Duration::days(7)),
@@ -5953,6 +6110,26 @@ async fn carried_and_lost(adopted: bool) {
         )
         .await
         .unwrap();
+    (job, request)
+}
+
+async fn carried_and_lost(adopted: bool) {
+    // F109 (auth-03): a fetch at level 0 with the caller's cookie, carried
+    // on as a job; its server was killed while the page was being read.
+    // What is left is what such a server leaves: the request, the job in
+    // the hands of a worker that is gone, its item `running`, and the
+    // cookie never kept. The next worker cannot make the request again as
+    // it was asked; the item ends `interrupted`, and so does the request:
+    // `GET /v1/results` answers 200, never 202 for an hour.
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let (key, token) = api
+        .key_with(&[Scope::Fetch, Scope::Jobs], common::ROOMY)
+        .await;
+    let store = api.lab.store();
+    let spec = json!({
+        "url": Api::url("/kept"), "level": 0, "headers": { "Cookie": "[redacted]" },
+    });
+    let (job, request) = left_by_a_carrier(store, key, Level::Plain, spec).await;
     // The job's creation made the request the job's; one written after it
     // is no job's. Here it is older than a request that is taken for lost
     // when nothing holds it (review of #113's fourth round).
@@ -7174,5 +7351,152 @@ async fn a_lock_on_attempts_keeps_no_persona_and_no_caller_waiting() {
     // They belong to no request, and are refused for it.
     assert!(others.join_all().await.iter().all(Result::is_err));
     assert_eq!(asked(&api, "/free").await.len(), 2);
+    api.shut_down().await;
+}
+
+/// Works until the site was asked `asks` times for pages under `prefix`, and
+/// is killed there. The leases it held are over at once, not after their time.
+async fn killed_at(api: &Api, prefix: &str, asks: usize) {
+    let work = api.work();
+    for _ in 0..3000 {
+        if asked(api, prefix).await.len() >= asks {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(asked(api, prefix).await.len(), asks, "{prefix}");
+    work.kill().await;
+    sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 hour' WHERE worker IS NOT NULL")
+        .execute(api.lab.db.store.pool())
+        .await
+        .unwrap();
+}
+
+/// How many workers in a row the only job lost.
+async fn lost_by(api: &Api) -> i32 {
+    sqlx::query_scalar("SELECT lost_leases FROM jobs")
+        .fetch_one(api.lab.db.store.pool())
+        .await
+        .unwrap()
+}
+
+/// F434: a job that lost five workers in a row, with no item ended in between,
+/// is ended by the next claim. The site is asked no more, and the caller hears
+/// of it as of any other end.
+#[tokio::test]
+async fn a_job_that_loses_five_workers_in_a_row_is_ended() {
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/hooks"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    let origin = receiver.uri();
+    let listed = origin.clone();
+    let mut api = Api::start_with(2, 149, FAST, move |config| {
+        quick(config);
+        // The receiver is the operator's own, on this machine.
+        config.webhooks.allowed_origins = vec![listed.clone()];
+        config.webhooks.private_origins = vec![listed];
+    })
+    .await;
+    let never = page("Never").set_delay(Duration::from_secs(600));
+    pages(&api, "/taken", never).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let mut order = batch_of(&urls("/taken", 2));
+    order["webhook"] =
+        json!({ "url": format!("{origin}/hooks"), "secret": "a-secret-of-the-receivers-0001" });
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    for asks in 1..=5 {
+        killed_at(&api, "/taken", asks).await;
+        assert_eq!(lost_by(&api).await, i32::try_from(asks).unwrap() - 1);
+    }
+
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["error"], "worker_lost", "{done}");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items.len(), 2);
+    for item in &items {
+        assert_eq!(item["state"], "failed", "{item}");
+        assert_eq!(item["error"], "worker_lost", "{item}");
+    }
+    let request = items[0]["request_id"].as_str().unwrap();
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["outcome"], "provider_error");
+    assert_eq!(result.json()["reason"], "worker_lost");
+    let told = until_delivered(&receiver, "/hooks", 1).await;
+    assert_eq!(hook_header(&told[0], "x-kage-event"), "job.failed");
+    let event: Value = serde_json::from_slice(&told[0].body).unwrap();
+    assert_eq!(event["job"]["error"], "worker_lost", "{event}");
+    assert_eq!(asked(&api, "/taken").await.len(), 5);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F434: an item that ends starts the count anew. This job loses six workers,
+/// three for each of its pages, and is done all the same.
+#[tokio::test]
+async fn a_job_that_gets_on_between_its_losses_is_not_ended() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let counts = [0, 0].map(std::sync::atomic::AtomicUsize::new);
+    Mock::given(method("GET"))
+        .and(path_regex("^/on/[12]$"))
+        .respond_with(move |request: &wiremock::Request| {
+            let count = &counts[usize::from(request.url.path().ends_with('2'))];
+            let before = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            page("On").set_delay(Duration::from_secs(if before < 3 { 600 } else { 0 }))
+        })
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let order = batch_of(&urls("/on", 2));
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    // The fourth ask is answered, and the fifth is for the second page.
+    for asks in [1, 2, 3, 5, 6, 7] {
+        killed_at(&api, "/on", asks).await;
+    }
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["error"], Value::Null, "{done}");
+    assert_eq!(asked(&api, "/on").await.len(), 8);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F434, of a fetch that was carried on as a job: whoever carried it is the
+/// first of the five.
+#[tokio::test]
+async fn a_carried_fetch_that_loses_five_workers_in_a_row_ends() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let never = page("Never").set_delay(Duration::from_secs(600));
+    pages(&api, "/carried", never).await;
+    let (key, token) = api
+        .key_with(&[Scope::Fetch, Scope::Jobs], common::ROOMY)
+        .await;
+    let spec = json!({ "url": Api::url("/carried/1"), "level": 1 });
+    let store = api.lab.store();
+    let (job, request) = left_by_a_carrier(store, key, Level::Emulated, spec).await;
+    for asks in 1..=4 {
+        killed_at(&api, "/carried", asks).await;
+        assert_eq!(lost_by(&api).await, i32::try_from(asks).unwrap());
+    }
+
+    let work = api.work();
+    let done = api.job_until(&token, &job.to_string(), ended).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["error"], "worker_lost", "{done}");
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["reason"], "worker_lost");
+    assert_eq!(asked(&api, "/carried").await.len(), 4);
+    work.stop().await;
     api.shut_down().await;
 }

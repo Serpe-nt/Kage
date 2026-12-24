@@ -613,7 +613,8 @@ pub(crate) struct FetchResult {
     /// a flow had clicked or sent by then is done. Ask for less: fewer steps
     /// that capture, a smaller `xhr.max_bytes`),
     /// `timeout`, `interrupted`
-    /// (the server stopped while the page was being read),
+    /// (the server stopped while the page was being read), `worker_lost`
+    /// (its job lost five workers in a row),
     /// `hop_exit_unavailable` (a level-0 redirect to another site whose own
     /// plain exit could not carry traffic now: the hop was not asked for,
     /// and never from another address) and others.

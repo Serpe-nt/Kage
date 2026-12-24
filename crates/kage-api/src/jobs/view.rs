@@ -218,8 +218,9 @@ pub(crate) struct JobView {
     /// What a paused job waits for.
     pub(crate) paused: Option<PausedView>,
     /// What ended the job as a whole, when something did: for example
-    /// `key_disabled`, or `expired: waiting` for a crawl whose deadline came
-    /// with pages left to read.
+    /// `key_disabled`, `worker_lost` for a job that lost five workers in a
+    /// row with none of its items ended in between, or `expired: waiting`
+    /// for a crawl whose deadline came with pages left to read.
     pub(crate) error: Option<String>,
     /// `api` for a job that was submitted, `sync_overflow` for a fetch
     /// that outlasted its wall time and is carried on as a job.
@@ -362,7 +363,8 @@ pub(crate) struct JobItemView {
     /// How its fetch or its capture ended.
     pub(crate) outcome: Option<OutcomeField>,
     /// Why it failed, or was not attempted: an outcome's name, a reason
-    /// such as `domain_paused` or `cancelled`, or a step's own error.
+    /// such as `domain_paused`, `cancelled` or `worker_lost`, or a step's
+    /// own error.
     pub(crate) error: Option<String>,
     /// Not taken up before this moment: what it waits for is not over.
     pub(crate) not_before: Option<DateTime<Utc>>,
@@ -489,6 +491,7 @@ mod tests {
             items_succeeded: 20,
             items_failed: 2,
             items_cancelled: 0,
+            lost_leases: 0,
             cancel_requested: false,
             error: None,
             deadline: Some(at),

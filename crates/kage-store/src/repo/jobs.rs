@@ -80,6 +80,7 @@ struct JobRow {
     items_succeeded: i32,
     items_failed: i32,
     items_cancelled: i32,
+    lost_leases: i32,
     cancel_requested: bool,
     error: Option<String>,
     deadline: Option<DateTime<Utc>>,
@@ -121,6 +122,7 @@ impl TryFrom<JobRow> for Job {
             items_succeeded: to_u32((TABLE, "items_succeeded"), row.items_succeeded)?,
             items_failed: to_u32((TABLE, "items_failed"), row.items_failed)?,
             items_cancelled: to_u32((TABLE, "items_cancelled"), row.items_cancelled)?,
+            lost_leases: to_u32((TABLE, "lost_leases"), row.lost_leases)?,
             cancel_requested: row.cancel_requested,
             error: row.error,
             deadline: row.deadline,
@@ -514,7 +516,8 @@ impl JobRepo<'_> {
             "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                     idempotency_until, origin, webhook_url, webhook_secret, items_total,
                     items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                    lost_leases
              FROM jobs WHERE id = $1",
             id.as_uuid(),
         )
@@ -543,7 +546,8 @@ impl JobRepo<'_> {
             "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                     idempotency_until, origin, webhook_url, webhook_secret, items_total,
                     items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                    lost_leases
              FROM jobs
              WHERE api_key_id = $1
                AND (created_at, id) < (COALESCE($2::timestamptz, 'infinity'), $3::uuid)
@@ -579,7 +583,8 @@ impl JobRepo<'_> {
             "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                     idempotency_until, origin, webhook_url, webhook_secret, items_total,
                     items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                    lost_leases
              FROM jobs
              WHERE (created_at, id) < (COALESCE($1::timestamptz, 'infinity'), $2::uuid)
              ORDER BY created_at DESC, id DESC
@@ -610,7 +615,8 @@ impl JobRepo<'_> {
             "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                     idempotency_until, origin, webhook_url, webhook_secret, items_total,
                     items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                    deadline, paused_until, paused_reason, created_at, started_at, finished_at
+                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                    lost_leases
              FROM jobs WHERE api_key_id = $1 AND idempotency_key = $2",
             api_key_id.as_uuid(),
             idempotency_key,
@@ -667,6 +673,9 @@ impl JobRepo<'_> {
     /// on: a new one for every claim, so that a worker that held a job
     /// before writes nothing more of it ([`Lease`]).
     ///
+    /// A job that still carries a claim was not given back: its worker was
+    /// lost, and the claim counts it ([`Job::lost_leases`]).
+    ///
     /// None of `held` is claimed, the jobs the caller works itself: behind a
     /// lock on `jobs` their leases run out while their renewals wait, and a
     /// claim that waited there too may be let through first (F407).
@@ -687,6 +696,7 @@ impl JobRepo<'_> {
             JobRow,
             "UPDATE jobs
              SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
+                 lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
                  SELECT id FROM jobs
@@ -703,7 +713,8 @@ impl JobRepo<'_> {
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             worker,
             now,
             lease_until,
@@ -747,6 +758,7 @@ impl JobRepo<'_> {
             JobRow,
             "UPDATE jobs
              SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
+                 lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
                  SELECT id FROM jobs
@@ -762,7 +774,8 @@ impl JobRepo<'_> {
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             worker,
             now,
             lease_until,
@@ -807,7 +820,8 @@ impl JobRepo<'_> {
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             id.as_uuid(),
             worker,
             lease_until,
@@ -957,7 +971,8 @@ impl JobRepo<'_> {
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             lease.job.as_uuid(),
             lease.token,
             state.as_str(),
@@ -1830,7 +1845,9 @@ impl JobItemRepo<'_> {
     /// does. The steps of a flow end so, since what is open of a flow is
     /// what decides whether it is run (F374). `error` is why the job failed
     /// as a whole, when it did: it is kept with the job, whose end is
-    /// another write and may be another claim's (F364).
+    /// another write and may be another claim's (F364). With an item that ends
+    /// the count of the job's lost workers begins again, unless it has come to
+    /// what ends the job: whoever claims it next still ends it (F434).
     ///
     /// # Errors
     ///
@@ -1888,16 +1905,20 @@ impl JobItemRepo<'_> {
             JobRow,
             "UPDATE jobs
              SET items_succeeded = items_succeeded + $2, items_failed = items_failed + $3,
-                 items_cancelled = items_cancelled + $4
+                 items_cancelled = items_cancelled + $4,
+                 lost_leases = CASE WHEN $2 + $3 + $4 > 0 AND lost_leases < $5 THEN 0
+                                    ELSE lost_leases END
              WHERE id = $1
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             lease.job.as_uuid(),
             succeeded,
             failed,
             cancelled,
+            to_i32(("jobs", "lost_leases"), Job::MAX_LOST_LEASES)?,
         )
         .fetch_optional(&mut *transaction)
         .await?
@@ -1911,8 +1932,9 @@ impl JobItemRepo<'_> {
     /// Ends every item of a job held under `lease` that waits in the queue
     /// as `state` with `error` (a cancel, or the job's deadline), or with
     /// what `own` says of the item instead, and moves the job's counters by
-    /// them. Items that are being worked are left to their worker. Returns
-    /// the job as it stands afterwards.
+    /// them, its count of lost workers as in [`Self::finish_all`]. Items that
+    /// are being worked are left to their worker. Returns the job as it stands
+    /// afterwards.
     ///
     /// # Errors
     ///
@@ -1961,16 +1983,20 @@ impl JobItemRepo<'_> {
             JobRow,
             "UPDATE jobs
              SET items_succeeded = items_succeeded + $2, items_failed = items_failed + $3,
-                 items_cancelled = items_cancelled + $4
+                 items_cancelled = items_cancelled + $4,
+                 lost_leases = CASE WHEN $2 + $3 + $4 > 0 AND lost_leases < $5 THEN 0
+                                    ELSE lost_leases END
              WHERE id = $1
              RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,
                        idempotency_until, origin, webhook_url, webhook_secret, items_total,
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
-                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+                       deadline, paused_until, paused_reason, created_at, started_at, finished_at,
+                       lost_leases",
             job_id.as_uuid(),
             if tally.succeeded == 1 { ended } else { 0 },
             if tally.failed == 1 { ended } else { 0 },
             if tally.cancelled == 1 { ended } else { 0 },
+            to_i32(("jobs", "lost_leases"), Job::MAX_LOST_LEASES)?,
         )
         .fetch_optional(&mut *transaction)
         .await?

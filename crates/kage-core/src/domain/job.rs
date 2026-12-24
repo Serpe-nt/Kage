@@ -93,6 +93,9 @@ pub struct Job {
     pub items_failed: u32,
     /// Items that never ran because the job was cancelled.
     pub items_cancelled: u32,
+    /// How often its lease ran out in its worker's hands since an item of it
+    /// last ended; [`Self::MAX_LOST_LEASES`] end it (F434).
+    pub lost_leases: u32,
     /// Whether a cooperative cancel was requested.
     pub cancel_requested: bool,
     /// What ended the job as a whole, if something did. Its items may have
@@ -114,6 +117,12 @@ pub struct Job {
 }
 
 impl Job {
+    /// How many workers in a row a job may lose, with no item of it ended in
+    /// between, before it is worked no more: what ends a server or panics a
+    /// runner each time would do so until the job's deadline, and its open
+    /// pages would be asked for again each time.
+    pub const MAX_LOST_LEASES: u32 = 5;
+
     /// Items that are over, however they ended.
     pub const fn items_finished(&self) -> u32 {
         self.items_succeeded
@@ -483,6 +492,7 @@ mod tests {
             items_succeeded: 30,
             items_failed: 5,
             items_cancelled: 0,
+            lost_leases: 0,
             cancel_requested: false,
             error: None,
             deadline: None,

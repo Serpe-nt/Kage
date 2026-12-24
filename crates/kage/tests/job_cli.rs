@@ -100,6 +100,7 @@ fn job(key: &ApiKey, at: DateTime<Utc>) -> Job {
         items_succeeded: 2,
         items_failed: 1,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: None,

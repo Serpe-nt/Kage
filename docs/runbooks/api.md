@@ -861,19 +861,42 @@ job that is queued behind `jobs.max_running` or paused at its deadline ends
 then too, whatever the running jobs do. A crawl that still had pages to
 read then ends `failed` when no page of it succeeded, else `partial`, and
 its `error` says `expired: waiting`.
+
+A job whose worker is lost (the server was killed, or the worker failed inside
+Kage) is taken up again once `jobs.lease` (1 min) is over, and the pages that
+were under way are asked for again. One that loses five workers in a row, with
+none of its items ended in between, is ended (F434): what is left of it fails
+with `worker_lost`, the job's `error` says the same, and it is `failed`, or
+`partial` when some items had succeeded (`succeeded` when only the end of an
+item that was read had not been written). Its webhook goes out as usual. The
+log has a warning each time a job is taken up that lost its worker and has
+ended no item since, and at the end an error with the job's id and the number
+of them. A stop or a wait is no lost worker, but nobody can tell whose doing a
+loss was: a server killed five times before one long page is read counts as
+well, and so does a database that was away when the job was to be given back.
+A killed server loses all the jobs it was working: one that takes it down each
+time can end those beside it too, when none of their items ended meanwhile. A
+job that is cancelled or past its deadline ends as that instead, unless that
+costs five more workers. Look in the log for what ended the server, or for a
+`panicked at`, before the first of these warnings, and report a panic. To run
+such a job again, submit what is left of it as a new job, with another
+`Idempotency-Key`: the old key still names the job that ended. Leave out the
+pages the old one has (`GET /v1/jobs/{id}/items`), and look at what a flow may
+have done on the site before it runs a second time.
+
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or
 paused too: it is ended within a moment, whatever the running jobs do. Only
 a job that is `paused` for `error` (a failure inside Kage) ends at its next
 try, half a minute after the failure.
-An item that waited with a request (its site paused, its visitor away)
-ends that request with it: `GET /v1/results/{id}` answers `200` with
+An item that waited with a request (its site paused, its visitor away) ends
+that request with it: `GET /v1/results/{id}` answers `200` with
 `provider_error` and the item's reason (`cancelled`, `expired: …`,
-`interrupted`), never `202` for a request nothing runs for (F109). In rare
-cases the two differ: when the database cut the item's write after the
-request had ended (`expired: …`) and the job was cancelled before it was
-taken up again, the item is `cancelled`. The item says how the job ended,
+`interrupted`, `worker_lost`), never `202` for a request nothing runs for
+(F109). In rare cases the two differ: when the database cut the item's write
+after the request had ended (`expired: …`) and the job was cancelled before it
+was taken up again, the item is `cancelled`. The item says how the job ended,
 the result what ended the request first (F418).
 
 ### Flows

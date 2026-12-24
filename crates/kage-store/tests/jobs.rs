@@ -53,6 +53,7 @@ fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
         items_succeeded: 0,
         items_failed: 0,
         items_cancelled: 0,
+        lost_leases: 0,
         cancel_requested: false,
         error: None,
         deadline: Some(created_at + Duration::days(7)),
@@ -316,6 +317,114 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
         back.iter().map(|job| job.id).collect::<Vec<_>>(),
         [first.id]
     );
+}
+
+/// F434: a claim that follows a lease that ran out counts a lost worker, one
+/// that follows a give-back does not. An item that ends starts the count anew,
+/// until it has come to what ends the job.
+#[tokio::test]
+async fn a_claim_counts_the_worker_that_was_lost_before_it() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let parent = job(key.id, start, 4);
+    let all = items(&parent, &["a.example"; 4]);
+    jobs.create(&parent, &all, start).await.unwrap();
+    // Every claim is a minute after the one before, whose lease is over.
+    let minute = std::cell::Cell::new(0);
+    let claim = |over: bool| {
+        minute.set(minute.get() + 1);
+        let at = start + Duration::minutes(minute.get());
+        let (token, until) = (Uuid::now_v7(), at + Duration::seconds(30));
+        let jobs = db.store.jobs();
+        async move {
+            let got = if over {
+                jobs.claim_over(token, at, until, 5, &[]).await
+            } else {
+                jobs.claim(token, at, until, 5, &[]).await
+            };
+            let [job] = got.unwrap().try_into().unwrap();
+            (Lease::new(job.id, token), job.lost_leases)
+        }
+    };
+    let ends = |held: Lease, item: &JobItem| {
+        let mut item = item.clone();
+        item.state = JobItemState::Failed;
+        item.finished_at = Some(start);
+        let repo = db.store.job_items();
+        async move { repo.finish(held, &item).await.unwrap().lost_leases }
+    };
+
+    // Given back on purpose, as often as may be: by a stop, for a wait.
+    let (mut held, lost) = claim(false).await;
+    assert_eq!(lost, 0, "the first claim follows nobody");
+    for _ in 0..2 * Job::MAX_LOST_LEASES {
+        jobs.release(held, None).await.unwrap();
+        (held, _) = claim(false).await;
+        let wait = Some((start, "domain_paused"));
+        jobs.release(held, wait).await.unwrap();
+        let lost;
+        (held, lost) = claim(false).await;
+        assert_eq!(lost, 0);
+    }
+
+    // Lost; a give-back in between says nothing of the ones before.
+    for n in 1..Job::MAX_LOST_LEASES {
+        let lost;
+        (held, lost) = claim(false).await;
+        assert_eq!(lost, n);
+        jobs.release(held, None).await.unwrap();
+        let lost;
+        (held, lost) = claim(false).await;
+        assert_eq!(lost, n);
+    }
+    assert_eq!(ends(held, &all[0]).await, 0, "an item ended");
+    let (held, lost) = claim(false).await;
+    assert_eq!(lost, 1);
+    assert_eq!(ends(held, &all[0]).await, 1, "it had ended before");
+    // Those that wait end together, and count as one that ends.
+    let repo = db.store.job_items();
+    assert!(repo.start(held, all[1].id, None, start).await.unwrap());
+    let own = HashMap::new();
+    for left in [0, 1] {
+        let (held, lost) = claim(false).await;
+        assert_eq!(lost, 2 - left);
+        let ended = repo
+            .end_queued(held, JobItemState::Failed, None, &own, start)
+            .await
+            .unwrap();
+        assert_eq!(ended.lost_leases, left, "none waits the second time");
+    }
+    for n in 2..Job::MAX_LOST_LEASES {
+        assert_eq!(claim(false).await.1, n);
+    }
+    // The job is to be ended now: what ends of it on the way changes nothing.
+    let (held, lost) = claim(false).await;
+    assert_eq!(lost, Job::MAX_LOST_LEASES);
+    assert_eq!(ends(held, &all[1]).await, Job::MAX_LOST_LEASES);
+    assert_eq!(claim(false).await.1, Job::MAX_LOST_LEASES + 1);
+    // So does the claim that ends a job that is over.
+    jobs.request_cancel(parent.id).await.unwrap();
+    assert_eq!(claim(true).await.1, Job::MAX_LOST_LEASES + 2);
+}
+
+/// F434: a fetch that is carried on as a job is held from its first moment,
+/// and its first claim follows whoever carried it.
+#[tokio::test]
+async fn a_carried_jobs_first_claim_counts_the_carrier_that_was_lost() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let parent = job(key.id, start, 1);
+    let all = items(&parent, &["a.example"]);
+    jobs.create_leased(&parent, &all, start, Uuid::now_v7(), start)
+        .await
+        .unwrap();
+    let at = start + Duration::minutes(1);
+    let claimed = jobs.claim(Uuid::now_v7(), at, at, 1, &[]).await.unwrap();
+    assert_eq!(claimed[0].lost_leases, 1);
 }
 
 #[tokio::test]

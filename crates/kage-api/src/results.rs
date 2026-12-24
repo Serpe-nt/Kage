@@ -184,8 +184,8 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
 /// The result of a fetch, by the request's id.
 ///
 /// `200` with the result once the fetch has ended; `202` while it runs.
-/// A request whose job ended without it (cancelled, expired, interrupted)
-/// has ended too: `200` with what ended it.
+/// A request whose job ended without it (cancelled, expired, interrupted, its
+/// worker lost) has ended too: `200` with what ended it.
 /// What the visit did (`pacing`, `behavior`, `console`, `side_effects`) is
 /// kept with the result and said here as the synchronous answer said it
 /// (F36); `console` when the request asked for it.
@@ -196,7 +196,7 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
     operation_id = "get_result",
     params(("id" = String, Path, format = Uuid, description = "The request's id, as in `X-Request-Id`.")),
     responses(
-        (status = 200, description = "The result; for a request whose job ended without it (cancelled, expired, interrupted), `provider_error` with the item's reason.", body = FetchResult),
+        (status = 200, description = "The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason.", body = FetchResult),
         (status = 202, description = "The fetch is still under way.", body = FetchAccepted,
             headers(("Retry-After" = u64, description = "Seconds to wait before asking again."))),
         (status = 404, description = "`result_not_found`: no such request of this key, or it expired.", body = Problem, content_type = "application/problem+json"),

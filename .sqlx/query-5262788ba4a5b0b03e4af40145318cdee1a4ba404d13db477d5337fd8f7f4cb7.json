@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                    idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                    deadline, paused_until, paused_reason, created_at, started_at, finished_at\n             FROM jobs WHERE api_key_id = $1 AND idempotency_key = $2",
+  "query": "SELECT id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                    idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                    items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                    deadline, paused_until, paused_reason, created_at, started_at, finished_at,\n                    lost_leases\n             FROM jobs\n             WHERE (created_at, id) < (COALESCE($1::timestamptz, 'infinity'), $2::uuid)\n             ORDER BY created_at DESC, id DESC\n             LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -255,12 +255,24 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 23,
+        "name": "lost_leases",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "lost_leases"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Timestamptz",
         "Uuid",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -286,8 +298,9 @@
       true,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "58bf11088a033981d33a293efe6629abee45f45585a56590fb52ddb8d2dc9924"
+  "hash": "5262788ba4a5b0b03e4af40145318cdee1a4ba404d13db477d5337fd8f7f4cb7"
 }
