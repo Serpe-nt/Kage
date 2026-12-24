@@ -289,9 +289,15 @@ Eight things followed from the focus being real, all measured:
   its two checksums, or delete them where upstream no longer forces the
   focus (`docs/runbooks/engine-firefox.md`, "Moving to a new Camoufox
   build").
-- Chrome is unchanged: its page is still told only of the pointer while a
-  tab is in front of it (spec §10.5). That is the driver's emulation of
-  the focus and a matter of its own.
+- Chrome's page is still told only of the pointer while a tab is in front
+  of it (spec §10.5). That is the driver's emulation of the focus and a
+  matter of its own.
+- The rule for a key the page was not given holds for Chrome too since
+  2026-12-23 (F357, the owner's decision, "Type on where safe"): Kage finishes
+  the text only if the page never noticed the lost key, otherwise it reports a
+  failure, in both browsers. Neither Chrome's driver nor the browser changes
+  for it. What Chrome does otherwise than Firefox, and where a step fails, is
+  in spec §10.5.
 - Every machine and container that installed the build before runs
   `just setup-camoufox` again (CI's does on every run); an image is built
   anew.

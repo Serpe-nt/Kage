@@ -3030,7 +3030,8 @@ A window of its own size (`window.open` with a `width` or a `height`) is
 put behind the page in the same way (F281). Such a window opens at the
 screen's corner, above the page. In Chrome the page is put in front again
 as for a tab, and the flow's typed text reaches it, its site answered or
-not. Firefox with no window manager selected the page's tab but left the
+not, but for a letter whose own `keydown` opened the window (below).
+Firefox with no window manager selected the page's tab but left the
 window above it, where it took the persona's click and typed text while
 every step said `ok`; the Firefox context now raises the page's window and
 gives it the focus as the persona goes back (§10.4), and the text reaches
@@ -3051,6 +3052,43 @@ moment it loads is told of in the same way, as the window has the display's
 focus as soon as it is shown (§10.4, ADR 0021). The persona goes back from
 a window that just opened once that window's page has the focus, for 500 ms
 at most: one back before that would lose the focus once more.
+
+**A text goes on where the page did not hear the lost key** (F282, F357,
+F372; the owner's decision, for both browsers). A key sent just before the
+browser tells of a tab or a window can be lost. In Chrome that is about one
+text in ten in whose middle something opens, always the last key sent or the
+last two; the step said `ok`. Once the page is back in front, Kage asks which
+of the keys it was given: in Firefox as §10.4 says, in Chrome from the numbers
+the browser keeps of each document's `keydown` and `keypress` events, read as
+the rest of the page is (§10.2). If the last keys are missing and the page
+heard no `keydown` of them, the hand types on from the first of them. No
+letter is pressed again whose `keydown` the page heard. The step fails, with
+`something came in front of the page as the text was typed` and the reason,
+where typing on would make a wrong text or nobody can tell. In Chrome that is:
+
+- a letter whose `keydown` the page heard and which may not have gone in. This
+  is so nearly every time a key's own `keydown` opens a window that keeps its
+  opener. It also ends a text in which the page itself refused a letter within
+  250 ms before something opened, or took the only key it was given so far:
+  the two look alike;
+- a field in a frame of another site, whenever something opened during the
+  text: Kage cannot ask there;
+- an accent typed with two keys within those 250 ms, where the field does not
+  show its letter;
+- a key that is missing in a field that does not show the keys before it in
+  their order with the caret behind them: one that takes its keys itself,
+  writes them in capitals, passes the focus on, is read only, lies in a closed
+  shadow root, or does not say where the caret is (an address's, a number's).
+
+`Enter` counts as given once the page heard its `keydown`. Where that `keydown`
+opens a window that keeps its opener, what the browser itself does on `Enter`,
+such as sending the form, is mostly lost, and the step says `ok`: Kage cannot
+tell it from a page that did all it wanted on the key. A text during which
+nothing opened never fails for any of this. The end of a text, and a single
+key, wait for the page's answer: some milliseconds in most fields, and 0.25 s
+after the last key at most, unless something opened. It is that long where the
+page took the key for itself, in a frame of another site, and where `Enter` led
+to a page that is slow to answer.
 
 Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said

@@ -781,7 +781,7 @@ ${url.searchParams.has('leaves') ? "document.querySelector('#open').addEventList
         'Fills',
         frame !== ''
           ? `<iframe id="q" src="${attribute(frame)}" ${size}></iframe>`
-          : `${does === 'swallows' ? "<script>addEventListener('keydown', (event) => event.stopImmediatePropagation(), true);</script>" : ''}${asked('kind', '') === '' ? `<textarea id="q" ${size}></textarea>` : `<input id="q" type="${attribute(asked('kind', ''))}" ${size}>`}<input id="other"><script>
+          : `${does === 'swallows' ? "<script>addEventListener('keydown', (event) => event.stopImmediatePropagation(), true);</script>" : does === 'takes' ? "<script>addEventListener('keydown', (event) => event.preventDefault(), true);</script>" : ''}${asked('kind', '') === '' ? `<textarea id="q" ${size}></textarea>` : `<input id="q" type="${attribute(asked('kind', ''))}" ${size}>`}<input id="other"><script>
 const field = document.querySelector('#q');
 const other = document.querySelector('#other');
 let told = 0;

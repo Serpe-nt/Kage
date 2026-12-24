@@ -910,15 +910,26 @@ export class Human {
     return this.covered() || (this.parts.ear !== undefined && this.came() !== watched.seen);
   }
 
+  /** What the page heard of the keys sent by now, where something in front began to come at `since`. */
+  private ask(hearing: Hearing, sent: readonly SentKey[], since: number): Promise<HeardKeys> {
+    const late = sent.findIndex((key) => key.at >= since - KEY_SAFE_MS);
+    return hearing.heard(
+      sent.map((key) => key.key),
+      late < 0 ? sent.length : late,
+    );
+  }
+
   /**
    * What the page heard of the keys sent, once it heard them all or had
    * {@link KEYS_HEARD_MS} for it; `null` where nothing hears them.
    *
+   * @param since when what is in front began to come; the keys sent well before it are sure.
    * @param enough ends the wait early.
    */
   private async heardOf(
     hearing: Hearing | undefined,
     sent: readonly SentKey[],
+    since: () => number,
     enough: () => boolean = () => false,
   ): Promise<HeardKeys | null> {
     if (hearing === undefined) {
@@ -926,8 +937,10 @@ export class Human {
     }
     const until = this.clock.now() + KEYS_HEARD_MS;
     for (;;) {
-      const heard = await hearing.heard(sent.map((key) => key.key));
-      const waits = heard.is === 'unknown' || (heard.is === 'heard' && heard.count < sent.length);
+      const heard = await this.ask(hearing, sent, since());
+      const waits =
+        heard.is === 'unknown' ||
+        (heard.is === 'heard' && (heard.count < sent.length || heard.doubt === true));
       if (!waits || enough() || this.clock.now() >= until) {
         return heard;
       }
@@ -952,7 +965,8 @@ export class Human {
     if (sent.length === 0) {
       return null;
     }
-    const heard = await this.heardOf(hearing, sent);
+    const began = since ?? Number.NEGATIVE_INFINITY;
+    const heard = await this.heardOf(hearing, sent, () => began);
     if (heard === null) {
       return null;
     }
@@ -974,8 +988,11 @@ export class Human {
     if (sent[heard.count - 1]?.waits === true) {
       throw unheard('an accent reached the page without its letter');
     }
+    if (heard.doubt === true) {
+      throw unheard('the page heard a key whose letter may not have gone in');
+    }
     const first = sent[heard.count];
-    if (first !== undefined && first.at < (since ?? Number.NEGATIVE_INFINITY) - KEY_SAFE_MS) {
+    if (first !== undefined && first.at < began - KEY_SAFE_MS) {
       throw unheard('the page did not hear keys that must have reached it');
     }
     if (heard.moved && (goesOn || first !== undefined)) {
@@ -1009,9 +1026,29 @@ export class Human {
       return null;
     }
     const interrupted = () => this.interrupted(watched);
-    const whole = (said: HeardKeys | null) => said?.is === 'heard' && said.count === sent.length;
-    const heard = await this.heardOf(hearing, sent, interrupted);
-    if (whole(heard)) {
+    const whole = (said: HeardKeys | null) =>
+      said?.is === 'heard' && said.count === sent.length && said.doubt !== true;
+    // Nothing came yet: what does from now on takes no key sent well before now.
+    const now = () => this.clock.now();
+    let told = false;
+    const calm = () => told && !interrupted();
+    const asked = this.heardOf(hearing, sent, now, () => interrupted() || calm());
+    const within = watched.behind ? undefined : this.parts.ear?.toldWithinMs;
+    let heard: HeardKeys | null;
+    if (within === undefined) {
+      heard = await asked;
+    } else {
+      // A page on its way to another one answers only once it is there.
+      const rest = this.clock.sleep(Math.max(0, (sent.at(-1)?.at ?? 0) + within - now()));
+      heard = await Promise.race([
+        asked,
+        rest.then(() => {
+          told = true;
+          return null;
+        }),
+      ]);
+    }
+    if (whole(heard) || calm()) {
       return null;
     }
     const then = text ? 'end of a text' : 'no text';
@@ -1037,7 +1074,7 @@ export class Human {
         throw unheard('another window has the keys');
       }
       await this.clock.sleep(ELSEWHERE_REST_MS);
-      said = await hearing.heard(sent.map((key) => key.key));
+      said = await this.ask(hearing, sent, now());
     }
     if (!interrupted()) {
       return null;

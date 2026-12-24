@@ -1502,6 +1502,7 @@ describe('a page that is not given every key (F282)', () => {
       state,
       field,
       cover,
+      ear,
     };
   };
   const text = 'Hello HELLO5€,\né okay É o';
@@ -1517,6 +1518,33 @@ describe('a page that is not given every key (F282)', () => {
       waits: (nth: number) => dead(keys[nth]) || (keys[nth] === 'Shift' && dead(keys[nth - 1])),
     };
   };
+
+  it('waits for no page that does not answer longer than the browser takes to tell of a window (F357)', async () => {
+    for (const comes of [false, true]) {
+      const { human, ear, state } = losing([]);
+      let asked = 0;
+      Object.assign(ear, {
+        toldWithinMs: 250,
+        begin: () =>
+          Promise.resolve({
+            heard: () => {
+              asked += 1;
+              state.came += comes ? 1 : 0;
+              return new Promise(() => undefined);
+            },
+            end: () => undefined,
+          }),
+      });
+      const typed = human.type('ab', { typos: false }).then(
+        () => 'typed',
+        () => 'failed',
+      );
+      const waits = new Promise((resolve) => setTimeout(resolve, 100, 'waits'));
+      // Where something came, the page is asked whatever that takes.
+      expect(await Promise.race([typed, waits])).toBe(comes ? 'waits' : 'typed');
+      expect(asked).toBeGreaterThan(0);
+    }
+  });
 
   it('types on from the first key it was not given, whichever that is', async () => {
     const { keys, dead, waits } = await keysOf();
@@ -1582,6 +1610,13 @@ describe('a page that is not given every key (F282)', () => {
         (heard: HeardKeys): HeardKeys => (heard.is === 'heard' ? { ...heard, moved: true } : heard),
         undefined,
         'focus elsewhere',
+      ],
+      // Its key came, and what the key gives may not have.
+      [
+        [],
+        (heard: HeardKeys): HeardKeys => (heard.is === 'heard' ? { ...heard, doubt: true } : heard),
+        undefined,
+        'letter may not have gone in',
       ],
       // Sent long before the window began to come.
       [[3, 4], undefined, (at: number) => at + 2000, 'must have reached it'],
@@ -1693,6 +1728,37 @@ describe('a page that is not given every key (F282)', () => {
       expect(log.filter((line) => line.startsWith('key '))).toHaveLength(fails ? 0 : 5);
       expect([state.begun, state.ended]).toEqual([2, 2]);
     }
+  });
+
+  it('says which keys went out well before anything came in front', async () => {
+    const asked: [number, number | undefined][] = [];
+    const runs = async (tells: number | undefined) => {
+      asked.length = 0;
+      const { human, ear } = losing([], undefined, undefined, tells);
+      const begin = ear.begin.bind(ear);
+      ear.begin = async () => {
+        const hearing = await begin();
+        return {
+          ...hearing,
+          heard: (keys, sure) => {
+            asked.push([keys.length, sure]);
+            return hearing.heard(keys);
+          },
+        };
+      };
+      await human.type('abcdefghij', { typos: false });
+      return asked;
+    };
+    // Nothing came: all but the last ones, by the hand's clock.
+    const [calm] = await runs(undefined);
+    expect(calm?.[0]).toBe(10);
+    expect(calm?.[1]).toBeGreaterThan(5);
+    expect(calm?.[1]).toBeLessThan(10);
+    // A window as the eighth went out: those of the quarter of a second before it are in question.
+    const [first] = await runs(8);
+    expect(first?.[0]).toBe(8);
+    expect(first?.[1]).toBeGreaterThan(3);
+    expect(first?.[1]).toBeLessThan(8);
   });
 
   it('asks for the letter after an accent, and for no other key in its place', async () => {
