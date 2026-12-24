@@ -3197,9 +3197,9 @@ The release review of the browser side (2026-12-22, the same commits):
   `Page.printToPDF`, and an artifact that could not be written.
 - **F334 (low, as in 2.1.0):** a raw body of more than about 9 MB in Firefox
   and 15 MB in Chrome comes as null, and nothing says so.
-- **F335 (low, as in 2.1.0):** in Chrome a click to a file whose download
-  breaks off leaves the flow's reads waiting 10 s, and the flow ends as a
-  timeout. Firefox goes on with its page.
+- **F335 (closed, no fault):** where a site really breaks a download off,
+  Chrome goes on with its page at once. The review's own test proxy had kept
+  the connection open. Looking at it found F389 and F390 in Firefox.
 - **F336 (low, as in 2.1.0):** a flow's step that a closed tab cut short
   counts as the script's failure and is not tried again. Beside it (by
   reading): a flow whose steps all succeeded and whose tab closed then is
@@ -3325,24 +3325,26 @@ What the lanes found beside their work (2026-12-23):
 - **F363 (low, fixed; in 2.2.0 and earlier):** the advisory counted all
   items of each of a key's open crawls at every fetch above level 0: 6 to
   7 ms with 100 000 of them. It takes the crawl's own count: 0.2 ms.
-- **F364 (low, by reading):** the end of a job and its webhook event are two
-  writes. Where the server dies between them the job has ended and its last
-  event is never sent. One transaction would do.
-- **F365 (low, measured beside F359):** a query that was given up keeps its
-  connection until Postgres answers. With a table locked and a pool of four,
-  three loads of a jar that were given up left every other query waiting. A
-  `statement_timeout` for the store would end them; what may run longer (a
-  migration, an index that is built) has to be left out of it.
-- **F366 (low, by reading):** a database that is away altogether can still
-  end an attempt `persona_error`, which costs a retry, since the persona's
-  route is read before its jar.
-- **F367 (low, by reading):** the cookies a browser hands back have the
+- **F364 (low, fixed after 2.2.0):** the end of a job and its webhook event
+  were two writes. Where the server died between them the job had ended and
+  its last event was never sent. They are one transaction now.
+- **F365 (low, fixed after 2.2.0):** a query that was given up kept its
+  connection until Postgres answered. With a table locked and a pool of four,
+  three loads of a jar that were given up left every other query waiting.
+  Postgres ends a statement of the store's after 30 s now. What is written of
+  a site's answer has 10 minutes; a migration, and work whose size nothing
+  bounds, has no limit on its run (spec §18).
+- **F366 (low, fixed after 2.2.0):** a database that was away altogether could
+  still end an attempt `persona_error`, which costs a retry, since the
+  persona's route is read before its jar. It is `store_unavailable` now.
+- **F367 (low, fixed after 2.2.0):** the cookies a browser hands back have the
   limit of 2,048 characters for a path that an import has. One longer path
-  fails the whole export for that host, each time.
-- **F368 (low, by reading):** the sidecar contract's pattern of an origin
-  takes no IPv6 address and no host with `_`: their cookies are never handed
-  over between the levels.
-- **F370 (low; fixed, but for cookies):** half a character pair in a line of
+  failed the whole export for that host, each time. That cookie is left out
+  now, and so is one Firefox lists without a path and sends nowhere.
+- **F368 (low, fixed after 2.2.0):** the sidecar contract's pattern of an
+  origin took no IPv6 address and no host with `_`: their cookies were never
+  handed over between the levels (contract 1.16.0).
+- **F370 (low, fixed; cookies are F373):** half a character pair in a line of
   the console made the sidecar's answer unreadable where `console` is
   captured, as one in the document did. The sidecar writes U+FFFD for one in
   every text of a page now, and leaves the answer about an origin's state
@@ -3351,47 +3353,79 @@ What the lanes found beside their work (2026-12-23):
   two keys (`é`) can leave its sign alone in the field (`a´bcd`) where a tab
   opens just then, and the step says `ok`: 37 of 83 texts aimed at that
   moment. Goes with F357.
-- **F373 (low, by reading beside F370):** a script can set a cookie with half
-  a character pair in it, which Chrome keeps. Kage cannot read the answer
-  that hands the host's cookies over then, and none of them moves between
-  the browser and the http path. The owner chose to leave out that one
-  cookie (2026-12-24). Goes with F367.
+- **F373 (low, fixed after 2.2.0):** a script can set a cookie with half
+  a character pair in it, which Chrome keeps. Kage could not read the answer
+  that hands the host's cookies over then, and none of them moved between
+  the browser and the http path. That one cookie is left out now (the owner,
+  2026-12-24), and the browser's stands.
 - **F374 (medium, fixed after 2.2.0):** a flow that finished ran a second
   time where the server stopped while the flow's steps were written down.
   They end in one write now, and a flow that is over is not run again
   because its result is missing. What stays is F388.
-- **F375 (low, by reading):** a click on a consent dialog that starts a
-  download can count as a new page. Only the hand's behaviour changes.
-- **F376 (low, tests only):** two sidecar suites at once in one container can
-  pick the same X display, and fail.
-- **F377 (low, by reading):** the configuration takes an IPv6 address for
-  `forwarder.advertise`, and every start of a browser is refused then.
-- **F378 (low, by reading):** `kage cookies clear --domain` refuses an IPv6
-  address.
-- **F379 (low, by reading):** `GET /v1/policies/domains/{host}` and an origin
-  in the configuration refuse a host with `_`.
-- **F380 (low, by reading):** the http path's cookies for a host written with
-  a dot at its end are not handed to the browser.
-- **F381 (low, measured beside F365):** `response_cache.result_id` has no
-  index, so each result the retention deletes reads the whole cache: 500
-  requests took 11 to 13 s with 500,000 cached entries, and 25 ms with none.
+- **F375 (low, fixed after 2.2.0):** a click on a consent dialog that starts
+  a download counted as a new page. The hand goes on from where it is now.
+- **F376 (low, tests only, fixed after 2.2.0):** two sidecar suites at once in
+  one container could pick the same X display, and fail.
+- **F377 (low, fixed after 2.2.0):** the configuration took an IPv6 address
+  for `forwarder.advertise`, and every start of a browser was refused then.
+  The configuration refuses it now.
+- **F378 (low, fixed after 2.2.0):** `kage cookies list` and `clear` refused
+  an IPv6 address as `--domain`.
+- **F379 (low, fixed after 2.2.0):** `GET /v1/policies/domains/{host}`, a
+  site's scout and an origin in the configuration refused a host with `_`.
+- **F380 (closed, no fault):** the http path's cookies for a host written with
+  a dot at its end are not handed to the browser. Browsers take such a host
+  for one of its own, and Kage drops the dot from every address it asks for.
+- **F381 (low, fixed after 2.2.0):** `response_cache.result_id` had no
+  index, so each result the retention deleted read the whole cache: 500
+  requests took 10 to 13 s with 500,000 cached entries, and 0.03 s with the
+  index (migration 0030).
 - **F382 (low, measured beside F357):** in Firefox a tab that a page opens and
   that closes itself as it loads can take a letter of a text, and the step
   says `ok`: 14 of 69 texts aimed at that moment. A window does not.
-- **F383 (low, by reading):** the request of a flow that is ended stays open
-  for good, with nothing in the log, where the store fails as the request,
-  its result or its attempts are read.
-- **F384 (low, by reading):** for a disabled key, where ending the flow's
-  request fails, the way that is taken instead does not know the flow's
-  steps: a site that a step names can be counted twice for the persona.
-- **F385 (low, by reading):** a flow that fails or is ended in its first run
-  has items that do not name its request.
-- **F386 (low, narrow, by reading):** a runner that lost its job to another
-  can still count a page that an earlier attempt was led to.
+- **F383 (low, fixed after 2.2.0):** the request of a flow that was ended
+  stayed open for good, with nothing in the log, where the store failed as the
+  request, its result or its attempts were read.
+- **F384 (low, fixed after 2.2.0):** for a disabled key, where ending the
+  flow's request failed, a site that a step names could be counted twice for
+  the persona.
+- **F385 (low, fixed after 2.2.0):** a flow that failed or was ended in its
+  first run had items that did not name its request.
+- **F386 (low, fixed after 2.2.0):** two workers that took one attempt up at
+  the same moment could both count the page it was led to.
 - **F388 (the owner's to decide):** a flow that has already clicked or typed
   is begun again after a wall, a timeout or a failed connection (D42, spec
   §16.6), where the sidecar's answer broke off, and where its server went
   away while it ran. What it sent is sent twice then.
+- **F389 (medium):** in Firefox a visit to a file whose download breaks off
+  waits out the request's time and ends as `timeout`, not as
+  `navigation_failed`. Before F225 it ended as `aborted` after some 10 s. A
+  message of Firefox's own stays open, and the driver is not told of the end.
+- **F390 (low, older than F225):** a flow's step that clicks to such a file
+  fails after some 2.7 s in Firefox, for the same reason.
+- **F391 (low, fixed after 2.2.0):** the item of a batch or a crawl could end
+  although the store failed as its request was ended. The request stayed open
+  then, as a flow's did (F383).
+- **F393 (low, seen in a test):** an item whose page was read and whose result
+  is stored, but which could not be written itself, ends as `cancelled` or
+  `expired` when its job is cancelled or runs out before its next claim.
+- **F394 (low, by reading):** the request of a crawl's page that failed is
+  never ended.
+- **F395 (low, by reading):** where the items of a flow that failed cannot be
+  written either, its job is given back, and a flow with no attempt on record
+  runs again. It goes with F388.
+- **F396 (low, narrow, by reading):** a page a persona was led to is counted
+  twice where the worker that lost the job counts it after the one that took
+  the job over (F386).
+- **F397 (low, by reading):** an item of a job that was given back can say
+  `expired: waiting` without what it waited for.
+- **F398 (low, by reading):** a flow's save that Postgres cut at its limit is
+  tried again, up to four times: behind a long lock its persona is held for
+  some 40 minutes (F365).
+- **F399 (low, by reading):** a cookie of Firefox whose name is not written in
+  ASCII is handed to the http path under a wrong name.
+- **F400 (not measured):** a Firefox that ends as it starts may hold its open
+  for 60 s, as Chrome did (F285).
 
 ---
 
@@ -3549,10 +3583,14 @@ every F number on 2026-12-21 corrected it:
    - [Serpe-nt/Kage#152](https://github.com/Serpe-nt/Kage/pull/152) (merged): F13, F84 and F94; F298, a part of F302, and
      F303; F314, F318, F337 and the rest of F310; F26 and F32 (Firefox);
      F316, F321 to F323 and F358 to F363; F88's second step.
-   - [Serpe-nt/Kage#153](https://github.com/Serpe-nt/Kage/pull/153): F225, F231, F260 and F266; F351 to F353; F23 and
+   - [Serpe-nt/Kage#153](https://github.com/Serpe-nt/Kage/pull/153) (merged): F225, F231, F260 and F266; F351 to F353; F23 and
      F77; F332; F370; F374 and the rest of F361; and level 1 takes two
      stored TLS sessions for each connection, as Firefox does behind a proxy
      (ADR 0017; the owner's decision of 2026-12-23).
+   - [Serpe-nt/Kage#154](https://github.com/Serpe-nt/Kage/pull/154): F364; F63 (ADR 0019); F333, F345, F354, F356
+     and F340's documents; F376 and F285's Chrome that dies as it starts;
+     F367, F368, F373 and F377 to F379; F375; F365, F366 and F381; F383 to
+     F386 and F391.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3582,19 +3620,16 @@ every F number on 2026-12-21 corrected it:
        cut by a caller's own small cap, is `ok` at status 200 and a
        `generic` block at 403 or 429 (spec §12).
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
-   - The http path: F365, F366 and F381. F26 and F32 are done for Firefox;
-     Chrome has no http path yet.
+   - The http path: F26 and F32 are done for Firefox; Chrome has no http path
+     yet.
    - What F277 and F278 leave open, F290, F292, F293 and F295.
-   - Results: F375, and F285's `Tab` into the address bar.
-   - The second generator: F63.
-   - Jobs: F364, then F383 to F386; F388 once it is decided.
-   - What the release review leaves: F315, F334 to F336 and F340's
-     paper.
-   - Beside it: F357 with F372 and F382; F367 with F373; F368 and F377 to
-     F380; F376.
+   - Files a browser saves: F389 and F390, before the next release.
+   - Results: F285's `Tab` into the address bar.
+   - Jobs: F393, F394 and F396 to F398; F388 with F395 once it is decided.
+   - What the release review leaves: F315, F334, F336 and F340's paper.
+   - Beside it: F357 with F372 and F382; F399; F400.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
-   - F285's Chrome that dies about 190 ms after it started.
    - The Camoufox and Chrome majors, as upstream publishes them.
 5. **Waiting for what Kage cannot make itself:**
    - **Real-site data:** F31, F41, F56, F61, F62 and F222.
