@@ -9,7 +9,7 @@
  * the tab another process for it and for the page after it.
  */
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,7 @@ import {
   type EngineContext,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { startTestProxy } from '@kage/engine-core/testing';
+import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -474,10 +474,13 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   }, 120_000);
 
   afterAll(async () => {
-    await engine.close();
-    await proxy.stop();
-    server.close();
-    await rm(root, { recursive: true, force: true });
+    try {
+      await engine.close();
+      await proxy.stop();
+      server.close();
+    } finally {
+      await removeTempFolder(root);
+    }
   }, 120_000);
 
   const env = () => ({

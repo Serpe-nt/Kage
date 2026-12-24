@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -20,7 +20,7 @@ import {
   type Engine,
   type FingerprintDocument,
 } from '@kage/engine-core';
-import { startTestProxy } from '@kage/engine-core/testing';
+import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_CAMOUFOX_DIR, createEngine, generatedOf, shownWindow } from './index.js';
@@ -222,12 +222,15 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await engine.close();
-  await proxy.stop();
-  server.closeAllConnections();
-  server.close();
-  await rm(root, { recursive: true, force: true });
-});
+  try {
+    await engine.close();
+    await proxy.stop();
+    server.closeAllConnections();
+    server.close();
+  } finally {
+    await removeTempFolder(root);
+  }
+}, 120_000);
 
 describe('a page reads the persona and nothing else', () => {
   it.each<[ClaimedOs, string, string]>([
