@@ -519,14 +519,19 @@ async fn a_persona_is_free_and_paced_while_its_flows_attempt_is_tried_again() {
 #[tokio::test(start_paused = true)]
 async fn what_a_flow_did_is_booked_once_when_the_database_is_back() {
     // The site's record of the persona, its breaker, and the other site's.
-    for (output, cut) in [
-        (walled(), vec![true, false, true]),
-        (led_by_a_click(), vec![true, false, true]),
+    let cut = [true, false, true];
+    // Also when it goes away just after the attempt was stored (F432).
+    for (output, saves) in [
+        (walled(), 3),
+        (led_by_a_click(), 3),
+        (walled(), 0),
+        (led_by_a_click(), 0),
+        (blocked(Outcome::Forbidden, 1.0), 0),
     ] {
         let served = output.outcome().is_success();
         let mut world = world(1).await;
         world.script.then(output);
-        world.backend.cut_saves(3);
+        world.backend.cut_saves(saves);
         world.backend.cut_bookings(&cut);
         let run = world
             .pipeline
@@ -561,7 +566,10 @@ async fn a_page_elsewhere_that_cannot_be_booked_hides_no_server_error() {
         output.classification = server_error(503).classification;
         output.courtesy = Courtesy::ServerError;
         world.script.then(output);
-        world.backend.cut_bookings(&[false, true]);
+        // The page elsewhere, for longer than it is tried.
+        let mut cut = [true; 40];
+        cut[0] = false;
+        world.backend.cut_bookings(&cut);
         let order = FetchOrder {
             max_retries: Some(0),
             ..flow_to(&[START])
@@ -573,5 +581,110 @@ async fn a_page_elsewhere_that_cannot_be_booked_hides_no_server_error() {
         .scheduler
         .server_error_pause("free.example", world.now());
     assert!(pause.is_some());
+    world.shut_down().await;
+}
+
+/// F432: a booking behind a table that is locked for long is tried twice, not
+/// four times: the persona waits for it.
+#[tokio::test(start_paused = true)]
+async fn a_persona_waits_for_two_bookings_behind_a_lock_at_most() {
+    const LOCKED: Duration = Duration::from_mins(10);
+    let mut world = world(1).await;
+    world.script.then(walled());
+    world.backend.cut_bookings(&[true; 10]);
+    world.backend.slow_bookings(LOCKED);
+    let began = tokio::time::Instant::now();
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..flow_to(&[START])
+    };
+    world.pipeline.fetch(order).await.unwrap_err();
+    let took = began.elapsed();
+    assert!(took >= 2 * LOCKED && took < 3 * LOCKED, "{took:?}");
+    assert_eq!(world.backend.attempts().len(), 1);
+    world.shut_down().await;
+}
+
+/// How long a flow's fetch takes that is walled.
+async fn walled_in(world: &mut World) -> Duration {
+    world.script.then(walled());
+    let began = tokio::time::Instant::now();
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..flow_to(&[START])
+    };
+    let _ = world.pipeline.fetch(order).await;
+    let took = began.elapsed();
+    world.shut_down().await;
+    took
+}
+
+/// A fenced store takes nothing any more, and the server that stops for it
+/// has a few seconds: nothing is tried again.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_tried_again_on_a_fenced_store() {
+    let answered = walled_in(&mut world(1).await).await;
+    for (saves, bookings) in [(4, 0), (0, 40), (4, 40)] {
+        let mut world = world(1).await;
+        world.backend.cut_with(|| sqlx::Error::PoolClosed.into());
+        world.backend.cut_saves(saves);
+        world.backend.cut_bookings(&vec![true; bookings]);
+        assert_eq!(walled_in(&mut world).await, answered, "{saves}, {bookings}");
+    }
+}
+
+/// A flow that its job's cancel cut, or the server's stop: its context is
+/// looked after once this is over, and the stop waits.
+#[tokio::test(start_paused = true)]
+async fn the_bookings_of_a_flow_that_was_cut_are_not_tried_again() {
+    for (server_stops, lost) in [(false, 40), (true, 40), (false, 0), (true, 0)] {
+        let mut world = world(1).await;
+        world.script.takes(Duration::from_mins(5));
+        world.backend.cut_bookings(&vec![true; lost]);
+        let (_keep, stop) = watch::channel(false);
+        let (canceller, cancel) = watch::channel(false);
+        let running = {
+            let pipeline = world.pipeline.clone();
+            tokio::spawn(async move {
+                let order = flow_to(&[START]);
+                pipeline
+                    .fetch_flow_for_job(RequestId::new(), order, None, stop, cancel)
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_mins(1)).await;
+        let began = tokio::time::Instant::now();
+        if server_stops {
+            world.pipeline.wind_down(Duration::ZERO).await;
+        } else {
+            canceller.send(true).unwrap();
+        }
+        let ran = running.await.unwrap();
+        assert_eq!(ran.is_err(), lost > 0, "{server_stops}: {ran:?}");
+        assert!(began.elapsed() < Duration::from_secs(1), "{server_stops}");
+        // Only after a cancel is the persona kept for the step its context
+        // still finishes.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let kept = !server_stops && lost == 0;
+        assert_eq!(world.script.settled().len(), usize::from(kept));
+        world.shut_down().await;
+    }
+}
+
+/// A scout that was taken off though the answer was lost is no scout to the
+/// next try either, which finds none in the store.
+#[tokio::test(start_paused = true)]
+async fn a_scout_taken_off_by_a_lost_answer_is_forgotten() {
+    let mut world = world(1).await;
+    world.script.then(led_by_a_click());
+    world.backend.lose_cleared_scout();
+    let elsewhere = Url::parse(ELSEWHERE).unwrap();
+    let known = world.pipeline.scout_at(&elsewhere).await.unwrap();
+    assert_eq!(known, Some(id(0)), "held in memory");
+    let run = world.pipeline.fetch(flow_to(&[START])).await.unwrap();
+    assert!(run.outcome.is_success());
+    assert_eq!(world.backend.scout_of(OTHER), None);
+    let known = world.pipeline.scout_at(&elsewhere).await.unwrap();
+    assert_eq!(known, None);
     world.shut_down().await;
 }

@@ -127,6 +127,12 @@ impl StoreError {
         matches!(self, Self::LeaseLost { .. })
     }
 
+    /// Whether the store is closed, as a fenced one is: nothing it is asked
+    /// for succeeds any more.
+    pub const fn is_closed(&self) -> bool {
+        matches!(self, Self::Database(sqlx::Error::PoolClosed))
+    }
+
     /// Whether the database could not be reached or could not run the
     /// statement now, whatever the statement: the connection failed or was
     /// ended, the pool had none to give or was closed (a fenced store), or

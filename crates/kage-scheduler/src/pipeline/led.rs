@@ -138,7 +138,10 @@ impl Pipeline {
     /// is undone.
     async fn drop_scout(&self, site: &str, persona: PersonaId) -> Result<bool, SchedulerError> {
         let _one = self.desk.choosing(site).lock_owned().await;
-        if self.backend().scout(site).await? != Some(persona) {
+        let scout = self.backend().scout(site).await?;
+        if scout != Some(persona) {
+            // An earlier try may have taken it off and lost the answer.
+            self.desk.note_scout(site, scout);
             return Ok(false);
         }
         self.backend().clear_scout(site, persona).await?;

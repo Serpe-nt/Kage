@@ -72,7 +72,6 @@ mod visit;
 mod wind_down;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -499,6 +498,13 @@ const PLAIN_EXIT_WAIT: Duration = Duration::from_mins(5);
 /// wait `database.connect_timeout` for a connection besides.
 const RUN_SAVES: u32 = 3;
 const RUN_SAVE_PAUSE: Duration = Duration::from_secs(2);
+
+/// How long what a flow's attempt says of its persona and its sites is tried
+/// again, whatever became of the attempt's own write (F432): longer than that
+/// one's tries take while the database is away, each at most 10 s by default
+/// (`database.connect_timeout`). A time and no number of tries: one behind a
+/// locked table takes 10 minutes, and the persona waits for it.
+const BOOKED_FOR: Duration = Duration::from_secs(40);
 
 /// Tells work for a job to stop waiting: `true` once it should. An attempt
 /// that is under way is not cut by it, but for a flow's (F175).
@@ -2744,27 +2750,33 @@ impl Pipeline {
         // A write that did not reach the database is tried again beside what
         // follows, not before it: each try may wait long for a locked table,
         // and the persona is not kept that long (F398).
-        let again = ended_for_good(&attempt)
-            && matches!(&saved, Err(error) if error.is_store_unreachable());
-        let written = AtomicBool::new(!again);
+        let again =
+            ended_for_good(&attempt) && matches!(&saved, Err(error) if error.is_store_away());
         let write = async {
-            let stored = match saved {
+            match saved {
                 Err(error) if again => self.save_run(&attempt, error).await,
                 saved => saved,
-            };
-            written.store(true, Ordering::Relaxed);
-            stored
+            }
         };
         // Whatever paces the persona's next visits is booked while the grant
         // keeps it from them. A database that is away for the one is away for
-        // the other: this is tried again as long as the write is, and once
-        // more after it. What fails then (a wall's cooldown) is not made up
-        // for.
+        // the other: this is tried again for [`BOOKED_FOR`], and once more
+        // after that. What fails then (a wall's cooldown) is not made up for:
+        // the persona's next visit goes by what was stored before.
         let hand_back = async {
             let mut steps = Steps::default();
+            let began = tokio::time::Instant::now();
+            // Any other page is asked for again when this fails. A flow that
+            // was cut turned nobody away, and its context, or the server that
+            // stops, waits until this is over.
+            let stopped = output.reason.as_deref() == Some(INTERRUPTED);
+            let bound = match course.order.flow {
+                Some(_) if !cut && !stopped && !stuck => BOOKED_FOR,
+                _ => Duration::ZERO,
+            };
             let end = (&output, unmade, &ruling);
             let (settled, led) = loop {
-                let last = written.load(Ordering::Relaxed);
+                let last = began.elapsed() >= bound;
                 steps.begin();
                 let settled = self
                     .settle_attempt(
@@ -2784,7 +2796,7 @@ impl Pipeline {
                     _ => Ok(()),
                 };
                 match settled.as_ref().err().or(led.as_ref().err()) {
-                    Some(error) if !last && error.is_store_unreachable() => {
+                    Some(error) if !last && error.is_store_away() => {
                         tracing::warn!(request = %attempt.request_id, %error, "what a flow's attempt says of its persona could not be stored; it is tried again");
                         tokio::time::sleep(RUN_SAVE_PAUSE).await;
                     }
@@ -2884,7 +2896,7 @@ impl Pipeline {
             error = match self.backend().save_attempt(attempt).await {
                 // The write whose answer was lost had arrived.
                 Err(SchedulerError::Store(error)) if error.is_attempt_written() => return Ok(()),
-                Err(error) if error.is_store_unreachable() => error,
+                Err(error) if error.is_store_away() => error,
                 saved => return saved,
             };
         }
