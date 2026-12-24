@@ -313,6 +313,12 @@ version's date is the day, in UTC, its tag was made.
   limit; there is no new key. Clients of level 1 that waited for their turn
   behind slow answers no longer fail when the database then refuses another
   one at once.
+- **A persona no longer waits for the record of its flow (F398).** With
+  `attempts` locked, the write of a finished flow was tried up to four times
+  of 10 minutes each, and its persona did nothing else meanwhile. It is free
+  after the first try now, as soon as what the flow says of it is stored (a
+  cooldown, the pages of other sites), so that its next visit goes by that.
+  A flow is run a second time no sooner than before.
 - **A database that is away costs no retry before the site is asked
   (F366).** When it could not say which proxy a persona has, the attempt
   ended `persona_error`, a failure of the request. It is now

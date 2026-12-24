@@ -11,11 +11,12 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{World, id, page_with};
+use common::{World, blocked, id, page_with, server_error};
 use kage_browser::contract::{FlowAction, PageResult};
 use kage_core::domain::{Attempt, Level, Render};
 use kage_core::ids::{JobId, RequestId};
-use kage_core::outcome::Outcome;
+use kage_core::outcome::{BlockType, Outcome};
+use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::{
     AttemptOutput, Backend, FetchOrder, FlowPlan, FlowRun, FlowStep, JobFetch, RobotsSettings,
@@ -307,23 +308,24 @@ async fn flow(world: &World, gotos: &[&str], page: &Value, steps: Vec<FlowStep>)
     let mut output = page_with(START, page);
     output.flow = Some(FlowRun { steps, ok: true });
     world.script.then(output);
+    let run = world.pipeline.fetch(flow_to(gotos)).await.unwrap();
+    assert_eq!(run.outcome, Outcome::Ok, "{:?}", run.reason);
+}
+
+/// The order of a flow that goes to each of `gotos`.
+fn flow_to(gotos: &[&str]) -> FetchOrder {
     let goto = |url: &&str| FlowAction::Goto {
         human: None,
         timeout_ms: None,
         url: (*url).to_owned(),
     };
-    let run = world
-        .pipeline
-        .fetch(FetchOrder {
-            flow: Some(FlowPlan {
-                actions: gotos.iter().map(goto).collect(),
-                typos: false,
-            }),
-            ..order(Level::Human)
-        })
-        .await
-        .unwrap();
-    assert_eq!(run.outcome, Outcome::Ok, "{:?}", run.reason);
+    FetchOrder {
+        flow: Some(FlowPlan {
+            actions: gotos.iter().map(goto).collect(),
+            typos: false,
+        }),
+        ..order(Level::Human)
+    }
 }
 
 fn step(capture: Option<PageResult>, opened_tabs: &[&str]) -> FlowStep {
@@ -396,5 +398,180 @@ async fn a_site_a_flows_step_names_is_counted_once() {
     let page = json!({ "final_url": ELSEWHERE, "documents": [START, ELSEWHERE] });
     flow(&world, &[START, ELSEWHERE], &page, Vec::new()).await;
     assert_eq!(counted(&world), 1);
+    world.shut_down().await;
+}
+
+/// What the only persona's next visit goes by after a flow that came to
+/// `output`: when it leaves, or until when it is refused, and what is known
+/// by then of the persona, of the breakers and of the other site's scout.
+/// With `away`, the flow's attempt cannot be stored at first and its next
+/// try takes until that visit is under way.
+async fn next_visit_after(output: AttemptOutput, away: bool) -> impl PartialEq + std::fmt::Debug {
+    const PACED: &str = "defaults: { pacing: human, active_hours: ignore }\n\
+                         domains:\n  free.example: { robots: ignore }\n  \
+                         other.example: { robots: ignore }\n";
+    let mut world = World::new(1, PACED);
+    let now = world.now();
+    world.backend.set_scout(OTHER, id(0), now).await.unwrap();
+    let served = output.outcome().is_success();
+    let ended = Arc::new(std::sync::Mutex::new(None));
+    let (clock, end) = (Arc::clone(&world.clock), Arc::clone(&ended));
+    world.script.then_with(move |_| {
+        *end.lock().unwrap() = Some(clock.now());
+        output
+    });
+    let saved = Arc::new(Notify::new());
+    if away {
+        world.backend.cut_saves(1);
+        world.backend.hold_saving(Some(Arc::clone(&saved)));
+    }
+    let fetch = |order: FetchOrder| {
+        let pipeline = world.pipeline.clone();
+        tokio::spawn(async move { pipeline.fetch(order).await.unwrap() })
+    };
+    let ran = fetch(FetchOrder {
+        max_retries: Some(0),
+        ..flow_to(&[START])
+    });
+    while ended.lock().unwrap().is_none() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let ended = ended.lock().unwrap().unwrap();
+    // Longer than any gap, shorter than any cooldown.
+    let next = fetch(FetchOrder {
+        patience: Some(Duration::from_mins(10)),
+        ..order(Level::Human)
+    });
+    let mut waited = 0;
+    while world.script.seen().len() < 2 && !next.is_finished() {
+        waited += 1;
+        assert!(waited < 100_000, "the persona never came free");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if away {
+        assert!(!ran.is_finished());
+        assert_eq!(world.backend.attempts(), [], "still being tried");
+    }
+    let known = |domain: &str| world.backend.domain_state(id(0), domain);
+    let states = (known("free.example"), known(OTHER));
+    let breaker = world.backend.facts("free.example").await.unwrap().breaker;
+    let scout = world.backend.scout_of(OTHER);
+    assert_eq!(states.1.is_some(), served, "where it was led is booked");
+    let left = world.script.seen().get(1).map(|seen| seen.at);
+    // A page is not asked for in the moment the one before it is over.
+    assert_eq!(left.is_some(), served);
+    assert!(left.is_none_or(|left| left - ended > chrono::Duration::milliseconds(500)));
+
+    world.backend.hold_saving(None);
+    let release = async {
+        while !(ran.is_finished() && next.is_finished()) {
+            saved.notify_waiters();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    release.await;
+    let (ran, next) = (ran.await.unwrap(), next.await.unwrap());
+    let flows = world.script.seen();
+    let flows = flows.iter().filter(|seen| seen.job.flow.is_some()).count();
+    assert_eq!(flows, 1, "the flow ran once");
+    let stored = world.backend.attempts();
+    let stored = stored.iter().filter(|one| one.request_id == ran.request);
+    assert_eq!(stored.count(), 1);
+    assert_eq!(known(OTHER), states.1, "counted once");
+    world.shut_down().await;
+    (left, next.retry_at, states, breaker, scout)
+}
+
+/// A flow that was led to [`ELSEWHERE`] by a click and ended on its own site.
+fn led_by_a_click() -> AttemptOutput {
+    let page = json!({ "final_url": HOME, "documents": [START, ELSEWHERE, HOME] });
+    let mut output = page_with(START, &page);
+    output.flow = Some(FlowRun {
+        steps: vec![step(None, &[])],
+        ok: true,
+    });
+    output
+}
+
+/// A flow that met a wall no other persona would pass.
+fn walled() -> AttemptOutput {
+    let mut output = blocked(Outcome::SoftBlock, 0.9);
+    let wall = output.classification.block.as_mut().unwrap();
+    wall.block_type = BlockType::new("login_wall").unwrap();
+    output
+}
+
+/// F398: while the write of a flow's attempt is tried again, its persona is
+/// free, and its next visit goes by all the flow did, as if the attempt had
+/// been stored at once: the gap at the site, the day's pages, there and
+/// where the flow was led, a wall's cooldown and the site's breaker.
+#[tokio::test(start_paused = true)]
+async fn a_persona_is_free_and_paced_while_its_flows_attempt_is_tried_again() {
+    let stored = next_visit_after(led_by_a_click(), false).await;
+    assert_eq!(next_visit_after(led_by_a_click(), true).await, stored);
+    let stored = next_visit_after(walled(), false).await;
+    assert_eq!(next_visit_after(walled(), true).await, stored);
+}
+
+/// F398: a database that is away for a few seconds is away for all that is
+/// written of a flow. Nothing of it is lost, and nothing is counted twice
+/// because the write after it failed.
+#[tokio::test(start_paused = true)]
+async fn what_a_flow_did_is_booked_once_when_the_database_is_back() {
+    // The site's record of the persona, its breaker, and the other site's.
+    for (output, cut) in [
+        (walled(), vec![true, false, true]),
+        (led_by_a_click(), vec![true, false, true]),
+    ] {
+        let served = output.outcome().is_success();
+        let mut world = world(1).await;
+        world.script.then(output);
+        world.backend.cut_saves(3);
+        world.backend.cut_bookings(&cut);
+        let run = world
+            .pipeline
+            .fetch(FetchOrder {
+                max_retries: Some(0),
+                ..flow_to(&[START])
+            })
+            .await
+            .unwrap();
+        assert_eq!(run.outcome.is_success(), served);
+        assert_eq!(world.backend.attempts().len(), 1);
+        let state = world.backend.domain_state(id(0), "free.example").unwrap();
+        assert_eq!(state.requests_today, 1);
+        assert_eq!(state.last_outcome, Some(run.outcome));
+        assert_eq!(state.block_count_24h, u32::from(!served));
+        assert_eq!(state.cooldown_until.is_some(), !served);
+        let breaker = world.backend.facts("free.example").await.unwrap().breaker;
+        assert_eq!(breaker.is_some(), !served);
+        assert_eq!(counted(&world), u32::from(served));
+        assert_eq!(world.backend.scout_of(OTHER).is_none(), served);
+        world.shut_down().await;
+    }
+}
+
+/// What a flow's attempt says of its own site's health is known though the
+/// page it read of another site could not be booked.
+#[tokio::test(start_paused = true)]
+async fn a_page_elsewhere_that_cannot_be_booked_hides_no_server_error() {
+    let mut world = world(1).await;
+    for _ in 0..world.config.scheduler.server_errors.after {
+        let mut output = led_by_a_click();
+        output.classification = server_error(503).classification;
+        output.courtesy = Courtesy::ServerError;
+        world.script.then(output);
+        world.backend.cut_bookings(&[false, true]);
+        let order = FetchOrder {
+            max_retries: Some(0),
+            ..flow_to(&[START])
+        };
+        world.pipeline.fetch(order).await.unwrap_err();
+    }
+    assert_eq!(counted(&world), 0);
+    let pause = world
+        .scheduler
+        .server_error_pause("free.example", world.now());
+    assert!(pause.is_some());
     world.shut_down().await;
 }

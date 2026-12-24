@@ -204,11 +204,8 @@ impl Pipeline {
         mut course: Course,
         stop: Option<&Stop>,
     ) -> Result<Result<Course, Ran>, SchedulerError> {
-        if course.order.scout {
-            return Ok(Ok(course));
-        }
-        if course.order.flow.is_some() {
-            self.read_in_a_flow(&course).await?;
+        // What a flow read elsewhere was written down with its attempt.
+        if course.order.scout || course.order.flow.is_some() {
             return Ok(Ok(course));
         }
         // An attempt before this one may have been led elsewhere.

@@ -401,6 +401,24 @@ impl Verdicts {
         trial: bool,
         breaker: &BreakerRules,
     ) -> Result<Settled, SchedulerError> {
+        let cooldown = self
+            .settle_persona(persona, domain, outcome, penalty)
+            .await?;
+        let breaker = self
+            .settle_breaker(domain, outcome, penalty.is_some(), trial, breaker)
+            .await?;
+        Ok(Settled { cooldown, breaker })
+    }
+
+    /// The first half of [`Self::settle`]: what the persona's state on the
+    /// domain remembers, and the cooldown it gets.
+    pub(crate) async fn settle_persona(
+        &self,
+        persona: (PersonaId, &Seed),
+        domain: &str,
+        outcome: Outcome,
+        penalty: Option<&AttemptVerdict>,
+    ) -> Result<Option<Duration>, SchedulerError> {
         let at = self.clock.now();
         let (id, seed) = persona;
         let cooldown = penalty.and_then(|verdict| self.cooldown(seed, domain, verdict, at));
@@ -409,7 +427,20 @@ impl Verdicts {
         self.backend
             .record_outcome(id, domain, recorded, cooldown, at)
             .await?;
-        let change = if penalty.is_some() {
+        Ok(cooldown)
+    }
+
+    /// The second half of [`Self::settle`]: what the domain's breaker counts.
+    pub(crate) async fn settle_breaker(
+        &self,
+        domain: &str,
+        outcome: Outcome,
+        turned_away: bool,
+        trial: bool,
+        breaker: &BreakerRules,
+    ) -> Result<BreakerChange, SchedulerError> {
+        let at = self.clock.now();
+        let change = if turned_away {
             let change = self.backend.breaker_block(domain, breaker, at).await?;
             if let BreakerChange::Opened { until } = change {
                 self.alerts.raise(
@@ -440,10 +471,7 @@ impl Verdicts {
         } else {
             BreakerChange::Unchanged
         };
-        Ok(Settled {
-            cooldown,
-            breaker: change,
-        })
+        Ok(change)
     }
 
     /// Ends the trial a flow took of a later site's half-open breaker when

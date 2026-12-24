@@ -653,6 +653,30 @@ async fn that_a_flow_ran_is_written_down_whatever_else_fails() {
         .await
         .unwrap();
     assert_eq!(written, 3);
+
+    // Nor does it take the other tries from the attempt, when the database
+    // could not be reached for the first (F398).
+    for statement in [
+        "DROP TRIGGER refuse ON persona_domain_state",
+        "DELETE FROM persona_domain_state",
+        "CREATE TRIGGER refuse BEFORE UPDATE ON persona_domain_state FOR EACH ROW
+         WHEN (NEW.last_outcome IS DISTINCT FROM OLD.last_outcome) EXECUTE FUNCTION refuse()",
+        "CREATE OR REPLACE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('saves') <= 3 THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
+             RETURN NEW;
+         END $$",
+        "ALTER SEQUENCE saves RESTART",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let error = lab.pipeline.fetch(flow(&search())).await.unwrap_err();
+    assert!(!error.is_store_unreachable(), "{error:?}");
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM attempts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 4);
     lab.shut_down().await;
 }
 
