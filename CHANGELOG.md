@@ -89,6 +89,10 @@ version's date is the day, in UTC, its tag was made.
   contradicted (ADR 0009). In the sidecar's contract `inject`,
   `script_sha256` and the error `cross_os_claim_disabled` are gone; another
   claim is `invalid_request`.
+- **An old copy of the probe page fails the self-test.** It got a warning for
+  what it does not report. Now the new check `probe.complete` names every
+  missing value and fails, and a persona whose self-test fails is cooled. If
+  you host a copy of `tests/fixtures/site/probe/`, update it before Kage.
 
 ### Added
 
