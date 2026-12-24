@@ -1097,41 +1097,6 @@ impl Planner {
         }
     }
 
-    /// What [`Self::plan`] would say of `work` for the end of its caller's
-    /// wait ([`Work::wall_ends`]) if it were queued now: the moment the
-    /// first persona may read, when each that may take it is kept from it
-    /// until after that end. For whoever has something to ask of the site
-    /// before the work is queued. `facts` are those of
-    /// [`Self::domains_of`]. `None` too where the work would be refused for
-    /// another reason: nothing may be fetched, or a site of it is paused.
-    pub fn out_past_wall(
-        &mut self,
-        now: DateTime<Utc>,
-        work: &Work,
-        facts: &HashMap<String, DomainFacts>,
-    ) -> Option<DateTime<Utc>> {
-        self.note_days(now, hours_matter(work));
-        self.note_redirect_cools(now, facts);
-        let known = facts.get(&work.domain)?;
-        let legs = leg_facts(work, facts, &HashSet::new())?;
-        let paused = |known: &DomainFacts, rules: &BreakerRules| {
-            let admission = known.breaker.as_ref().map(|it| it.admission(now, rules));
-            matches!(admission, Some(Admission::Paused { .. }))
-        };
-        let mut later = work.legs.iter().zip(&legs);
-        if self.stop.is_some()
-            || paused(known, &self.breaker_rules(work))
-            || later.any(|(leg, known)| paused(known, &self.leg_breaker_rules(leg)))
-        {
-            return None;
-        }
-        let queued = Queued {
-            work: work.clone(),
-            since: now,
-        };
-        self.barred_past_wall(now, &queued, (known, &legs))
-    }
-
     /// The moment the first persona may take the work, when its caller
     /// stops waiting before any of them is let back to its sites
     /// ([`Work::wall_ends`]). `None` when one is before that, or is kept
