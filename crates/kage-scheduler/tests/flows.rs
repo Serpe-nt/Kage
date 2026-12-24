@@ -922,6 +922,55 @@ async fn a_flow_whose_tab_went_away_runs_again_only_where_nothing_is_done_twice(
     }
 }
 
+/// F388: before a flow clicks or types for the first time, that it does is
+/// written down; one that only reads asks for nothing.
+#[tokio::test]
+async fn a_flow_that_acts_is_marked_and_one_that_reads_is_not() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let reads = json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "scroll", "depth": 0.5 },
+        { "action": "extract", "capture": document() },
+    ]);
+    for (steps, permits) in [(&reads, 0), (&search(), 1)] {
+        let report = lab.pipeline.fetch(flow(steps)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+        let acted = lab.store().requests().has_acted(report.request).await;
+        assert_eq!(acted.unwrap(), permits == 1, "{steps}");
+        assert_eq!(report.last.unwrap().acted, permits == 1, "{steps}");
+        let given = lab.chromium.with(|sidecar| sidecar.permitted.len());
+        assert_eq!(given, permits, "{steps}");
+    }
+    lab.shut_down().await;
+}
+
+/// F388: a flow that was let act too late has sent nothing. It loses its
+/// mark and is run again, and the attempt says why.
+#[tokio::test]
+async fn a_flow_that_was_not_let_act_in_time_has_not_acted() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| {
+        sidecar.gives_up = true;
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 1, "error": "flow_not_permitted: Kage did not let the flow act in time" },
+        }));
+    });
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..flow(&search())
+    };
+
+    let report = lab.pipeline.fetch(order).await.unwrap();
+
+    assert_eq!(report.reason.as_deref(), Some("flow_not_permitted"));
+    let last = report.last.unwrap();
+    assert!(!last.acted && last.classification.retryable);
+    assert_eq!(last.courtesy, Courtesy::NotTheSite);
+    let acted = lab.store().requests().has_acted(report.request).await;
+    assert!(!acted.unwrap());
+    lab.shut_down().await;
+}
+
 /// F304: a page or a flow whose answer is longer than Kage reads of one
 /// ended `sidecar_error` and was made again by the next persona, twice, a
 /// flow's click included. It is made once. The persona has read a page of the

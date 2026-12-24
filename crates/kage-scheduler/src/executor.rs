@@ -52,6 +52,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -85,6 +86,7 @@ use kage_http::{
 use kage_persona::identity::http_spec;
 use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
 use kage_proxy::PoolError;
+use kage_store::repo::Lease;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
 use url::Url;
@@ -103,29 +105,6 @@ pub struct FlowPlan {
     pub actions: Vec<FlowAction>,
     /// Whether typed text gets the occasional typo.
     pub typos: bool,
-}
-
-impl FlowPlan {
-    /// Whether a flow that began its first `begun` steps did something its
-    /// page hears, beyond being loaded and read: what it did (an order, a
-    /// form sent) may not be done twice by itself (F336).
-    fn acted(&self, begun: usize) -> bool {
-        self.actions.iter().take(begun).any(|action| match action {
-            FlowAction::Click { .. }
-            | FlowAction::Hover { .. }
-            | FlowAction::Type { .. }
-            | FlowAction::Press { .. }
-            | FlowAction::Scroll { .. }
-            | FlowAction::Select { .. }
-            | FlowAction::Back { .. } => true,
-            FlowAction::Goto { .. }
-            | FlowAction::WaitFor { .. }
-            | FlowAction::Extract { .. }
-            | FlowAction::Screenshot { .. }
-            | FlowAction::Pdf { .. }
-            | FlowAction::Assert { .. } => false,
-        })
-    }
 }
 
 /// One finished step of a flow.
@@ -363,6 +342,11 @@ pub(crate) fn same_page(one: &Url, other: &Url) -> bool {
 /// that is no wall: the script's failure, which is not tried again.
 pub const FLOW_STEP_FAILED: &str = "flow_step_failed";
 
+/// Why an attempt ended whose flow was about to act for the first time and
+/// was not let: Kage could not write down in time that it does, or no longer
+/// holds its job. Nothing was sent, and it is tried again (F388).
+const FLOW_NOT_PERMITTED: &str = "flow_not_permitted";
+
 /// Reads what a failed step means from its error. A `goto` that did not
 /// arrive names the navigation error the sidecar classified; everything
 /// else (a selector that is not there, an assertion, the step's own time)
@@ -397,6 +381,12 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
             courtesy: Courtesy::ServerError,
             retryable: true,
         },
+        FLOW_NOT_PERMITTED => StepFailure {
+            outcome: Outcome::ProviderError,
+            reason: FLOW_NOT_PERMITTED,
+            courtesy: Courtesy::NotTheSite,
+            retryable: true,
+        },
         _ => StepFailure {
             outcome: Outcome::ProviderError,
             reason: FLOW_STEP_FAILED,
@@ -410,15 +400,9 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
 /// is not tried again (F336).
 pub(crate) const TAB_CLOSED: &str = "tab_closed";
 
-/// Why an attempt ended whose browser ended before the flow had done anything
-/// its page hears: it is tried again (F336).
+/// Why an attempt ended whose browser ended before the flow was done: it is
+/// tried again (F336), unless the flow had acted ([`AttemptOutput::acted`]).
 const BROWSER_ENDED: &str = "browser_ended";
-
-/// Why an attempt ended whose flow was cut off, by no doing of its site or
-/// its script, once it had acted on a page: it is not tried again. A reason
-/// of its own, as a stored attempt says nothing else of how far its flow came
-/// (F336).
-pub(crate) const FLOW_INTERRUPTED: &str = "flow_interrupted";
 
 /// Why an attempt ended whose page or flow the sidecar answered with more
 /// than Kage reads of an answer ([`kage_browser::MAX_ANSWER_BYTES`]). It is
@@ -446,20 +430,18 @@ impl Gone {
         }
     }
 
-    /// What it means for an attempt whose flow `acted` or did not: no
-    /// failure of the site's or the script's. A page that closes its tab
-    /// closes the next persona's too; a browser that ended says nothing of
-    /// the page, and the flow runs again where that does nothing twice.
-    fn failure(self, acted: bool) -> StepFailure {
+    /// What it means for the attempt: no failure of the site's or the
+    /// script's. A page that closes its tab closes the next persona's too; a
+    /// browser that ended says nothing of the page.
+    fn failure(self) -> StepFailure {
         StepFailure {
             outcome: Outcome::ProviderError,
             reason: match self {
                 Self::Tab => TAB_CLOSED,
-                Self::Browser if acted => FLOW_INTERRUPTED,
                 Self::Browser => BROWSER_ENDED,
             },
             courtesy: Courtesy::NotTheSite,
-            retryable: self == Self::Browser && !acted,
+            retryable: self == Self::Browser,
         }
     }
 }
@@ -467,14 +449,13 @@ impl Gone {
 /// Why a flow did not do what was asked, whatever the page it stopped on
 /// looks like: a step failed, or its tab was gone before the last page was
 /// read, though every step had succeeded. `None` for a flow that did.
-fn flow_failure(plan: &FlowPlan, flow: &FlowRun, page: &PageResult) -> Option<StepFailure> {
-    let acted = plan.acted(flow.steps.len());
+fn flow_failure(flow: &FlowRun, page: &PageResult) -> Option<StepFailure> {
     let Some(failed) = flow.failed() else {
         let error = page.error.as_ref()?;
-        return Gone::of(&error.message).map(|gone| gone.failure(acted));
+        return Gone::of(&error.message).map(Gone::failure);
     };
     let error = failed.error.as_deref().unwrap_or_default();
-    Some(Gone::of(error).map_or_else(|| step_failure(error, page), |gone| gone.failure(acted)))
+    Some(Gone::of(error).map_or_else(|| step_failure(error, page), Gone::failure))
 }
 
 /// A browser attempt that did not come to a page: what it ended with. Its
@@ -761,6 +742,9 @@ pub struct AttemptJob {
     /// The flow a browser attempt runs in place of loading `url`, which
     /// is then where the flow starts.
     pub flow: Option<FlowPlan>,
+    /// The lease the request's job is held under: a flow is let act only
+    /// while it is (F388). `None` for the request of no job.
+    pub lease: Option<Lease>,
     /// How the persona arrives, when whoever asks knows what it has been
     /// reading; `None` leaves it to the path: a typed address in a
     /// browser, the page before as `Referer` on the http path.
@@ -826,6 +810,10 @@ pub struct AttemptOutput {
     /// was made, or as its first tunnel was kept from the site: it failed, and
     /// asked no site for anything (F422, F439, F450, F459). Never returned.
     pub unopened: bool,
+    /// Whether the attempt's flow was let act (F388): `requests.acted_at`
+    /// says so, or nobody can tell that it did not act. The request is not
+    /// tried again then, whatever the attempt came to. Never returned.
+    pub acted: bool,
 }
 
 impl AttemptOutput {
@@ -850,6 +838,7 @@ impl AttemptOutput {
             asked: Vec::new(),
             asked_by: Vec::new(),
             unopened: false,
+            acted: false,
         }
     }
 
@@ -884,6 +873,7 @@ impl AttemptOutput {
             asked: Vec::new(),
             asked_by: Vec::new(),
             unopened: false,
+            acted: false,
         }
     }
 
@@ -2546,6 +2536,7 @@ impl PathExecutor {
             asked: Vec::new(),
             asked_by: Vec::new(),
             unopened: false,
+            acted: false,
         }
     }
 
@@ -2717,6 +2708,7 @@ impl PathExecutor {
             asked: Vec::new(),
             asked_by: Vec::new(),
             unopened: false,
+            acted: false,
         }
     }
 
@@ -2800,20 +2792,68 @@ impl PathExecutor {
         output
     }
 
+    /// Lets the flow that asked with `permit` act, once it is written down
+    /// that it does (F388). Where that cannot be written, or the job is not
+    /// this process's any more, the flow is left waiting: it gives up by
+    /// itself and has sent nothing. `acted` says afterwards whether the flow
+    /// may have acted.
+    async fn let_act(
+        &self,
+        job: &AttemptJob,
+        context: uuid::Uuid,
+        permit: uuid::Uuid,
+        acted: &AtomicBool,
+    ) {
+        let requests = self.manager.store().requests();
+        let now = self.manager.clock().now();
+        match requests.mark_acted(job.request, job.lease, now).await {
+            Ok(true) => acted.store(true, Ordering::Relaxed),
+            Ok(false) => {
+                tracing::warn!(request = %job.request, "a flow asked to act that has ended or acted before; it is not let");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(request = %job.request, %error, "that a flow acts could not be written; it is not let");
+                return;
+            }
+        }
+        let sidecar = self.manager.sidecars().of(job.persona.engine);
+        match sidecar.permit_flow(context, permit).await {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) if error.was_not_done() => {}
+            Err(error) => {
+                tracing::warn!(request = %job.request, %error, "whether a flow was let act is not known; it counts as having acted");
+                return;
+            }
+        }
+        // It had given up, and sends nothing any more.
+        match requests.unmark_acted(job.request, job.lease).await {
+            Ok(()) => acted.store(false, Ordering::Relaxed),
+            Err(error) => {
+                tracing::warn!(request = %job.request, %error, "a flow that did not act stays marked as one that did");
+            }
+        }
+    }
+
     /// The flow of a browser attempt, run in the persona's context: the
     /// steps as the sidecar reported them and the page the flow ended on,
-    /// every capture checked against the SSRF guard.
+    /// every capture checked against the SSRF guard. `acted` says whether it
+    /// was let act.
     async fn flow(
         &self,
         job: &AttemptJob,
         plan: &FlowPlan,
         context: uuid::Uuid,
+        acted: &AtomicBool,
     ) -> Result<(Box<PageResult>, BehaviorApplied, FlowRun), Failed> {
         let (request, behavior) = flow_for(job, plan, &self.browser);
         let sidecar = self.manager.sidecars().of(job.persona.engine);
         let mark = self.denials_mark();
         let asked = ask_waiting(sidecar, context, job.timeout + BROWSER_GRACE, || {
-            sidecar.flow(context, &request)
+            sidecar.flow(context, &request, |permit| {
+                self.let_act(job, context, permit, acted)
+            })
         })
         .await;
         let events = match asked {
@@ -2853,6 +2893,8 @@ impl PathExecutor {
                     opened_tabs,
                 }),
                 FlowEvent::Final { ok, result, .. } => last = Some((ok, Box::new(result))),
+                // The client answers it and returns none.
+                FlowEvent::Acts { .. } => {}
             }
         }
         let Some((ok, mut page)) = last else {
@@ -2910,7 +2952,7 @@ impl PathExecutor {
     }
 
     #[allow(clippy::too_many_lines)] // One attempt in a browser, from its context to its verdict.
-    async fn browser(&self, job: &AttemptJob) -> AttemptOutput {
+    async fn browser(&self, job: &AttemptJob, acted: &AtomicBool) -> AttemptOutput {
         let persona = &job.persona;
         let (proxy, endpoint) = match self.manager.egress(persona, Via::Browser).await {
             Ok(route) => route,
@@ -2976,7 +3018,7 @@ impl PathExecutor {
         }
 
         let loaded = match &job.flow {
-            Some(plan) => self.flow(job, plan, context).await,
+            Some(plan) => self.flow(job, plan, context, acted).await,
             None => self
                 .navigate(job, context)
                 .await
@@ -3032,9 +3074,9 @@ impl PathExecutor {
             _ => courtesy_of(classification.outcome, status),
         };
         // A wall the flow stopped on is told as one.
-        if let Some(plan) = &job.flow
+        if job.flow.is_some()
             && !classification.outcome.is_block()
-            && let Some(stopped) = flow_failure(plan, &flow, &page)
+            && let Some(stopped) = flow_failure(&flow, &page)
         {
             classification = unanswered(stopped.outcome, stopped.reason);
             classification.retryable = stopped.retryable;
@@ -3117,6 +3159,7 @@ impl PathExecutor {
             asked: Vec::new(),
             asked_by: Vec::new(),
             unopened: false,
+            acted: false,
         }
     }
 
@@ -3197,15 +3240,17 @@ impl AttemptExecutor for PathExecutor {
             .as_ref()
             .map(|meter| meter.label(job.persona.id, &job.domain));
         let started = tokio::time::Instant::now();
+        let acted = AtomicBool::new(false);
         let output = match job.render {
             Render::Http => self.http(job).await,
-            Render::Browser => self.browser(job).await,
+            Render::Browser => self.browser(job, &acted).await,
         };
         let caller = Caller::Persona(job.persona.id);
         let proxy = Some(job.persona.proxy_id);
         let mut output = self.whose(output, (caller, &job.url), proxy, started);
         let of = (job.persona.id, &job.url, job.render);
         output.unopened |= kept_out(self.meter.as_deref(), &output, of, started);
+        output.acted = acted.into_inner();
         output
     }
 
