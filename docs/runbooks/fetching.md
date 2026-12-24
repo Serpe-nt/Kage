@@ -200,14 +200,12 @@ pages redirect to another site of the same owner, which then wants a
 policy of its own.
 
 What a browser's page went through is the list of its tab's documents
-(`documents` of the sidecar's page result, contract 1.11.0): each
+(`documents` of the sidecar's page result): each
 redirect's hop, each page a script, a `meta` refresh or a form sent the
 tab to, and the one the page was read from. An address a page's script
 only wrote into the address bar (`history.pushState`) asked for nothing
-and is not judged, with three exceptions, where a single-page site that
-moves its address to a disallowed path is refused: a sidecar of before
-1.11.0 names no documents (upgrade the sidecar with Kage: one of before
-1.10.0 refuses most level 3 pages altogether, "Upgrading Kage"); a list that was
+and is not judged, with two exceptions, where a single-page site that
+moves its address to a disallowed path is refused: a list that was
 cut (`documents_truncated`: more than 64 documents, an address of more
 than 8192 characters, a page that did not say which document it is, or one
 that moved on while it was read) may leave that address out (a page that
@@ -339,28 +337,18 @@ without your settings and without a policy directory of your own.
    ```
 
 **Never keep a sidecar of the old release.** Without the build of step 1,
-`up` starts the `:dev` images that are there, whatever is checked out. A
-sidecar with a contract of before 1.10.0 (2.1.0 has 1.9.0) refuses every
-level 3 page and warm-up visit for which Kage may answer a consent
-dialog, which is all of them unless the site's policy says `consent: leave` or the policy
-directory has no recognisers. Each such attempt ends `provider_error`
-with `sidecar_error`, and so does the page, unless a persona of the other
-engine, whose sidecar is new, takes a retry. A refused warm-up visit does
-not count: the persona tries it again after
-`personas.warmup.gap.median` (25 minutes), and is `ready` after
-`personas.warmup.max_wait` (12 hours) without having visited anything. The
-log warns `the sidecar is older than Kage` with the engine and both
-contracts, and `/readyz` names the engine in `outdated_sidecars`; it says
-`ready` all the same, so that an upgrade under way is not stopped.
-
-For the release after 2.2 the limit is contract 1.13.0, and 2.2.0 has
-1.11.0. A sidecar of before 1.13.0 refuses every warm-up visit, every page
-at level 2 or 3 that asks for neither `dom` nor `raw`, and some that set
-`max_body_bytes`, with the same `sidecar_error`. Other pages work, so a
-fetch that succeeds does not show that the sidecars are new. This does:
+`up` starts the `:dev` images that are there, whatever is checked out. Kage
+and its sidecars speak one contract, and Kage asks nothing of a sidecar
+that speaks another, older or newer. Every page at level 2 or 3 of a
+persona of that engine ends `provider_error` with `other_contract` (one of
+the other engine may take a retry), no persona is generated for it, and
+no warm-up visit is made. The log says `the sidecar speaks another
+contract than Kage` with the engine and both versions, and `/readyz` lists
+the sidecar in `mismatched_sidecars`; with no sidecar of the release it is
+`503`. Levels 0 and 1 go on. After an upgrade, look:
 
 ```bash
-curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complete upgrade
+curl -s http://127.0.0.1:8080/readyz   # "mismatched_sidecars": [] after a complete upgrade
 ```
 
 **Before the first start of 2.2** (step 3):

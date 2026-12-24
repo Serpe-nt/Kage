@@ -7,6 +7,27 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Breaking
+
+- **Kage and its sidecars must be of the same release.** The sidecar
+  contract is 2.0.0, and Kage works only with a sidecar that speaks its own
+  version, whether the other one is older or newer. Before, an older sidecar
+  was used for what it still understood. Now nothing is asked of it: a page
+  at level 2 or 3 ends `provider_error` with the new reason
+  `other_contract`, and the log and an admin request name both versions.
+  Build and start the sidecars together with Kage.
+- **`/readyz`: `outdated_sidecars` is now `mismatched_sidecars`.** Each entry
+  has `engine`, `sidecar_contract` and `kage_contract`. Such a sidecar no
+  longer counts for `checks.sidecar`, so `/readyz` is `503` when no sidecar
+  of this release answers.
+- **Contract 2.0.0, for whoever calls a sidecar directly.** Fields that were
+  optional for the sake of older sidecars are required, `null` where a visit
+  has none: of a page `documents`, `documents_truncated`,
+  `documents_unanswered`, `unanswered_url`, `download`, `missing`,
+  `capture_notes` and its behavior's `consent`; `opened_tabs` of a flow's
+  step; `attempts` of a self-test's page; the settings lists of `consent`;
+  and `generator` of a persona to generate, which Firefox needs by name.
+
 ### Added
 
 - **A page's script can ask another origin at level 1 (F32).** A `fetch` or
@@ -104,7 +125,7 @@ version's date is the day, in UTC, its tag was made.
   time is over is a `timeout`, as at level 1. Other files a page saves go on
   as before, up to 10 MB each and 40 MB together per browser. The name is the site's words:
   do not use it as a path. No file stays in the browser's directory after
-  its request. Sidecar contract 1.13.0: upgrade the sidecars with Kage.
+  its request.
   Cached results of earlier releases are not served any more: one kept of
   a file has no body, and nothing in it says so.
 - **A result says what it lacks (F266).** `missing` lists each part
