@@ -306,6 +306,7 @@ pub(super) struct AttemptRow {
     seed: Option<String>,
     reason: Option<String>,
     patience_ms: Option<i64>,
+    is_final: bool,
 }
 
 impl TryFrom<AttemptRow> for Attempt {
@@ -336,6 +337,7 @@ impl TryFrom<AttemptRow> for Attempt {
                 .patience_ms
                 .map(|millis| to_u64((TABLE, "patience_ms"), millis))
                 .transpose()?,
+            is_final: row.is_final,
         })
     }
 }
@@ -353,9 +355,9 @@ impl AttemptRepo<'_> {
         sqlx::query!(
             "INSERT INTO attempts (id, request_id, n, persona_id, engine, exit, render, started_at,
                                    finished_at, status, final_url, outcome, block, timing, seed,
-                                   reason, patience_ms, truncated, redirects)
+                                   reason, patience_ms, truncated, redirects, is_final)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19)",
+                     $18, $19, $20)",
             attempt.id.as_uuid(),
             attempt.request_id.as_uuid(),
             to_i32((TABLE, "n"), attempt.n)?,
@@ -378,6 +380,7 @@ impl AttemptRepo<'_> {
                 .transpose()?,
             attempt.truncated,
             &attempt.redirects,
+            attempt.is_final,
         )
         .execute(&mut *transaction)
         .await?;
@@ -398,7 +401,7 @@ impl AttemptRepo<'_> {
             AttemptRow,
             "SELECT id, request_id, n, persona_id, engine, exit, render, started_at, finished_at,
                     status, final_url, redirects, truncated, outcome, block, timing, seed,
-                    reason, patience_ms
+                    reason, patience_ms, is_final
              FROM attempts WHERE request_id = $1 ORDER BY n",
             request_id.as_uuid(),
         )
