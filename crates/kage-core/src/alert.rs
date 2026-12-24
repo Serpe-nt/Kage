@@ -1,9 +1,10 @@
 //! Operator alerts: conditions that need a human, raised by any subsystem
 //! and delivered through an [`AlertSink`].
 //!
-//! The first alert was a policy file that fails validation on reload (spec
-//! §17). The proxy pool adds its own kinds (spec §7); later milestones add
-//! more (missing wreq profile, self-test regressions).
+//! A policy file that fails validation on reload raises one (spec §17), and
+//! so do the proxy pool (spec §7), the self-tests, a browser major without
+//! an http profile, a persona that could not be generated, a paused domain
+//! and the bandwidth budget.
 
 use std::sync::{Mutex, PoisonError};
 
