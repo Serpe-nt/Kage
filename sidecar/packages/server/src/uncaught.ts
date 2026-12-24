@@ -12,8 +12,11 @@ const LAST_WORDS = 'an error nobody caught ends the sidecar';
 const MAX_MESSAGE = 2000;
 const MAX_STACK = 8000;
 
-/** The line for an error, which may be anything and may throw as it is read. */
-function lastLine(thrown: unknown): string {
+/**
+ * The line that says why the process ends, for an error that may be anything
+ * and may throw as it is read.
+ */
+export function lastLine(thrown: unknown, message: string): string {
   try {
     const text = inspect(thrown, { customInspect: false });
     const error = {
@@ -23,9 +26,9 @@ function lastLine(thrown: unknown): string {
       // no JSON of the error could be written then.
       stack: text.slice(0, MAX_STACK),
     };
-    return line('FATAL', { error }, LAST_WORDS);
+    return line('FATAL', { error }, message);
   } catch {
-    return line('FATAL', {}, LAST_WORDS);
+    return line('FATAL', {}, message);
   }
 }
 
@@ -39,7 +42,7 @@ function lastLine(thrown: unknown): string {
  */
 export function logUncaught(): void {
   process.on('uncaughtException', (thrown: unknown) => {
-    process.stderr.write(`${lastLine(thrown)}\n`);
+    process.stderr.write(`${lastLine(thrown, LAST_WORDS)}\n`);
     process.exit(1);
   });
 }

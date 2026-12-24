@@ -324,7 +324,9 @@ version's date is the day, in UTC, its tag was made.
   the address asked for is in the store. What a caller is answered is as it was.
 - **An error nobody caught ends a sidecar with a line of its log.** It has the
   shape of every other line, the level `FATAL` and the error under
-  `fields.error`, on standard error. The exit code is 1, as before.
+  `fields.error`, on standard error. The exit code is 1, as before. A sidecar
+  that cannot start says why in such a line too, no longer in a plain
+  sentence (`sidecar failed to start: …`).
 
 ### Fixed
 
