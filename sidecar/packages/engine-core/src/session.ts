@@ -1022,33 +1022,18 @@ const boxExpression = (find: string) => `(() => {
 
 /**
  * A selector the session understands besides CSS: the link an entry clicks.
- * What follows the prefix is JSON: the target, and how the link is
- * recognized ({@link LinkMode}, see {@link linkExpression}).
+ * What follows the prefix is the target (see {@link linkExpression}).
  */
 const LINK_PREFIX = 'kage-link:';
-
-/**
- * How an entry recognizes its link: `exact`, a link to the target itself
- * (the `link` entry); `host`, that one or else a link to another page of
- * the target's site (a result of a `search_engine` entry).
- */
-type LinkMode = 'exact' | 'host';
 
 /** An address as a link is compared by: without its fragment, and without the slash a path may end on. */
 const PLAIN = `(url) => url.origin + url.pathname.replace(/\\/$/, '') + url.search`;
 
-/**
- * Statements that define, for a target, `exactly(url)`: whether an address
- * is the target as a link is compared ({@link PLAIN}); and `leads(url)`:
- * whether a link to it is one the entry may click, by {@link LinkMode}. A
- * result leads to the target's site from a page of another site.
- */
-const leadsTo = (target: string, mode: LinkMode) => `
+/** Statements that define `leads(url)`: whether an address is the target as a link is compared ({@link PLAIN}). */
+const leadsTo = (target: string) => `
   const plain = ${PLAIN};
-  const wanted = new URL(${JSON.stringify(target)});
-  const exactly = (url) => plain(url) === plain(wanted);
-  const onSite = (url) => url.hostname === wanted.hostname && url.hostname !== location.hostname;
-  const leads = (url) => exactly(url) || (${JSON.stringify(mode === 'host')} && onSite(url));
+  const wanted = plain(new URL(${JSON.stringify(target)}));
+  const leads = (url) => plain(url) === wanted;
 `;
 
 /**
@@ -1110,42 +1095,38 @@ export const READ_LINKS = `(() => {
  * Finds the link a reader would click to get to the target, and gives the
  * box to aim at: of the anchors a reader can see ({@link SEEN}) that lead
  * on in this tab (not a download, not another window), the first to
- * exactly that address, or with `host` when there is none the first that
- * leads to the target's site ({@link leadsTo}); and of its boxes the
- * largest. A link that runs over two lines has two boxes, and the
- * rectangle around both holds text that is no part of it.
+ * that address ({@link leadsTo}); and of its boxes the largest. A link that
+ * runs over two lines has two boxes, and the rectangle around both holds
+ * text that is no part of it.
  */
-function linkExpression(target: string, mode: LinkMode): string {
+function linkExpression(target: string): string {
   return `(() => {
     if (!document.documentElement) return null;
     ${SEEN}
-    ${leadsTo(target, mode)}
+    ${leadsTo(target)}
     const href = ${HREF};
     const base = document.querySelector('base[target]');
     const here = (anchor) => {
       const name = (anchor.getAttribute('target') || (base && base.getAttribute('target')) || '').toLowerCase();
       return !anchor.hasAttribute('download') && ['', '_self', '_top', '_parent'].includes(name);
     };
-    const first = (wanted) => {
-      for (const anchor of document.querySelectorAll('a[href]')) {
-        let url;
-        try { url = href(anchor); } catch (error) { continue; }
-        if (!wanted(url) || !here(anchor)) continue;
-        const seen = boxes(anchor);
-        if (seen.length === 0) continue;
-        const box = seen.reduce((best, rect) => (rect.width * rect.height > best.width * best.height ? rect : best));
-        return { x: box.x, y: box.y, width: box.width, height: box.height };
-      }
-      return null;
-    };
-    return first(exactly) || first(leads);
+    for (const anchor of document.querySelectorAll('a[href]')) {
+      let url;
+      try { url = href(anchor); } catch (error) { continue; }
+      if (!leads(url) || !here(anchor)) continue;
+      const seen = boxes(anchor);
+      if (seen.length === 0) continue;
+      const box = seen.reduce((best, rect) => (rect.width * rect.height > best.width * best.height ? rect : best));
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
+    }
+    return null;
   })()`;
 }
 
 /** Whether what lies at a point of the viewport is a link the entry may click ({@link leadsTo}), or a part of one. */
-function linkAtExpression(target: string, mode: LinkMode, at: Point): string {
+function linkAtExpression(target: string, at: Point): string {
   return `(() => {
-    ${leadsTo(target, mode)}
+    ${leadsTo(target)}
     const href = ${HREF};
     const hit = document.elementFromPoint(${Math.round(at.x)}, ${Math.round(at.y)});
     const anchor = hit && typeof hit.closest === 'function' ? hit.closest('a[href]') : null;
@@ -1894,15 +1875,12 @@ export class PageSession {
   /** Whether more documents came since {@link readingFrom} than a result names. */
   private readingCut = false;
   /**
-   * How an entry is on its way to the click that asks for the target, and
-   * `null` from the click on (F53). `loads`: the page to start from is
-   * loaded because Kage names it, and nothing until the click is a page the
-   * visit went through. `in the tab`: the visit starts from a page the tab
-   * holds; what the browser asks the site for on the way back to it is
-   * listed, since only the browser knows what an entry of its history asks
-   * for.
+   * Whether an entry is on its way to the click that asks for the target
+   * (F53). What the browser asks the site for on the way back to the page
+   * that holds the link is listed, since only the browser knows what an
+   * entry of its history asks for.
    */
-  private entering: 'loads' | 'in the tab' | null = null;
+  private entering = false;
   /**
    * The addresses of the documents this tab was answered with, as
    * {@link plainAddress} writes them, the latest last: what the tab can
@@ -4066,7 +4044,7 @@ export class PageSession {
 
   /** Starts the list of the documents the tab asks for anew. */
   private forgetDocuments(): void {
-    this.entering = null;
+    this.entering = false;
     this.documentsSince = [];
     this.documentsCut = false;
     this.readingFrom = null;
@@ -4075,8 +4053,7 @@ export class PageSession {
 
   /**
    * Notes a document the main frame asked for, or the one it shows; `null`
-   * for none the list names: a page Kage loads to start from, and what is no
-   * web address. A link to an app (`tel:`, `whatsapp:`) is announced as a
+   * for none the list names: what is no web address. A link to an app (`tel:`, `whatsapp:`) is announced as a
    * document by Chrome, which hands it on or drops it: nobody was asked. The
    * latest document always has its place, since the page is read from it: it
    * takes that of the one before where the list is full, and an address
@@ -4086,7 +4063,7 @@ export class PageSession {
    */
   private askedForDocument(address: string): AskedDocument | null {
     const asked = addressKey(withoutFragment(address));
-    if (this.entering === 'loads' || !/^https?:\/\//i.test(address)) {
+    if (!/^https?:\/\//i.test(address)) {
       return null;
     }
     const list = this.documentsSince;
@@ -4473,8 +4450,7 @@ export class PageSession {
     }
     this.document = newDocument();
     this.freshOnNavigation = 'never';
-    // What failed before is no page of this one's: neither the request's
-    // before, nor the page's an entry was to start from (F300).
+    // What failed before is no page of this one's (F300).
     this.failure = null;
   }
 
@@ -5262,11 +5238,7 @@ export class PageSession {
         return this.handRead<Box | null>(consentBoxExpression(consent));
       }
       if (selector.startsWith(LINK_PREFIX)) {
-        const { target, mode } = JSON.parse(selector.slice(LINK_PREFIX.length)) as {
-          target: string;
-          mode: LinkMode;
-        };
-        return this.handRead<Box | null>(linkExpression(target, mode));
+        return this.handRead<Box | null>(linkExpression(selector.slice(LINK_PREFIX.length)));
       }
       return this.handRead<Box | null>(
         boxExpression(`document.querySelector(${JSON.stringify(selector)})`),
@@ -5530,72 +5502,6 @@ export class PageSession {
   }
 
   /**
-   * Arrives at the target the way the entry says (spec §10.4): loads the
-   * page to start from as a typed navigation, finds the link to the target
-   * and clicks it as on a page the persona has been reading
-   * ({@link Session.clickThrough}). The `Referer` is whatever the browser
-   * sends for that click; nothing is ever forged.
-   *
-   * @throws {ArrivalTimeout} when the page the link leads to was asked for and did not come in time.
-   * @throws {NoPage} when the click was answered with no page.
-   */
-  private async enter(
-    entry: Entry,
-    target: string,
-    until: WaitUntil,
-    human: Human,
-    deadline: number,
-  ): Promise<EntryReport> {
-    const from = entry.from_url ?? null;
-    const report = (outcome: EntryReport['outcome'], referer: string | null): EntryReport => ({
-      strategy: entry.strategy,
-      outcome,
-      from_url: from,
-      referer,
-      backs: null,
-    });
-    if (from === null) {
-      throw new EngineError('invalid_request', `the entry ${entry.strategy} needs from_url`);
-    }
-    const left = () => Math.max(1, deadline - Date.now());
-    // A load of the request's own, until it ended (F261).
-    const state = this.document;
-    state.loadAsked = from;
-    const first = await this.page
-      .goto(from, { waitUntil: 'load', timeout: left() })
-      .catch((thrown: unknown) => {
-        this.loadEnded(this.parts.driver.classifyError(thrown), state);
-        return null;
-      });
-    state.loadAsked = undefined;
-    const observation = await this.observe().catch(() => emptyObservation);
-    if (first === null || first.status() >= 400 || findInterstitial(observation) !== null) {
-      // The page to start from did not load, or shows a wall. Nothing is
-      // typed or clicked on it.
-      return report('blocked', null);
-    }
-    const mode: LinkMode = entry.strategy === 'search_engine' ? 'host' : 'exact';
-    const notFound = mode === 'host' ? 'result_not_found' : 'link_not_found';
-    if ((await this.surface.boxOf(LINK_PREFIX + JSON.stringify({ target, mode }))) === null) {
-      return report(notFound, null);
-    }
-    // A person looks at a page before clicking on it.
-    await human.dwell(Math.min(human.drawDwell() / 4, left() / 4), { wander: false });
-    if (Date.now() >= deadline) {
-      throw this.notCome('the time of the navigation ran out before the link was clicked');
-    }
-    const arrived = await this.clickThrough(target, mode, until, human, deadline).catch(
-      (thrown: unknown) => {
-        if (thrown instanceof NoContent) {
-          thrown.entry = report('arrived', thrown.referer);
-        }
-        throw thrown;
-      },
-    );
-    return arrived === null ? report(notFound, null) : report('arrived', arrived.referer);
-  }
-
-  /**
    * Clicks the link to the target on the page that is open, as its reader
    * would, and waits for what the click brings: the page the link leads to,
    * whose times count from the click; nothing, when the page answers the
@@ -5610,12 +5516,11 @@ export class PageSession {
    */
   private async clickThrough(
     target: string,
-    mode: LinkMode,
     until: WaitUntil,
     human: Human,
     deadline: number,
   ): Promise<{ referer: string | null } | null> {
-    const selector = LINK_PREFIX + JSON.stringify({ target, mode });
+    const selector = LINK_PREFIX + target;
     const previous = this.document.response;
     const asked = this.documentsAsked;
     const before = this.page.url();
@@ -5633,7 +5538,7 @@ export class PageSession {
       // that, so the hand does not click.
       for (let attempt = 0; attempt < HOVER_ATTEMPTS && !onLink; attempt += 1) {
         await human.hover(selector);
-        onLink = await this.pointerOnLink(target, mode);
+        onLink = await this.pointerOnLink(target);
       }
     } catch (thrown) {
       if (!(thrown instanceof BehaviorError)) {
@@ -5644,7 +5549,7 @@ export class PageSession {
       seen = thrown.seen;
     }
     if (!onLink) {
-      // Rare, and the result says only `link_not_found`: the log says why
+      // Rare, and the result says only `fell_back`: the log says why
       // (follow-up F66), so that a crawl that typed what it meant to click
       // can be told from one whose page had no such link.
       this.parts.log.warn(
@@ -5660,7 +5565,7 @@ export class PageSession {
     this.stayed = null;
     const { downloads } = this;
     // What the click asks for is what the visit went through (F53).
-    this.entering = null;
+    this.entering = false;
     await human.pressButton();
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
@@ -5831,7 +5736,7 @@ export class PageSession {
   }
 
   /** Whether the pointer rests on a link to the target: on the link, and not on something that lies over it. */
-  private async pointerOnLink(target: string, mode: LinkMode): Promise<boolean> {
+  private async pointerOnLink(target: string): Promise<boolean> {
     const device = this.input;
     if (device === null) {
       return false;
@@ -5842,7 +5747,7 @@ export class PageSession {
         this.surface.metrics(),
       ]);
       return await this.read<boolean>(
-        linkAtExpression(target, mode, {
+        linkAtExpression(target, {
           x: pointer.x - metrics.origin.x,
           y: pointer.y - metrics.origin.y,
         }),
@@ -5867,31 +5772,29 @@ export class PageSession {
    * to it with the keyboard, as a flow's `back` does, looks at what came
    * back, and clicks there. A page the browser kept costs the site no
    * request. When the tab does not hold the page, or the page no link a
-   * reader could click, the outcome says so and the caller's fallback
-   * decides; nothing moves when the browser can say beforehand that the
-   * page is not there.
+   * reader could click, the target is still to be loaded, by its address
+   * (`fell_back`); nothing moves when the browser can say beforehand that
+   * the page is not there. The `Referer` is whatever the browser sends for
+   * the click; nothing is ever forged.
    *
    * @throws {ArrivalTimeout} when a page that was asked for, going back or by the click, did not come in time.
    */
-  private async enterFromOpenPage(
+  private async enter(
     entry: Entry,
     target: string,
     until: WaitUntil,
     human: Human,
     deadline: number,
   ): Promise<EntryReport> {
-    const from = entry.from_url ?? null;
-    if (from === null) {
-      throw new EngineError('invalid_request', `the entry ${entry.strategy} needs from_url`);
-    }
+    const from = entry.from_url;
     const report = (
       outcome: EntryReport['outcome'],
       referer: string | null = null,
       backs: number | null = null,
-    ): EntryReport => ({ strategy: entry.strategy, outcome, from_url: from, referer, backs });
+    ): EntryReport => ({ outcome, from_url: from, referer, backs });
     let backs = 0;
     // Why the link was not clicked, for the log: the result says only
-    // `link_not_found` (F66). The hand's own misses log themselves.
+    // `fell_back` (F66). The hand's own misses log themselves.
     const notFound = (missed: 'not_in_tab' | 'no_such_link' | null) => {
       if (missed !== null) {
         this.parts.log.info({ missed, backs }, 'the link of the open page was not clicked');
@@ -5900,7 +5803,7 @@ export class PageSession {
       // How far it went back says what the tab holds only where it stood on
       // the page: a tab that does not hold it there has entries of its own,
       // and so may a page that was clicked on.
-      return report('link_not_found', null, missed === 'no_such_link' ? backs : null);
+      return report('fell_back', null, missed === 'no_such_link' ? backs : null);
     };
     const wanted = plainAddress(from);
     const left = () => Math.max(1, deadline - Date.now());
@@ -5913,7 +5816,7 @@ export class PageSession {
     // that is left still loads is counted with it.
     this.document = newDocument(/^https?:\/\//i.test(open) ? withoutFragment(open) : null);
     if (wanted === null || plainAddress(open) !== wanted) {
-      const reach = wanted === null ? 0 : await this.entriesBack(wanted, entry.max_backs ?? 0);
+      const reach = wanted === null ? 0 : await this.entriesBack(wanted, entry.max_backs);
       let found = false;
       while (!found && backs < reach) {
         const went = await this.goBack(left(), () => human.chord(['Alt'], 'ArrowLeft'));
@@ -5940,15 +5843,13 @@ export class PageSession {
       // on it, and nothing is typed after it.
       return report('blocked');
     }
-    if (
-      (await this.surface.boxOf(LINK_PREFIX + JSON.stringify({ target, mode: 'exact' }))) === null
-    ) {
+    if ((await this.surface.boxOf(LINK_PREFIX + target)) === null) {
       return notFound('no_such_link');
     }
     if (Date.now() >= deadline) {
       throw this.notCome('the time of the navigation ran out before the link was clicked');
     }
-    const arrived = await this.clickThrough(target, 'exact', until, human, deadline).catch(
+    const arrived = await this.clickThrough(target, until, human, deadline).catch(
       (thrown: unknown) => {
         if (thrown instanceof NoContent) {
           thrown.entry = report('arrived', thrown.referer, backs);
@@ -6186,7 +6087,7 @@ export class PageSession {
     // besides is one a script only wrote (F53).
     const whichShown = () =>
       this.read<{ from: string | null; born: number }>(READ_SHOWN, hold).catch(() => null);
-    const listing = loaded && this.entering === null;
+    const listing = loaded && !this.entering;
     if (listing) {
       // From the first look on, any document may be the one that is read.
       this.readingFrom = Math.max(0, this.documentsSince.length - 1);
@@ -6761,43 +6662,30 @@ export class PageSession {
     driver.downloads?.begin(mostOfFile);
     try {
       let typed = true;
-      if (entry !== null) {
-        // A still visit never clicks its way in: `stillVisit` refused that.
-        if (acting !== null && (entry.strategy === 'link' || entry.strategy === 'search_engine')) {
-          const open = entry.strategy === 'link' && entry.from_open_page === true;
-          this.entering = open ? 'in the tab' : 'loads';
-          const arrive = open
-            ? this.enterFromOpenPage(entry, request.url, request.wait.until, acting.human, deadline)
-            : this.enter(entry, request.url, request.wait.until, acting.human, deadline);
-          entryReport = await arrive;
-          typed = false;
-          if (entryReport.outcome !== 'arrived') {
-            if ((entry.fallback ?? 'stop') === 'none' && entryReport.outcome !== 'blocked') {
-              entryReport = { ...entryReport, outcome: 'fell_back' };
-              typed = true;
-            } else {
-              // Nothing of the page to start from is the result of this request.
-              this.begin(filters);
-              error = {
-                code: 'aborted',
-                message: `the entry did not reach the target: ${entryReport.outcome}`,
-                net_error: null,
-              };
-            }
-          }
-        } else {
-          entryReport = {
-            strategy: entry.strategy,
-            outcome: 'arrived',
-            from_url: null,
-            referer: null,
-            backs: null,
+      // A still visit never clicks its way in: `stillVisit` refused that.
+      if (entry !== null && acting !== null) {
+        this.entering = true;
+        entryReport = await this.enter(
+          entry,
+          request.url,
+          request.wait.until,
+          acting.human,
+          deadline,
+        );
+        typed = entryReport.outcome === 'fell_back';
+        if (entryReport.outcome === 'blocked') {
+          // Nothing of the page with the link is the result of this request.
+          this.begin(filters);
+          error = {
+            code: 'aborted',
+            message: 'the page that holds the link shows an error or a wall',
+            net_error: null,
           };
         }
       }
       if (typed) {
         this.begin(filters);
-        this.entering = null;
+        this.entering = false;
         const arrived = await this.load(request.url, {
           waitUntil: WAIT_UNTIL[request.wait.until],
           timeout: remaining(),
