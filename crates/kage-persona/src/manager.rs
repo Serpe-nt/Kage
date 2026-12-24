@@ -309,6 +309,11 @@ impl PersonaManager {
         DomainStates::new(self.store.clone(), Arc::clone(&self.clock))
     }
 
+    /// The store the manager reads and writes.
+    pub const fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// The manager's clock: the pool's.
     pub fn clock(&self) -> &Arc<dyn Clock> {
         &self.clock
