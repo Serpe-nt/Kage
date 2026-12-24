@@ -1503,8 +1503,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   cookie it replaces or ends follows from that. Firefox takes no cookie
   without a name (`=x`). Chrome takes one, but not where the value holds a
   `=` or begins with the prefix `__Secure-`, `__Host-` or `__Http-` (F429).
-  Only spaces and tabs around a name or a value are no part of it. A client
-  without a persona takes such a text as a value, and refuses none of these.
+  Only spaces and tabs around a name or a value are no part of it. A tab
+  inside one stays in Firefox, which sends it back and refuses one in a path;
+  Chrome refuses the whole header, for a tab inside an attribute as well, and
+  an older cookie of that name stays (F430). A client without a persona takes
+  a text without `=` as a value and keeps a tab in a name or a value.
 - **Capture.** Status, final URL, HTTP version, response headers, the
   decoded body up to `http.max_body_bytes` (default 10 MB; a request may
   ask for less, never for more, and the limit is the same at every level:

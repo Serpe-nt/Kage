@@ -278,6 +278,15 @@ fn split_pair(text: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&text[..at], &text[at + 1..]))
 }
 
+/// Whether a tab stands inside a name or a value of a header's `part`, the
+/// cookie's own or an attribute's; one around them does not count.
+fn has_inner_tab(part: &[u8]) -> bool {
+    let (name, value) = split_pair(part).unwrap_or((part, b""));
+    [name, value]
+        .iter()
+        .any(|text| text.trim_ascii().contains(&b'\t'))
+}
+
 /// Why a client of `family` refuses a cookie without a name, if it does.
 /// Firefox knows none. Chrome refuses one that a server would read as a
 /// cookie with a name, or as one of a prefix that vouches for it.
@@ -304,6 +313,9 @@ fn parse_set_cookie(
     family: Option<Family>,
 ) -> Result<ParsedSetCookie, &'static str> {
     let mut parts = header.split(|byte| *byte == b';');
+    if family == Some(Family::Chrome) && parts.clone().any(has_inner_tab) {
+        return Err("the header holds a tab");
+    }
     let pair = parts.next().unwrap_or_default();
     // Without `=` it is all name in Firefox and all value otherwise.
     let (name, value) = split_pair(pair).unwrap_or(match family {
@@ -387,6 +399,10 @@ fn parse_set_cookie(
             }
             _ => {}
         }
+    }
+    // Firefox keeps a tab everywhere else, and no URL has a path with one.
+    if parsed.path.as_ref().is_some_and(|path| path.contains('\t')) {
+        return Err("the Path attribute holds a tab");
     }
     Ok(parsed)
 }
@@ -2458,6 +2474,46 @@ mod tests {
         for header in ["x", "=x", "=x=y"] {
             let sent = sent_after(None, &[header]);
             assert_eq!(sent, header.trim_start_matches('='));
+        }
+    }
+
+    #[test]
+    fn a_tab_in_a_header_ends_the_cookie_in_chrome_alone() {
+        // What Chrome 155 and Firefox 156 sent back.
+        for (headers, chrome, firefox) in [
+            (&["t=a\tb"][..], "", "t=a\tb"),
+            (&["t=\"a\tb\""], "", "t=\"a\tb\""),
+            (&["t\tu=a"], "", "t\tu=a"),
+            (&["a\tb"], "", "a\tb="),
+            (&["=a\tb"], "", ""),
+            // In an attribute, one no browser knows too.
+            (&["t=1; Foo=a\tb"], "", "t=1"),
+            (&["t=1; Fo\to"], "", "t=1"),
+            (&["t=1; Max-Age=9\t9"], "", "t=1"),
+            // Around a name or a value it is no part of it.
+            (&["\tt\t=\ta\t"], "t=a", "t=a"),
+            (&["t=\t"], "t=", "t="),
+            (&["t=1;\tPath\t=/\t"], "t=1", "t=1"),
+            // The older cookie stays where the browser refuses the header.
+            (&["old=1", "old=a\tb"], "old=1", "old=a\tb"),
+            (&["old=1", "old=a\tb; Max-Age=0"], "old=1", ""),
+        ] {
+            let sent = |family| sent_after(Some(family), headers);
+            assert_eq!(sent(Family::Chrome), chrome, "Chrome: {headers:?}");
+            assert_eq!(sent(Family::Firefox), firefox, "Firefox: {headers:?}");
+        }
+        assert_eq!(sent_after(None, &["t=a\tb"]), "t=a\tb");
+        // In a path Firefox refuses it as well.
+        for (header, kept) in [
+            (&b"t=1; Path=/\tq"[..], false),
+            (b"t=1; Path=/; Path=/\tq", false),
+            (b"t=1; Path=/\tq; Path=/", true),
+            (b"t=1; Path=q\tq", true),
+        ] {
+            let jar = CookieJar::new();
+            let from = url("http://www.example.com/");
+            jar.store_header(&from, header, Some(Family::Firefox), now());
+            assert_eq!(jar.len(), usize::from(kept), "{header:?}");
         }
     }
 
