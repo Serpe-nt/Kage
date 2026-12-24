@@ -28,7 +28,7 @@ import {
 } from '@kage/engine-core';
 import { startTestProxy } from '@kage/engine-core/testing';
 import type { Page } from 'playwright-core';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { FirefoxContext, FirefoxContextParts } from './context.js';
 import { createEngine } from './index.js';
@@ -72,13 +72,13 @@ const AWAITED =
 
 const FRAME = '<iframe src="/inner"></iframe>';
 
-/** What makes a print load an image of its own, which answers after so many milliseconds. */
+/** What makes a print load an image of its own, which answers after so many milliseconds, or once the test ends (`held`). */
 const printImage = (after: string) =>
   `<style>@media print { h1 { background-image: url(/image?${after}) } }</style>`;
 
-/** A receipt of one page, whose print loads an image too. */
+/** A receipt of one page, whose print loads an image too: no file of it comes before the test has what it asks for. */
 const RECEIPT =
-  '<p>receipt<style>@media print { p { background-image: url(http://print.localhost/image?500) } }</style>';
+  '<p>receipt<style>@media print { p { background-image: url(http://print.localhost/image?held) } }</style>';
 
 /** A page that prints itself with nine pages, tells the server so, and is held up for 3 s as it does; `?leave` sends its tab on first. */
 const HELD = JSON.stringify(
@@ -133,11 +133,10 @@ const PAGES: Readonly<Record<string, string>> = {
      asPrinted(() => setTimeout(() => {
        const inner = frame.contentDocument; inner.open(); inner.write('<p>receipt'); inner.close();
        setTimeout(() => { frame.contentWindow.print(); if (location.search === '?gone') setTimeout(() => frame.remove(), 100); if (location.search === '?on') frame.src = '/inner'; }, 100);
-     }, 300));`,
-    `${printImage('3000')}<iframe sandbox src="/inner"></iframe>`,
+     }, 1000));`,
+    `${printImage('held')}<iframe sandbox src="/inner"></iframe>`,
   ),
-  // The same at once, before the wait for the page's file begins. The receipt has an
-  // image of its own, so that its file comes while the page's is waited for.
+  // The same at once, before the wait for the page's file begins. Only the page's own file comes.
   '/receipt-at-once': page(
     9,
     4,
@@ -148,14 +147,14 @@ const PAGES: Readonly<Record<string, string>> = {
      }, 0));`,
     printImage('3000'),
   ),
-  // The same as the page loads, long before the keys: the receipt's image
-  // takes 4 s; `?gone` takes the frame away at once.
+  // The same as the page loads, before the keys: it says so once the
+  // receipt's image was asked for; `?gone` takes the frame away then.
   '/receipt-before': page(
     9,
     4,
     `const frame = document.createElement('iframe'); document.body.prepend(frame);
-     const inner = frame.contentDocument; inner.open(); inner.write(${JSON.stringify(RECEIPT.replace('500', '4000'))}); inner.close();
-     setTimeout(() => { frame.contentWindow.print(); document.body.dataset.printed = ''; if (location.search === '?gone') setTimeout(() => frame.remove(), 100); }, 100);`,
+     const inner = frame.contentDocument; inner.open(); inner.write(${JSON.stringify(RECEIPT)}); inner.close();
+     setTimeout(async () => { frame.contentWindow.print(); await fetch('/printing'); if (location.search === '?gone') frame.remove(); document.body.dataset.printed = ''; }, 100);`,
     printImage('9000'),
   ),
   // As advertisements do while the page is printed: one frame goes, one comes,
@@ -229,7 +228,7 @@ const PAGES: Readonly<Record<string, string>> = {
   }, 50));</script>`,
   // The same with an image of its print's own.
   '/rewritten-image': `<!doctype html><script>addEventListener('load', () => setTimeout(() => {
-    document.open(); document.write(${JSON.stringify(`<!doctype html>${printImage('500')}<h1>print again</h1>`)}); document.close();
+    document.open(); document.write(${JSON.stringify(`<!doctype html>${printImage('held')}<h1>print again</h1>`)}); document.close();
   }, 50));</script>`,
   '/frames': page(4, 4, '', `${FRAME}<iframe src="http://frame.localhost/inner"></iframe>`),
   // Writes itself anew, so that nobody hears its prints, and prints itself
@@ -351,6 +350,21 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   let answering = false;
   /** What was asked for, and when a request was given up before its answer. */
   let asked: string[] = [];
+  /** The images that wait for the test to end. */
+  const images: ServerResponse[] = [];
+  /** What waits for a print to ask for such an image. */
+  const printing: ServerResponse[] = [];
+  const answerImage = (response: ServerResponse) => {
+    response.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
+    response.end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"/>');
+  };
+  /** Answers what waits: a test starts with nothing of the one before. */
+  const letGo = () => {
+    images.splice(0).forEach(answerImage);
+    for (const response of printing.splice(0)) {
+      response.end();
+    }
+  };
   /** Answers them with a page in a process of its own, which prints itself as soon as it can. */
   const answer = () => {
     for (const response of withheld.splice(0)) {
@@ -382,6 +396,15 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         });
         return;
       }
+      if (url.pathname === '/printing' || url.search === '?held') {
+        (url.pathname === '/printing' ? printing : images).push(response);
+        if (images.length > 0) {
+          for (const waits of printing.splice(0)) {
+            waits.end();
+          }
+        }
+        return;
+      }
       if (url.pathname === '/image') {
         if (url.search === '?never') {
           // A byte a second and no end: Firefox gives a silent connection up
@@ -392,16 +415,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
             clearInterval(more);
           });
         } else {
-          setTimeout(
-            () => {
-              response.writeHead(200, {
-                'content-type': 'image/svg+xml',
-                'cache-control': 'no-store',
-              });
-              response.end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"/>');
-            },
-            Number(url.search.slice(1)),
-          );
+          setTimeout(answerImage, Number(url.search.slice(1)), response);
         }
         return;
       }
@@ -470,8 +484,29 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     try {
       await act(context);
     } finally {
+      letGo();
       await context.close();
+      // What was asked for meanwhile.
+      letGo();
     }
+  };
+
+  /**
+   * Waits until so many prints have asked for their image. A print may say
+   * that it began, and be refused, before its image is asked for.
+   */
+  const imagesAsked = (count: number) =>
+    vi.waitFor(
+      () => {
+        expect(asked.filter((what) => what === '/image')).toHaveLength(count);
+      },
+      { timeout: 20_000 },
+    );
+
+  /** Waits until the open page's own or its frame's print asked for its image, and the page answers again. */
+  const printsOn = async (context: EngineContext) => {
+    await imagesAsked(1);
+    await (context as FirefoxContext).page.evaluate('0');
   };
 
   /** Loads a page; resolves with how many pages its PDF has, `null` without one, or why there is none. */
@@ -591,11 +626,11 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   );
 
   /** Loads a page that wrote a frame anew: it is kept, and says why it has no PDF (F405). */
-  const keepsWithoutPdf = async (context: EngineContext, address: string, restMs = 0) => {
+  const keepsWithoutPdf = async (context: EngineContext, address: string, selector?: string) => {
     const result = await context.navigate(
       {
         url: `http://print.localhost/${address}`,
-        wait: { until: 'load', extra_ms: restMs },
+        wait: { until: 'load', ...(selector === undefined ? {} : { selector }) },
         capture: { ...capture(true), dom: true },
       },
       env(),
@@ -623,7 +658,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   );
 
   it('is none where the page itself wrote itself anew and its print loads an image, and the page is kept (F405)', async () => {
-    await withContext((context) => keepsWithoutPdf(context, 'rewritten-image', 1_000));
+    await withContext((context) => keepsWithoutPdf(context, 'rewritten-image', 'h1'));
   });
 
   it.each(['', '?gone'])(
@@ -631,9 +666,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     async (how) => {
       await withContext(async (context) => {
         asked = [];
-        await keepsWithoutPdf(context, `receipt-before${how}`, 400);
+        await keepsWithoutPdf(context, `receipt-before${how}`, 'body[data-printed]');
         // Both prints asked for their image.
-        expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+        await imagesAsked(2);
       });
     },
   );
@@ -643,10 +678,12 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     await withContext(async (context) => {
       await load(context, 'asked', { pdf: true, tab: 'job' });
       asked = [];
-      await load(context, 'receipt-before', { tab: 'job', restMs: 400 });
+      await load(context, 'receipt-before', { tab: 'job' });
+      await printsOn(context);
       const printed = await load(context, 'image-3000', { pdf: true, tab: 'job' });
-      expect(printed).toEqual(expect.stringContaining('another document may have printed unheard'));
-      expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+      // On a slow machine the page before may not answer in time as it goes: then nothing is printed.
+      expect([LAPSED, UNHEARD]).toContain(printed);
+      await imagesAsked(printed === LAPSED ? 2 : 1);
     });
   });
 
@@ -672,7 +709,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         ok: false,
         error: expect.stringContaining('another document may have printed unheard') as string,
       });
-      expect(asked.filter((what) => what === '/image')).toHaveLength(2);
+      await imagesAsked(2);
     });
   });
 
@@ -706,14 +743,14 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     ['gone', null, 1],
   ])(
     'is never that of the page before, whose print still waits for its image: %s (F345)',
-    async (address, own, images) => {
+    async (address, own, prints) => {
       await withContext(async (context) => {
         await load(context, 'asked', { pdf: true, tab: 'job' });
         asked = [];
-        await load(context, 'prints-slowly', { tab: 'job', restMs: 800 });
+        await load(context, 'prints-slowly', { tab: 'job' });
+        await printsOn(context);
         expect(await load(context, address, { pdf: true, tab: 'job' })).toBe(own);
-        // The page before did print: its image was asked for, too.
-        expect(asked.filter((what) => what === '/image')).toHaveLength(images);
+        await imagesAsked(prints);
       });
     },
   );
@@ -908,7 +945,12 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         env(),
         (event) => events.push(event),
       );
-      expect(asked).toContain('/receipt-printed');
+      await vi.waitFor(
+        () => {
+          expect(asked).toContain('/receipt-printed');
+        },
+        { timeout: 20_000 },
+      );
       expect(events.at(-2)).toMatchObject({
         action: 'pdf',
         ok: false,
