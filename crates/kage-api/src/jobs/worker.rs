@@ -1724,6 +1724,34 @@ impl Runner {
         Ok(())
     }
 
+    /// The moment that says which waits hold a site when the job is taken up:
+    /// now, or the job's deadline once that is over. What stood in the way
+    /// then is what the items left say they waited for, however long after it
+    /// the job is claimed (F397).
+    fn waits_at(&self) -> DateTime<Utc> {
+        let now = self.now();
+        self.job.deadline.map_or(now, |deadline| deadline.min(now))
+    }
+
+    /// Writes down what an item waited for that is to end as `said` and could
+    /// not be written, so that the next claim says the same (F397). It keeps
+    /// no site waiting: its time is the deadline that is over. When this fails
+    /// too, the item says `expired: waiting`.
+    async fn still_waits(&self, item: JobItemId, said: &str) {
+        let Some(deadline) = self.job.deadline else {
+            return;
+        };
+        let Some(waited_for) = said
+            .strip_prefix("expired: ")
+            .filter(|for_| *for_ != "waiting")
+        else {
+            return;
+        };
+        if let Err(error) = self.defer(item, Some((deadline, waited_for))).await {
+            tracing::warn!(job = %self.job.id, %item, %error, "what an item waited for could not be kept");
+        }
+    }
+
     /// How long to sleep when there is nothing to do for `wait`: until the
     /// job's deadline, when that comes first (F320).
     fn or_deadline(&self, wait: Duration) -> Duration {
@@ -1910,7 +1938,7 @@ impl Runner {
         let mut told = self.store().job_items().waits(job).await?;
         let mut held: HashMap<String, Hold> = HashMap::new();
         let mut alone: Alone = HashMap::new();
-        let now = self.now();
+        let now = self.waits_at();
         for (site, queue) in &queues {
             for item in queue {
                 let Some(until) = item.not_before.filter(|until| *until > now) else {
@@ -2224,7 +2252,13 @@ impl Runner {
                     }
                     (Ending::Expired, end @ (ItemEnd::Deferred { .. } | ItemEnd::Stopped)) => {
                         let said = expired_in_flight(&end, told.get(&item.id));
-                        self.give_up(item, (state, None), said, Next::Ends).await?;
+                        let id = item.id;
+                        let end = (state, None);
+                        let ended = self.give_up(item, end, said.clone(), Next::Ends).await;
+                        if ended.is_err() {
+                            self.still_waits(id, &said).await;
+                        }
+                        ended?;
                     }
                     (Ending::Cancelled, ItemEnd::Deferred { .. } | ItemEnd::Stopped) => {
                         let said = reason.to_owned();

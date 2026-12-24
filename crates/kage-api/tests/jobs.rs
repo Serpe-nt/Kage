@@ -3116,6 +3116,85 @@ async fn first_claims(api: &Api, job: &str) -> i32 {
         .unwrap()
 }
 
+/// F397: a page is with the scheduler again at its job's deadline, and its
+/// request cannot be ended now. The job is given back; at the next claim the
+/// item says what it waited for all the same, in a flow as well.
+#[tokio::test]
+async fn an_item_whose_end_is_tried_again_says_what_it_waited_for() {
+    let pacing = one_seat(60_000);
+    let defaults = json!({ "level": 1, "pacing": pacing });
+    for body in [
+        json!({ "type": "batch", "urls": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({
+            "type": "flow", "level": 3, "pacing": pacing,
+            "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+        }),
+    ] {
+        let mut api = Api::start_with(1, 149, FAST, quick).await;
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let work = api.work();
+        persona_has_read(&api, &token).await;
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        first_request(&api, &job).await;
+        work.stop().await;
+        for seq in 0..=last_seq(&api, &job).await {
+            put_off(&api, &job, seq, "domain_paused", -1.0).await;
+        }
+        due_in_five_seconds(&api, &job).await;
+        refuse_one(&api, "results", NOT_NOW).await;
+
+        let work = api.work();
+        let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        claimed_again(&api, &job).await;
+        let done = api.job_until(&token, &job, ended).await;
+        for item in api.job_items(&token, &job).await {
+            assert_eq!(item["error"], "expired: domain_paused", "{done} {item}");
+        }
+        assert_eq!(asked(&api, "/visit/2").await.len(), 0);
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F397: a site was held at the job's deadline, and nobody claims the job
+/// until that wait is over too. The items that waited with the site say so,
+/// and one of a site whose wait was over before the deadline does not.
+#[tokio::test]
+async fn a_job_claimed_long_after_its_deadline_says_what_its_sites_waited_for() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let batch = json!({
+        "type": "batch",
+        "urls": [Api::url("/visit/1"), Api::url("/visit/2"),
+                 "http://shop.other.test/1", "http://shop.other.test/2"],
+        "defaults": { "level": 1 },
+    });
+    let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+    let job = batch["id"].as_str().unwrap().to_owned();
+    put_off(&api, &job, 0, "domain_paused", -30.0).await;
+    put_off(&api, &job, 2, "domain_paused", -90.0).await;
+    sqlx::query("UPDATE jobs SET deadline = now() - interval '1 minute' WHERE id = $1::uuid")
+        .bind(&job)
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended).await;
+    let items = api.job_items(&token, &job).await;
+    let said: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item["error"].as_str())
+        .collect();
+    let paused = "expired: domain_paused";
+    assert_eq!(said, [paused, paused, paused, "expired: waiting"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F320 for a flow and a crawl: the deadline of a job whose one page waits
 /// in the scheduler ends it, and nothing is asked of the site. The site's
 /// one persona has read a page and does not read the next for a minute.
