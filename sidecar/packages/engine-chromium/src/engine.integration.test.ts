@@ -74,7 +74,6 @@ let proxy: TestProxy;
 let host: HostFacts;
 let root: string;
 let engine: ChromiumEngine;
-let crossOsEngine: ChromiumEngine;
 let env: OperationEnv;
 let linux: FingerprintDocument;
 
@@ -113,12 +112,11 @@ async function withContext<T>(
   profile: string,
   run: (context: EngineContext) => Promise<T>,
   options: {
-    engine?: ChromiumEngine;
     document?: FingerprintDocument;
     change?: Partial<OpenContextRequest>;
   } = {},
 ): Promise<T> {
-  const context = await (options.engine ?? engine).openContext(
+  const context = await engine.openContext(
     openRequest(options.document ?? linux, profile, options.change),
   );
   try {
@@ -172,8 +170,7 @@ beforeAll(async () => {
     selftestPages: [{ id: 'probe', url: secure('/probe/'), kind: 'probe' as const }],
     log: silentLog,
   };
-  engine = new ChromiumEngine({ ...options, allowCrossOsClaims: false }, host);
-  crossOsEngine = new ChromiumEngine({ ...options, allowCrossOsClaims: true }, host);
+  engine = new ChromiumEngine(options, host);
   env = {
     artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
     defaultArtifactPrefix: 'sidecar/test',
@@ -192,7 +189,6 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     await engine.close();
-    await crossOsEngine.close();
     await proxy.stop();
     await site.stop();
   } finally {
@@ -464,7 +460,6 @@ describe('a persona keeps its state and its values', () => {
       claimed_os: 'linux',
       browser_version: host.chromeVersion,
       seed: SEED,
-      inject: 'none',
       screen: { width: 1920, height: 1080, dpr: 1, color_depth: 24 },
     });
   });
@@ -484,8 +479,6 @@ describe('a persona keeps its state and its values', () => {
       timezone: 'Europe/Berlin',
       languages: LANGUAGES,
       gl: 'llvmpipe',
-      inject: 'none',
-      script_sha256: null,
     });
     // What the persona says is what the launch parameters made true, in
     // the window and in a worker alike.
@@ -606,8 +599,6 @@ describe('a persona keeps its state and its values', () => {
 });
 
 describe('coherence (spec §6.2)', () => {
-  let honestNavigation: string[] = [];
-
   it('passes for an honest Linux persona in window, frames and workers, with native headers and a working cache', async () => {
     await site.reset();
     const { selftest, cached } = await withContext('coherent', async (context) => {
@@ -684,9 +675,8 @@ describe('coherence (spec §6.2)', () => {
 
     // Chrome's own header order on a typed navigation, with the persona's languages.
     const navigation = (await site.requests()).find((request) => request.path === '/probe/');
-    honestNavigation = headerNames(navigation);
     // (Through a proxy the browser's connection header is for the proxy.)
-    expect(honestNavigation).toEqual([
+    expect(headerNames(navigation)).toEqual([
       'Host',
       'sec-ch-ua',
       'sec-ch-ua-mobile',
@@ -708,136 +698,7 @@ describe('coherence (spec §6.2)', () => {
     expect(cached).toHaveLength(1);
   });
 
-  it('fails for a Windows claim: its workers still say Linux (why allow_cross_os_claims is false)', async () => {
-    const windows = (
-      await crossOsEngine.generatePersona({
-        seed: SEED,
-        claimed_os: 'windows',
-        languages: LANGUAGES,
-        generator: null,
-        screen: SCREEN,
-      })
-    ).fingerprint as FingerprintDocument;
-    await site.reset();
-    const run = () =>
-      withContext(
-        'windows-claim',
-        async (context) => ({
-          applied: context.applied,
-          selftest: await context.selftest(
-            {
-              expected: {
-                claimed_os: 'windows',
-                browser_major: Number(host.chromeVersion.split('.')[0]),
-                timezone: 'Europe/Berlin',
-                languages: LANGUAGES,
-              },
-            },
-            env,
-          ),
-        }),
-        { engine: crossOsEngine, document: windows },
-      );
-    const { applied, selftest } = await run();
-
-    expect(applied).toMatchObject({ claimed_os: 'windows', inject: 'window' });
-    expect(applied.user_agent).toContain('Windows NT 10.0');
-    expect(applied.script_sha256).toMatch(/^[0-9a-f]{64}$/);
-
-    const status = Object.fromEntries(
-      selftest.findings.map((finding) => [finding.check, finding.status]),
-    );
-    // In the window and in every frame the claim holds, headers included:
-    // the four values the plan names agree there.
-    for (const scope of ['window', 'iframe_same_origin', 'iframe_srcdoc', 'iframe_blank']) {
-      expect(status[`os.${scope}`], `os.${scope}`).toBe('pass');
-    }
-    for (const check of [
-      'headers.navigation.user_agent',
-      'headers.navigation.platform',
-      'headers.fetch.platform',
-      'headers.navigation.cache',
-      'automation.webdriver',
-      'automation.console_getter',
-    ]) {
-      expect(status[check], check).toBe('pass');
-    }
-    // A worker contradicts it.
-    expect(status['os.worker']).toBe('fail');
-    expect(status['os.blob_worker']).toBe('fail');
-    expect(status['coherence.platform']).toBe('fail');
-    expect(
-      selftest.findings.find((finding) => finding.check === 'coherence.platform')?.observed,
-    ).toMatch(/window=Win32.*worker=Linux x86_64/);
-    expect(selftest.passed).toBe(false);
-
-    // The override keeps Chrome's own header order, and the script is
-    // delivered without switching the cache off.
-    const navigation = (await site.requests()).find((request) => request.path === '/probe/');
-    expect(headerNames(navigation)).toEqual(honestNavigation);
-    expect(headerOf(navigation, 'sec-ch-ua-platform')).toBe('"Windows"');
-    expect(headerNames(navigation)).not.toContain('Pragma');
-
-    // The same document gives the same script on the next open.
-    expect((await run()).applied.script_sha256).toBe(applied.script_sha256);
-  });
-
-  // A known gap, measured (F203, documented, not fixed): a tab a page of a
-  // persona with `inject: window` opens asks for its first page before the
-  // driver reports it, so before the engine can give it the override, and
-  // the pinned driver offers no way to reach it sooner (spec §10.5, the
-  // runbook). The test asserts what happens, so that a fix shows here.
-  it('lets a tab a page of an injected persona opens ask as the browser really is (F203, a known gap)', async () => {
-    const windows = (
-      await crossOsEngine.generatePersona({
-        seed: SEED,
-        claimed_os: 'windows',
-        languages: LANGUAGES,
-        generator: null,
-        screen: SCREEN,
-      })
-    ).fingerprint as FingerprintDocument;
-    await site.reset();
-    const run = await withContext(
-      'windows-tabs',
-      async (context) => {
-        const events: FlowEvent[] = [];
-        await context.flow(
-          {
-            capture: NO_CAPTURE,
-            behavior: { seed: SEED, typos: false },
-            timeout_ms: 120_000,
-            actions: [
-              { action: 'goto', url: named('/opener/') },
-              { action: 'wait_for', selector: 'body[data-ready]' },
-              { action: 'click', selector: '#blank' },
-              { action: 'wait_for', ms: 2500 },
-              { action: 'click', selector: '#q' },
-            ],
-          },
-          env,
-          (event) => events.push(event),
-        );
-        return events;
-      },
-      { engine: crossOsEngine, document: windows },
-    );
-    const asked = (await site.requests()).filter((request) => request.path.startsWith('/opener'));
-    const steps = run.filter((event) => event.type === 'step');
-    // The flow's page asked as the persona's claimed browser; the tab its
-    // link opened asked as the browser really is.
-    expect(asked.map((request) => request.path)).toEqual(['/opener/', '/opener/new']);
-    expect(headerOf(asked[0], 'user-agent')).toContain('Windows NT 10.0');
-    expect(headerOf(asked[1], 'user-agent')).toContain('Linux');
-    expect(headerOf(asked[1], 'user-agent')).not.toContain('Windows');
-    expect(steps.flatMap((step) => step.opened_tabs)).toEqual([named('/opener/new')]);
-    expect(steps.map((step) => [step.action, step.ok, step.error])).toEqual(
-      ['goto', 'wait_for', 'click', 'wait_for', 'click'].map((action) => [action, true, null]),
-    );
-    expect(run.find((event) => event.type === 'final')?.result.final_url).toBe(named('/opener/'));
-  });
-
-  it('refuses another operating system while such claims are off', async () => {
+  it('refuses another operating system than the Linux it runs on', async () => {
     const refused: unknown = await engine
       .generatePersona({
         seed: SEED,
@@ -847,21 +708,14 @@ describe('coherence (spec §6.2)', () => {
       })
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(EngineError);
-    expect((refused as EngineError).code).toBe('cross_os_claim_disabled');
+    expect((refused as EngineError).code).toBe('invalid_request');
 
-    const windows = (
-      await crossOsEngine.generatePersona({
-        seed: SEED,
-        claimed_os: 'windows',
-        languages: LANGUAGES,
-        generator: null,
-        screen: SCREEN,
-      })
-    ).fingerprint as FingerprintDocument;
     const opened: unknown = await engine
-      .openContext(openRequest(windows, 'refused'))
+      .openContext(openRequest({ ...linux, claimed_os: 'windows' }, 'refused'))
       .catch((error: unknown) => error);
-    expect((opened as EngineError).code).toBe('cross_os_claim_disabled');
+    expect(opened).toBeInstanceOf(EngineError);
+    expect((opened as EngineError).code).toBe('invalid_request');
+    expect((opened as EngineError).message).toContain('ADR 0009');
   });
 
   it('reports a self-test page it cannot reach as unknown, and fails nothing for it', async () => {
@@ -1374,7 +1228,6 @@ describe('the browser stays inside its limits', () => {
     const local = new ChromiumEngine(
       {
         personasDir: path.join(root, 'personas'),
-        allowCrossOsClaims: false,
         gl: 'none',
         selftestPages: [],
         log: silentLog,

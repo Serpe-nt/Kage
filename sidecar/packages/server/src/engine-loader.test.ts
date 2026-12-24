@@ -7,7 +7,6 @@ import { loadEngine } from './engine-loader.js';
 
 const options = {
   personasDir: tmpdir(),
-  allowCrossOsClaims: false,
   gl: 'none' as const,
   selftestPages: [],
   log: silentLog,

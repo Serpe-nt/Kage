@@ -1,4 +1,4 @@
-import type { GlMode, InjectMode, OpenContextRequest } from '@kage/contract';
+import type { GlMode, OpenContextRequest } from '@kage/contract';
 import {
   EngineError,
   formatCpuList,
@@ -16,8 +16,8 @@ export { personaCpus } from '@kage/engine-core';
  * The plan is a pure function of the persisted fingerprint, the open
  * request and the host's CPUs (spec §6.1 step 3: the same document is
  * applied the same way on every open). It holds launch parameters only:
- * with `inject: none` nothing else makes the persona, so what a page reads
- * is true in the window, in every frame and in every worker (ADR 0009).
+ * nothing else makes the persona, so what a page reads is true in the
+ * window, in every frame and in every worker (ADR 0009).
  */
 export interface LaunchPlan {
   /** The persona's own X display: its screen in physical pixels. */
@@ -59,7 +59,6 @@ export interface LaunchPlan {
     readonly accuracy: number;
   } | null;
   readonly gl: GlMode;
-  readonly inject: InjectMode;
 }
 
 /** The keys of a Chrome profile's `Preferences` that Kage owns. */
@@ -296,7 +295,6 @@ export function launchPlan(
             accuracy: request.geolocation.accuracy_m,
           },
     gl: host.gl,
-    inject: document.inject,
   };
 }
 

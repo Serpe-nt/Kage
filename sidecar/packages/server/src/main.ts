@@ -42,7 +42,6 @@ try {
   const engine = await loadEngine(config.engine, {
     ...(audio === null ? {} : { audioServer: audio.address }),
     personasDir: config.personasDir,
-    allowCrossOsClaims: config.allowCrossOsClaims,
     personaGenerator: config.personaGenerator,
     gl: config.gl,
     selftestPages: config.selftestPages,

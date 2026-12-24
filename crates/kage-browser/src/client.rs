@@ -569,8 +569,8 @@ impl SidecarClient {
     ///
     /// # Errors
     ///
-    /// See [`BrowserError`]; `cross_os_claim_disabled` when the engine may
-    /// only claim the operating system it runs on.
+    /// See [`BrowserError`]; `invalid_request` when the engine cannot make
+    /// such a persona.
     pub async fn generate_persona(
         &self,
         request: &GeneratePersonaRequest,

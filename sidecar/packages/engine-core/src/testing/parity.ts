@@ -436,7 +436,6 @@ export function defineParitySuite(subject: ParitySubject): void {
     root = await mkdtemp(path.join(tmpdir(), `kage-parity-${subject.name}-`));
     engine = await subject.createEngine({
       personasDir: path.join(root, 'personas'),
-      allowCrossOsClaims: false,
       gl: 'llvmpipe',
       selftestPages: [{ id: 'probe', url: secure('/probe/'), kind: 'probe' }],
       log: { ...silentLog, warn: (_fields, message) => warnings.push(message) },
@@ -466,7 +465,6 @@ export function defineParitySuite(subject: ParitySubject): void {
         engine: subject.name,
         claimed_os: subject.claimedOs,
         seed: SEEDS.first,
-        inject: 'none',
       });
       expect(otherPersona.seed).toBe(SEEDS.other);
       expect(JSON.stringify(otherPersona.generated)).not.toBe(JSON.stringify(persona.generated));
@@ -722,7 +720,6 @@ export function defineParitySuite(subject: ParitySubject): void {
         const warned: Record<string, unknown>[] = [];
         const bounded = await subject.createEngine({
           personasDir: path.join(root, 'personas'),
-          allowCrossOsClaims: false,
           gl: 'llvmpipe',
           selftestPages: [],
           messageLimits: limits,

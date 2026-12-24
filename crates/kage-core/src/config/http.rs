@@ -473,17 +473,6 @@ pub struct ChromiumEngineConfig {
     /// [`FirefoxEngineConfig::browser_major`]. M4 pinned Chrome 155.
     #[serde(default)]
     pub browser_major: Option<u32>,
-    /// Whether a chromium persona may claim another operating system
-    /// than the engine host's (Linux). **Off by default** since M4: on
-    /// the pinned Chrome a Windows or macOS claim is contradicted by the
-    /// browser's own workers, its fonts and its rendering (spec §6.2,
-    /// ADR 0009). With it off, persona generation gives every chromium
-    /// persona `claimed_os = linux`, and the sidecar refuses any other
-    /// claim. The sidecar has its own switch of the same meaning
-    /// (`SIDECAR_ALLOW_CROSS_OS_CLAIMS`); both must be on for such a
-    /// persona to exist.
-    #[serde(default)]
-    pub allow_cross_os_claims: bool,
 }
 
 /// The Firefox engine: Camoufox.
@@ -673,9 +662,6 @@ mod tests {
         assert_eq!(SelftestPageKind::Probe.as_str(), "probe");
         assert_eq!(SelftestPageKind::Echo.as_str(), "echo");
         assert_eq!(EnginesConfig::default().chromium.browser_major, None);
-        // Spec §6.2 and ADR 0009: a chromium persona claims the system it
-        // runs on unless an operator says otherwise.
-        assert!(!EnginesConfig::default().chromium.allow_cross_os_claims);
         assert_eq!(check(|_, _, _| {}), Ok(()));
     }
 

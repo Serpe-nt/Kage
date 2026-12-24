@@ -21,10 +21,10 @@ export {
 export {
   GENERATOR_ID,
   HOST_BOUND,
-  buildInjection,
   chromeUserAgentOf,
   generateFingerprint,
-  suiteVersion,
+  generatorVersion,
+  requireLinux,
 } from './fingerprint.js';
 export * from './host.js';
 export * from './launch-plan.js';
