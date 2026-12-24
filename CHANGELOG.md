@@ -596,6 +596,9 @@ version's date is the day, in UTC, its tag was made.
   The browser shows a message of it in front of the page, and the flow's
   next step failed with `a window of the browser's stays in front of the
   flow's page`. Kage closes the message after a short pause, with Escape.
+- **A visit closes that message too (F477).** In Firefox the wheel and the
+  clicks of a visit were lost behind it, so the page was read less far than
+  meant. It is closed in the same way. A visit goes on where it stays.
 - **A window or a tab that opens in the middle of a typed text no longer takes
   letters of it unnoticed in Firefox (F282).** Kage presses no key from when the
   window is made until the page has the keys again, and types on from the first
