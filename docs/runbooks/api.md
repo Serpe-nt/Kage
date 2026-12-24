@@ -862,26 +862,27 @@ then too, whatever the running jobs do. A crawl that still had pages to
 read then ends `failed` when no page of it succeeded, else `partial`, and
 its `error` says `expired: waiting`.
 
-A job whose worker is lost (the server was killed, or the worker failed inside
-Kage) is taken up again once `jobs.lease` (1 min) is over, and the pages that
-were under way are asked for again. One that loses five workers in a row, with
-none of its items ended in between, is ended (F434): what is left of it fails
-with `worker_lost`, the job's `error` says the same, and it is `failed`, or
-`partial` when some items had succeeded (`succeeded` when only the end of an
-item that was read had not been written). Its webhook goes out as usual. The
-log has a warning each time a job is taken up that lost its worker and has
-ended no item since, and at the end an error with the job's id and the number
-of them. A stop or a wait is no lost worker, but nobody can tell whose doing a
-loss was: a server killed five times before one long page is read counts as
-well, and so does a database that was away when the job was to be given back,
-or whose answer to the claim of a job was lost. A server that loses its lock
-on the database stops, and counts one for every job it was working. The count
-is the job's and any item that ends sets it back to 0, so in a large batch a
-page that takes the server down can cost about as many restarts as other items
-still end. The warning names the job each time: cancel it (`POST
-/v1/jobs/{id}/cancel`) rather than wait for the end. A job that is cancelled
-or past its deadline ends as that instead, unless that costs five more
-workers.
+A job whose worker is lost (the server was killed, or the worker itself failed
+inside Kage) is taken up again once `jobs.lease` (1 min) is over, and the
+pages that were under way are asked for again. One that loses five workers in
+a row, with none of its items ended in between, is ended (F434): what is left
+of it fails with `worker_lost`, the job's `error` says the same, and it is
+`failed`, or `partial` when some items had succeeded (`succeeded` when only
+the end of an item that was read had not been written). Its webhook goes out
+as usual. The log has a warning each time a job is taken up that lost its
+worker and has ended no item since, and at the end an error with the job's id
+and the number of them. A stop or a wait is no lost worker, but nobody can
+tell whose doing a loss was: a server killed five times before one long page
+is read counts as well, and so does a database that was away when the job was
+to be given back, or whose answer to the claim of a job was lost. A server
+that loses its lock on the database stops, and counts one for every job it was
+working. The count is the job's and any item that ends sets it back to 0, so
+in a large batch a page that takes the server down can cost about as many
+restarts as other items still end. The warning names the job each time: cancel
+it (`POST /v1/jobs/{id}/cancel`) rather than wait for the end. A job that is
+cancelled or past its deadline ends as that instead, unless that costs five
+more workers. A page whose fetch fails inside Kage costs no worker: its item
+ends `failed` with `internal`, and the job goes on (F456).
 
 A killed server loses all the jobs it was working. So that the one that takes
 it down does not end those beside it, a job that lost four workers in a row is

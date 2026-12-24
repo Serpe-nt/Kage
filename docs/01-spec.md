@@ -5301,6 +5301,11 @@ with `worker_lost`, and the job ends as one whose key was disabled does, its
 webhook included (F434); a job that is cancelled or past its deadline ends as
 that instead, unless that costs five more workers. A page that takes its
 server down each time would otherwise be asked for until the job's deadline.
+One whose fetch panics takes down nothing: its item ends `failed` with
+`internal`, as a synchronous fetch does (api-08), and the job goes on; so it
+does when the fetch of a crawl's sitemap panics, and a `robots.txt` whose
+reading panics counts as unreachable for `robots.error_ttl` (F456). A panic in
+what the runner does with a page that was read ends the runner, and counts.
 Whether it was the job's doing nobody can tell, so a server killed five times
 during one long page counts as well, and so does a give-back the database was
 away for, a claim whose answer was lost, or a server that lost its lock on the

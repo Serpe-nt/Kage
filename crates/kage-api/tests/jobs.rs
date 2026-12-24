@@ -7139,10 +7139,30 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
     api.shut_down().await;
 }
 
-/// Panics once, in the runner that counts the first item that ended.
-struct PanicsAtAnItem(std::sync::atomic::AtomicBool);
+/// Panics in whoever counts `at` of the site `of`, or of any, `left` times.
+struct Panics {
+    at: &'static str,
+    of: Option<&'static str>,
+    left: std::sync::atomic::AtomicUsize,
+}
 
-impl metrics::Recorder for PanicsAtAnItem {
+impl Panics {
+    /// Once, in the runner that counts the first item that ended.
+    fn at_an_item() -> Self {
+        Self {
+            at: "kage_job_items_total",
+            of: None,
+            left: 1.into(),
+        }
+    }
+
+    /// How often it may panic yet.
+    fn left(&self) -> usize {
+        self.left.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl metrics::Recorder for Panics {
     fn describe_counter(
         &self,
         _: metrics::KeyName,
@@ -7165,11 +7185,12 @@ impl metrics::Recorder for PanicsAtAnItem {
     ) {
     }
     fn register_counter(&self, key: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Counter {
-        let panicked = &self.0;
-        if key.name() == "kage_job_items_total"
-            && !panicked.swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            panic!("the runner of a job panics, as this test wants");
+        let counted = self
+            .of
+            .is_none_or(|site| key.labels().any(|label| label.value() == site));
+        if key.name() == self.at && counted && self.left() > 0 {
+            self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            panic!("who counts {} panics, as this test wants", key.name());
         }
         metrics::Counter::noop()
     }
@@ -7194,7 +7215,7 @@ async fn a_job_whose_runner_panicked_is_taken_up_again() {
     const OTHER: &str = "shop.other.test";
     const TWO_SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
                              domains:\n  shop.other.test: { robots: ignore }\n";
-    let recorder = PanicsAtAnItem(false.into());
+    let recorder = Panics::at_an_item();
     let _recorder = metrics::set_default_local_recorder(&recorder);
     let mut api = Api::start_with(2, 149, TWO_SITES, quick).await;
     for proxy in &api.lab.proxies {
@@ -7229,7 +7250,7 @@ async fn a_job_whose_runner_panicked_is_taken_up_again() {
 
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
-    assert!(recorder.0.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(recorder.left(), 0);
     let mut seen = asked(&api, "/two").await;
     seen.sort();
     assert_eq!(seen, ["/two/1", "/two/1", "/two/2"]);
@@ -7250,10 +7271,173 @@ async fn a_job_whose_runner_panicked_is_taken_up_again() {
     api.shut_down().await;
 }
 
+/// F456: a page whose work panics each time fails, and its site
+/// is asked once: the job goes on with the next. So do the files a crawl reads
+/// before its pages, and a flow.
+#[tokio::test]
+async fn a_page_that_panics_each_time_is_asked_for_once() {
+    const OTHER: &str = "shop.other.test";
+    let good = format!("http://{OTHER}/good/1");
+    let bad = |number: u32| Api::url(&format!("/bad/{number}"));
+    let crawl = json!({ "type": "crawl", "seeds": [bad(1), good], "max_depth": 0,
+                        "use_sitemaps": true, "defaults": { "level": 1 } });
+    let flow = json!({ "type": "flow", "level": 3,
+                       "actions": [{ "action": "goto", "url": bad(1) }] });
+    let batch = batch_of(&[bad(1), bad(2), good.clone()]);
+    for (body, pages_asked) in [(batch, 2), (crawl, 1), (flow, 0)] {
+        let recorder = Panics {
+            at: "kage_attempts_total",
+            of: Some(SITE),
+            left: usize::MAX.into(),
+        };
+        let _recorder = metrics::set_default_local_recorder(&recorder);
+        let mut api = Api::start_with(8, 149, FAST, quick).await;
+        also_serves(&api, OTHER);
+        pages(&api, "/bad", page("Bad")).await;
+        pages(&api, "/good", page("Good")).await;
+        let token = api.key(&[Scope::Jobs, Scope::Fetch, Scope::Crawl]).await;
+        let work = api.work();
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        let several = body["type"] != "flow";
+        let state = if several { "partial" } else { "failed" };
+        assert_eq!(done["state"], state, "{done}");
+        for item in api.job_items(&token, &id).await {
+            if item["url"] == good {
+                assert_eq!(item["state"], "succeeded", "{item}");
+            } else {
+                assert_eq!(item["error"], "internal", "{item}");
+            }
+        }
+        assert_eq!(asked(&api, "/good").await.len(), usize::from(several));
+        assert_eq!(asked(&api, "/bad").await.len(), pages_asked, "{done}");
+        if pages_asked == 0 {
+            assert_eq!(api.lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
+        }
+        if body["type"] == "crawl" {
+            let files = done["crawl"]["sitemaps"].as_array().unwrap();
+            let file = files
+                .iter()
+                .find(|file| file["url"] == Api::url("/sitemap.xml"));
+            assert_eq!(file.unwrap()["state"], "failed", "{done}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F456, of a fetch that is carried on as a job. One that panics once its
+/// result is stored ends as that says.
+#[tokio::test]
+async fn a_carried_fetch_that_panics_is_asked_for_once() {
+    for (at, state) in [
+        ("kage_attempts_total", "failed"),
+        ("kage_requests_total", "succeeded"),
+    ] {
+        let recorder = Panics {
+            at,
+            of: Some(SITE),
+            left: usize::MAX.into(),
+        };
+        let _recorder = metrics::set_default_local_recorder(&recorder);
+        let mut api = Api::start_with(8, 149, FAST, |config| {
+            quick(config);
+            config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+        })
+        .await;
+        let slow = page("Slow").set_delay(Duration::from_millis(900));
+        pages(&api, "/slow", slow).await;
+        let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+        let work = api.work();
+        let order = json!({ "url": Api::url("/slow/1"), "level": 1 });
+        let reply = api.post(&token, "/v1/fetch", &order).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        let id = reply.json()["job_id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], state, "{done}");
+        let said = match state {
+            "failed" => json!("internal"),
+            _ => Value::Null,
+        };
+        let item = &api.job_items(&token, &id).await[0];
+        assert_eq!(item["error"], said, "{item}");
+        assert_eq!(asked(&api, "/slow").await.len(), 1);
+        let request = item["request_id"].as_str().unwrap();
+        let result = api.get(&token, &format!("/v1/results/{request}")).await;
+        assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+        assert_eq!(result.json()["reason"], said);
+        assert_ne!(recorder.left(), usize::MAX);
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F456, of a `robots.txt` that is enforced: the pages of its origin wait as
+/// for one the site answers a 503 for, and none of them asks for it again.
+#[tokio::test]
+async fn an_enforced_robots_file_that_panics_is_asked_for_once() {
+    const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\n";
+    let recorder = Panics {
+        at: "kage_attempts_total",
+        of: Some(SITE),
+        left: usize::MAX.into(),
+    };
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let mut api = Api::start_with(8, 149, ENFORCED, quick).await;
+    pages(&api, "/closed", page("Closed")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    let urls = [1, 2, 3].map(|number| Api::url(&format!("/closed/{number}")));
+    let reply = api.post(&token, "/v1/jobs", &batch_of(&urls)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let paused = api
+        .job_until(&token, &id, |job| job["state"] == "paused" || ended(job))
+        .await;
+    assert_eq!(paused["paused"]["reason"], "robots_unavailable", "{paused}");
+    // One attempt panicked, that for the file.
+    assert_eq!(recorder.left(), usize::MAX - 1);
+    assert_eq!(asked(&api, "/closed").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F456, of the `robots.txt` a crawl reads for its sitemaps: it is
+/// noted as failed, and the pages are read.
+#[tokio::test]
+async fn a_robots_file_that_panics_does_not_stop_its_crawl() {
+    const ASKED: &str = "defaults: { pacing: fast, active_hours: ignore, robots: report }\n";
+    let recorder = Panics {
+        at: "kage_robots_requests_total",
+        of: None,
+        left: 1.into(),
+    };
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let mut api = Api::start_with(8, 149, ASKED, quick).await;
+    pages(&api, "/sound", page("Sound")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    let body = json!({ "type": "crawl", "seeds": [Api::url("/sound/1")], "max_depth": 0,
+                       "use_sitemaps": true, "defaults": { "level": 1 } });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(recorder.left(), 0);
+    let file = &done["crawl"]["sitemaps"][0];
+    assert_eq!(file["url"], Api::url("/robots.txt"), "{done}");
+    assert_eq!(file["state"], "failed", "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F427, of a fetch that is carried on as a job.
 #[tokio::test]
 async fn a_carried_fetch_whose_carrier_panicked_ends_its_job() {
-    let recorder = PanicsAtAnItem(false.into());
+    let recorder = Panics::at_an_item();
     let _recorder = metrics::set_default_local_recorder(&recorder);
     let mut api = Api::start_with(1, 149, FAST, |config| {
         quick(config);
@@ -7274,7 +7458,7 @@ async fn a_carried_fetch_whose_carrier_panicked_ends_its_job() {
     let id = reply.json()["job_id"].as_str().unwrap().to_owned();
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
-    assert!(recorder.0.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(recorder.left(), 0);
     assert_eq!(asked(&api, "/slow").await.len(), 1);
     work.stop().await;
     api.shut_down().await;

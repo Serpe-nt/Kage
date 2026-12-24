@@ -66,7 +66,7 @@ use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
     Arrival, CANCELLED, Capture, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running,
-    SchedulerError, Stop, at_the_proxy,
+    SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -1148,20 +1148,17 @@ impl Work {
         );
         let pipeline = &self.engine.pipeline;
         // A flow's cancel cuts the flow under way (F175).
-        let fetched = match cancel {
-            Some(cancel) => {
-                pipeline
-                    .fetch_flow_for_job(request, order, earlier, stop, cancel)
-                    .instrument(span)
-                    .await
-            }
-            None => {
-                pipeline
-                    .fetch_for_job(request, order, earlier, stop)
-                    .instrument(span)
-                    .await
-            }
-        };
+        // A panic is this page's failure and no more: taken for the job's, it
+        // would have the job given back and the site asked again, without an
+        // end (F456).
+        let fetched = if let Some(cancel) = cancel {
+            let flow = pipeline.fetch_flow_for_job(request, order, earlier, stop, cancel);
+            caught(flow.instrument(span)).await
+        } else {
+            let page = pipeline.fetch_for_job(request, order, earlier, stop);
+            caught(page.instrument(span)).await
+        }
+        .and_then(|fetched| fetched);
         match fetched {
             Ok(JobFetch::Finished(report)) => {
                 // Its attempts are requests of the key's to the sites'
@@ -1238,7 +1235,11 @@ impl Work {
         tune: Tune,
     ) -> Ended {
         let mut since = 0;
-        let end = Box::pin(self.run_item(&mut item, visitors, stop, tune, &mut since)).await;
+        let run = self.run_item(&mut item, visitors, stop, tune, &mut since);
+        let end = caught(run).await.unwrap_or_else(|error| {
+            tracing::error!(job = %self.job, %error, "an item of a job failed inside");
+            internal()
+        });
         Ended {
             item,
             site,
@@ -1418,10 +1419,8 @@ impl Work {
             spec: item.input.clone(),
             ..order
         };
-        self.engine
-            .pipeline
-            .abandon(request, order, earlier, reason, self.lease())
-            .await?;
+        let pipeline = &self.engine.pipeline;
+        caught(pipeline.abandon(request, order, earlier, reason, self.lease())).await??;
         Ok(None)
     }
 
@@ -2844,11 +2843,8 @@ impl Runner {
             spec: self.job.spec.clone(),
             ..order
         };
-        self.work
-            .engine
-            .pipeline
-            .abandon(request, order, earlier, reason, self.lease())
-            .await?;
+        let pipeline = &self.work.engine.pipeline;
+        caught(pipeline.abandon(request, order, earlier, reason, self.lease())).await??;
         Ok(FlowRequest::Over(request))
     }
 
@@ -3402,15 +3398,14 @@ async fn carried(
         }
         // It waited when the job was cancelled: it ends so.
         Ok(JobFetch::Deferred(_) | JobFetch::Stopped) if cancel => {
-            async {
-                runner.work.abandon(&item, "cancelled", Next::Ends).await?;
-                let reason = Some("cancelled".to_owned());
-                runner
-                    .finish_item(item, JobItemState::Cancelled, None, reason)
-                    .await?;
-                Ok(runner.finalize(None).await?)
-            }
-            .await
+            runner
+                .unread(item, JobItemState::Cancelled, "cancelled")
+                .await
+        }
+        // Asked again it would panic again (F456).
+        Err(SchedulerError::Panicked(error)) => {
+            tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
+            runner.unread(item, JobItemState::Failed, "internal").await
         }
         // It waits, its job's deadline came, or the server stops: the job
         // worker takes it up again under its request.
@@ -3443,6 +3438,21 @@ async fn carried(
     drop(lease);
     drop(worked);
     state.jobs().wake();
+}
+
+impl Runner {
+    /// Ends the job of a fetch that was carried on and came back without a page:
+    /// as told, or by its result when that was stored after all.
+    async fn unread(
+        &self,
+        item: JobItem,
+        state: JobItemState,
+        reason: &str,
+    ) -> Result<(), WorkError> {
+        self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
+            .await?;
+        Ok(self.finalize(None).await?)
+    }
 }
 
 #[cfg(test)]
