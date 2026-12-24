@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::domain::{BreakerState, DomainBreaker};
+use crate::domain::{BreakerState, DomainBreaker, same_moment};
 
 /// The window blocks are counted in.
 const WINDOW: chrono::Duration = chrono::Duration::hours(1);
@@ -168,13 +168,19 @@ impl DomainBreaker {
         BreakerChange::Unchanged
     }
 
-    /// Gives back the trial under way at `now` without a verdict: the
-    /// request that took it said nothing of the domain (a flow that took a
-    /// later site's trial and ended before that site answered, F101). The
-    /// next request is the trial at once instead of after the trial's
-    /// timeout; the pause and the counts stay as they are.
-    pub fn release_trial(&mut self, now: DateTime<Utc>) {
-        if self.trial_started_at.take().is_some() {
+    /// Gives back, at `now`, the trial that began at `began`, without a
+    /// verdict: the request that took it said nothing of the domain (a flow
+    /// that took a later site's trial and ended before that site answered,
+    /// F101). The next request is the trial at once instead of after the
+    /// trial's timeout; the pause and the counts stay as they are. A trial
+    /// that began at another time is another request's, let through once this
+    /// one's time was up, and stays (F440).
+    pub fn release_trial(&mut self, began: DateTime<Utc>, now: DateTime<Utc>) {
+        if self
+            .trial_started_at
+            .is_some_and(|started| same_moment(started, began))
+        {
+            self.trial_started_at = None;
             self.updated_at = now;
         }
     }
@@ -337,7 +343,7 @@ mod tests {
         breaker.begin_trial(over);
         let held = breaker.clone();
 
-        breaker.release_trial(over + minutes(1));
+        breaker.release_trial(over, over + minutes(1));
 
         assert_eq!(breaker.trial_started_at, None);
         assert_eq!(breaker.updated_at, over + minutes(1));
@@ -351,8 +357,30 @@ mod tests {
         assert_eq!(breaker.block_count_1h, held.block_count_1h);
         // No trial under way: nothing to give back, nothing written.
         let before = breaker.clone();
-        breaker.release_trial(over + minutes(2));
+        breaker.release_trial(over, over + minutes(2));
         assert_eq!(breaker, before);
+    }
+
+    /// F440: the trial's time ran out and another request is the trial: the
+    /// first one's late give-back leaves it alone.
+    #[test]
+    fn a_trial_given_back_late_leaves_the_next_requests_trial() {
+        let rules = rules();
+        let mut breaker = opened();
+        let first = start() + minutes(30);
+        breaker.begin_trial(first);
+        let second = first + minutes(10);
+        assert_eq!(breaker.admission(second, &rules), Admission::Trial);
+        breaker.begin_trial(second);
+        let held = breaker.clone();
+
+        breaker.release_trial(first, second + minutes(1));
+        assert_eq!(breaker, held);
+
+        // Its own, as a store gives it back: whole microseconds.
+        let exact = second + chrono::Duration::nanoseconds(789);
+        breaker.release_trial(exact, second + minutes(1));
+        assert_eq!(breaker.trial_started_at, None);
     }
 
     #[test]

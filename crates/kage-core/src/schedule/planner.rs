@@ -408,6 +408,9 @@ pub struct Dispatch {
     pub work: Ticket,
     /// Names the attempt until it is reported back.
     pub grant: GrantId,
+    /// When it leaves: what it is counted at, and when the trials it takes
+    /// of half-open breakers begin (F440).
+    pub at: DateTime<Utc>,
     /// The persona that makes it.
     pub persona: PersonaId,
     /// The domain.
@@ -2031,6 +2034,7 @@ impl Planner {
         Dispatch {
             work: ticket,
             grant,
+            at: now,
             persona,
             domain: work.domain.clone(),
             render: work.render,

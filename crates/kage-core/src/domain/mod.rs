@@ -17,6 +17,7 @@ mod session;
 use std::fmt;
 use std::str::FromStr;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use access::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope};
@@ -42,6 +43,12 @@ pub use proxy::{
 pub use session::{InvalidSessionId, Session, SessionId, SessionLimits};
 
 use crate::macros::string_enum;
+
+/// Whether `stored` is `at` as a store gives it back, which keeps whole
+/// microseconds.
+pub(crate) fn same_moment(stored: DateTime<Utc>, at: DateTime<Utc>) -> bool {
+    stored.signed_duration_since(at).num_microseconds() == Some(0)
+}
 
 string_enum! {
     /// A browser implementation in the sidecar (spec §2).

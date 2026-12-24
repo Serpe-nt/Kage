@@ -1294,7 +1294,8 @@ the pause ends one trial request goes through on one persona; success
 closes it, a block reopens it with the pause doubled (at most 6 h) and a
 success resets the length; a trial whose browser did not open, or whose
 client was not made, goes back, and the next request is the trial (§10.1,
-F422, F439). Blocks of real work and
+F422, F439). A trial given back after its time (`breaker_trial_timeout`)
+leaves the one another request has begun since (F440). Blocks of real work and
 warm-up count; server errors, a passed challenge, an attempt at level 0
 and self-tests never do;
 the server-error pause counts every level. A request at level 0 waits for

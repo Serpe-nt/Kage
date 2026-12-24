@@ -247,7 +247,7 @@ impl PersonaDomainState {
     /// `at` is the moment it was counted with, and `before` when the
     /// persona had last asked by then: it has asked nothing since, so it
     /// is no reader of the domain for it (F283), unless another request
-    /// was counted meanwhile. A store keeps whole microseconds of `at`.
+    /// was counted meanwhile.
     pub fn take_back_request(
         &mut self,
         at: DateTime<Utc>,
@@ -257,9 +257,10 @@ impl PersonaDomainState {
         if self.counter_day == Some(day) {
             self.requests_today = self.requests_today.saturating_sub(1);
         }
-        let same =
-            |last: DateTime<Utc>| last.signed_duration_since(at).num_microseconds() == Some(0);
-        if self.last_request_at.is_some_and(same) {
+        if self
+            .last_request_at
+            .is_some_and(|last| super::same_moment(last, at))
+        {
             self.last_request_at = before;
         }
     }

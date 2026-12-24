@@ -141,9 +141,15 @@ pub trait Backend: Send + Sync + fmt::Debug {
     ) -> Result<BreakerChange, SchedulerError>;
 
     /// Gives back the trial of the domain's half-open breaker that a
-    /// request took and left without a verdict (F101): the next request
-    /// is the trial at once.
-    async fn breaker_release(&self, domain: &str, at: DateTime<Utc>) -> Result<(), SchedulerError>;
+    /// request took at `began`, as [`Self::dispatched`] counted it, and
+    /// left without a verdict (F101): the next request is the trial at
+    /// once. Another request's trial stays (F440).
+    async fn breaker_release(
+        &self,
+        domain: &str,
+        began: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError>;
 
     /// Stores a request as it was accepted.
     async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
@@ -584,10 +590,15 @@ impl Backend for StoreBackend {
             .unwrap_or(BreakerChange::Unchanged))
     }
 
-    async fn breaker_release(&self, domain: &str, at: DateTime<Utc>) -> Result<(), SchedulerError> {
+    async fn breaker_release(
+        &self,
+        domain: &str,
+        began: DateTime<Utc>,
+        at: DateTime<Utc>,
+    ) -> Result<(), SchedulerError> {
         self.store
             .domain_breakers()
-            .settle_known(domain, |breaker| breaker.release_trial(at))
+            .settle_known(domain, |breaker| breaker.release_trial(began, at))
             .await?;
         Ok(())
     }

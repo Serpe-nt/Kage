@@ -206,6 +206,70 @@ async fn a_turn_that_nobody_used_leaves_nothing_behind() {
     world.shut_down().await;
 }
 
+/// F440: a turn gives back its own trial of a paused site, not the one of a
+/// later request that was let through once the first one's time was up, nor
+/// one that another server's request began first.
+#[tokio::test(start_paused = true)]
+async fn a_turn_gives_back_no_trial_but_its_own() {
+    let site = "a.example";
+    let mut world = World::new(3, DEFAULT_DOMAINS);
+    let rules = world.verdicts.breaker_rules(site);
+    let pause = async |world: &World| {
+        for _ in 0..rules.threshold {
+            let now = world.now();
+            let blocked = world.backend.breaker_block(site, &rules, now).await;
+            blocked.unwrap();
+        }
+        tokio::time::sleep(Duration::from_hours(3)).await;
+    };
+    let trial = |world: &World| world.backend.breaker(site).unwrap().trial_started_at;
+    let work = |world: &World| world.work(site, Render::Browser, Priority::Sync);
+    pause(&world).await;
+
+    // The first is still held when its time is up, and the next one goes.
+    let first = world.scheduler.acquire(work(&world)).await.unwrap();
+    assert!(first.dispatch().trial);
+    tokio::time::sleep(rules.trial_timeout + Duration::from_mins(1)).await;
+    let second = world.scheduler.acquire(work(&world)).await.unwrap();
+    assert!(second.dispatch().trial);
+    let began = trial(&world);
+    assert_eq!(began, Some(second.dispatch().at));
+    assert_ne!(began, Some(first.dispatch().at));
+    drop(first);
+    settle().await;
+    assert_eq!(trial(&world), began);
+    let refused = world.scheduler.acquire(work(&world)).await.unwrap_err();
+    assert_eq!(refused.reason, Refusal::DomainPaused);
+    drop(second);
+    settle().await;
+    assert_eq!(trial(&world), None);
+
+    // Another server's request is the trial while this one is counted.
+    tokio::time::sleep(Duration::from_hours(1)).await;
+    let counting = Arc::new(Notify::new());
+    world.backend.hold_counting(Some(Arc::clone(&counting)));
+    let scheduler = Arc::clone(&world.scheduler);
+    let asked = work(&world);
+    let caller = tokio::spawn(async move { scheduler.acquire(asked).await });
+    settle().await;
+    assert_eq!(world.scheduler.in_flight(Render::Browser), 1);
+    world.backend.hold_counting(None);
+    let other = world.now();
+    world
+        .backend
+        .dispatched(id(9), site, Some(rules), other)
+        .await
+        .unwrap();
+    assert_eq!(trial(&world), Some(other));
+    counting.notify_one();
+    let late = caller.await.unwrap().unwrap();
+    assert!(late.dispatch().trial && late.dispatch().at < other);
+    drop(late);
+    settle().await;
+    assert_eq!(trial(&world), Some(other));
+    world.shut_down().await;
+}
+
 /// F283: a store that fails halfway takes the page back once, however often
 /// the scheduler tries.
 #[tokio::test(start_paused = true)]
