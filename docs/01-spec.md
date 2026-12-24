@@ -2296,7 +2296,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   answer, or while the persona reads on after it, that document is waited
   for (3 s at most, as `wait` says), and the hand comes to it as to any
   page: it draws, and the mouse moves over it before the wheel turns
-  (F339). The look and the wait are part of the answer's 30 s. The site keeps the answer in the persona's profile, so the
+  (F339). Where the answer starts a download the page stays, and the hand
+  goes on from where it is (F375). The look and the wait are part of the answer's 30 s. The site keeps the answer in the persona's profile, so the
   next visit sees no dialog. Not seen: dialogs in frames and in closed
   shadow roots.
 - Dwell: `behavior.dwell_ms` drawn from a log-normal (median 6 s, cap 45 s)

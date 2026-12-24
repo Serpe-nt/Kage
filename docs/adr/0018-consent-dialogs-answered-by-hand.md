@@ -59,7 +59,8 @@ essential unless the site's policy says to accept.
    is closed then. A page that goes on to another document on the answer is
    waited for, and the hand comes to it as to any page: the mouse moves
    over it before the wheel turns (F339), drawn from the request's stream,
-   as on any page.
+   as on any page. An answer that starts a download leaves the page as it
+   is, and the hand goes on from where it is (F375).
 3. **When.** After the page loaded and any challenge was waited out, and
    before the first scroll. A dialog the platform's marker announces but
    that is not shown yet is looked for every 200 ms for at most `look`

@@ -8519,6 +8519,35 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
       });
 
+      it('goes on with its page as it was where the answer starts a download (F375)', async () => {
+        const later = encodeURIComponent('/download?late=700');
+        for (const [name, to] of [
+          ['closes', null],
+          ['file', '/download'],
+          ['file-late', '/download?late=700'],
+          ['file-long', '/download?endless'],
+          ['file-sent-on', `/redirect/status?to=${later}`],
+        ] as const) {
+          await withContext(`consent-${name}`, async (context) => {
+            await site.reset();
+            const leaves = to === null ? '' : `&leaves=${encodeURIComponent(to)}`;
+            const page = named(`/consent/text?turns&run=${name}${leaves}`);
+            const result = await go(context, page, reading('reject'));
+            const which = JSON.stringify([name, result.error, result.behavior]);
+            expect(result, which).toMatchObject({ error: null, final_url: page });
+            expect(result.behavior?.consent, which).toEqual(answered('text', 'reject'));
+            const reports = await consentReports(name);
+            const click = reports.find((report) => 'clicked' in report);
+            const turned = reports.filter((report) => 'turned' in report);
+            const moves = Number(turned[0]?.['moves']) - Number(click?.['moves']);
+            measured('the first turn of the wheel after an answer', { name, moves, turned });
+            // The mouse rests where it clicked: nothing came to go over.
+            expect(turned, which).toHaveLength(1);
+            expect(moves, which).toBeLessThan(5);
+          });
+        }
+      });
+
       it('accepts where asked, on the first layer only, and answers a dialog that shows late', async () => {
         await site.reset();
         await withContext('consent-other', async (context) => {

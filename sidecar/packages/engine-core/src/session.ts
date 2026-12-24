@@ -6245,10 +6245,23 @@ export class PageSession {
               ) {
                 return false;
               }
+              // Both drivers tell an answer before the tab shows its document,
+              // or saves it as a file and keeps its page; and a redirect is
+              // an answer that brings neither yet (F375).
+              const limit = Math.min(answer.until, Date.now() + MOVED_SETTLE_MS);
+              const told = (): boolean => {
+                const { response, settled } = this.document;
+                return response === null || response === shows
+                  ? this.sending === null
+                  : settled !== null || noContentStatus(response) !== null;
+              };
+              while (!told() && Date.now() < limit) {
+                await sleep(40);
+              }
               await this.afterClick(
                 shows,
                 request.wait.until,
-                Math.min(answer.until, Date.now() + MOVED_SETTLE_MS),
+                limit,
                 // Nothing came of it, and nothing is waited for any more.
                 () => this.sending === null && this.document.response === shows,
               ).catch(() => false);
