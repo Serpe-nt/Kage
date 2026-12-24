@@ -201,8 +201,8 @@ fn read_by(attempt: &Attempt) -> Vec<Url> {
 
 /// The addresses a flow that began at `start` read: the documents of its
 /// tab, which are those of every step, the hops of every page it captured
-/// (all there is where the documents are not named, or not all), and the
-/// tabs its page opened.
+/// (all there is where not all documents are named), and the tabs its page
+/// opened.
 fn read_by_flow(output: &AttemptOutput, start: &Url) -> Vec<Url> {
     let steps = || output.flow.iter().flat_map(|flow| &flow.steps);
     let mut read = match output.page.as_deref() {
@@ -235,7 +235,7 @@ fn opened_at(said: &str) -> Option<Url> {
 fn read_of_page(page: &PageResult) -> Vec<Url> {
     let silent = ssrf::unanswered_addresses(page);
     let hops = ssrf::capture_hops(page).into_iter().map(|(_, url)| url);
-    let documents = page.documents.iter().flatten();
+    let documents = page.documents.iter();
     hops.chain(documents.filter_map(|url| Url::parse(url).ok()))
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .filter(|url| !silent.iter().any(|silent| same_page(silent, url)))
