@@ -34,9 +34,11 @@ use kage_core::ids::{
 };
 use kage_core::outcome::Outcome;
 use kage_core::schedule::breaker::BreakerRules;
+use kage_core::schedule::queue::Priority;
 use kage_proxy::{Clock, CredentialCipher, ManualClock};
-use kage_scheduler::Backend;
+use kage_scheduler::{Backend, FetchOrder, FlowPlan};
 use kage_store::Store;
+use kage_store::repo::Lease;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{Connection, PgConnection};
@@ -3651,6 +3653,125 @@ async fn a_flow_whose_steps_were_half_written_is_not_run_again() {
     api.shut_down().await;
 }
 
+/// A flow that types and sends a form.
+fn ordering() -> Value {
+    json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "type", "selector": "input[name=q]", "text": "lamp" },
+            { "action": "press", "key": "Enter" },
+        ],
+    })
+}
+
+/// F388: a server went away while a flow ran that had typed, and wrote down
+/// no more than that. The next claim does not run it again, and says so to
+/// its caller, also past the job's deadline; a cancel stays a cancel.
+#[tokio::test]
+async fn a_flow_that_acted_as_its_server_went_away_is_not_run_again() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let (key, token) = api
+        .key_with(&[Scope::Jobs, Scope::Fetch], common::ROOMY)
+        .await;
+    let mut jobs = Vec::new();
+    for (change, state, said) in [
+        ("cancel_requested = false", "failed", "flow_acted"),
+        ("deadline = now()", "failed", "flow_acted"),
+        ("cancel_requested = true", "cancelled", "cancelled"),
+    ] {
+        let created = api.post(&token, "/v1/jobs", &ordering()).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        let request = RequestId::new();
+        let store = api.lab.store();
+        let began = RequestRecord {
+            id: request,
+            api_key_id: Some(key),
+            job_id: Some(job.parse().unwrap()),
+            session_id: None,
+            url: Api::url("/start"),
+            method: "GET".to_owned(),
+            domain: SITE.to_owned(),
+            render: RenderMode::Browser,
+            level: Some(Level::Human),
+            spec: ordering(),
+            created_at: Utc::now(),
+            finished_at: None,
+            outcome: None,
+        };
+        store.requests().insert(&began).await.unwrap();
+        for change in [
+            "UPDATE requests SET acted_at = now() WHERE job_id = $1::uuid AND id = $2".to_owned(),
+            "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0".to_owned(),
+            format!("UPDATE jobs SET {change} WHERE id = $1::uuid AND $2::uuid IS NOT NULL"),
+        ] {
+            let changed = sqlx::query(sqlx::AssertSqlSafe(change))
+                .bind(&job)
+                .bind(request.as_uuid())
+                .execute(store.pool())
+                .await
+                .unwrap();
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        left_by_its_server(&api, &job).await;
+        jobs.push((job, request.to_string(), state, said));
+    }
+    let work = api.work();
+    for (job, request, state, said) in jobs {
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], state, "{done}");
+        let items = api.job_items(&token, &job).await;
+        assert_eq!(items[3]["error"], said, "{items:?}");
+        assert_eq!(items[3]["request_id"], request.as_str(), "{items:?}");
+        assert_eq!(reason_of(&api, &request).await.as_deref(), Some(said));
+    }
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F388: a flow of a job acts only while the job is held by whoever runs it.
+/// One whose job was taken over is not let, and is not marked.
+#[tokio::test]
+async fn a_flow_acts_only_while_its_job_is_held() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let created = api.post(&token, "/v1/jobs", &ordering()).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job: JobId = created.json()["id"].as_str().unwrap().parse().unwrap();
+    let (taken_over, held) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    sqlx::query(
+        "UPDATE jobs SET state = 'running', worker = $2, started_at = now(),
+                lease_until = now() + interval '1 hour' WHERE id = $1",
+    )
+    .bind(job.as_uuid())
+    .bind(held)
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+    for (worker, acts) in [(taken_over, false), (held, true)] {
+        let actions = serde_json::from_value(ordering()["actions"].clone()).unwrap();
+        let order = FetchOrder {
+            job: Some(job),
+            lease: Some(Lease::new(job, worker)),
+            flow: Some(FlowPlan {
+                actions,
+                typos: false,
+            }),
+            ..FetchOrder::get(Api::url("/start").parse().unwrap(), Priority::Job)
+        };
+        let report = api.lab.pipeline.fetch(order).await.unwrap();
+        let marked = api.lab.store().requests().acted_at(report.request).await;
+        assert_eq!(marked.unwrap().is_some(), acts);
+        assert_eq!(report.last.unwrap().acted, acts);
+        let let_act = api.lab.chromium.with(|sidecar| sidecar.permitted.len());
+        assert_eq!(let_act, usize::from(acts));
+    }
+    api.shut_down().await;
+}
+
 /// The stored attempt of a flow that `persona` ran from a second after
 /// `began` on, for eight seconds, to the page `last`.
 fn flow_attempt(
@@ -4235,6 +4356,40 @@ async fn a_flow_that_ran_is_not_run_again_to_end_its_request() {
     let result = api.get(&token, &format!("/v1/results/{request}")).await;
     assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
     assert_eq!(result.json()["outcome"], "provider_error");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F395: a flow acted, and then neither its attempt, nor the end of its
+/// request, nor the ends of its steps could be written. The job is given back
+/// with nothing but the mark; its next claim does not run the flow again.
+#[tokio::test]
+async fn a_flow_that_acted_is_not_run_again_when_nothing_of_its_end_was_written() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    refuse_one(&api, "attempts", NEVER).await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    refuse_first(&api, "job_items").await;
+    let created = api.post(&token, "/v1/jobs", &ordering()).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+
+    let work = api.work();
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    let requests = requests_of(&api, &job).await;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].1, None, "nothing says how it ended");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[3]["error"], "flow_acted", "{items:?}");
+    assert_eq!(items[3]["request_id"], requests[0].0.as_str());
+    let reason = reason_of(&api, &requests[0].0).await;
+    assert_eq!(reason.as_deref(), Some("flow_acted"));
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 1);
     work.stop().await;
     api.shut_down().await;
 }

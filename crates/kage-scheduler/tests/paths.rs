@@ -20,7 +20,7 @@ use kage_core::domain::{
     BreakerState, CoolingReason, Exit, HealthFailure, IDLE_DOMAIN, Level, Persona, PersonaState,
     ProxyState, Render, SubjectKind,
 };
-use kage_core::ids::{PersonaId, ProxyId};
+use kage_core::ids::{AttemptId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::{dwell, pacing_factor};
 use kage_core::schedule::breaker::{Admission, BreakerRules};
@@ -2041,31 +2041,34 @@ async fn a_request_whose_trial_could_not_be_asked_for_is_no_page() {
     lab.shut_down().await;
 }
 
-/// F386: two workers that take one attempt up at the same moment count the
-/// page it read once; a page of a later attempt is another one.
+/// F386, F396: two workers that count the page one attempt read count it once,
+/// also when one of them comes after a later page of the site; a page of
+/// another attempt is another one.
 #[tokio::test]
-async fn a_page_read_in_an_attempt_is_counted_once_in_the_store() {
+async fn a_page_an_attempt_was_led_to_is_counted_once_in_the_store() {
     let mut lab = Lab::start(1, 149, FAST).await;
     let persona = lab.personas[0].id;
-    let began = lab.now();
-    let read = began + chrono::Duration::seconds(2);
+    let read = lab.now();
+    let later = read + chrono::Duration::seconds(3);
     let counted = async || {
         let states = lab.store().persona_domain_state();
         let state = states.get(persona, SITE).await.unwrap().unwrap();
-        state.requests_today
+        (
+            state.requests_today,
+            state.last_request_at.unwrap().timestamp_millis(),
+        )
     };
-    let look = || lab.backend.read_since(persona, SITE, began, read);
-    let (one, other) = tokio::join!(look(), look());
+    let (first, second) = (AttemptId::new(), AttemptId::new());
+    let count = |attempt, at| lab.backend.led(persona, SITE, (attempt, at));
+    let (one, other) = tokio::join!(count(first, read), count(first, read));
     one.unwrap();
     other.unwrap();
-    assert_eq!(counted().await, 1);
-    let (began, read) = (
-        read + chrono::Duration::seconds(1),
-        read + chrono::Duration::seconds(3),
-    );
-    let later = lab.backend.read_since(persona, SITE, began, read).await;
-    later.unwrap();
-    assert_eq!(counted().await, 2);
+    assert_eq!(counted().await, (1, read.timestamp_millis()));
+    count(second, later).await.unwrap();
+    assert_eq!(counted().await, (2, later.timestamp_millis()));
+    // The worker that lost the job counts after the one that took it over.
+    count(first, read).await.unwrap();
+    assert_eq!(counted().await, (2, later.timestamp_millis()));
     lab.shut_down().await;
 }
 
