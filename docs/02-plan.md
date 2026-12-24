@@ -3654,6 +3654,21 @@ What the lanes found beside their work (2026-12-23):
 - **F480 (low, by reading, open):** Firefox's message of a broken download
   (F390) that an earlier visit of the tab left is not closed by the next one,
   as no file stands still then.
+- **F481 (tests only, fixed after 2.2.0):** a test of Firefox's prints allowed
+  4,801 ms and got 4,801.03. It asks for about 200 ms less than the whole time
+  now.
+- **F482 (accepted):** since F459, a tunnel its browser has closed counts as
+  open until the proxy closes it or `forwarder.idle_timeout` (10 min) ends it.
+  After a proxy vanishes in the middle of a visit, that persona's browser pages
+  count as before for that long.
+- **F483 (accepted):** a request refused because another holds a paused site's
+  trial is written as a page and taken back in a second write. Where the
+  database's answer to a commit is lost, the page and the trial stay booked.
+- **F484 (accepted):** where the sidecar cannot stop Chrome's own reload of a
+  failed page, which it logs, a request can follow an attempt whose turn was
+  given back.
+- **F485 (accepted):** a page over plain `http` whose proxy failed counts, at
+  every level: nothing there shows for certain how far it went.
 
 ---
 
