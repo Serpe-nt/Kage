@@ -2118,9 +2118,10 @@ order stands, and a cookie to be set anew is given as any other and keeps its
 place in the browser; none is lost or there twice. A Kage of before asks for
 none to be set anew, and does not read the order.
 
-A breaking change of the contract needs a new major of the contract
-version; `just contract-check` compares the committed document with the
-one on the base branch and fails otherwise.
+Every change of the contract moves its version, and no change has to stay
+readable for an older sidecar or server: the two work together only with the
+same version. `just contract-check` fails when the committed document is not
+what the schemas emit.
 
 ### 10.3 Engines
 
@@ -6608,7 +6609,7 @@ gzip-compressed on disk.
 | Rust integration | wiremock + a test CONNECT proxy + testcontainers Postgres | API handlers, provider client against a mock Webshare, the provider conformance suite (every provider against a mock of its API, and a deliberately broken one that must fail every rule; §7.1), store repositories, scheduler behavior with fake clock |
 | Sidecar unit | vitest | behavior engine determinism, contract schemas, capture filters |
 | Sidecar integration | vitest + Playwright against `tests/fixtures/site` | navigate, flow DSL, state export/import, artifact writing |
-| Contract | both | sidecar OpenAPI ↔ Rust generated types, breaking-change check |
+| Contract | both | zod schemas ↔ committed OpenAPI ↔ Rust generated types |
 | E2E | compose + fixture site + mock Webshare | fetch, job, crawl, webhook, admin flows |
 | Live (gated) | `KAGE_LIVE=1`, real proxies | fingerprint self-tests for every persona and engine, echo-service equality, detection page scores; nightly and pre-release |
 | Static | rustfmt, clippy `-D warnings`, eslint, tsc, cargo-deny, cargo-audit, pnpm audit, gitleaks, trivy, SBOM | every PR |

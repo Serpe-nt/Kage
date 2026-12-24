@@ -1,12 +1,11 @@
 /**
  * The sidecar HTTP contract (spec §10.2): zod schemas, the endpoint table,
- * the OpenAPI document built from both, and the breaking-change check.
+ * and the OpenAPI document built from both.
  *
  * The schemas are the source of truth. `openapi.json` next to this package
  * is emitted from them and committed; `kage-browser` generates its Rust
  * types from that file.
  */
-export * from './breaking.js';
 export * from './cli.js';
 export * from './common.js';
 export * from './consent.js';

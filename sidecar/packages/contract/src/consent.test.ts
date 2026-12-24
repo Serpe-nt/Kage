@@ -6,6 +6,7 @@ import {
   ConsentOutcomeSchema,
   ConsentPlatformSchema,
   ConsentReportSchema,
+  ConsentTextSchema,
   EXAMPLES,
   MAX_CONSENT_LOOK_MS,
   MAX_CONSENT_PLATFORMS,
@@ -16,22 +17,47 @@ import {
 const platform = {
   id: 'onetrust',
   marker: ['#onetrust-consent-sdk'],
+  shadow_host: null,
   dialog: ['#onetrust-banner-sdk'],
   reject: ['#onetrust-reject-all-handler'],
   accept: ['#onetrust-accept-btn-handler'],
+  settings: [],
+  panel: [],
+  panel_reject: [],
+  panel_save: [],
+  choices: [],
 };
 
-describe('the answer to a consent dialog (1.10.0, F89)', () => {
+const without = (whole: Record<string, unknown>, name: string) =>
+  Object.fromEntries(Object.entries(whole).filter(([field]) => field !== name));
+
+describe('the answer to a consent dialog (F89)', () => {
   it('takes the recognisers of a policy and the answer it asks for', () => {
     const options = {
       answer: 'reject',
       platforms: [platform, { ...platform, id: 'usercentrics', shadow_host: '#usercentrics-root' }],
-      text: { container: ['cookie'], reject: ['alle ablehnen'], accept: ['alle akzeptieren'] },
+      text: {
+        container: ['cookie'],
+        reject: ['alle ablehnen'],
+        accept: ['alle akzeptieren'],
+        settings: [],
+        panel_reject: [],
+        save: [],
+      },
       look_ms: 2500,
     };
     expect(ConsentOptionsSchema.parse(options)).toEqual(options);
-    // Everything but the answer and the platforms may be left out.
-    expect(ConsentOptionsSchema.safeParse({ answer: 'accept', platforms: [] }).success).toBe(true);
+    // Only the look has a default; what a platform or the text lacks is said to be empty.
+    expect(ConsentOptionsSchema.safeParse(without(options, 'look_ms')).success).toBe(true);
+    for (const field of ['answer', 'platforms', 'text']) {
+      expect(ConsentOptionsSchema.safeParse(without(options, field)).success, field).toBe(false);
+    }
+    for (const field of Object.keys(platform)) {
+      expect(ConsentPlatformSchema.safeParse(without(platform, field)).success, field).toBe(false);
+    }
+    for (const field of Object.keys(options.text)) {
+      expect(ConsentTextSchema.safeParse(without(options.text, field)).success, field).toBe(false);
+    }
     // The navigation example of the document asks for one.
     const asked = (EXAMPLES['NavigateRequest'] ?? []).map(
       (example) => NavigateRequestSchema.parse(example).behavior?.consent,
@@ -71,7 +97,9 @@ describe('the answer to a consent dialog (1.10.0, F89)', () => {
       ).toBe(false);
     }
     const options = (change: Record<string, unknown>) =>
-      ConsentOptionsSchema.safeParse({ answer: 'reject', platforms: [], ...change }).success;
+      ConsentOptionsSchema.safeParse({ answer: 'reject', platforms: [], text: null, ...change })
+        .success;
+    expect(options({})).toBe(true);
     expect(options({ answer: 'leave' })).toBe(false);
     expect(options({ look_ms: MAX_CONSENT_LOOK_MS + 1 })).toBe(false);
     expect(options({ look_ms: -1 })).toBe(false);
@@ -81,7 +109,7 @@ describe('the answer to a consent dialog (1.10.0, F89)', () => {
     expect(options({ unknown: true })).toBe(false);
   });
 
-  it('reports what it saw and answered, and a report of before 1.10.0 is still read', () => {
+  it('reports what it saw and answered', () => {
     expect(ConsentOutcomeSchema.options).toEqual([
       'not_seen',
       'answered',
@@ -108,8 +136,7 @@ describe('the answer to a consent dialog (1.10.0, F89)', () => {
     ).toBe(true);
     // The layer is said, and there are two.
     expect(ConsentReportSchema.safeParse({ ...report, layer: 3 }).success).toBe(false);
-    const unlayered = Object.fromEntries(Object.entries(report).filter(([key]) => key !== 'layer'));
-    expect(ConsentReportSchema.safeParse(unlayered).success).toBe(false);
+    expect(ConsentReportSchema.safeParse(without(report, 'layer')).success).toBe(false);
     const page = EXAMPLES['PageResult']?.[0] as Record<string, unknown>;
     const behavior = page['behavior'] as Record<string, unknown>;
     expect(BehaviorReportSchema.parse(behavior).consent).toEqual({
@@ -119,7 +146,6 @@ describe('the answer to a consent dialog (1.10.0, F89)', () => {
       answered: 'reject',
       layer: 1,
     });
-    const older = Object.fromEntries(Object.entries(behavior).filter(([key]) => key !== 'consent'));
-    expect(BehaviorReportSchema.parse(older).consent).toBeUndefined();
+    expect(BehaviorReportSchema.parse({ ...behavior, consent: null }).consent).toBeNull();
   });
 });
