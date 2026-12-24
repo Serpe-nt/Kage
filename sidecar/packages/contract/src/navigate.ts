@@ -243,7 +243,7 @@ export const DwellModeSchema = z.enum(['fixed', 'human']).meta({
 });
 export type DwellMode = z.infer<typeof DwellModeSchema>;
 
-/** What kind of visit the behavior of a navigation is (contract 1.5.0). */
+/** What kind of visit the behavior of a navigation is. */
 export const BehaviorModeSchema = z.enum(['human', 'still']).meta({
   id: 'BehaviorMode',
   description:
@@ -257,7 +257,7 @@ const BehaviorOptionsFields = z.strictObject({
     "Seed of this request. With the persona's own seed it decides every movement; the same pair replays the same behavior. Absent: the sidecar draws one and returns it.",
   ),
   mode: BehaviorModeSchema.optional().describe(
-    'What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0. Since 1.5.0.',
+    'What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0.',
   ),
   entry: EntrySchema.optional().describe(
     'How the target is arrived at; default a typed navigation.',
@@ -284,10 +284,10 @@ const BehaviorOptionsFields = z.strictObject({
     .max(600_000)
     .optional()
     .describe(
-      'How long the persona goes on scrolling this page at most. With it, `timeout_ms` of the request bounds reaching the page only (the navigation, its waits, the challenge wait): the scrolling ends at `scroll_depth` or when the patience is used up, whichever comes first, and the dwell follows in full. Whoever asks draws it anew for every page, so that no two long pages are left after the same time. Absent: the scrolling and the dwell share what `timeout_ms` leaves, as before 1.3.0, and every page too long for that is left at the same moment.',
+      'How long the persona goes on scrolling this page at most. With it, `timeout_ms` of the request bounds reaching the page only (the navigation, its waits, the challenge wait): the scrolling ends at `scroll_depth` or when the patience is used up, whichever comes first, and the dwell follows in full. Whoever asks draws it anew for every page, so that no two long pages are left after the same time. Absent: the scrolling and the dwell share what `timeout_ms` leaves, and every page too long for that is left at the same moment.',
     ),
   consent: ConsentOptionsSchema.optional().describe(
-    'What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered, as before 1.10.0. Refused in a `still` visit, which sends no input. Since 1.10.0.',
+    'What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered. Refused in a `still` visit, which sends no input.',
   ),
 });
 
@@ -400,7 +400,7 @@ export const NavigateRequestSchema = z
       .max(100_000_000)
       .optional()
       .describe(
-        'Most kept of a file the browser saves where it is the answer (`download`), and where the browser gives it up; default `max_body_bytes`. For a caller that judges more of a document than it keeps. Since 1.13.0 (F225).',
+        'Most kept of a file the browser saves where it is the answer (`download`), and where the browser gives it up; default `max_body_bytes`. For a caller that judges more of a document than it keeps (F225).',
       ),
     artifact_prefix: artifactPrefix(
       'Directory below the artifacts volume for the files of this navigation; default `sidecar/<context id>`.',
@@ -652,7 +652,7 @@ export const EntryReportSchema = z
       .nonnegative()
       .nullable()
       .describe(
-        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link. Since 1.11.0 also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`; null before 1.11.0). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome.',
+        'With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome.',
       ),
   })
   .meta({ id: 'EntryReport', description: 'How a navigation arrived at its target.' });
@@ -711,11 +711,9 @@ export const BehaviorReportSchema = z
     scroll_ended_by: ScrollEndSchema.nullable().describe(
       'Why that scrolling ended; null when no scrolling was asked for, and for a flow.',
     ),
-    consent: ConsentReportSchema.nullable()
-      .optional()
-      .describe(
-        'What the persona saw of a consent dialog and what it answered. Absent (or null) when the request asked nothing of it (`behavior.consent` absent), for a flow, and from a sidecar of before 1.10.0. Since 1.10.0.',
-      ),
+    consent: ConsentReportSchema.nullable().describe(
+      'What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow.',
+    ),
   })
   .meta({
     id: 'BehaviorReport',
@@ -863,7 +861,7 @@ export const PageResultSchema = z
     challenge: ChallengeSignalsSchema.describe('Bot-protection signals.'),
     screenshot: ArtifactRefSchema.nullable().describe('The screenshot file; null without one.'),
     pdf: ArtifactRefSchema.nullable().describe(
-      'The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345) or that wrote itself anew, itself or in a frame, so that the print could not be told from another (F405). `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0).',
+      'The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345) or that wrote itself anew, itself or in a frame, so that the print could not be told from another (F405). `missing` says so (`print_unavailable`) and `capture_notes` says why.',
     ),
     side_effects: z
       .array(SideEffectSchema)
@@ -873,9 +871,8 @@ export const PageResultSchema = z
     capture_notes: z
       .array(CaptureNoteSchema)
       .max(8)
-      .optional()
       .describe(
-        'The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so. Absent from a sidecar of before 1.15.0. Since 1.15.0 (F333).',
+        'The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333).',
       ),
     error: NavigationErrorSchema.nullable().describe(
       'Why the navigation did not arrive; null when it did. Whatever was captured is still present.',
@@ -897,22 +894,19 @@ export const PageResultSchema = z
       .string()
       .max(8192)
       .nullable()
-      .optional()
       .describe(
-        "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it. Absent from a sidecar of before 1.9.0. Since 1.9.0 (QA round three, flows-04).",
+        "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it (QA round three, flows-04).",
       ),
     documents: z
       .array(z.string().max(MAX_URL_LENGTH))
       .max(MAX_PAGE_DOCUMENTS)
-      .optional()
       .describe(
-        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+        "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53).",
       ),
     documents_truncated: z
       .boolean()
-      .optional()
       .describe(
-        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+        'Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place (F53).',
       ),
     documents_unanswered: z
       .array(
@@ -923,21 +917,17 @@ export const PageResultSchema = z
           .max(MAX_PAGE_DOCUMENTS - 1),
       )
       .max(MAX_PAGE_DOCUMENTS)
-      .optional()
       .describe(
-        'The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).',
+        'The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Empty when every one was answered (F53).',
       ),
-    download: DownloadSchema.nullable()
-      .optional()
-      .describe(
-        "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
-      ),
+    download: DownloadSchema.nullable().describe(
+      "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted`. Null when no file answered (F225).",
+    ),
     missing: z
       .array(MissingPartSchema)
       .max(CapturePartSchema.options.length)
-      .optional()
       .describe(
-        'The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came. Absent from a sidecar of before 1.13.0. Since 1.13.0 (F266).',
+        'The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came (F266).',
       ),
   })
   .meta({ id: 'PageResult', description: 'What one page load produced.' });

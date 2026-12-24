@@ -110,7 +110,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: `${prefix}/personas/upgrade`,
     summary:
-      "Move a stored fingerprint to the browser major the engine runs, as a user's browser updates itself (1.4.0).",
+      "Move a stored fingerprint to the browser major the engine runs, as a user's browser updates itself.",
     request: UpgradePersonaRequestSchema,
     response: json(200, UpgradePersonaResponseSchema, 'The moved fingerprint and its summary.'),
     errors: ['browser_major_mismatch', 'not_implemented'],

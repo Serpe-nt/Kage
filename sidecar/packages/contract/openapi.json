@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "1.18.0",
+    "version": "2.0.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -202,7 +202,7 @@
     "/v1/personas/upgrade": {
       "post": {
         "operationId": "upgrade_persona",
-        "summary": "Move a stored fingerprint to the browser major the engine runs, as a user's browser updates itself (1.4.0).",
+        "summary": "Move a stored fingerprint to the browser major the engine runs, as a user's browser updates itself.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1140,7 +1140,7 @@
             "pattern": "^[0-9a-f]{64}$"
           },
           "mode": {
-            "description": "What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0. Since 1.5.0.",
+            "description": "What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0.",
             "$ref": "#/components/schemas/BehaviorMode"
           },
           "entry": {
@@ -1162,13 +1162,13 @@
             "type": "boolean"
           },
           "patience_ms": {
-            "description": "How long the persona goes on scrolling this page at most. With it, `timeout_ms` of the request bounds reaching the page only (the navigation, its waits, the challenge wait): the scrolling ends at `scroll_depth` or when the patience is used up, whichever comes first, and the dwell follows in full. Whoever asks draws it anew for every page, so that no two long pages are left after the same time. Absent: the scrolling and the dwell share what `timeout_ms` leaves, as before 1.3.0, and every page too long for that is left at the same moment.",
+            "description": "How long the persona goes on scrolling this page at most. With it, `timeout_ms` of the request bounds reaching the page only (the navigation, its waits, the challenge wait): the scrolling ends at `scroll_depth` or when the patience is used up, whichever comes first, and the dwell follows in full. Whoever asks draws it anew for every page, so that no two long pages are left after the same time. Absent: the scrolling and the dwell share what `timeout_ms` leaves, and every page too long for that is left at the same moment.",
             "type": "integer",
             "minimum": 1000,
             "maximum": 600000
           },
           "consent": {
-            "description": "What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered, as before 1.10.0. Refused in a `still` visit, which sends no input. Since 1.10.0.",
+            "description": "What the persona does about a consent dialog: looks for one before its first scroll and answers it by hand. Absent: nothing is looked for and no dialog is answered. Refused in a `still` visit, which sends no input.",
             "$ref": "#/components/schemas/ConsentOptions"
           }
         },
@@ -1291,7 +1291,7 @@
             "description": "Why that scrolling ended; null when no scrolling was asked for, and for a flow."
           },
           "consent": {
-            "description": "What the persona saw of a consent dialog and what it answered. Absent (or null) when the request asked nothing of it (`behavior.consent` absent), for a flow, and from a sidecar of before 1.10.0. Since 1.10.0.",
+            "description": "What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ConsentReport"
@@ -1317,7 +1317,8 @@
           "wanders",
           "patience_ms",
           "scroll_reached",
-          "scroll_ended_by"
+          "scroll_ended_by",
+          "consent"
         ],
         "additionalProperties": false,
         "description": "What the behavior engine did during a request. With the persona and this seed the behavior can be replayed."
@@ -1599,7 +1600,7 @@
             "description": "The platforms the persona recognises, looked for in this order."
           },
           "text": {
-            "description": "The fallback by visible text, looked at when no platform shows a dialog; null or absent: none.",
+            "description": "The fallback by visible text, looked at when no platform shows a dialog; null: none.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ConsentText"
@@ -1618,10 +1619,11 @@
         },
         "required": [
           "answer",
-          "platforms"
+          "platforms",
+          "text"
         ],
         "additionalProperties": false,
-        "description": "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog. Since 1.10.0."
+        "description": "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog."
       },
       "ConsentOutcome": {
         "type": "string",
@@ -1654,7 +1656,7 @@
             "description": "CSS selectors of something that shows the platform is on the page before its dialog is (its script, its root element); attached is enough. Where one matches and no dialog shows yet, the persona looks for up to `look_ms` (by default 0: it waits for none). Empty: none."
           },
           "shadow_host": {
-            "description": "A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null or absent: in the document.",
+            "description": "A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null: in the document.",
             "anyOf": [
               {
                 "type": "string",
@@ -1708,7 +1710,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "CSS selectors of the control on the first layer that opens the settings layer. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings with it (owner, 2026-12-21). Absent or empty: the platform has none, and such a dialog is left."
+            "description": "CSS selectors of the control on the first layer that opens the settings layer. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings with it (owner, 2026-12-21). Empty: the platform has none, and such a dialog is left."
           },
           "panel": {
             "minItems": 0,
@@ -1719,7 +1721,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "CSS selectors of the settings layer itself, which tell the persona it opened. Absent or empty: `panel_reject` tells it, and `panel_save` is never clicked."
+            "description": "CSS selectors of the settings layer itself, which tell the persona it opened. Empty: `panel_reject` tells it, and `panel_save` is never clicked."
           },
           "panel_reject": {
             "minItems": 0,
@@ -1730,7 +1732,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "CSS selectors of a plain control on the settings layer that refuses everything not essential (\"Reject all\")."
+            "description": "CSS selectors of a plain control on the settings layer that refuses everything not essential (\"Reject all\"). Empty: none."
           },
           "panel_save": {
             "minItems": 0,
@@ -1741,7 +1743,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "CSS selectors of the control on the settings layer that saves the choices as they are shown (\"Save\", \"Confirm my choices\"). The persona clicks it only where no `panel_reject` shows, `panel` and `choices` are named and every choice of the layer is off, read again once the pointer rests on it; it never turns a choice itself."
+            "description": "CSS selectors of the control on the settings layer that saves the choices as they are shown (\"Save\", \"Confirm my choices\"). The persona clicks it only where no `panel_reject` shows, `panel` and `choices` are named and every choice of the layer is off, read again once the pointer rests on it; it never turns a choice itself. Empty: none."
           },
           "choices": {
             "minItems": 0,
@@ -1752,15 +1754,21 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "CSS selectors of the settings layer's choices for the purposes that are not essential: checkboxes, or elements with the role `switch` or `checkbox`. A disabled one is not counted. `panel_save` is clicked only where at least one is read and every one is off (unchecked, or `aria-checked` and `aria-pressed` `false`), and so is every other choice `panel` draws."
+            "description": "CSS selectors of the settings layer's choices for the purposes that are not essential: checkboxes, or elements with the role `switch` or `checkbox`. A disabled one is not counted. `panel_save` is clicked only where at least one is read and every one is off (unchecked, or `aria-checked` and `aria-pressed` `false`), and so is every other choice `panel` draws. Empty: none, and `panel_save` is never clicked."
           }
         },
         "required": [
           "id",
           "marker",
+          "shadow_host",
           "dialog",
           "reject",
-          "accept"
+          "accept",
+          "settings",
+          "panel",
+          "panel_reject",
+          "panel_save",
+          "choices"
         ],
         "additionalProperties": false,
         "description": "How one consent platform's dialog is recognised and answered. Every selector is read in the isolated world of the top document (an open shadow root with `shadow_host`); a dialog inside a frame is not seen."
@@ -1864,7 +1872,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "What the control that opens the settings layer says, compared the same way. A dialog of the fallback is a button of `reject` or `accept` in view; one of `settings` alone is none. It is clicked only beside a button of `accept` in the same dialog, and where that dialog has none of `reject`."
+            "description": "What the control that opens the settings layer says, compared the same way. A dialog of the fallback is a button of `reject` or `accept` in view; one of `settings` alone is none. It is clicked only beside a button of `accept` in the same dialog, and where that dialog has none of `reject`. Empty: none."
           },
           "panel_reject": {
             "maxItems": 256,
@@ -1874,7 +1882,7 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "What the control of the settings layer that refuses everything not essential says, compared the same way: only words that say all of it (\"Reject all\"), as a bare \"Reject\" on that layer is often of one purpose. Absent or empty: none."
+            "description": "What the control of the settings layer that refuses everything not essential says, compared the same way: only words that say all of it (\"Reject all\"), as a bare \"Reject\" on that layer is often of one purpose. Empty: none."
           },
           "save": {
             "maxItems": 256,
@@ -1884,13 +1892,16 @@
               "minLength": 1,
               "maxLength": 300
             },
-            "description": "What the control that saves the settings layer's choices says, compared the same way. It is clicked only where no button of `panel_reject` shows and every checkbox and switch of the outermost consent dialog that holds it is off (a disabled one not counted, at least one read), and it holds no radio or select."
+            "description": "What the control that saves the settings layer's choices says, compared the same way. It is clicked only where no button of `panel_reject` shows and every checkbox and switch of the outermost consent dialog that holds it is off (a disabled one not counted, at least one read), and it holds no radio or select. Empty: none."
           }
         },
         "required": [
           "container",
           "reject",
-          "accept"
+          "accept",
+          "settings",
+          "panel_reject",
+          "save"
         ],
         "additionalProperties": false,
         "description": "The fallback by visible text: a button inside an element that marks a consent dialog, whose whole text is one of the phrases, and that no other button of the same dialog says too. A link that leads elsewhere, a field and a button that submits a form are never answered."
@@ -2020,7 +2031,7 @@
           "expires_at"
         ],
         "additionalProperties": false,
-        "description": "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair (since 1.16.0)."
+        "description": "One cookie, with the fields of a row of Kage's `http_cookies` table. None of its texts holds half a character pair."
       },
       "CookieRejection": {
         "type": "string",
@@ -2029,7 +2040,7 @@
           "expired",
           "refused_by_browser"
         ],
-        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it (since 1.16.0)."
+        "description": "Why a cookie was not imported. `foreign_domain`: it does not belong to the origin. `expired`: its expiry is in the past, and the browser still holds the cookie it was to delete. `refused_by_browser`: the browser's own cookie rules refused it, or it holds this cookie in a form no export can carry and keeps it."
       },
       "Download": {
         "type": "object",
@@ -2194,7 +2205,7 @@
                 "type": "null"
               }
             ],
-            "description": "With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link. Since 1.11.0 also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`; null before 1.11.0). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome."
+            "description": "With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome."
           }
         },
         "required": [
@@ -2234,7 +2245,7 @@
           "payload_too_large",
           "internal"
         ],
-        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing (since 1.13.0, F266): nothing was opened, and the same call may be made again. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
+        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing: nothing was opened, and the same call may be made again. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
       },
       "ErrorResponse": {
         "type": "object",
@@ -2306,7 +2317,7 @@
           "origin": {
             "type": "string",
             "maxLength": 300,
-            "description": "The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have (since 1.16.0; an IPv6 address or a name with an underscore was refused before)."
+            "description": "The origin whose state is exported, for example `https://example.org`: a scheme, a host and an optional port. Any host a web address can have, an IPv6 address in its brackets and a name with an underscore among them."
           },
           "include_storage": {
             "description": "Also export `localStorage` and `sessionStorage`; default false.",
@@ -2340,7 +2351,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry (since 1.16.0; it failed the export before). In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it (since 1.18.0; as the browser lists them before)."
+            "description": "Every cookie the browser would send to that origin, session cookies included, except one this contract cannot carry. In the order the browser sends them, as far as its requests to that host have shown it since it started; a cookie none of them carried is where the browser lists it."
           },
           "local_storage": {
             "anyOf": [
@@ -2590,7 +2601,8 @@
             "duration_ms": 1840,
             "paced_ms": null,
             "error": null,
-            "capture": null
+            "capture": null,
+            "opened_tabs": []
           },
           {
             "type": "step",
@@ -2600,7 +2612,8 @@
             "duration_ms": 15000,
             "paced_ms": null,
             "error": "no element matched #results within 15000 ms",
-            "capture": null
+            "capture": null,
+            "opened_tabs": []
           },
           {
             "type": "final",
@@ -2737,7 +2750,17 @@
                   "furniture": false
                 }
               ],
-              "links_truncated": false
+              "links_truncated": false,
+              "capture_notes": [],
+              "unanswered_url": null,
+              "documents": [
+                "https://example.org/listing?page=2",
+                "https://www.example.org/listing?page=2"
+              ],
+              "documents_truncated": false,
+              "documents_unanswered": [],
+              "download": null,
+              "missing": []
             },
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -2815,7 +2838,18 @@
               },
               "behavior": null,
               "links": null,
-              "links_truncated": false
+              "links_truncated": false,
+              "capture_notes": [],
+              "unanswered_url": null,
+              "documents": [
+                "https://example.org/listing?page=2"
+              ],
+              "documents_truncated": false,
+              "documents_unanswered": [
+                0
+              ],
+              "download": null,
+              "missing": []
             },
             "behavior": null
           },
@@ -2827,7 +2861,8 @@
             "duration_ms": 8470,
             "paced_ms": 6930,
             "error": null,
-            "capture": null
+            "capture": null,
+            "opened_tabs": []
           },
           {
             "type": "step",
@@ -2850,7 +2885,8 @@
             "duration_ms": 212,
             "paced_ms": 0,
             "error": null,
-            "capture": null
+            "capture": null,
+            "opened_tabs": []
           }
         ]
       },
@@ -2907,7 +2943,7 @@
             "maximum": 45000
           },
           "wander": {
-            "description": "Whether the persona's idle hand wanders while it dwells on a page it arrived on; default true. False: the dwell sends no input at all, the hand rests. The thinking time before a step is the same either way. Since 1.5.0.",
+            "description": "Whether the persona's idle hand wanders while it dwells on a page it arrived on; default true. False: the dwell sends no input at all, the hand rests. The thinking time before a step is the same either way.",
             "type": "boolean"
           }
         },
@@ -3236,7 +3272,7 @@
             "description": "What an `extract`, `screenshot` or `pdf` step captured; null otherwise."
           },
           "opened_tabs": {
-            "description": "The addresses of the tabs the flow's page opened while this step ran (a link with `target=_blank`, a window a click opened), as the browser reported each: the address it was loading. One of more than 8192 characters goes without its fragment; where it is still longer, words that are no address stand in its place, with its origin at their end: `an address of more than 8192 characters at https://ads.example` (since 1.17.0, F414; without the ` at` and the origin from a sidecar of before, for an address that is neither `http` nor `https`, and where the origin leaves no room). Such a tab is the flow's: no later step acts on it (the flow's page is put in front of it again before the persona's next input, and a step whose input could not reach the flow's page fails), nothing of it is captured, and it is closed when the flow ends. Empty when the step opened none. Absent from a sidecar of before 1.8.0, which left such a tab open and in front. Since 1.8.0 (F184).",
+            "description": "The addresses of the tabs the flow's page opened while this step ran (a link with `target=_blank`, a window a click opened), as the browser reported each: the address it was loading. One of more than 8192 characters goes without its fragment; where it is still longer, words that are no address stand in its place, with its origin at their end: `an address of more than 8192 characters at https://ads.example` (F414; without the ` at` and the origin for an address that is neither `http` nor `https`, and where the origin leaves no room). Such a tab is the flow's: no later step acts on it (the flow's page is put in front of it again before the persona's next input, and a step whose input could not reach the flow's page fails), nothing of it is captured, and it is closed when the flow ends. Empty when the step opened none (F184).",
             "maxItems": 100,
             "type": "array",
             "items": {
@@ -3253,7 +3289,8 @@
           "duration_ms",
           "paced_ms",
           "error",
-          "capture"
+          "capture",
+          "opened_tabs"
         ],
         "additionalProperties": false,
         "description": "A finished step of a flow."
@@ -3292,14 +3329,22 @@
             "$ref": "#/components/schemas/ScreenConstraints"
           },
           "generator": {
-            "description": "What draws the device (1.14.0). Firefox only: another engine answers `invalid_request`. When absent, `camoufox-js`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.",
-            "$ref": "#/components/schemas/PersonaGenerator"
+            "description": "What draws the device of a Firefox persona; null for chromium, which has one generator. Each engine answers the other with `invalid_request`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonaGenerator"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "seed",
           "claimed_os",
-          "languages"
+          "languages",
+          "generator"
         ],
         "additionalProperties": false,
         "description": "Constraints for a new persona fingerprint.",
@@ -3312,7 +3357,8 @@
               "de",
               "en-US",
               "en"
-            ]
+            ],
+            "generator": null
           },
           {
             "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -3326,7 +3372,8 @@
             "screen": {
               "min_width": 1366,
               "max_width": 2560
-            }
+            },
+            "generator": null
           },
           {
             "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -3549,7 +3596,7 @@
           },
           "contract_version": {
             "type": "string",
-            "description": "Semantic version of the contract this server speaks."
+            "description": "Version of the contract this sidecar speaks. Kage works with a sidecar only when it is its own, so every version of the contract has this field, here and under this name."
           }
         },
         "required": [
@@ -3571,7 +3618,7 @@
             "contexts_in_use": 1,
             "max_contexts": 3,
             "uptime_seconds": 86.4,
-            "contract_version": "1.0.0"
+            "contract_version": "2.0.0"
           },
           {
             "status": "ok",
@@ -3580,7 +3627,7 @@
             "contexts_in_use": 0,
             "max_contexts": 3,
             "uptime_seconds": 0,
-            "contract_version": "1.0.0"
+            "contract_version": "2.0.0"
           }
         ]
       },
@@ -3630,7 +3677,7 @@
             "items": {
               "$ref": "#/components/schemas/Cookie"
             },
-            "description": "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does (since 1.11.0; refused as `expired` before). They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them (since 1.18.0)."
+            "description": "The cookies to set. One whose expiry is in the past deletes the browser's, as a response that sets such a cookie does. They are set in the order given. A cookie whose deletion stands right before it is a new one to the browser, and the two count as one; Firefox sends no request between them."
           }
         },
         "required": [
@@ -3775,7 +3822,7 @@
             "maximum": 100000000
           },
           "max_file_bytes": {
-            "description": "Most kept of a file the browser saves where it is the answer (`download`), and where the browser gives it up; default `max_body_bytes`. For a caller that judges more of a document than it keeps. Since 1.13.0 (F225).",
+            "description": "Most kept of a file the browser saves where it is the answer (`download`), and where the browser gives it up; default `max_body_bytes`. For a caller that judges more of a document than it keeps (F225).",
             "type": "integer",
             "minimum": 1,
             "maximum": 100000000
@@ -3870,6 +3917,7 @@
                     "marker": [
                       "#onetrust-consent-sdk"
                     ],
+                    "shadow_host": null,
                     "dialog": [
                       "#onetrust-banner-sdk"
                     ],
@@ -4417,7 +4465,7 @@
                 "type": "null"
               }
             ],
-            "description": "The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345) or that wrote itself anew, itself or in a frame, so that the print could not be told from another (F405). `missing` says so (`print_unavailable`, since 1.13.0) and `capture_notes` says why (since 1.15.0)."
+            "description": "The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345) or that wrote itself anew, itself or in a frame, so that the print could not be told from another (F405). `missing` says so (`print_unavailable`) and `capture_notes` says why."
           },
           "side_effects": {
             "type": "array",
@@ -4427,7 +4475,7 @@
             "description": "Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing."
           },
           "capture_notes": {
-            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so. Absent from a sidecar of before 1.15.0. Since 1.15.0 (F333).",
+            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333).",
             "maxItems": 8,
             "type": "array",
             "items": {
@@ -4476,7 +4524,7 @@
             "description": "Whether the document held more links than `links` lists."
           },
           "unanswered_url": {
-            "description": "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it. Absent from a sidecar of before 1.9.0. Since 1.9.0 (QA round three, flows-04).",
+            "description": "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it (QA round three, flows-04).",
             "anyOf": [
               {
                 "type": "string",
@@ -4488,7 +4536,7 @@
             ]
           },
           "documents": {
-            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53).",
             "maxItems": 64,
             "type": "array",
             "items": {
@@ -4497,11 +4545,11 @@
             }
           },
           "documents_truncated": {
-            "description": "Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "description": "Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place (F53).",
             "type": "boolean"
           },
           "documents_unanswered": {
-            "description": "The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Absent from a sidecar of before 1.11.0. Since 1.11.0 (F53).",
+            "description": "The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Empty when every one was answered (F53).",
             "maxItems": 64,
             "type": "array",
             "items": {
@@ -4511,7 +4559,7 @@
             }
           },
           "download": {
-            "description": "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted` as before. Null when no file answered. Absent from a sidecar of before 1.13.0, whose `raw_body` of a saved file is nothing to rely on. Since 1.13.0 (F225).",
+            "description": "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted`. Null when no file answered (F225).",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Download"
@@ -4522,7 +4570,7 @@
             ]
           },
           "missing": {
-            "description": "The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came. Absent from a sidecar of before 1.13.0. Since 1.13.0 (F266).",
+            "description": "The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came (F266).",
             "maxItems": 4,
             "type": "array",
             "items": {
@@ -4550,10 +4598,17 @@
           "screenshot",
           "pdf",
           "side_effects",
+          "capture_notes",
           "error",
           "behavior",
           "links",
-          "links_truncated"
+          "links_truncated",
+          "unanswered_url",
+          "documents",
+          "documents_truncated",
+          "documents_unanswered",
+          "download",
+          "missing"
         ],
         "additionalProperties": false,
         "description": "What one page load produced.",
@@ -4690,7 +4745,17 @@
                 "furniture": false
               }
             ],
-            "links_truncated": false
+            "links_truncated": false,
+            "capture_notes": [],
+            "unanswered_url": null,
+            "documents": [
+              "https://example.org/listing?page=2",
+              "https://www.example.org/listing?page=2"
+            ],
+            "documents_truncated": false,
+            "documents_unanswered": [],
+            "download": null,
+            "missing": []
           },
           {
             "url": "https://example.org/listing?page=2",
@@ -4734,7 +4799,18 @@
             },
             "behavior": null,
             "links": null,
-            "links_truncated": false
+            "links_truncated": false,
+            "capture_notes": [],
+            "unanswered_url": null,
+            "documents": [
+              "https://example.org/listing?page=2"
+            ],
+            "documents_truncated": false,
+            "documents_unanswered": [
+              0
+            ],
+            "download": null,
+            "missing": []
           },
           {
             "url": "https://example.org/report",
@@ -4793,6 +4869,13 @@
             "behavior": null,
             "links": null,
             "links_truncated": false,
+            "capture_notes": [],
+            "unanswered_url": null,
+            "documents": [
+              "https://example.org/report"
+            ],
+            "documents_truncated": false,
+            "documents_unanswered": [],
             "download": {
               "file_name": "report.csv"
             },
@@ -4940,6 +5023,21 @@
               }
             ],
             "links_truncated": false,
+            "capture_notes": [
+              {
+                "capture": "pdf",
+                "kind": "not_taken",
+                "message": "the browser could not print the page"
+              }
+            ],
+            "unanswered_url": null,
+            "documents": [
+              "https://example.org/listing?page=2",
+              "https://www.example.org/listing?page=2"
+            ],
+            "documents_truncated": false,
+            "documents_unanswered": [],
+            "download": null,
             "missing": [
               {
                 "what": "pdf",
@@ -5473,7 +5571,7 @@
             }
           },
           "like_headless_warn": {
-            "description": "The highest \"like headless\" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds. A sidecar of before 1.12.0 refuses it. Since 1.12.0.",
+            "description": "The highest \"like headless\" share, in percent, a `creepjs` page may print without a warning; default 50. What a browser shows there with nothing wrong differs by engine, so Kage names its own threshold for each. Ignored for the other kinds.",
             "type": "number",
             "minimum": 0,
             "maximum": 100
@@ -5537,7 +5635,7 @@
             "description": "How long the page took, every load and the pause between two loads included."
           },
           "attempts": {
-            "description": "How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say. Absent from a sidecar of before 1.6.0, which loaded every page once. Since 1.6.0.",
+            "description": "How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say.",
             "type": "integer",
             "minimum": 1,
             "maximum": 2
@@ -5572,6 +5670,7 @@
           "status",
           "http_status",
           "duration_ms",
+          "attempts",
           "text",
           "screenshot"
         ],
@@ -5724,7 +5823,7 @@
         "properties": {
           "passed": {
             "type": "boolean",
-            "description": "At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested. A sidecar of before 1.12.0 says true there."
+            "description": "At least one check was judged, none of them failed hard, and the score is at least `min_score`. False with `complete: false` and no finding but `unknown` ones is no failure of the persona: nothing was tested."
           },
           "complete": {
             "type": "boolean",

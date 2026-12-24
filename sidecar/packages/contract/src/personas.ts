@@ -71,7 +71,7 @@ export const ScreenConstraintsSchema = z
   });
 export type ScreenConstraints = z.infer<typeof ScreenConstraintsSchema>;
 
-/** What draws the device of a Firefox persona (1.14.0, ADR 0019). */
+/** What draws the device of a Firefox persona (ADR 0019). */
 export const PersonaGeneratorSchema = z.enum(['camoufox-js', 'camoufox']).meta({
   id: 'PersonaGenerator',
   description:
@@ -102,8 +102,8 @@ export const GeneratePersonaRequestSchema = z
         "The browser major Kage expects the engine to bundle. When given and different from the installed browser's, the answer is `browser_major_mismatch`.",
       ),
     screen: ScreenConstraintsSchema.optional().describe('Bounds for the generated screen.'),
-    generator: PersonaGeneratorSchema.optional().describe(
-      'What draws the device (1.14.0). Firefox only: another engine answers `invalid_request`. When absent, `camoufox-js`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.',
+    generator: PersonaGeneratorSchema.nullable().describe(
+      'What draws the device of a Firefox persona; null for chromium, which has one generator. Each engine answers the other with `invalid_request`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.',
     ),
   })
   .meta({
@@ -152,7 +152,7 @@ export const GeneratePersonaResponseSchema = z
   .meta({ id: 'GeneratePersonaResponse', description: 'A generated persona fingerprint.' });
 export type GeneratePersonaResponse = z.infer<typeof GeneratePersonaResponseSchema>;
 
-/** Body of `POST /v1/personas/upgrade` (1.4.0). */
+/** Body of `POST /v1/personas/upgrade`. */
 export const UpgradePersonaRequestSchema = z
   .strictObject({
     fingerprint: z
@@ -167,7 +167,7 @@ export const UpgradePersonaRequestSchema = z
   });
 export type UpgradePersonaRequest = z.infer<typeof UpgradePersonaRequestSchema>;
 
-/** Response of `POST /v1/personas/upgrade` (1.4.0). */
+/** Response of `POST /v1/personas/upgrade`. */
 export const UpgradePersonaResponseSchema = z
   .strictObject({
     fingerprint: z
