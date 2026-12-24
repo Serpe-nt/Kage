@@ -2378,7 +2378,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
   the wheel turned while it draws none, which a new document on a slow
   machine does for half a second and more. A flick that moves nothing is
   turned once more after the page has drawn before the page counts as
-  one that does not go further. After the wheel the hand goes to an
+  one that does not go further. Chrome holds a new page back until it has
+  painted something, for about half a second at most, and drops the moves,
+  presses and keys that come meanwhile; before those a step waits for the
+  first paint, or for 0.65 s after the page loaded where it paints nothing,
+  at most 2 s (F421). After the wheel the hand goes to an
   element only once the page rests (asked after each time it draws, until
   two looks find it in the same place, at most about 3 s): a page glides
   to where a flick sent it, on a slow machine for longer than the hand's

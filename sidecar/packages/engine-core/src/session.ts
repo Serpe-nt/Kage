@@ -314,6 +314,12 @@ export interface SessionDriver {
    */
   readonly appLinksUntold?: boolean;
   /**
+   * Whether the browser keeps the page before on the screen until a new
+   * document paints, and drops the input that comes meanwhile (Chrome's
+   * `PaintHolding`, F421). An engine whose browser drops none leaves it out.
+   */
+  readonly holdsFirstPaint?: boolean;
+  /**
    * The context's tabs besides the open one, in the order the browser
    * reported them: tabs a page opened (F184). A tab the browser has not
    * reported yet (a driver may wait for its first document) is not among
@@ -1011,6 +1017,38 @@ const readPainted = (limitMs: number) => `new Promise((resolve) => {
     clearTimeout(limit);
     resolve(true);
   }));
+})`;
+
+/**
+ * How long Chrome may hold back a document that has painted nothing (F421):
+ * half a second by its own clock, and room for a slow machine.
+ */
+const FIRST_PAINT_MS = 650;
+/** The longest a step waits for that, whatever the page does. */
+const FIRST_PAINT_WAIT_MS = 2000;
+
+/**
+ * True as soon as the page has painted something, false once Chrome holds it
+ * back no more, `null` after {@link FIRST_PAINT_WAIT_MS} without either. Chrome
+ * counts from when it begins to render the page: once the body and its
+ * stylesheets come, long after a slow answer began, but before the `load`
+ * event. Of a page that still loads, its next frame says that it began. The
+ * hold ends with a frame, so one is waited for past it.
+ */
+export const READ_FIRST_PAINT = `new Promise((resolve) => {
+  let rendered = Infinity;
+  let over = false;
+  const end = (painted) => { over = true; resolve(painted); };
+  setTimeout(() => end(null), ${String(FIRST_PAINT_WAIT_MS)});
+  requestAnimationFrame(() => { rendered = performance.now(); });
+  const look = () => {
+    if (over) return;
+    const loaded = performance.getEntriesByType('navigation')[0]?.loadEventStart || Infinity;
+    if (performance.getEntriesByType('paint').length > 0) end(true);
+    else if (performance.now() < Math.min(rendered, loaded) + ${String(FIRST_PAINT_MS)}) setTimeout(look, 25);
+    else requestAnimationFrame(() => end(false));
+  };
+  look();
 })`;
 
 const boxExpression = (find: string) => `(() => {
@@ -2021,6 +2059,8 @@ export class PageSession {
   private savedEarly: string | null = null;
   /** The latest request for a document of the tab: its driver may name no answer to it (F260). */
   private lastAsked: DriverRequest | null = null;
+  /** The document Chrome holds back no more though it painted nothing ({@link PageSession.firstPaint}). */
+  private unpainted: DriverRequest | null = null;
   /** The driver's id of that file. */
   private savedEarlyId: string | null = null;
   /** The first file saved since the last click began (F225). */
@@ -5246,7 +5286,49 @@ export class PageSession {
       );
     },
     painted: (limitMs: number) => this.handRead<boolean>(readPainted(limitMs)),
+    heeded: () => this.firstPaint(),
   };
+
+  /**
+   * Waits until the browser gives the open page its input
+   * ({@link PageSurface.heeded}, F421). It asks nothing while the tab waits
+   * for its next document: the read would wait for that one, and a key goes
+   * to the page that is there. Nor does it wait again for a document that
+   * painted nothing while Chrome held it back.
+   */
+  private async firstPaint(): Promise<void> {
+    const asked = this.lastAsked;
+    if (
+      this.parts.driver.holdsFirstPaint !== true ||
+      this.sending !== null ||
+      (asked !== null && asked === this.unpainted)
+    ) {
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(null);
+      }, FIRST_PAINT_WAIT_MS);
+    });
+    // A page that went away meanwhile is not the one that was waited for.
+    const read = this.handRead<boolean | null>(READ_FIRST_PAINT).catch(() => null);
+    if ((await Promise.race([read, limit])) === false) {
+      this.unpainted = asked;
+    }
+    clearTimeout(timer);
+  }
+
+  /**
+   * {@link PageSession.firstPaint} before the driver points or clicks.
+   *
+   * @returns what is left of the time the driver has for it.
+   */
+  private async leftAfterPaint(timeout: number): Promise<number> {
+    const began = performance.now();
+    await this.firstPaint();
+    return Math.max(1, timeout - (performance.now() - began));
+  }
 
   /**
    * A read the hand makes (F192). One that fails because its document went
@@ -5578,7 +5660,7 @@ export class PageSession {
         throw this.notCome('the time of the navigation ran out before the link was clicked');
       }
       // Something came in front as the button went down: looked at anew.
-      return this.clickThrough(target, mode, until, human, deadline);
+      return this.clickThrough(target, until, human, deadline);
     }
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
@@ -7350,18 +7432,21 @@ export class PageSession {
         // Asked for after the step's waits: one given up on meanwhile acts
         // no more (the review of #116).
         click: async (selector, timeout) => {
+          const left = await this.leftAfterPaint(timeout);
           this.mine();
-          await page.click(selector, { timeout });
+          await page.click(selector, { timeout: left });
         },
         hover: async (selector, timeout) => {
+          const left = await this.leftAfterPaint(timeout);
           this.mine();
-          await page.hover(selector, { timeout });
+          await page.hover(selector, { timeout: left });
         },
         fill: async (selector, text, timeout) => {
           this.mine();
           await page.fill(selector, text, { timeout });
         },
         press: async (key) => {
+          await this.firstPaint();
           this.mine();
           await page.keyboard.press(key);
         },
@@ -7382,6 +7467,7 @@ export class PageSession {
       keepFront: (withinMs) => this.keepFront(withinMs),
       watchInput: (action) =>
         this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
+      heeded: () => this.firstPaint(),
       openedTabs: () => this.openedTabs(),
       unansweredNavigation: (stepBegan) => {
         // On Firefox too, whose reads did not wait for it (F235).
