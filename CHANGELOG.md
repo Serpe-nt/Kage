@@ -35,7 +35,10 @@ version's date is the day, in UTC, its tag was made.
   is yours to say. Kage writes down that a flow acts before its first click
   (`requests.acted_at`, migration 0033), so this holds for one whose server
   died as well. Flows that only open, scroll and read pages are repeated as
-  before (D63, ADR 0026).
+  before (D63, ADR 0026). **Before the upgrade, let the flows that click or
+  type end, or cancel them**: an older release did not write that down, and one
+  it had begun starts again at its first step (`docs/runbooks/fetching.md`,
+  "Upgrading Kage").
 - **The reason `flow_interrupted` is gone (F388).** An attempt whose browser
   ended says `browser_ended`, whether its flow had acted or not.
 - **Kage reads no `robots.txt` any more (D64).** No person's browser asks for
