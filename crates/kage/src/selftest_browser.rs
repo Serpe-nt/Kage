@@ -70,8 +70,7 @@ impl RunVerdict {
 }
 
 /// What a report comes to: a run that read none of its pages tested
-/// nothing, and passes nothing (F105), whatever the sidecar says of it: one
-/// of before contract 1.12.0 calls it passed (F77).
+/// nothing, and passes nothing (F105), whatever the sidecar says of it (F77).
 fn verdict_of(report: &SelftestResponse) -> RunVerdict {
     if !report.judged_anything() {
         RunVerdict::Inconclusive
@@ -91,8 +90,7 @@ pub(crate) fn score_line(report: &SelftestResponse) -> String {
 }
 
 /// The sidecar's report as a command's JSON document shows it. One that
-/// read no page says `passed: false` and has no score, also from a sidecar
-/// of before contract 1.12.0, which says it passed with a hundred (F77).
+/// read no page says `passed: false` and has no score (F77).
 pub(crate) fn report_document(report: &SelftestResponse) -> serde_json::Value {
     let mut document = json!(report);
     if !report.judged_anything()
@@ -236,18 +234,25 @@ const fn claim_of(options: &BrowserSelftestOptions) -> ClaimedOs {
 
 /// What draws the stand-in's device: what the operator set for new Firefox
 /// personas, so that the self-test looks at one of those. A claim the second
-/// generator has no devices for (macOS, Linux) is left to the first.
+/// generator has no devices for (macOS, Linux) is left to the first;
+/// Chromium has one generator, and no name for it.
 fn generator_of(config: &Config, options: &BrowserSelftestOptions) -> Option<PersonaGenerator> {
+    if options.engine == Engine::Chromium {
+        return None;
+    }
     let generator = config.engines.firefox.generator;
     let os = match claim_of(options) {
         ClaimedOs::Windows => DomainOs::Windows,
         ClaimedOs::Macos => DomainOs::Macos,
         ClaimedOs::Linux => DomainOs::Linux,
     };
-    (generator == FirefoxGenerator::Camoufox
-        && options.engine == Engine::Firefox
-        && !screen::classes(options.engine, os, generator).is_empty())
-    .then_some(PersonaGenerator::Camoufox)
+    let second = generator == FirefoxGenerator::Camoufox
+        && !screen::classes(options.engine, os, generator).is_empty();
+    Some(if second {
+        PersonaGenerator::Camoufox
+    } else {
+        PersonaGenerator::CamoufoxJs
+    })
 }
 
 /// The profile directory of the stand-in persona of a proxy on an engine,
@@ -508,7 +513,7 @@ pub(crate) fn page_notes(pages: &[SelftestPageReport]) -> Vec<String> {
     pages
         .iter()
         .filter_map(|page| {
-            let twice = page.attempts.is_some_and(|attempts| attempts > 1);
+            let twice = page.attempts > 1;
             match (page.status, twice) {
                 (SelftestPageStatus::Ok, false) => None,
                 (SelftestPageStatus::Ok, true) => {
@@ -885,13 +890,14 @@ mod tests {
             profile_dir_of(Engine::Chromium, ClaimedOs::Linux, None, proxy),
             "selftest/chromium/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
+        let first = Some(PersonaGenerator::CamoufoxJs);
         assert_eq!(
-            profile_dir_of(Engine::Firefox, ClaimedOs::Windows, None, proxy),
+            profile_dir_of(Engine::Firefox, ClaimedOs::Windows, first, proxy),
             "selftest/firefox/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
         // Another claim is another device, with a profile of its own.
         assert_eq!(
-            profile_dir_of(Engine::Firefox, ClaimedOs::Macos, None, proxy),
+            profile_dir_of(Engine::Firefox, ClaimedOs::Macos, first, proxy),
             "selftest/firefox-macos/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e"
         );
         let second = Some(PersonaGenerator::Camoufox);
@@ -962,13 +968,20 @@ mod tests {
                 },
             )
         };
-        assert_eq!(asked(&config, Engine::Firefox, None), None);
+        let first = Some(PersonaGenerator::CamoufoxJs);
+        assert_eq!(asked(&config, Engine::Firefox, None), first);
         config.engines.firefox.generator = FirefoxGenerator::Camoufox;
         let second = Some(PersonaGenerator::Camoufox);
         assert_eq!(asked(&config, Engine::Firefox, None), second);
         // It makes no macOS or Linux device, and none for the other engine.
-        assert_eq!(asked(&config, Engine::Firefox, Some(DomainOs::Macos)), None);
-        assert_eq!(asked(&config, Engine::Firefox, Some(DomainOs::Linux)), None);
+        assert_eq!(
+            asked(&config, Engine::Firefox, Some(DomainOs::Macos)),
+            first
+        );
+        assert_eq!(
+            asked(&config, Engine::Firefox, Some(DomainOs::Linux)),
+            first
+        );
         assert_eq!(asked(&config, Engine::Chromium, None), None);
     }
 
@@ -980,7 +993,7 @@ mod tests {
         // the sidecar calls the run passed.
         for page in &mut report.pages {
             page.status = SelftestPageStatus::Unreachable;
-            page.attempts = Some(2);
+            page.attempts = 2;
         }
         for finding in &mut report.findings {
             finding.status = FindingStatus::Unknown;
@@ -1098,16 +1111,14 @@ mod tests {
         assert_eq!(document["pages"][1]["attempts"], 2);
 
         // A page that arrived on the second load is worth a line too; a
-        // page that arrived at once is not, and a sidecar of before 1.6.0
-        // says nothing of its loads.
+        // page that arrived at once is not.
         let mut pages = report.pages.clone();
         pages[1].status = SelftestPageStatus::Ok;
-        pages[0].attempts = None;
         assert_eq!(
             page_notes(&pages),
             ["page sannysoft: loaded on the second attempt"]
         );
-        pages[1].attempts = Some(1);
+        pages[1].attempts = 1;
         assert_eq!(page_notes(&pages), Vec::<String>::new());
 
         // The first line names the engine that ran and what its persona

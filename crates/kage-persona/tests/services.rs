@@ -1132,75 +1132,65 @@ async fn a_deletion_reaches_the_one_cookie_the_site_ended() {
     assert_eq!(left, ["deeper", "host-and-below", "wide"]);
 }
 
-/// Level 1 sends the cookies in the browser's order, and the browser is asked
-/// to set a cookie anew that was gone at level 1; neither of a sidecar that
-/// is older, which has no order and no such step.
+/// Level 1 sends the cookies in the browser's order, from the first page a
+/// persona reads, and the browser is asked to set a cookie anew that was
+/// gone at level 1.
 #[tokio::test]
-async fn the_order_of_the_cookies_moves_with_them_where_the_sidecar_knows_it() {
+async fn the_order_of_the_cookies_moves_with_them() {
     let order = |cookies: &[(String, String)]| -> String {
         cookies.iter().map(|(name, _)| name.as_str()).collect()
     };
-    for (contract, sent, asked) in [
-        (kage_browser::contract::CONTRACT_VERSION, "cab", "baa"),
-        ("1.17.0", "abc", "ba"),
-    ] {
-        let shop = Shop::after_a_page_with(&[("a", "1"), ("b", "1"), ("c", "1")]).await;
-        shop.harness
-            .firefox
-            .with(|state| contract.clone_into(&mut state.contract));
-        shop.harness.manager.sweep().await;
-        // As the engine lists them: the page got `a` and `b` anew.
-        shop.browser_gets("a", "1");
-        shop.browser_gets("b", "1");
-        shop.page_read().await.unwrap();
-        let level_one = async || {
-            let client = shop.client().await;
-            let page = Shop::ORIGIN.parse().unwrap();
-            order(
-                &client
-                    .jar()
-                    .matching(&page, CookieContext::DIRECT, Utc::now()),
-            )
-        };
-        assert_eq!(level_one().await, sent, "{contract}");
+    // The engine lists them by the browser's own order, which is not that of
+    // their names; no sweep has asked the sidecar anything yet.
+    let shop = Shop::after_a_page_with(&[("b", "1"), ("a", "1"), ("c", "1")]).await;
+    let level_one = async || {
+        let client = shop.client().await;
+        let page = Shop::ORIGIN.parse().unwrap();
+        order(
+            &client
+                .jar()
+                .matching(&page, CookieContext::DIRECT, Utc::now()),
+        )
+    };
+    assert_eq!(level_one().await, "bac");
+    // The page got `a` and `b` anew.
+    shop.browser_gets("a", "1");
+    shop.browser_gets("b", "1");
+    shop.page_read().await.unwrap();
+    assert_eq!(level_one().await, "cab");
 
-        for header in ["a=; Max-Age=0", "a=1", "b=2"] {
-            let header = format!("{header}; Domain=shop.example; Path=/; Secure");
-            shop.level_one_sets(Shop::ORIGIN, &header).await;
-        }
-        shop.restart().await;
-        let handed = shop.next_page().await.unwrap();
-        assert_eq!((handed.moved, handed.rejected.len()), (2, 0), "{contract}");
-        let import = shop.harness.firefox.with(|state| state.imported[0].clone());
-        let import: Vec<(String, String)> = import["cookies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|cookie| {
-                let text = |field: &str| cookie[field].as_str().unwrap().to_owned();
-                (text("name"), text("value"))
-            })
-            .collect();
-        assert_eq!(order(&import), asked, "{contract}: {import:?}");
-        assert_eq!(
-            shop.browser(),
-            pairs(&[("a", "1"), ("b", "2"), ("c", "1")]),
-            "{contract}"
-        );
+    for header in ["a=; Max-Age=0", "a=1", "b=2"] {
+        let header = format!("{header}; Domain=shop.example; Path=/; Secure");
+        shop.level_one_sets(Shop::ORIGIN, &header).await;
     }
+    shop.restart().await;
+    let handed = shop.next_page().await.unwrap();
+    assert_eq!((handed.moved, handed.rejected.len()), (2, 0));
+    let import = shop.harness.firefox.with(|state| state.imported[0].clone());
+    let import: Vec<(String, String)> = import["cookies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cookie| {
+            let text = |field: &str| cookie[field].as_str().unwrap().to_owned();
+            (text("name"), text("value"))
+        })
+        .collect();
+    assert_eq!(order(&import), "baa", "{import:?}");
+    assert_eq!(shop.browser(), pairs(&[("a", "1"), ("b", "2"), ("c", "1")]));
 }
 
-/// A sidecar of before contract 1.11.0 refuses a cookie that expired, that
-/// one only: the others arrive, and the browser's own stands.
+/// A cookie the browser does not take is that one only: the others arrive,
+/// and the browser's own stands.
 #[tokio::test]
-async fn an_older_sidecar_that_deletes_nothing_still_takes_the_rest() {
+async fn a_cookie_the_sidecar_refuses_leaves_the_rest() {
     let shop = Shop::after_a_page_with(&[("sid", "v1"), ("consent", "yes")]).await;
     shop.harness
         .firefox
-        .with(|state| state.refuses_expired = true);
+        .with(|state| state.refuses_cookie = Some("consent"));
     for header in [
         "sid=v2; Domain=shop.example; Path=/; Secure; Max-Age=60",
-        "consent=; Domain=shop.example; Path=/; Secure; Max-Age=0",
+        "consent=no; Domain=shop.example; Path=/; Secure; Max-Age=60",
     ] {
         shop.level_one_sets("https://www.shop.example/a", header)
             .await;
@@ -1208,7 +1198,7 @@ async fn an_older_sidecar_that_deletes_nothing_still_takes_the_rest() {
     let (log, _logging) = Log::start();
     let handed = shop.next_page().await.unwrap();
     assert_eq!(handed.moved, 1);
-    assert_eq!(handed.rejected, ["consent (shop.example): expired"]);
+    assert_eq!(handed.rejected, ["consent (shop.example): refused"]);
     // The log says how many and why, never which (F310).
     let said = log.take("");
     let refused: Vec<_> = said
@@ -1217,7 +1207,7 @@ async fn an_older_sidecar_that_deletes_nothing_still_takes_the_rest() {
         .collect();
     assert_eq!(refused.len(), 1, "{said:?}");
     assert!(
-        refused[0].contains("cookies=1 reason=\"expired\""),
+        refused[0].contains("cookies=1 reason=\"refused\""),
         "{said:?}"
     );
     for secret in ["consent", "yes", "shop.example"] {
@@ -1821,7 +1811,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
         .collect();
     assert_eq!(ids, ["probe", "sannysoft", "creepjs"]);
     // The creepjs page names this engine's threshold, and no other page
-    // names one: a sidecar of before contract 1.12.0 refuses the field (F23).
+    // names one (F23).
     let thresholds: Vec<Option<f64>> = last["pages"]
         .as_array()
         .unwrap()
@@ -2426,7 +2416,7 @@ async fn the_copies_kept_before_an_upgrade_go_after_the_backup_window() {
 }
 
 /// The sidecar's answer when its first load of the probe failed and the
-/// second arrived (contract 1.6.0, F95): the page is `ok` with two
+/// second arrived (F95): the page is `ok` with two
 /// attempts, judged by what the second load showed.
 fn answer_after_a_second_load(passed: bool) -> Value {
     let mut answer = selftest_answer(passed);
@@ -2600,19 +2590,4 @@ async fn a_page_that_did_not_arrive_twice_is_unreachable_and_no_verdict() {
             .count(),
         0
     );
-    // A sidecar of before 1.6.0 says nothing of its loads; the page is read
-    // as loaded once.
-    let mut older = selftest_answer(true);
-    older["pages"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("attempts");
-    harness.firefox.with(|state| state.selftest = older);
-    let run = harness
-        .manager
-        .selftest_browser(persona.id, pages(&harness.config.selftest.browser, false))
-        .await
-        .unwrap();
-    assert_eq!(run.verdict, Verdict::Passed);
-    assert_eq!(run.report.pages[0].attempts, None);
 }

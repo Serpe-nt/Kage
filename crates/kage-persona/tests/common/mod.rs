@@ -290,14 +290,12 @@ pub struct SidecarState {
     pub refuses_import: bool,
     /// Whether an import is refused `context_busy`, though an export is not.
     pub import_busy: bool,
-    /// Whether an import is refused `invalid_request`: a sidecar whose
-    /// contract does not know what it was sent.
+    /// Whether an import is refused `invalid_request`.
     pub import_invalid: bool,
     /// Whether an import does its work and its answer is lost on the way.
     pub loses_import_answer: bool,
-    /// Whether an import refuses each cookie that expired and takes the
-    /// others: a sidecar of before contract 1.11.0.
-    pub refuses_expired: bool,
+    /// The name of a cookie an import refuses while it takes the others.
+    pub refuses_cookie: Option<&'static str>,
     /// Requests, by operation, in order.
     pub generated: Vec<Value>,
     pub opened: Vec<Value>,
@@ -548,6 +546,7 @@ impl Respond for SidecarResponder {
                 page["url"] = body["url"].clone();
                 page["final_url"] = body["url"].clone();
                 page["redirects"] = json!([]);
+                page["documents"] = json!([body["url"]]);
                 page["status"] = json!(state.page_status);
                 page["error"] = Value::Null;
                 state.navigated.push(body);
@@ -587,16 +586,19 @@ impl Respond for SidecarResponder {
             }
             ("POST", "state/import") => {
                 let cookies = body["cookies"].as_array().cloned().unwrap_or_default();
-                let (refused, cookies): (Vec<Value>, Vec<Value>) = cookies
-                    .into_iter()
-                    .partition(|cookie| state.refuses_expired && has_expired(cookie));
+                let (refused, cookies): (Vec<Value>, Vec<Value>) =
+                    cookies.into_iter().partition(|cookie| {
+                        state
+                            .refuses_cookie
+                            .is_some_and(|name| cookie["name"] == name)
+                    });
                 let rejected: Vec<Value> = refused
                     .iter()
                     .map(|cookie| {
                         json!({
                             "name": cookie["name"],
                             "domain": cookie["domain"],
-                            "reason": "expired",
+                            "reason": "refused",
                         })
                     })
                     .collect();
@@ -650,7 +652,7 @@ impl MockSidecar {
             import_busy: false,
             import_invalid: false,
             loses_import_answer: false,
-            refuses_expired: false,
+            refuses_cookie: None,
             contexts: BTreeMap::new(),
             generated: Vec::new(),
             opened: Vec::new(),
