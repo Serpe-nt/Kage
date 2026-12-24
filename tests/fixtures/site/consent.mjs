@@ -20,7 +20,7 @@
 //                            `?leaves=<url>`: an answer sends the tab there;
 //                            `?writes=<path>`: it only writes that address
 //                            into the address bar; `?opens=<url>`: it opens
-//                            a tab there; `?reloads=<ms>`: it loads the page
+//                            a tab there; `?picks`: a file to choose; `?reloads=<ms>`: it loads the page
 //                            again that much later
 //   /consent/settings-only   a banner that hides its refusal on a second
 //                            layer: "Accept All Cookies" and "Cookies
@@ -297,6 +297,7 @@ const TEXT_DIALOG = `({ own, clicked, cookie, keep, report }) => {
       box.remove();
     });
     const asked = new URLSearchParams(location.search);
+    if (asked.has('picks')) Object.assign(document.createElement('input'), { type: 'file' }).showPicker();
     if (asked.has('opens')) window.open(asked.get('opens'), '_blank');
     if (asked.has('reloads')) setTimeout(() => location.reload(), Number(asked.get('reloads')));
     if (asked.has('leaves')) location.href = asked.get('leaves');

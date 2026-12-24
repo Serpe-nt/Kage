@@ -838,21 +838,25 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
   },
   // A page whose button has the browser show a dialog of its own, in a window
   // of the display's that is no page's: a file (`file`) or a colour to choose
-  // (F282); a link and a button open a tab or a window (`/landing`, the window's by `to`) besides. It
-  // reports as `/opens` does.
+  // (F282); a link and a button open a tab or a window (`/landing`, the window's by `to`) besides. With
+  // `on`, a link to that address has the browser show the dialog too and goes there. It
+  // reports as `/opens` does, and `run` with it.
   '/chooses': (_req, res, url) => {
     const what = url.searchParams.get('what') === 'color' ? 'color' : 'file';
+    const on = url.searchParams.get('on');
+    const run = JSON.stringify(url.searchParams.get('run'));
     html(
       res,
       page(
         'Chooses',
-        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p><p><a id="tab" href="/landing" target="_blank" rel="noopener" style="display:inline-block;padding:20px">a tab</a> <button id="window" style="padding:20px">a window</button></p>${openerRecorder('opener')}<script>
+        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Choose</button><p><input type="${what}" id="chosen"></p><p><input id="q" style="width:520px;height:48px"></p><p><a id="tab" href="/landing" target="_blank" rel="noopener" style="display:inline-block;padding:20px">a tab</a> <button id="window" style="padding:20px">a window</button></p>${on === null ? '' : `<p><a id="onward" href="${on.replaceAll('&', '&amp;')}" style="display:inline-block;padding:20px">Onward</a></p>`}${openerRecorder('opener')}<script>
 document.querySelector('#window').addEventListener('click', () => open(${JSON.stringify(url.searchParams.get('to') ?? '/landing')}, '_blank', 'width=500,height=400'));
 // With \`file\` a click saves that file too, and the window comes \`later\` than it by that many ms (F390).
 document.querySelector('#open').addEventListener('click', () => { ${url.searchParams.has('file') ? `location.href = ${JSON.stringify(url.searchParams.get('file'))};` : ''} setTimeout(() => document.querySelector('#chosen').showPicker(), ${Number(url.searchParams.get('later') ?? '0')}); });
-for (const type of ['blur', 'focus']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
+document.querySelector('#onward')?.addEventListener('click', () => document.querySelector('#chosen').showPicker());
+for (const type of ['blur', 'focus', 'keyup']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', run: ${run}, type, at: Date.now(), target: event.target === window ? 'window' : event.target.nodeName })), true);
 // A file window that is closed with none chosen.
-document.querySelector('#chosen').addEventListener('cancel', () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type: 'cancel', at: Date.now(), target: 'chosen' })));
+document.querySelector('#chosen').addEventListener('cancel', () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', run: ${run}, type: 'cancel', at: Date.now(), target: 'chosen' })));
 ${url.searchParams.has('leaves') ? "document.querySelector('#open').addEventListener('click', () => setTimeout(() => { location.href = '/chooses?what=file'; }, 600));" : ''}
 </script>`,
       ),

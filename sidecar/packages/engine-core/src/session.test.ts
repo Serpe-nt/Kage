@@ -47,8 +47,10 @@ import {
   NAVIGATION_IMAGES_MS,
   PageMoved,
   PageSession,
+  READ_ADDRESS,
   READ_DOCUMENT_URI,
   READ_LIMIT_MS,
+  READ_SHOWN,
   entriesToGoBack,
   errorPageTarget,
   nameable,
@@ -7622,6 +7624,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       { id: 'one', marker: [], dialog: ['#the-dialog'], reject: ['#no'], accept: ['#yes'] },
     ],
   } as const satisfies NonNullable<NavigateRequest['behavior']>['consent'];
+  type Entry = NonNullable<NonNullable<NavigateRequest['behavior']>['entry']>;
   const reads = {
     look: consentLookExpression(options),
     control: consentBoxExpression({ host: null, selectors: ['#no'] }),
@@ -7657,8 +7660,23 @@ describe('a visit whose page does more than close its consent dialog on the answ
         await driver.closeTab?.(tab);
       }
     };
+    /** The browser's window to choose a file in, as Firefox's context tells of it. */
+    const file = { open: false, closes: true, keys: false };
+    const dialog: NonNullable<SessionDriver['dialog']> = {
+      open: () => file.open,
+      giveKeys: () => {
+        file.keys = true;
+        return Promise.resolve(true);
+      },
+      takeKeys: () => {
+        file.keys = false;
+        return Promise.resolve();
+      },
+    };
+    Object.assign(driver, { dialog, withheld: () => Promise.resolve(file.open) });
     let pointer = { x: 960, y: 540 };
     let scrollY = 0;
+    let presses = 0;
     let shows = true;
     const quiet = () => Promise.resolve();
     const device: InputDevice = {
@@ -7670,6 +7688,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       },
       buttonDown: () => {
         shows = false;
+        presses += 1;
         const pressing = note('press');
         pressed();
         return pressing;
@@ -7688,7 +7707,10 @@ describe('a visit whose page does more than close its consent dialog on the answ
       }),
       prepare: () => Promise.resolve({ characters: [] }),
       unprepare: quiet,
-      keyDown: quiet,
+      keyDown: (key) => {
+        file.open &&= !(file.keys && file.closes);
+        return note(`${key}${file.keys ? '' : ' to the page'}`);
+      },
       keyUp: quiet,
       flush: quiet,
       close: quiet,
@@ -7710,6 +7732,16 @@ describe('a visit whose page does more than close its consent dialog on the answ
         }
         if (expression === reads.dialog) {
           return Promise.resolve(shows);
+        }
+        if (expression === READ_SHOWN) {
+          // A click of an entry leads to another document.
+          return Promise.resolve({ from: page.url(), born: presses });
+        }
+        if (expression === READ_ADDRESS) {
+          return Promise.resolve(page.url());
+        }
+        if (expression.includes('first(exactly)')) {
+          return Promise.resolve({ x: 600, y: 300, width: 120, height: 40 });
         }
         if (expression.includes('elementFromPoint')) {
           return Promise.resolve(true);
@@ -7733,7 +7765,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       selftestPages: [],
       log: silentLog,
     });
-    const visit = () =>
+    const visit = (change: Partial<NavigateRequest> = {}, entry?: Entry) =>
       session.navigate(
         {
           url: site('/a'),
@@ -7746,7 +7778,9 @@ describe('a visit whose page does more than close its consent dialog on the answ
             dwell: 'fixed',
             wander: false,
             consent: options,
+            ...(entry === undefined ? {} : { entry }),
           },
+          ...change,
         },
         env,
       );
@@ -7761,7 +7795,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       return done.slice(from + 1).filter((entry) => entry.what === what);
     };
     const pressedAt = () => done.find((entry) => entry.what === 'press')?.at ?? Number.NaN;
-    return { driver, tabs, done, note, on, session, visit, opens, after, pressedAt };
+    return { driver, tabs, done, file, note, on, session, visit, opens, after, pressedAt };
   };
   const answered = { error: null, behavior: { consent: { outcome: 'answered' } } };
 
@@ -7870,6 +7904,179 @@ describe('a visit whose page does more than close its consent dialog on the answ
       // Three looks of two seconds at most.
       expect((turned[0]?.at ?? Infinity) - pressedAt()).toBeLessThan(8000);
     }
+  }, 40_000);
+
+  /** A visit whose hand only rests on the page. */
+  const bare = { seed, scroll_depth: 0, dwell: 'fixed', wander: false } as const;
+  const byLink: Entry = { strategy: 'link', from_url: site('/from'), from_open_page: false };
+  /** Has the element a visit waits for come with so many milliseconds left of its time. */
+  const leaves = (driver: SessionDriver, ms: number) => {
+    Object.assign(driver.page, {
+      waitForSelector: (_: string, { timeout }: { timeout: number }) => sleep(timeout - ms),
+    });
+  };
+
+  it('closes the browser’s file window that the click on a link opened, on the page it leads to (F443)', async () => {
+    for (const from_open_page of [false, true]) {
+      const { driver, tabs, done, file, note, session, visit } = rig(() => {
+        file.open = true;
+        tabs.goes(site('/a'));
+      });
+      Object.assign(driver.page, { waitForSelector: () => note('element') });
+      if (from_open_page) {
+        await session.navigate(
+          { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
+          env,
+        );
+      }
+      const result = await visit(
+        { tab: 'one', wait: { until: 'load', selector: 'p' } },
+        { strategy: 'link', from_url: site('/from'), from_open_page },
+      );
+      expect(result).toMatchObject({ error: null, final_url: site('/a') });
+      expect(result.behavior?.entry?.outcome).toBe('arrived');
+      const kinds = done.map((entry) => entry.what);
+      const next = kinds.slice(kinds.indexOf('press') + 1);
+      // The wait for an element needs no hand, and keeps its time.
+      expect(next.slice(0, 2), String(from_open_page)).toEqual(['element', 'Escape']);
+      expect(kinds.filter((what) => what.startsWith('Escape'))).toEqual(['Escape']);
+      expect(next).toContain('wheel down');
+      const at = (what: string) => done.find((entry) => entry.what === what)?.at ?? Number.NaN;
+      expect(at('Escape') - at('press')).toBeGreaterThan(300);
+      expect(file.open).toBe(false);
+    }
+  }, 40_000);
+
+  it('answers a consent dialog and turns the wheel only once a file window over the page is closed (F443)', async () => {
+    const { done, file, visit } = rig(() => {
+      // The answer opens another.
+      file.open = true;
+    });
+    file.open = true;
+    expect(await visit()).toMatchObject(answered);
+    const kinds = done.map((entry) => entry.what).filter((what) => what !== 'move');
+    const wheel = kinds.indexOf('wheel down');
+    expect(kinds.slice(0, wheel).filter((what) => what !== 'close')).toEqual([
+      'Escape',
+      'press',
+      'Escape',
+    ]);
+    expect(file.open).toBe(false);
+  }, 20_000);
+
+  it('goes on with the visit where the file window stays, or its time ends, and presses nothing after it (F443)', async () => {
+    const stays = rig(() => undefined);
+    stays.file.open = true;
+    stays.file.closes = false;
+    expect(await stays.visit()).toMatchObject({ error: null, behavior: {} });
+    const keys = (made: typeof stays) =>
+      made.done.map((entry) => entry.what).filter((what) => what.startsWith('Escape'));
+    expect(keys(stays)).toEqual(['Escape', 'Escape', 'Escape']);
+    expect(stays.after('Escape', 'wheel down').length).toBeGreaterThan(0);
+    // One the answer to the consent dialog opened is tried as often, and no more.
+    const later = rig(() => {
+      later.file.open = true;
+    });
+    later.file.closes = false;
+    later.driver.comings = () => (later.file.open ? 1 : 0);
+    expect(await later.visit()).toMatchObject(answered);
+    expect(keys(later)).toEqual(['Escape', 'Escape', 'Escape']);
+    expect(later.after('Escape', 'wheel down').length).toBeGreaterThan(0);
+    // The look does not fit in what is left.
+    const short = rig(() => {
+      short.file.open = true;
+      short.tabs.goes(site('/a'));
+    });
+    leaves(short.driver, 200);
+    await short.visit({
+      timeout_ms: 6000,
+      wait: { until: 'load', selector: 'p' },
+      behavior: { ...bare, entry: byLink },
+    });
+    expect(short.done.map((entry) => entry.what)).toContain('press');
+    expect(short.file.open).toBe(true);
+    await sleep(3000);
+    expect(keys(short)).toEqual([]);
+  }, 60_000);
+
+  it('closes the file window in a visit that only rests, one that opens meanwhile, and in the time a patience gives (F443)', async () => {
+    const opened = () => {
+      const made = rig(() => {
+        made.file.open = true;
+        made.tabs.goes(site('/a'));
+      });
+      return made;
+    };
+    // The wheel is not turned and nothing is clicked on the page.
+    const rests = opened();
+    await rests.visit({ dwell_ms: 5000, behavior: { ...bare, entry: byLink } });
+    const at = (what: string) => rests.done.find((entry) => entry.what === what)?.at ?? Number.NaN;
+    expect(at('Escape') - at('press')).toBeLessThan(5000);
+    const meanwhile = rig(() => undefined);
+    setTimeout(() => {
+      meanwhile.file.open = true;
+    }, 1500);
+    await meanwhile.visit({ dwell_ms: 3000, behavior: bare });
+    expect(meanwhile.done.map((entry) => entry.what)).toContain('Escape');
+    expect([rests.file.open, meanwhile.file.open]).toEqual([false, false]);
+    // The page came as the request's own time was all but over.
+    const late = opened();
+    leaves(late.driver, 200);
+    await late.visit({ timeout_ms: 6000, wait: { until: 'load', selector: 'p' } }, byLink);
+    expect(late.file.open).toBe(false);
+    expect(late.after('Escape', 'wheel down').length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('does nothing in a visit while a closing by hand goes on, and then presses one key at most (F390, F443)', async () => {
+    for (const open of [false, true]) {
+      const { done, file, note, on, session, visit } = rig(() => undefined);
+      on.words = () => {
+        on.words = () => undefined;
+        file.open = open;
+        // As a message's that goes on once the time of an answer is over.
+        const { visitTabs } = session as unknown as {
+          visitTabs: { closing: Promise<unknown> | null };
+        };
+        visitTabs.closing = sleep(3000).then(() => {
+          visitTabs.closing = null;
+          return note('closed');
+        });
+        void note('closing');
+      };
+      expect(await visit()).toMatchObject({ error: null });
+      const kinds = done.map((entry) => entry.what);
+      const [from, to] = [kinds.indexOf('closing'), kinds.indexOf('closed')];
+      expect(from, String(open)).toBeGreaterThan(0);
+      expect(kinds.slice(from + 1, to), String(open)).toEqual([]);
+      const next = kinds.slice(to + 1).filter((what) => what !== 'move');
+      expect(next.slice(0, 2), String(open)).toEqual(
+        open ? ['Escape', 'wheel down'] : ['wheel down', 'wheel down'],
+      );
+      expect(kinds.filter((what) => what.startsWith('Escape'))).toHaveLength(open ? 1 : 0);
+    }
+  }, 40_000);
+
+  it('closes a file window an entry with no page left open before the next click on that page (F443)', async () => {
+    const { tabs, done, file, session, visit } = rig(() => {
+      file.open = true;
+      tabs.reports('download', { url: () => site('/file.zip') });
+    });
+    await session.navigate(
+      { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
+      env,
+    );
+    const again = { strategy: 'link', from_url: site('/from'), from_open_page: true } as const;
+    // The click is answered with a file: no page comes, and nothing is waited for.
+    expect((await visit({ tab: 'one' }, again)).error?.code).toBe('aborted');
+    expect(done.map((entry) => entry.what)).not.toContain('Escape');
+    expect(file.open).toBe(true);
+    // The next click on that page finds it closed.
+    done.length = 0;
+    await visit({ tab: 'one' }, again);
+    const kinds = done
+      .map((entry) => entry.what)
+      .filter((what) => !['move', 'close'].includes(what));
+    expect(kinds.slice(0, 2)).toEqual(['Escape', 'press']);
   }, 40_000);
 
   it('closes what a page opens once the visit is over as it opens', async () => {

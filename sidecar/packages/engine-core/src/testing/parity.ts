@@ -7191,6 +7191,116 @@ export function defineParitySuite(subject: ParitySubject): void {
     );
 
     it.runIf(subject.name === 'firefox')(
+      'closes a file to choose that the click of a visit opened, as in a flow (F443)',
+      async () => {
+        const plain: BehaviorOptions = {
+          seed: SEEDS.first,
+          scroll_depth: 0.35,
+          patience_ms: 20_000,
+          dwell: 'fixed',
+          wander: false,
+        };
+        const behavior: BehaviorOptions = {
+          ...plain,
+          consent: { ...SHIPPED_CONSENT, answer: 'reject' },
+        };
+        const visit = { tab: 'reading', dwell_ms: 600, behavior };
+        const chooses = (run: string, on: string) =>
+          secure(`/chooses?what=file&run=${run}&on=${encodeURIComponent(on)}`);
+        // The link of a page the visit loads first, and of the one a visit
+        // before it left open; and an answer to a consent dialog that opens
+        // the window itself.
+        for (const how of ['loaded', 'open', 'answer']) {
+          await withContext(`visit-dialog-${how}`, async (context) => {
+            await site.reset();
+            const picks = how === 'answer' ? '&picks' : '';
+            const next = secure(`/consent/text?turns&run=${how}${picks}`);
+            const from = chooses(how, next);
+            if (how === 'open') {
+              await go(context, from, { tab: 'reading' });
+            }
+            const result = await go(context, next, {
+              ...visit,
+              behavior: {
+                ...behavior,
+                ...(how === 'answer'
+                  ? {}
+                  : {
+                      entry: { strategy: 'link', from_url: from, from_open_page: how === 'open' },
+                    }),
+              },
+            });
+            const reports = (await site.reports()).filter(
+              (report) => report['page'] === 'consent' && report['run'] === how,
+            );
+            const left = (context as unknown as { dialog: { open(): boolean } }).dialog.open();
+            measured('a visit that opened a file to choose', {
+              how,
+              left,
+              reports,
+              behavior: result.behavior,
+            });
+            const which = JSON.stringify([how, left, result.error, result.behavior]);
+            expect(result, which).toMatchObject({ error: null, final_url: next });
+            expect(left, which).toBe(false);
+            expect(result.behavior?.consent?.outcome, which).toBe('answered');
+            expect(
+              reports.filter((report) => 'clicked' in report),
+              which,
+            ).toHaveLength(1);
+            // The wheel turns the page after it.
+            expect(
+              reports.filter((report) => 'turned' in report),
+              which,
+            ).toHaveLength(1);
+          });
+        }
+        // The page the link leads to hears what it hears in a flow, and its
+        // own link can be clicked by the visit after.
+        const heard: Record<string, string[]> = {};
+        for (const how of ['flow', 'visit']) {
+          await withContext(`visit-dialog-told-${how}`, async (context) => {
+            await site.reset();
+            const second = chooses('second', secure('/landing'));
+            const first = chooses('first', second);
+            const told = async () =>
+              (await site.reports())
+                .filter((report) => report['who'] === 'seen' && report['run'] === 'second')
+                .sort((one, other) => Number(one['at']) - Number(other['at']))
+                .map((report) => `${String(report['type'])}@${String(report['target'])}`);
+            if (how === 'flow') {
+              await flowOf(context, [
+                { action: 'goto', url: first },
+                { action: 'click', selector: '#onward' },
+                rest(600),
+              ]);
+              heard[how] = await told();
+              return;
+            }
+            const by = (from: string, open: boolean) => ({
+              ...visit,
+              behavior: {
+                ...plain,
+                scroll_depth: 0,
+                entry: { strategy: 'link' as const, from_url: from, from_open_page: open },
+              },
+            });
+            const one = await go(context, second, by(first, false));
+            heard[how] = await told();
+            const two = await go(context, secure('/landing'), by(second, true));
+            const which = JSON.stringify([one.behavior, two.error, two.behavior]);
+            expect(one.behavior?.entry?.outcome, which).toBe('arrived');
+            expect(two.behavior?.entry?.outcome, which).toBe('arrived');
+            expect(two.final_url, which).toBe(secure('/landing'));
+          });
+        }
+        measured('what the next page hears of a file to choose', heard);
+        // Two of the same millisecond may come in either order.
+        expect(heard['visit']?.toSorted()).toEqual(heard['flow']?.toSorted());
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
       'types nothing into a window of the page’s that takes the focus behind a file to choose (F282, F292)',
       async () => {
         await withContext('dialog-and-taker', async (context) => {

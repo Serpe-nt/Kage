@@ -771,7 +771,10 @@ while it is open. The persona closes it with Escape after a look of 0.7 to
 2 s (F292): the window has the keys for that one press, and loses them
 again where it stays. A step says `the window to choose a file in was
 closed 3 times and is still in front of the flow's page` where it does not
-go. Both go with their tab. To
+go. A visit closes it too (F443); where it does not go, or the visit's time
+ends first, the log says `the window to choose a file in stays in front of
+the page of a visit`, and the hand's clicks and wheel are lost there. Both go with
+their tab. To
 see what Firefox does with its focus, start it with
 `MOZ_LOG=timestamp,sync,Focus:5,WidgetFocus:5` and `MOZ_LOG_FILE`, and
 look for `Lowered` and `Raised`.
