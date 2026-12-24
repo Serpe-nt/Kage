@@ -23,6 +23,13 @@ version's date is the day, in UTC, its tag was made.
   (`raw_body: null`, or `bytes: null` for a script's answer); the
   sidecar's log says so. The page and everything else of the result are as
   before.
+- **A Firefox persona's result has the beginning of a body of more than 10
+  MiB as sent (F334).** It was null and nothing said so. It is now read from
+  the browser's cache and cut at the request's limit. It stays null, with a
+  warning in the sidecar's log, where the cache does not hold it: the answer
+  to a `POST`, one with `Cache-Control: no-store`, one of more than some 45
+  MB. For a Chrome persona a page's body above some 16 MB unpacked, and a
+  script's answer above some 20 MB, stay null; the API's description says so.
 - **Large messages of several browsers at the same time no longer add up
   without end.** One message was limited to 192 MiB, but every browser of a
   sidecar could have one under way. Once they have 192 MB together, only the

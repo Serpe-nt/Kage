@@ -226,6 +226,29 @@ describe('a body read with bounded memory', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('longer as sent than the driver keeps is read from the cache, packed or not, and never asked for (F334)', async () => {
+    const { bodies, answer, warn } = tab(entries);
+    const long = Buffer.alloc(10 * 1024 * 1024 + 1, 'a');
+    const url = 'https://www.example.org/long';
+    await keep(entries, answerKeys(url, SHOWN)[0] ?? '', long);
+    const { response, body } = answer({ url, packed: long.length });
+    expect(await bodies.read(response, 100)).toEqual({
+      body: long.subarray(0, 100),
+      size: long.length,
+    });
+    expect(warn).not.toHaveBeenCalled();
+    const stored = answer({ url, packed: long.length, cache: 'no-store' });
+    expect(await bodies.read(stored.response, 100)).toBeNull();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { packed_bytes: long.length, bytes: long.length },
+      expect.stringContaining('left out'),
+    );
+    // As long as it keeps: asked for as before.
+    const most = answer({ url, packed: long.length - 1, cache: 'no-store' });
+    expect(await bodies.read(most.response, 100)).toMatchObject({ size: 5 });
+    expect([body, stored.body].flatMap((each) => each.mock.calls)).toEqual([]);
+  });
+
   it('of a document is read under its own site, by its own entry', async () => {
     const { bodies, answer, state, page, frame } = tab(entries);
     const { response, body } = answer({

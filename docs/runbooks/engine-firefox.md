@@ -776,9 +776,12 @@ process, and takes some thirty times its unpacked size in memory for it
 first and then takes the first of these that applies:
 
 1. Up to 8 MB, or not packed at all: the driver is asked. Never for a body
-   with several codings, which it undoes one by one, each whole.
-2. In the browser's HTTP cache (`cache2/entries`): the entry is unpacked
-   from the disk as a stream, no further than the request's limit.
+   with several codings, which it undoes one by one, each whole, nor for one
+   of more than 10 MiB as sent, packed or not, of which it keeps nothing
+   (F334).
+2. In the browser's HTTP cache (`cache2/entries`): the entry is read from
+   the disk as a stream, unpacked where it is packed, no further than the
+   request's limit.
 3. Up to 16 MB: the driver is asked.
 4. Otherwise the body is left out, and the log says `a body is left out`,
    with `packed_bytes` and, where it is known, `bytes`. The result has
