@@ -78,15 +78,14 @@ way, with the firewall of `container/fw-on.sh`: an NFLOG rule before each DROP
 copies every dropped packet to `/out/qa3/fw-drops-N.pcap` (`tcpdump -i
 nflog:7`; the LOG target writes nothing from a nested network namespace).
 `container/pull.sh` pulls every image the worlds need before it goes on;
-`build-202.sh` makes the 2.0.2 tree (`/target/qa/kage-202`) and its Firefox
-image for the upgrade; `rebuild-sidecars.sh` moves the clone to a newer `main`
-from a bundle and rebuilds (firewall off for the build, on again after).
+`rebuild-sidecars.sh` moves the clone to a newer `main` from a bundle and
+rebuilds (firewall off for the build, on again after).
 
 | Folder | What it adds | How a stack uses it |
 |---|---|---|
 | `level0/` | `tlsworld0.mjs` (one state on 443, 4443, 80 and 8081; 16 more https sites, TLS fronts for plain services, an `/__ip` echo), `mkcerts0.sh` (its certificate and bad CA files, keys in `tls/certs/`), `compose.level0.yaml`, `compose.l0-webshare.yaml` with `webshare0.mjs` (the fake Webshare behind TLS), `fast-l0.yaml` | after `tls/mkcerts.sh` and `level0/mkcerts0.sh`: `--overlay=` the tls world, `compose.tls-level0.yaml` (F191's `http.ca_file`) and `compose.level0.yaml` |
 | `lock/` | `lib.sh` (who holds the server lock; a cut between `kage` and Postgres in kage's network namespace that keeps the addresses), `second.sh` (a `kage2` second server on the stack's database, no restart) | source `lib.sh` beside a stack that is up |
-| `ops/` | the upgrade's world (`upgrade-world.yaml`, `upgrade-domains.yaml`, `capped-profile.yaml`, `r02-domains.yaml`) and the first start's (`fs-world.yaml`) | `QA_REPO=/target/qa/kage-202` with the 2.0.2 images for the old side, then main's on the same volumes |
+| `ops/` | the first start's world (`fs-world.yaml`) | one more `--file` beside the runbook's own (`docs/runbooks/first-start.md`); read its head |
 | `api/` | `nopool.sh NAME up\|url\|down`: a second server with no proxy pool, on a fresh database of its own, beside a stack that is up (it brings up none: without one it says so and exits 2) | api-09, whose second line says `own-stack` though it needs a stack that is up: `sweep4core.sh r3` runs it on a fresh stack |
 | `browser/` | `keys.html` (an input that writes every key event and the field's value into the document), `keys-analyze.mjs` | served by the responder; browser-06 |
 | `bgcalls/` | `sink.mjs` (a stand-in on 443 and 80 that logs the TLS server name or request line of each connection and answers nothing), `overlay-sink.yaml` (a DNS that answers Google's and Mozilla's zones with the sink, on a local bridge in assigned public space as round two's ssrf world: safe only with the egress DROP; read its head), `sink.sh`, `hosts.sh`, `exp.sh` | `--overlay=/scripts/qa/infra/bgcalls/overlay-sink.yaml BG_NET=11.66.77` with `KAGE_E2E_EGRESS_MODE=direct`; bgcalls-01, bgcalls-02 |
@@ -104,20 +103,15 @@ Round four's core part (`docs/qa/2026-11-09-core.md`) ran in a container
 `kage-qa4-core`, started from the host by `container/host-up4.sh WORKTREE
 SCRATCH` (the worktree read-only at `/work`, `SCRATCH/scripts` at
 `/scripts`, `SCRATCH/out` at `/out`). `container/pull4.sh` pulls Postgres,
-the observability images and k6 at round three's digests, and kage and
-Chromium 2.0.2 from ghcr unless `QA_PULL_RELEASES=0`; `prepare4.sh`
+the observability images and k6 at round three's digests; `prepare4.sh`
 clones the commit from `/out/qa.bundle` into `/target/qa/kage` and builds
 only the three images: the CLI is the `kage` image's own binary, run with no
 network by `cli/k4.sh`, which `prepare4.sh` installs where round one's
 scripts look for a debug build (`/target/devtarget/debug/kage`), so no
 cargo target is filled. `fw-on4.sh` / `fw-off4.sh` are round three's
 firewall with the round in a variable (capture `/out/qa4/fw-drops-N.pcap`).
-A sweep that runs round three's ops-02 and ops-03 needs the 2.0.2 images
-pulled (`pull4.sh`) and built, for Firefox (`build-202.sh`, after
-`prepare4.sh`), before the firewall: round four's core had none, and
-compose asked the registries behind it (F245). Without them
-`sweep4core.sh r3` does not run the two and writes `NOT-RUN` lines naming
-the missing images into `summary.txt`.
+Round three's ops-02 and ops-03 are swept no more: they upgraded from the
+2.0.2 release, and the world that did so is gone.
 
 | Folder | What it adds | How a stack uses it |
 |---|---|---|
@@ -137,9 +131,8 @@ Round four's browser part (`docs/qa/2026-11-09-browsers.md`) ran in a
 container `kage-qa4-browsers` with round three's container scripts, which
 take the round where part A's `*4.sh` copies hard-code it:
 `fw-on.sh` / `fw-off.sh` read `QA_FW_DIR` and `QA_FW_TAG` (default
-`/out/qa3`, `QA3`) and refuse without `tcpdump`; `pull.sh` leaves out the
-release images with `QA_PULL_RELEASES=0`; `prepare.sh` builds the three
-images only with `QA_PREPARE=images`.
+`/out/qa3`, `QA3`) and refuse without `tcpdump`; `prepare.sh` builds the
+three images only with `QA_PREPARE=images`.
 
 | Script | What it does |
 |---|---|
