@@ -12,7 +12,7 @@ mod common;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
-use common::{TestDb, now};
+use common::{Log, TestDb, now};
 use kage_core::config::{ArtifactsConfig, DatabaseConfig};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, DeliveryState, Engine, Exit, FetchRecord, FrontierEntry,
@@ -407,6 +407,107 @@ async fn a_claim_counts_the_worker_that_was_lost_before_it() {
     // So does the claim that ends a job that is over.
     jobs.request_cancel(parent.id).await.unwrap();
     assert_eq!(claim(true).await.1, Job::MAX_LOST_LEASES + 2);
+}
+
+/// F466: a job whose row cannot be read takes nothing from those claimed with
+/// it. The log names it at each claim that meets it, once a lease, and it
+/// counts no lost worker, so that it is worked as any other once it reads.
+#[tokio::test]
+async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
+    let (log, _logging) = Log::start();
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let broken = job(key.id, start, 1);
+    let first = job(key.id, start + Duration::seconds(1), 1);
+    let second = job(key.id, start + Duration::seconds(2), 1);
+    for one in [&second, &broken, &first] {
+        jobs.create(one, &[], start).await.unwrap();
+    }
+    // As a later version may write it, on its last chance.
+    let pool = db.store.pool();
+    for change in [
+        "ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check",
+        "UPDATE jobs SET kind = 'unheard_of', lost_leases = 4 \
+         WHERE created_at = (SELECT min(created_at) FROM jobs)",
+    ] {
+        sqlx::query(change).execute(pool).await.unwrap();
+    }
+    let told = || {
+        let id = broken.id.to_string();
+        log.lines().iter().filter(|line| line.contains(&id)).count()
+    };
+
+    let mut at = start + Duration::seconds(10);
+    let until = |at: DateTime<Utc>| at + Duration::minutes(1);
+    let worker = Uuid::now_v7();
+    // Nor does it take the only place of a claim from them.
+    let mut ids: Vec<JobId> = Vec::new();
+    for expected in [first.id, second.id] {
+        let claimed = jobs.claim(worker, at, until(at), 1, &ids).await.unwrap();
+        let claimed: Vec<JobId> = claimed.iter().map(|job| job.id).collect();
+        assert_eq!(claimed, [expected]);
+        ids.push(expected);
+        assert_eq!(told(), 1);
+    }
+
+    // Each lease has one claim that meets it, also the one for jobs that are
+    // over, and none counts.
+    for turn in 0..2 * Job::MAX_LOST_LEASES {
+        let over = turn >= Job::MAX_LOST_LEASES;
+        if turn == Job::MAX_LOST_LEASES {
+            let cancel = "UPDATE jobs SET cancel_requested = true WHERE id = $1";
+            let cancel = sqlx::query(cancel).bind(broken.id.as_uuid());
+            cancel.execute(pool).await.unwrap();
+        }
+        for later in [Duration::seconds(30), Duration::seconds(31)] {
+            at += later;
+            let worker = Uuid::now_v7();
+            let claimed = if over {
+                jobs.claim_over(worker, at, until(at), 5, &ids).await
+            } else {
+                jobs.claim(worker, at, until(at), 5, &ids).await
+            };
+            assert_eq!(claimed.unwrap(), Vec::new());
+        }
+        assert_eq!(told(), 2 + usize::try_from(turn).unwrap());
+    }
+    let row: (Option<Uuid>, Option<DateTime<Utc>>, i32) =
+        sqlx::query_as("SELECT worker, lease_until, lost_leases FROM jobs WHERE id = $1")
+            .bind(broken.id.as_uuid())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (None, Some(until(at)), 0));
+
+    // The claim of the jobs that are over gives its only place to another too.
+    at = until(at);
+    // A lease that is over at once puts none out of the way: met once.
+    let before = told();
+    let claimed = jobs.claim_over(worker, at, at, 1, &ids).await.unwrap();
+    assert_eq!((claimed.len(), told()), (0, before + 1));
+    let claimed = jobs.claim(worker, at, at, 1, &ids).await.unwrap();
+    assert_eq!((claimed.len(), told()), (0, before + 2));
+    let over = "UPDATE jobs SET cancel_requested = true, worker = NULL, lease_until = NULL
+                WHERE id = $1";
+    let over = sqlx::query(over).bind(second.id.as_uuid());
+    over.execute(pool).await.unwrap();
+    let claimed = jobs.claim_over(worker, at, until(at), 1, &[first.id]).await;
+    let claimed: Vec<JobId> = claimed.unwrap().iter().map(|job| job.id).collect();
+    assert_eq!(claimed, [second.id]);
+
+    sqlx::query("UPDATE jobs SET kind = 'batch', cancel_requested = false")
+        .execute(pool)
+        .await
+        .unwrap();
+    at = until(at);
+    let claimed = jobs.claim(worker, at, until(at), 5, &ids).await.unwrap();
+    let read: Vec<_> = claimed
+        .iter()
+        .map(|job| (job.id, job.lost_leases))
+        .collect();
+    assert_eq!(read, [(broken.id, 0)]);
 }
 
 /// One server after the other over the same jobs, each killed by what one of

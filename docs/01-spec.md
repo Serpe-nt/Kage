@@ -5379,7 +5379,12 @@ for the claim's and finds the token changed. A lease that ran out and
 that nobody claimed is still its runner's. A server claims no job it works
 itself, whatever the job's lease says (F407): behind a lock on `jobs` that
 outlasts the lease, the renewal and a claim wait together, and the claim may
-be let through first. A lease is renewed no longer than its runner lives
+be let through first. A job whose row cannot be read (one a later version
+wrote, or that was changed by hand) is left out of the claim, and the others
+are worked: it is named in the log and stays under that claim's lease, so that
+it is met once a lease until it is repaired, and its count of lost workers
+begins anew (F466).
+A lease is renewed no longer than its runner lives
 (F427): the job of a runner that panicked is claimed again once the lease ran
 out, as after a server that was lost. A claim that finds the token of the one
 before it follows a worker that was lost, since a job that is given back (a
