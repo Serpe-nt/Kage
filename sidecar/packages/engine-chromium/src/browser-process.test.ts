@@ -173,6 +173,7 @@ describe('a Chrome that ends as it starts (F285)', () => {
       seed: '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac',
       claimed_os: 'linux',
       languages: ['de-DE', 'de'],
+      generator: null,
       screen: { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 },
     });
     fingerprint = generated.fingerprint as FingerprintDocument;

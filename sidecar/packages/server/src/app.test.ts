@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  CONTRACT_SEMVER,
   ErrorResponseSchema,
   HealthResponseSchema,
   OpenContextResponseSchema,
@@ -140,7 +141,7 @@ describe('GET /v1/health', () => {
       contexts_in_use: 1,
       max_contexts: 2,
       uptime_seconds: 2.5,
-      contract_version: '1.18.0',
+      contract_version: CONTRACT_SEMVER,
     });
   });
 
@@ -201,7 +202,7 @@ describe('personas and contexts', () => {
     expect(response.json()).toEqual(exampleOf('GeneratePersonaResponse'));
   });
 
-  it("moves a stored persona to the engine's browser through the engine (1.4.0)", async () => {
+  it("moves a stored persona to the engine's browser through the engine", async () => {
     const { app } = await start();
     const response = await post(app, '/v1/personas/upgrade', exampleOf('UpgradePersonaRequest'));
     expect(response.statusCode).toBe(200);
@@ -298,7 +299,7 @@ describe('operations on a context', () => {
     expect(written?.bytes).toBe(1);
   });
 
-  it('hands a still visit to the engine, and refuses one that also asks for a hand (1.5.0)', async () => {
+  it('hands a still visit to the engine, and refuses one that also asks for a hand', async () => {
     const { app, engine } = await start();
     const id = await open(app);
     const still = exampleOf<{ behavior: Record<string, unknown> }>('NavigateRequest', 2);
@@ -1084,7 +1085,7 @@ describe('an engine that does not answer (F103)', () => {
     const { url, wait, capture } = asked;
     const bare = navigateBoundMs({ url, wait, capture, timeout_ms: 20_000 });
     expect(bare - 20_000 - NAVIGATION_IMAGES_MS).toBeGreaterThanOrEqual(5_000);
-    const consent = { answer: 'reject' as const, platforms: [] };
+    const consent = { answer: 'reject' as const, platforms: [], text: null };
     expect(
       navigateBoundMs({
         ...asked,

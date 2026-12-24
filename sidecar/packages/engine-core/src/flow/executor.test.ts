@@ -1463,7 +1463,7 @@ describe('a flow that paces itself', () => {
     ]);
   });
 
-  it('lets the hand rest through every dwell when the pace says wander: false (1.5.0)', async () => {
+  it('lets the hand rest through every dwell when the pace says wander: false', async () => {
     // Dwells longer than the longest an idle hand rests before it wanders.
     const pace: FlowPace = { dwell_ms: 20_000, min_dwell_ms: 15_000 };
     const pages = [page('a'), page('b'), page('c')];
@@ -1482,7 +1482,7 @@ describe('a flow that paces itself', () => {
     expect(resting.pauses.every((pause) => !pause.wander)).toBe(true);
     // No wander path was played: the mouse was sent nowhere.
     expect(resting).toMatchObject({ wanders: 0, moved: 0 });
-    // Absent and true are what a pace was before 1.5.0: the idle hand wanders.
+    // Absent and true are the same: the idle hand wanders.
     for (const wander of [undefined, true]) {
       const wandering = await dwelling(wander);
       expect(wandering.pauses.every((pause) => pause.wander)).toBe(true);
