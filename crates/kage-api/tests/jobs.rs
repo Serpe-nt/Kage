@@ -4845,6 +4845,79 @@ async fn an_item_whose_request_ended_with_its_job_ends_as_the_job_does() {
     }
 }
 
+/// F393: an item that is only just begun as its job is cancelled finds the
+/// result its request was ended with, and the database cut the write that
+/// ended the item. It ends as its job does, not as a page that failed.
+#[tokio::test]
+async fn an_item_begun_as_its_job_is_cancelled_ends_as_the_job_does() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let batch = json!({
+        "type": "batch", "urls": [Api::url("/visit/2")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    });
+    let created = api.post(&token, "/v1/jobs", &batch).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let request = first_request(&api, &job).await;
+    work.stop().await;
+    put_off(&api, &job, 0, "domain_paused", -1.0).await;
+    refuse_first(&api, "job_items").await;
+
+    // The item looks for a result, and so does the end of the job: both wait.
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE results IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let work = api.work();
+    until_waiting_for_results(&mut holder, 1).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.json());
+    until_waiting_for_results(&mut holder, 2).await;
+    let ended_with_its_job = "INSERT INTO results
+         SELECT (jsonb_populate_record(result, jsonb_build_object(
+             'id', gen_random_uuid(), 'request_id', $1::uuid,
+             'outcome', 'provider_error', 'reason', 'cancelled'))).*
+         FROM results result LIMIT 1";
+    sqlx::query(ended_with_its_job)
+        .bind(&request)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
+
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["state"], "cancelled", "{items:?}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Until so many statements wait for the locked table of results.
+async fn until_waiting_for_results(holder: &mut PgConnection, count: i64) {
+    for _ in 0..600 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'results'::regclass",
+        )
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no {count} statements wait for the results");
+}
+
 #[tokio::test]
 async fn an_item_of_a_batch_that_was_read_ends_by_its_result() {
     let batch = json!({

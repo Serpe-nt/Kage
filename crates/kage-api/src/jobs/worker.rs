@@ -369,11 +369,11 @@ const KEY_DISABLED: &str = "key_disabled";
 /// for `said` as the item is now
 /// ([`kage_scheduler::pipeline::Pipeline::abandon`]): the item says that itself.
 fn came_to(result: FetchRecord, said: &str) -> Option<ItemEnd> {
-    let with_its_job = |reason: &str| {
-        [said, CANCELLED, KEY_DISABLED].contains(&reason) || reason.starts_with("expired: ")
-    };
     if result.outcome == Outcome::ProviderError
-        && result.reason.as_deref().is_some_and(with_its_job)
+        && result
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason == said || is_its_jobs(reason))
     {
         return None;
     }
@@ -383,6 +383,12 @@ fn came_to(result: FetchRecord, said: &str) -> Option<ItemEnd> {
         reason: result.reason,
         reading: result.reading,
     })
+}
+
+/// Whether the reason of a `provider_error` says that a request was ended with
+/// its job.
+fn is_its_jobs(reason: &str) -> bool {
+    [CANCELLED, KEY_DISABLED].contains(&reason) || reason.starts_with("expired: ")
 }
 
 /// What became of the request of a flow that is not run any more.
@@ -2210,6 +2216,7 @@ impl Runner {
     /// Stops working a batch: what waits is ended or left as the reason
     /// says, what is in the scheduler comes back, and the job is ended or
     /// given back. With an error in `failed` it is given back for that.
+    #[allow(clippy::too_many_lines)] // One match: how each item that comes back ends.
     async fn end_batch(
         &mut self,
         (mut ending, mut failed): (Ending, Option<WorkError>),
@@ -2268,6 +2275,18 @@ impl Runner {
                         let error = error_of(report.outcome, report.reason.as_deref());
                         self.finish_item(item, done, Some(report.outcome), error)
                             .await?;
+                    }
+                    // It was only just begun, and its request was ended with
+                    // what waited, above (F393).
+                    (
+                        Ending::Cancelled | Ending::Expired,
+                        ItemEnd::Stored {
+                            outcome: Outcome::ProviderError,
+                            reason: Some(said),
+                            ..
+                        },
+                    ) if is_its_jobs(&said) => {
+                        self.finish_item(item, state, None, Some(said)).await?;
                     }
                     (
                         _,
