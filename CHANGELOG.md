@@ -233,6 +233,9 @@ version's date is the day, in UTC, its tag was made.
   of a flow now (F383): while the database cannot do it, a job that is over is
   not ended until its next claim, and the pages under way are finished first;
   otherwise the item ends without its request, and the log has an error.
+- **The request of a crawl's page that failed inside Kage ends with it
+  (F394).** Its item was `failed` and `GET /v1/results/{id}` answered from it,
+  but the request itself stayed open for good. A batch ended it already.
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted

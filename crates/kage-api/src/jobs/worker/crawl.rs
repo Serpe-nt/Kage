@@ -2185,6 +2185,9 @@ impl Crawl {
                     .await
             }
             ItemEnd::Failed { error, outcome } => {
+                // Its request, when it has one, ends with it, as in a batch
+                // (F109, F394).
+                runner.work.abandon(&item, &error, Next::Asks).await?;
                 self.page_ended(runner, item, landed, outcome, Some(error), None)
                     .await
             }
