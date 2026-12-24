@@ -26,7 +26,7 @@ use kage_core::ssrf::{DEFAULT_MAX_REDIRECTS, SsrfPolicy};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -69,9 +69,15 @@ fn flow_route() -> String {
     format!("/v1/contexts/{CONTEXT}/flow")
 }
 
+/// For a flow that does not ask to act.
+async fn not_asked(permit: Uuid) {
+    panic!("no flow asks here: {permit}");
+}
+
 /// The answer of a flow made of the contract's example events, one per
 /// line. Examples 0 and 1 are steps (the second one failed), 2 and 3 are
-/// final events (of a flow that passed and of one that did not).
+/// final events (of a flow that passed and of one that did not), 4 is the
+/// line a flow asks with before it acts.
 fn flow_lines(examples: &[usize], end_of_line: &str) -> String {
     let mut lines = String::new();
     for index in examples {
@@ -167,6 +173,12 @@ async fn sidecar_of_the_examples() -> MockServer {
             "/v1/contexts/0199c1f3-0a1b-7d2c-8e3f-4a5b6c7d8e9f/selftest",
             "SelftestRequest",
             "SelftestResponse",
+            200,
+        ),
+        (
+            "/v1/contexts/0199c1f3-0a1b-7d2c-8e3f-4a5b6c7d8e9f/flow/permit",
+            "PermitFlowRequest",
+            "PermitFlowResponse",
             200,
         ),
     ] {
@@ -270,9 +282,17 @@ async fn every_call_carries_the_shared_secret_and_reads_the_contracts_answer() {
         .unwrap();
     assert!(selftest.passed && !selftest.complete);
 
+    let permit = example_json("PermitFlowRequest", 0)["permit"].clone();
+    let permit = serde_json::from_value(permit).unwrap();
+    assert!(client.permit_flow(context(), permit).await.unwrap());
+
     // Two steps and the final event, in the order the sidecar wrote them.
     let events = client
-        .flow(context(), &example::<FlowRequest>("FlowRequest", 0))
+        .flow(
+            context(),
+            &example::<FlowRequest>("FlowRequest", 0),
+            not_asked,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -472,7 +492,7 @@ async fn a_flow_is_read_line_by_line_whatever_ends_its_lines() {
     let client = client(&server);
     let request = example::<FlowRequest>("FlowRequest", 0);
 
-    let events = client.flow(context(), &request).await.unwrap();
+    let events = client.flow(context(), &request, not_asked).await.unwrap();
     assert_eq!(events.len(), 3);
     assert!(
         matches!(
@@ -503,11 +523,11 @@ async fn a_flow_is_read_line_by_line_whatever_ends_its_lines() {
     assert_eq!(result.status, Some(200));
     assert_eq!(behavior.as_ref().map(|report| report.clicks), Some(1));
 
-    let events = client.flow(context(), &request).await.unwrap();
+    let events = client.flow(context(), &request, not_asked).await.unwrap();
     assert_eq!(events.len(), 2);
     assert!(matches!(events[1], FlowEvent::Final { ok: true, .. }));
 
-    let events = client.flow(context(), &request).await.unwrap();
+    let events = client.flow(context(), &request, not_asked).await.unwrap();
     assert!(
         matches!(
             &events[..],
@@ -521,6 +541,87 @@ async fn a_flow_is_read_line_by_line_whatever_ends_its_lines() {
     );
 }
 
+/// Reads a request with a body off a connection.
+async fn read_request(stream: &mut TcpStream) -> String {
+    let mut request = Vec::new();
+    loop {
+        let mut part = [0; 4096];
+        let read = stream.read(&mut part).await.unwrap();
+        assert_ne!(read, 0, "the request was cut");
+        request.extend_from_slice(&part[..read]);
+        let text = String::from_utf8_lossy(&request);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+        if body.len() >= length {
+            return text.into_owned();
+        }
+    }
+}
+
+/// F388: the line a flow asks with is answered while the flow waits, not
+/// once its answer is over: the rest of it comes only after the permit did.
+#[tokio::test]
+async fn a_flow_that_asks_to_act_is_answered_while_it_waits() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let sidecar = tokio::spawn(async move {
+        let (mut flow, _) = listener.accept().await.unwrap();
+        read_request(&mut flow).await;
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: {NDJSON}\r\ntransfer-encoding: chunked\r\n\r\n"
+        );
+        flow.write_all(head.as_bytes()).await.unwrap();
+        // The line that asks comes in two parts.
+        let asks = flow_lines(&[0, 4], "\n");
+        let (one, two) = asks.split_at(asks.len() - 10);
+        for part in [one, two] {
+            let chunk = format!("{:x}\r\n{part}\r\n", part.len());
+            flow.write_all(chunk.as_bytes()).await.unwrap();
+            flow.flush().await.unwrap();
+        }
+        let (mut permit, _) = listener.accept().await.unwrap();
+        let asked = read_request(&mut permit).await;
+        permit
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{\"taken\":true}")
+            .await
+            .unwrap();
+        let rest = flow_lines(&[1, 3], "\n");
+        let chunk = format!("{:x}\r\n{rest}\r\n0\r\n\r\n", rest.len());
+        flow.write_all(chunk.as_bytes()).await.unwrap();
+        asked
+    });
+    let client = SidecarClient::new(&settings(&format!("http://{address}"))).unwrap();
+    let request = example::<FlowRequest>("FlowRequest", 0);
+
+    let events = client
+        .flow(context(), &request, |permit| {
+            let client = client.clone();
+            async move { assert!(client.permit_flow(context(), permit).await.unwrap()) }
+        })
+        .await
+        .unwrap();
+
+    // The line itself is none of what the flow did.
+    assert_eq!(
+        events,
+        [
+            example::<FlowEvent>("FlowEvent", 0),
+            example::<FlowEvent>("FlowEvent", 1),
+            example::<FlowEvent>("FlowEvent", 3),
+        ]
+    );
+    let asked = sidecar.await.unwrap();
+    assert!(asked.starts_with(&format!("POST {}/permit ", flow_route())));
+    let permit = example_json("FlowEvent", 4)["permit"].clone();
+    assert!(asked.contains(permit.as_str().unwrap()), "{asked}");
+}
+
 #[tokio::test]
 async fn a_flow_whose_answer_ends_without_a_final_event_was_interrupted() {
     let server = sidecar_of_flows(vec![
@@ -532,7 +633,10 @@ async fn a_flow_whose_answer_ends_without_a_final_event_was_interrupted() {
     let client = client(&server);
     let request = example::<FlowRequest>("FlowRequest", 0);
 
-    let broken = client.flow(context(), &request).await.unwrap_err();
+    let broken = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     let BrowserError::FlowInterrupted { steps } = &broken else {
         panic!("{broken:?}");
     };
@@ -554,7 +658,10 @@ async fn a_flow_whose_answer_ends_without_a_final_event_was_interrupted() {
     assert!(!broken.is_unreachable() && !broken.is_context_gone());
     assert_eq!(broken.code(), None);
 
-    let empty = client.flow(context(), &request).await.unwrap_err();
+    let empty = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     assert!(
         matches!(&empty, BrowserError::FlowInterrupted { steps } if steps.is_empty()),
         "{empty:?}"
@@ -579,22 +686,34 @@ async fn a_flow_refused_before_its_first_step_is_a_refusal_like_any_other() {
     let client = client(&server);
     let request = example::<FlowRequest>("FlowRequest", 0);
 
-    let busy = client.flow(context(), &request).await.unwrap_err();
+    let busy = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     assert!(
         matches!(&busy, BrowserError::Refused { operation: "flow", status: 409, code: ErrorCode::ContextBusy, message } if message.contains("another operation")),
         "{busy:?}"
     );
     assert!(busy.to_string().contains("`flow` with context_busy (409)"));
 
-    let gone = client.flow(context(), &request).await.unwrap_err();
+    let gone = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     assert!(gone.is_context_gone(), "{gone:?}");
 
-    let invalid = client.flow(context(), &request).await.unwrap_err();
+    let invalid = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     assert_eq!(invalid.code(), Some(ErrorCode::InvalidRequest));
     // Each was refused before anything began.
     assert!(busy.was_not_done() && gone.was_not_done() && invalid.was_not_done());
 
-    let gateway = client.flow(context(), &request).await.unwrap_err();
+    let gateway = client
+        .flow(context(), &request, not_asked)
+        .await
+        .unwrap_err();
     assert!(
         matches!(
             gateway,
@@ -632,7 +751,10 @@ async fn a_line_that_is_no_flow_event_is_an_error_and_never_skipped() {
         ("line 1 is not a flow event", "bytes"),
         ("line 2 follows the final event", "a line after the end"),
     ] {
-        let error = client.flow(context(), &request).await.unwrap_err();
+        let error = client
+            .flow(context(), &request, not_asked)
+            .await
+            .unwrap_err();
         assert!(
             matches!(&error, BrowserError::Unexpected { operation: "flow", status: 200, detail } if detail.starts_with(expected)),
             "{case}: {error:?}"
