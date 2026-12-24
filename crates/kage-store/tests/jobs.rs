@@ -2627,16 +2627,20 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     // Marked before: a second run is not let act.
     assert!(!requests.mark_acted(request.id, new, start).await.unwrap());
 
-    let refused = requests.unmark_acted(request.id, old).await;
+    let refused = requests.unmark_acted(request.id, old, start).await;
     assert!(refused.unwrap_err().is_lease_lost());
     assert!(requests.has_acted(request.id).await.unwrap());
-    requests.unmark_acted(request.id, new).await.unwrap();
+    // The mark of another run stays.
+    let other = start + Duration::milliseconds(1);
+    requests.unmark_acted(request.id, new, other).await.unwrap();
+    assert!(requests.has_acted(request.id).await.unwrap());
+    requests.unmark_acted(request.id, new, start).await.unwrap();
     assert!(!requests.has_acted(request.id).await.unwrap());
     assert!(requests.mark_acted(request.id, new, start).await.unwrap());
 
     // The request of no job needs no lease; one that has ended acts no more.
     assert!(requests.mark_acted(alone.id, None, start).await.unwrap());
-    requests.unmark_acted(alone.id, None).await.unwrap();
+    requests.unmark_acted(alone.id, None, start).await.unwrap();
     requests.finish(alone.id, Outcome::Ok, start).await.unwrap();
     assert!(!requests.mark_acted(alone.id, None, start).await.unwrap());
     // One nobody knows of has not acted.
@@ -3350,7 +3354,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     limits!(ORDINARY, store.requests().insert(&page));
     // The flow that waits for these gives up after 10 s: patience is of no use.
     limits!(ORDINARY, store.requests().mark_acted(page.id, None, at));
-    limits!(ORDINARY, store.requests().unmark_acted(page.id, None));
+    limits!(ORDINARY, store.requests().unmark_acted(page.id, None, at));
     let states = store.persona_domain_state();
     limits!(ORDINARY, states.modify(persona.id, "a.example", |_| ()));
     let breakers = store.domain_breakers();

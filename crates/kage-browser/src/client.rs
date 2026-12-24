@@ -807,13 +807,14 @@ impl SidecarClient {
     }
 
     /// `POST /v1/contexts/{id}/flow/permit`: lets the flow that asked with
-    /// `permit` act. `false` when it no longer waits: it has given up, sent
-    /// nothing, and will send nothing.
+    /// `permit` act, and says whether it was let, by this call or an earlier
+    /// one. `false`: it had given up, sent nothing, and will send nothing.
     ///
     /// # Errors
     ///
-    /// See [`BrowserError`]. After any but one that
-    /// [`BrowserError::was_not_done`] the flow may have been let act.
+    /// See [`BrowserError`]. After any of them the flow may have been let
+    /// act: a context or a permit that the sidecar does not know may be one
+    /// it has forgotten.
     pub async fn permit_flow(&self, context: Uuid, permit: Uuid) -> Result<bool, BrowserError> {
         let answer: PermitFlowResponse = self
             .post(
