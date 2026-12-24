@@ -21,8 +21,6 @@ export type CrawlProgress = components['schemas']['CrawlView'];
 export type CrawlPage = components['schemas']['CrawlItemView'];
 /** What a page says: the `extract` of its result. */
 export type Extract = components['schemas']['ExtractView'];
-/** What a site's `robots.txt` says of an address: the `robots` of a result. */
-export type RobotsVerdict = components['schemas']['RobotsView'];
 export type Problem = components['schemas']['Problem'];
 export type KageClient = Client<paths>;
 
@@ -146,40 +144,6 @@ export function cachedAt(result: FetchResult): Date | undefined {
     throw new Error(`result ${result.id} is cached and does not say since when`);
   }
   return new Date(result.cached_at);
-}
-
-/** Why a page was not fetched for the sake of its site's `robots.txt`. */
-export interface RobotsDenial {
-  /** The line of the file that disallows the address, when one does. */
-  readonly rule?: string;
-  /**
-   * Why else: `robots_unavailable` (the file is enforced and could not be
-   * had), `robots_no_scout` (nobody can ask for it), `robots_enforced` or
-   * `robots_ignored` (the request's wish and the site's policy).
-   */
-  readonly reason?: string;
-  /** When asking again is worth it, when Kage knows. */
-  readonly retryAt?: Date;
-}
-
-/**
- * Why a result is `robots_denied`; `undefined` for any other result. A
- * result of a page that `robots.txt` disallows and that was fetched all
- * the same (the site's policy only reports) is no denial: read its
- * `robots`.
- */
-export function robotsDenial(result: FetchResult): RobotsDenial | undefined {
-  if (result.outcome !== 'robots_denied') {
-    return undefined;
-  }
-  const rule = result.robots?.matched_rule;
-  return {
-    ...(rule === undefined || rule === null ? {} : { rule }),
-    ...(result.reason === undefined || result.reason === null ? {} : { reason: result.reason }),
-    ...(result.retry_at === undefined || result.retry_at === null
-      ? {}
-      : { retryAt: new Date(result.retry_at) }),
-  };
 }
 
 /** A job that was submitted, and whether it is the one an earlier request made. */
