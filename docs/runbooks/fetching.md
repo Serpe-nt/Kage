@@ -109,8 +109,8 @@ though the site answered: a flow's final PDF the browser could not print is
 `{ "what": "pdf", "reason": "print_unavailable" }`, and the sidecar's log
 has the details. Ask again; such a result is not kept in the cache. It
 does not help where `capture_notes` names the page itself: an image of its
-print that did not come, or a page or frame that wrote itself anew
-(F345, F405). A `204` is
+print that did not come (F345), or a page that keeps the keys of the print
+for itself. A `204` is
 `ok` with its status at every level, and so is a `304` the browser kept
 no page for, and the answer to a `HEAD`: nothing is judged of a document
 there is none of, and none is ever a block.

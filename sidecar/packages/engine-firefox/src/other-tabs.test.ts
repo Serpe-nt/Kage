@@ -3,16 +3,15 @@ import { EventEmitter } from 'node:events';
 import type { BrowserContext, Page } from 'playwright-core';
 import { describe, expect, it } from 'vitest';
 
-import { keptTab, onTabOpened, otherTabs } from './other-tabs.js';
+import { keptTab, onTabOpened, otherTabs, tabNumber } from './other-tabs.js';
 
 /** A tab as the driver keeps it, and what it was asked to do. */
 class KeptTab {
   readonly asked: boolean[] = [];
   readonly delegate;
-  constructor(opener?: KeptTab | null) {
+  constructor(reported = true) {
     this.delegate = {
-      _opener: opener == null ? opener : { _page: opener },
-      _reportedAsNew: opener !== undefined,
+      _reportedAsNew: reported,
       closePage: (runBeforeUnload: boolean) => {
         this.asked.push(runBeforeUnload);
         return Promise.resolve();
@@ -27,26 +26,15 @@ const handed = (behind: object) =>
 const contextOf = (tabs: KeptTab[]) => handed({ possiblyUninitializedPages: () => tabs });
 
 describe('the tabs of a browser besides the open one (F262)', () => {
-  it('are all the driver keeps, and the open tab’s own those it led to', async () => {
-    const open = new KeptTab(null);
-    const popup = new KeptTab(open);
-    const another = new KeptTab(null);
-    const tabs = [
-      open,
-      popup,
-      new KeptTab(popup),
-      another,
-      new KeptTab(another),
-      // Its opener had closed.
-      new KeptTab(undefined),
-    ];
-    const others = otherTabs(contextOf(tabs), handed(open));
-    expect(others?.map((tab) => tab.own)).toEqual([true, true, false, false, false]);
-    // Only the last one's first document has not begun.
-    expect(others?.map((tab) => tab.began)).toEqual([true, true, true, true, false]);
+  it('are all the driver keeps, closed without a question', async () => {
+    const [open, popup, unreported] = [new KeptTab(), new KeptTab(), new KeptTab(false)];
+    const others = otherTabs(contextOf([open, popup, unreported]), handed(open));
+    expect(others?.map((tab) => tab.kept)).toEqual([popup, unreported]);
+    // The last one's first document has not begun.
+    expect(others?.map((tab) => tab.began)).toEqual([true, false]);
     await others?.[0]?.close();
     // Its page is not asked whether it may go.
-    expect(tabs.map((tab) => tab.asked)).toEqual([[], [false], [], [], [], []]);
+    expect([open, popup, unreported].map((tab) => tab.asked)).toEqual([[], [false], []]);
   });
 
   it('are not known where the open tab is none of them, or the driver keeps no such list', () => {
@@ -60,6 +48,15 @@ describe('the tabs of a browser besides the open one (F262)', () => {
     const tab = new KeptTab();
     expect(keptTab(handed(tab))).toBe(tab);
     expect(keptTab({} as Page)).toBeNull();
+  });
+
+  it('have the number the driver names their top frame by (F445)', () => {
+    const named = (name: unknown) => handed({ mainFrame: () => ({ _id: name }) });
+    expect(tabNumber(named('mainframe-12'))).toBe(12);
+    expect(tabNumber(named('subframe-12'))).toBeNull();
+    expect(tabNumber(named(undefined))).toBeNull();
+    expect(tabNumber(handed({}))).toBeNull();
+    expect(tabNumber({} as Page)).toBeNull();
   });
 });
 
