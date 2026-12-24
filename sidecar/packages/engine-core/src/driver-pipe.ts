@@ -32,9 +32,9 @@ interface SentBody {
 }
 
 /** A message of the browser's, as far as it is read here. */
-interface DriverMessage {
+export interface DriverMessage {
   readonly method?: string;
-  readonly params?: SentBody & { readonly request?: SentBody };
+  readonly params?: SentBody & { readonly request?: SentBody } & Readonly<Record<string, unknown>>;
 }
 
 /** Where the driver reads a browser's messages, as far as it is touched here. */
@@ -133,6 +133,7 @@ function letGoOfSentBody({ method, params }: DriverMessage): void {
  *
  * @param context the browser's context, right after its launch: before it
  *   shows any page.
+ * @param heard told of every message before the driver is.
  * @returns waits for the process of a browser that was ended here, which
  *   holds its profile until it is gone; for any other, not at all.
  * @throws where the driver has not what this needs, so that no browser runs
@@ -143,6 +144,7 @@ export function boundMessages(
   personaId: string,
   log: EngineLog,
   limits = MESSAGE_LIMITS,
+  heard: (message: DriverMessage) => void = () => undefined,
 ): () => Promise<unknown> {
   const { _connection: connection } = context as {
     _connection?: { toImpl?(of: object): DriverSide | undefined };
@@ -174,6 +176,7 @@ export function boundMessages(
   }
   transport.onmessage = (message) => {
     letGoOfSentBody(message);
+    heard(message);
     handOn(message);
   };
   let gone: Promise<unknown> = Promise.resolve();
