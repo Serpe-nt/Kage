@@ -6,7 +6,7 @@ use kage_core::domain::{DomainBreaker, HealthEvent, Render, SelftestRun, Subject
 use kage_core::ids::{HealthEventId, PersonaId, SelftestRunId};
 use uuid::Uuid;
 
-use super::{begin_after_ask, page_limit, repository};
+use super::{begin_booking, page_limit, repository};
 use crate::StoreError;
 use crate::convert::{parse, to_i32, to_u32};
 use sqlx::PgConnection;
@@ -401,7 +401,7 @@ impl BreakerRepo<'_> {
         now: DateTime<Utc>,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
-        let mut write = begin_after_ask(self.places).await?;
+        let mut write = begin_booking(self.places).await?;
         let changed = modify_breaker(&mut write, domain, now, change).await?;
         write.commit().await?;
         Ok(changed)
@@ -418,7 +418,7 @@ impl BreakerRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<Option<T>, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_booking(self.places).await?;
         let Some(mut breaker) = lock_breaker(&mut transaction, domain).await? else {
             return Ok(None);
         };

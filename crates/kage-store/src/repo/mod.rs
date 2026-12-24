@@ -39,7 +39,7 @@ pub use jobs::{
 };
 pub use personas::{BrowserUpgrade, PersonaDomainStateRepo, PersonaRepo, Upgraded};
 pub use proxies::ProxyRepo;
-pub(crate) use share::{Places, Write, begin_after_ask, begin_renewal};
+pub(crate) use share::{Places, Write, begin_booking, begin_record, begin_renewal};
 pub use webhooks::{AttemptEnd, WebhookRepo};
 
 /// Begins a transaction for work whose size nothing bounds: what a sweep
@@ -55,9 +55,9 @@ pub(crate) async fn begin_unbounded(
 }
 
 /// As [`begin_unbounded`], for such work while pages a site was asked for
-/// are under way: it waits for a lock as [`begin_after_ask`]'s do.
-pub(crate) async fn begin_unbounded_after_ask(places: &Places) -> Result<Write, StoreError> {
-    let mut write = begin_after_ask(places).await?;
+/// are under way: it waits for a lock as [`begin_record`]'s do.
+pub(crate) async fn begin_unbounded_record(places: &Places) -> Result<Write, StoreError> {
+    let mut write = begin_record(places).await?;
     unbounded(&mut write).await?;
     Ok(write)
 }

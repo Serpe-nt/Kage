@@ -7102,3 +7102,77 @@ async fn a_carried_fetch_whose_carrier_panicked_ends_its_job() {
     work.stop().await;
     api.shut_down().await;
 }
+
+/// F408: `attempts` is locked, and more writes wait for it than the records
+/// have places. What a page says of its persona is written all the same: the
+/// only persona reads the next page. And both callers have their `202`, though
+/// the job they are told of is written as well.
+#[tokio::test]
+async fn a_lock_on_attempts_keeps_no_persona_and_no_caller_waiting() {
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::from_secs(1);
+    })
+    .await;
+    pages(&api, "/free", page("Free")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE attempts IN SHARE MODE")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let mut others = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let store = api.lab.db.store.clone();
+        let persona = api.lab.personas[0].id;
+        let attempt = flow_attempt(RequestId::new(), persona, Utc::now(), Api::url("/"));
+        others.spawn(async move { store.attempts().insert(&attempt).await });
+    }
+    let mut waiting = 0_i64;
+    for _ in 0..1000 {
+        waiting = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks
+             WHERE NOT granted AND relation = 'attempts'::regclass",
+        )
+        .fetch_one(&mut holder)
+        .await
+        .unwrap();
+        if waiting >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(waiting >= 2, "{waiting} writes wait");
+
+    let fetch = |number: u32| {
+        let order = json!({ "url": Api::url(&format!("/free/{number}")), "level": 1 });
+        let (api, token) = (&api, &token);
+        async move { api.post(token, "/v1/fetch", &order).await }
+    };
+    let both = async { tokio::join!(fetch(1), fetch(2)) };
+    let (one, two) = tokio::time::timeout(Duration::from_secs(20), both)
+        .await
+        .expect("a caller waits for the lock");
+    for tries in 0.. {
+        if asked(&api, "/free").await.len() == 2 {
+            break;
+        }
+        assert!(tries < 1000, "the persona waits for the lock");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    for reply in [one, two] {
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        let job = reply.json()["job_id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+    }
+    // They belong to no request, and are refused for it.
+    assert!(others.join_all().await.iter().all(Result::is_err));
+    assert_eq!(asked(&api, "/free").await.len(), 2);
+    api.shut_down().await;
+}

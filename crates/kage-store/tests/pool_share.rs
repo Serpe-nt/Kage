@@ -25,6 +25,9 @@ use tokio::task::JoinSet;
 const POOL: u32 = 10;
 const SHARE: i64 = 7;
 
+/// Of those, what the writes nobody waits for may hold.
+const RECORDS: i64 = 4;
+
 /// How long a renewal waits for a lock.
 const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -139,6 +142,44 @@ async fn a_lock_on_one_table_leaves_connections_for_the_rest() {
     assert!(ends.iter().all(Result::is_ok), "{ends:?}");
 }
 
+/// Records of every page wait for a locked table, and more of them for a place.
+/// What others wait for is written at once: what an attempt says of its persona
+/// and of its site, and who the site's scout is.
+#[tokio::test]
+async fn records_that_wait_leave_places_for_what_others_wait_for() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let persona = common::seed_persona(&db.store).await.id;
+    let key = seed_key(&db.store).await;
+    let holder = locked(&db, "requests").await;
+    let mut records = JoinSet::new();
+    for _ in 0..24 {
+        let (store, request) = (store.clone(), common::request(Some(key.id)));
+        records.spawn(async move { store.requests().insert_answered(&request).await });
+    }
+    until_waiting(&mut watcher, RECORDS).await;
+
+    let bookings = async {
+        let states = store.persona_domain_state();
+        states.settle(persona, "a.example", |_| ()).await.unwrap();
+        let breakers = store.domain_breakers();
+        breakers.settle("a.example", now(), |_| ()).await.unwrap();
+        breakers.settle_known("a.example", |_| ()).await.unwrap();
+        let scouts = store.site_scouts();
+        scouts.set("a.example", persona, now()).await.unwrap();
+        scouts.clear("a.example", persona).await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(5), bookings)
+        .await
+        .expect("a booking waits behind the records");
+    assert_eq!(waiting(&mut watcher).await, RECORDS);
+    release(holder).await;
+    for end in records.join_all().await {
+        end.unwrap();
+    }
+}
+
 /// Every write of a job holds the job's row, and its renewal waits for that. As
 /// many jobs as there are connections, their items locked: the renewals are
 /// told of it soon, one after the other, and whatever else needs a connection
@@ -162,7 +203,7 @@ async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
             items.end_queued(lease, state, None, &own, now()).await
         });
     }
-    until_waiting(&mut watcher, SHARE).await;
+    until_waiting(&mut watcher, RECORDS).await;
 
     let until = now() + chrono::Duration::minutes(1);
     let mut renewals = JoinSet::new();
@@ -170,10 +211,10 @@ async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
         let store = store.clone();
         renewals.spawn(async move { store.jobs().renew(lease, until, PATIENCE).await });
     }
-    until_waiting(&mut watcher, SHARE + 1).await;
+    until_waiting(&mut watcher, RECORDS + 1).await;
     let mut cut = 0;
     while let Some(renewed) = renewals.join_next().await {
-        assert!(waiting(&mut watcher).await <= SHARE + 1);
+        assert!(waiting(&mut watcher).await <= RECORDS + 1);
         assert_eq!(store.proxies().list_live(None).await.unwrap(), []);
         // The jobs whose write has no place yet are renewed at once.
         if let Err(error) = renewed.unwrap() {
@@ -181,7 +222,7 @@ async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
             cut += 1;
         }
     }
-    assert_eq!(cut, SHARE);
+    assert_eq!(cut, RECORDS);
 
     release(holder).await;
     for end in writes.join_all().await {

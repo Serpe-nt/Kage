@@ -8,7 +8,7 @@ use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{begin_after_ask, begin_unbounded, repository};
+use super::{begin_record, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::{
     from_json, from_json_opt, parse, parse_opt, to_i32, to_i64, to_json, to_json_opt, to_u16_opt,
@@ -93,7 +93,7 @@ impl RequestRepo<'_> {
     ///
     /// Fails when the query fails.
     pub async fn insert_answered(&self, request: &RequestRecord) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         insert_request(&mut *transaction, request).await?;
         transaction.commit().await?;
         Ok(())
@@ -155,7 +155,7 @@ impl RequestRepo<'_> {
         outcome: Outcome,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         let done = sqlx::query!(
             "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1",
             id.as_uuid(),
@@ -349,7 +349,7 @@ impl AttemptRepo<'_> {
     /// this number.
     pub async fn insert(&self, attempt: &Attempt) -> Result<(), StoreError> {
         const TABLE: &str = "attempts";
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         sqlx::query!(
             "INSERT INTO attempts (id, request_id, n, persona_id, engine, exit, render, started_at,
                                    finished_at, status, final_url, outcome, block, timing, seed,
@@ -478,7 +478,7 @@ impl ResultRepo<'_> {
     ///
     /// [`StoreError::Conflict`] when the request already has a result.
     pub async fn insert(&self, record: &FetchRecord) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         insert_result(&mut transaction, record).await?;
         transaction.commit().await?;
         Ok(())
@@ -505,7 +505,7 @@ impl ResultRepo<'_> {
         record: &FetchRecord,
         lease: super::Lease,
     ) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.places).await?;
+        let mut transaction = begin_record(self.places).await?;
         super::jobs::hold(&mut transaction, lease).await?;
         insert_result(&mut transaction, record).await?;
         let ended = sqlx::query!(

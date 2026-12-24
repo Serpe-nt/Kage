@@ -1431,15 +1431,20 @@ holds the server's lock. What is written of sites' answers, and what jobs
 write of their items, waits up to 10 minutes for a locked table, so it has a
 share of the pool of its own and leaves the rest to everything else (F408):
 
-| `database.max_connections` | For these writes | Left at least |
-|---|---|---|
-| 1 | 1 | 0 |
-| 2 | 1 | 1 |
-| 3 | 1 | 2 |
-| 4 | 2 | 2 |
-| 5 | 3 | 2 |
-| 10 | 7 | 3 |
-| 20 | 14 | 6 |
+| `database.max_connections` | For these writes | Of those, for records | Left at least |
+|---|---|---|---|
+| 1 | 1 | 1 | 0 |
+| 2 | 1 | 1 | 1 |
+| 3 | 1 | 1 | 2 |
+| 4 | 2 | 1 | 2 |
+| 5 | 3 | 1 | 2 |
+| 10 | 7 | 4 | 3 |
+| 20 | 14 | 8 | 6 |
+
+Records are what nobody waits for: attempts, results, bodies, a job's items.
+The other places are for what holds up a persona, a site or a caller until it
+is written. A pool of 3 or less has one place for both, and a lock on
+`attempts` then keeps the personas waiting too.
 
 Behind a lock (`VACUUM FULL`, an index built without `CONCURRENTLY`, a
 transaction left open in `psql`) the writes beyond the share wait for their
@@ -1448,15 +1453,18 @@ its table within its 10 minutes. The log says so once the oldest has waited
 5 s for its turn (a warning, `what sites answered waits to be written`, with
 how many wait), and once more when none waits any longer, with the longest
 wait (`longest_ms`). To see who holds the lock, ask `pg_blocking_pids()` for
-the sessions of `pg_stat_activity` that wait. The renewals of the jobs' leases take one
-more connection, one after the other; one that waits a sixtieth of `jobs.lease`
-for a lock (100 ms at least, 2 s at most) is given up and made again (`a job's lease could not
-be renewed` in the log). A lease that runs out so costs nothing: the server
-claims no job it works itself, and the next server claims only once this one
-is gone. With 1 or 2 connections there are not two to leave free: with 1, a
+the sessions of `pg_stat_activity` that wait.
+
+The renewals of the jobs' leases take one more connection, one after the other;
+one that waits a sixtieth of `jobs.lease` for a lock (100 ms at least, 2 s at
+most) is given up and made again (`a job's lease could not be renewed` in the
+log). A lease that runs out so costs nothing: the server claims no job it works
+itself, and the next server claims only once this one is gone.
+
+With 1 or 2 connections there are not two to leave free: with 1, a
 locked table still stops everything. Give the pool at least 4, and more when
-many pages are read at once: a share of 1 writes one page's answer after the
-other.
+many pages are read at once: with one place for the records, one page's answer
+is written after the other.
 
 ## Names and the SSRF guard
 

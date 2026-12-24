@@ -7,7 +7,7 @@ use kage_core::outcome::Outcome;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{begin_after_ask, repository};
+use super::{begin_booking, repository};
 use crate::StoreError;
 use crate::convert::{
     from_json, from_json_opt, parse, parse_opt, to_i32, to_json, to_json_opt, to_u32,
@@ -653,7 +653,7 @@ impl PersonaDomainStateRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut PersonaDomainState) -> T,
     ) -> Result<T, StoreError> {
-        let mut write = begin_after_ask(self.places).await?;
+        let mut write = begin_booking(self.places).await?;
         let changed = modify_state(&mut write, persona_id, domain, change).await?;
         write.commit().await?;
         Ok(changed)
