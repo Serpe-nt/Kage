@@ -236,6 +236,12 @@ version's date is the day, in UTC, its tag was made.
 - **The request of a crawl's page that failed inside Kage ends with it
   (F394).** Its item was `failed` and `GET /v1/results/{id}` answered from it,
   but the request itself stayed open for good. A batch ended it already.
+- **An item whose page was read ends by its result, whatever ends its job
+  (F393).** When the result was stored and the item could not be written with
+  it, and the job was then cancelled, expired or had its key disabled, the
+  item ended as `cancelled` or `expired` although `GET /v1/results/{id}` said
+  `ok`. A crawl that ends so keeps the page and the links on it, and the
+  steps of a flow are `interrupted`, as after a restart.
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted

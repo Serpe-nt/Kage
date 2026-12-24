@@ -4389,6 +4389,226 @@ async fn a_job_that_ends_while_it_is_shown_is_shown_without_its_ends_event() {
     api.shut_down().await;
 }
 
+/// What ends a job whose page was read.
+#[derive(Debug, Clone, Copy)]
+enum EndedBy {
+    Cancel,
+    Deadline,
+    DisabledKey,
+}
+
+/// F393: the page of a job is read and its result stored, and the database
+/// refuses `refused` once, so that the item is not written with it. The job
+/// is given back and is over at its next claim. Its page's item ends by the
+/// result all the same, and nothing is asked for again. Returns the job's
+/// items.
+async fn read_before_its_job_was_over(body: &Value, refused: &str, by: EndedBy) -> Vec<Value> {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let linked = page("Read").set_body_raw(
+        article("Read").replace("</body>", "<a href=\"/read/2\">more</a></body>"),
+        "text/html; charset=utf-8",
+    );
+    pages(&api, "/read", linked.set_delay(Duration::from_secs(2))).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let created = api.post(&token, "/v1/jobs", body).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let flow = body["type"] == "flow";
+    if flow {
+        refuse_first(&api, refused).await;
+    }
+    let work = api.work();
+    if !flow {
+        until_asked(&api, "/read", 1).await;
+        refuse_first(&api, refused).await;
+    }
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{by:?} {given_back}");
+    let pool = api.lab.store().pool();
+    let outcomes: Vec<String> = sqlx::query_scalar(
+        "SELECT result.outcome FROM results result
+         JOIN requests request ON request.id = result.request_id
+         WHERE request.job_id = $1::uuid",
+    )
+    .bind(&job)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(outcomes, ["ok"], "{by:?}");
+
+    match by {
+        EndedBy::Cancel => {
+            let cancel = format!("/v1/jobs/{job}/cancel");
+            let cancelled = api.post(&token, &cancel, &json!({})).await;
+            assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+        }
+        EndedBy::Deadline => {
+            let over = "UPDATE jobs SET deadline = now() - interval '1 second'";
+            sqlx::query(over).execute(pool).await.unwrap();
+        }
+        EndedBy::DisabledKey => {
+            let disabled = "UPDATE api_keys SET disabled_at = now()";
+            sqlx::query(disabled).execute(pool).await.unwrap();
+        }
+    }
+    claimed_again(&api, &job).await;
+    for tries in 0.. {
+        assert!(tries < 600, "the job did not end");
+        let over: bool =
+            sqlx::query_scalar("SELECT finished_at IS NOT NULL FROM jobs WHERE id = $1::uuid")
+                .bind(&job)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        if over {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    sqlx::query("UPDATE api_keys SET disabled_at = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    let items = api.job_items(&token, &job).await;
+    let read = items.last().unwrap();
+    assert_eq!(read["state"], "succeeded", "{by:?} {read}");
+    assert_eq!(read["outcome"], "ok", "{by:?} {read}");
+    if flow {
+        let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+        assert_eq!(flows, 1, "{by:?}");
+    } else {
+        assert_eq!(asked(&api, "/read").await, ["/read/1"], "{by:?}");
+    }
+    // A crawl has the link on the page, unless its key was disabled.
+    let known: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM crawl_frontier WHERE job_id = $1::uuid")
+            .bind(&job)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let links = match (body["type"].as_str(), by) {
+        (Some("crawl"), EndedBy::DisabledKey) => 1,
+        (Some("crawl"), _) => 2,
+        _ => 0,
+    };
+    assert_eq!(known, links, "{by:?}");
+    work.stop().await;
+    api.shut_down().await;
+    items
+}
+
+/// Has the database refuse the first write that ends an item (`job_items`),
+/// or the next one of a crawl's frontier (`crawl_frontier`).
+async fn refuse_first(api: &Api, table: &str) {
+    if table != "job_items" {
+        return refuse_one(api, table, NOT_NOW).await;
+    }
+    for statement in [
+        "CREATE SEQUENCE refused_ends",
+        "CREATE FUNCTION refuse_end() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('refused_ends') = 1 THEN
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '40001';
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse_end BEFORE UPDATE ON job_items FOR EACH ROW
+         WHEN (NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse_end()",
+    ] {
+        let pool = api.lab.store().pool();
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_item_of_a_batch_that_was_read_ends_by_its_result() {
+    let batch = json!({
+        "type": "batch", "urls": [Api::url("/read/1")], "defaults": { "level": 1 },
+    });
+    for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
+        read_before_its_job_was_over(&batch, "job_items", by).await;
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_a_crawl_that_was_read_ends_by_its_result_with_its_links() {
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/read/1")], "defaults": { "level": 1 },
+    });
+    for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
+        read_before_its_job_was_over(&crawl, "crawl_frontier", by).await;
+    }
+}
+
+#[tokio::test]
+async fn a_flow_that_ran_ends_by_its_result() {
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "press", "key": "Enter" },
+        ],
+    });
+    for by in [EndedBy::Cancel, EndedBy::Deadline, EndedBy::DisabledKey] {
+        let items = read_before_its_job_was_over(&flow, "job_items", by).await;
+        for step in &items[..2] {
+            assert_eq!(step["error"], "interrupted", "{by:?} {step}");
+        }
+    }
+}
+
+/// F393: a worker that lost the job stores the page's result while another
+/// one ends the page's request for a cancel. The item ends by that result.
+#[tokio::test]
+async fn an_item_ends_by_the_result_that_is_stored_as_its_request_ends() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let waits = json!({
+        "type": "batch", "urls": [Api::url("/visit/2")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    });
+    let waits = api.post(&token, "/v1/jobs", &waits).await.json();
+    let job = waits["id"].as_str().unwrap().to_owned();
+    let request = first_request(&api, &job).await;
+    // The result of the page that was read, for this request too.
+    let mut other = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN;
+         INSERT INTO results SELECT (jsonb_populate_record(read, jsonb_build_object(
+             'id', gen_random_uuid(), 'request_id', '{request}'))).* FROM results read LIMIT 1"
+    )))
+    .execute(&mut other)
+    .await
+    .unwrap();
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+    let mut waited = false;
+    for _ in 0..1000 {
+        waited = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks
+                            WHERE NOT granted AND locktype = 'transactionid')",
+        )
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+        if waited {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(waited, "the request was not ended");
+    sqlx::raw_sql("COMMIT").execute(&mut other).await.unwrap();
+    let done = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let items = api.job_items(&token, &job).await;
+    assert_eq!(items[0]["outcome"], "ok", "{items:?}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// How Postgres cuts a write that waits for a locked table (F365).
 #[derive(Debug, Clone, Copy)]
 enum Cut {

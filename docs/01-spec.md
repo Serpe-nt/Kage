@@ -5228,7 +5228,9 @@ before an attempt) ends its request with it, so that
 `GET /v1/results/{id}` answers `200` with what ended it (F109). When the
 database cannot end that request now, an item that was cancelled or expired,
 or whose key is disabled, does not end either: what is under way is finished,
-and the job's next claim ends both (F383, F391). When the
+and the job's next claim ends both (F383, F391). One whose request has the
+result of its page already, since only the item could not be written, ends by
+that result, whatever ends its job (F393). When the
 database refuses it for what it is, or the item failed (its site may have
 been asked, and is not asked again for this), the failure is logged as an
 error, the item ends, and `GET /v1/results/{id}` answers from the item.

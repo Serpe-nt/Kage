@@ -1050,6 +1050,15 @@ impl Crawl {
             .map_or(0, |flight| flight.slot)
     }
 
+    /// The place a page is read in, and what it is reached from.
+    fn flight_of(&self, entry: EntryId) -> Flight {
+        let kept = self.kept.flights.get(&position(entry)).cloned();
+        kept.unwrap_or(Flight {
+            slot: 0,
+            from: None,
+        })
+    }
+
     /// The personas that may not read a page of a site in a place: the
     /// scouts, and the site's other visitors.
     fn excluded(&self, site: &str, slot: usize, own_scout: bool) -> Vec<PersonaId> {
@@ -1146,11 +1155,7 @@ impl Crawl {
         entry: EntryId,
         place: OwnedSemaphorePermit,
     ) {
-        let seq = position(entry);
-        let flight = self.kept.flights.get(&seq).cloned().unwrap_or(Flight {
-            slot: 0,
-            from: None,
-        });
+        let flight = self.flight_of(entry);
         let site = self
             .frontier
             .entry(entry)
@@ -2156,6 +2161,15 @@ impl Crawl {
             flight,
             site: &site,
         };
+        let end = match end {
+            ItemEnd::Failed { error, outcome } => {
+                // Its request, when it has one, ends with it, as in a batch
+                // (F109, F394).
+                let read = runner.work.abandon(&item, &error, Next::Asks).await?;
+                read.unwrap_or(ItemEnd::Failed { error, outcome })
+            }
+            end => end,
+        };
         match end {
             ItemEnd::Finished(report) => {
                 super::page_ended_on(&mut self.held, &site);
@@ -2185,9 +2199,6 @@ impl Crawl {
                     .await
             }
             ItemEnd::Failed { error, outcome } => {
-                // Its request, when it has one, ends with it, as in a batch
-                // (F109, F394).
-                runner.work.abandon(&item, &error, Next::Asks).await?;
                 self.page_ended(runner, item, landed, outcome, Some(error), None)
                     .await
             }
@@ -2300,12 +2311,17 @@ impl Crawl {
                                 reason.to_owned()
                             };
                             let ending = runner.work.abandon(&ended.item, &said, Next::Ends);
-                            match ending.await {
+                            let read = match ending.await {
                                 Err(error) if !error.is_lease_lost() => {
                                     failed = failed.take().or(Some(error));
                                     return Ok(());
                                 }
                                 tried => tried?,
+                            };
+                            if let Some(end) = read {
+                                // It was read after all (F393).
+                                let ended = Ended { end, ..*ended };
+                                return self.page_back(runner, entry, &flight, ended).await;
                             }
                             self.kept.flights.remove(&position(entry));
                             self.frontier.put_back(entry);
@@ -2375,7 +2391,19 @@ impl Crawl {
                     } else {
                         reason.to_owned()
                     };
-                    runner.work.abandon(&item, &said, Next::Ends).await?;
+                    if let Some(end) = runner.work.abandon(&item, &said, Next::Ends).await? {
+                        // It was read after all: the crawl has its page, and
+                        // the links on it (F393).
+                        let flight = self.flight_of(entry);
+                        let ended = Ended {
+                            item,
+                            site,
+                            end,
+                            since: 0,
+                        };
+                        self.page_back(runner, entry, &flight, ended).await?;
+                        continue;
+                    }
                     self.kept.flights.remove(&position(entry));
                     self.frontier.put_back(entry);
                     runner.finish_item(item, state, None, Some(said)).await?;
