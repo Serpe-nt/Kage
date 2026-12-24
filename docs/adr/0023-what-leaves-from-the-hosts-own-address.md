@@ -26,7 +26,7 @@ so it is one more such request, and the rule had to say what it means.
 
 1. **Under `egress.mode: proxies` no request to a site leaves from the
    host's own address.** That is what the rule is for, and it has no
-   exception: no page, asset, `robots.txt`, sitemap, redirect hop or
+   exception: no page, asset, sitemap, redirect hop or
    warm-up visit, at any level.
 2. **What does leave from it goes to two groups of receivers.**
 
