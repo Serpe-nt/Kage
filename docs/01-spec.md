@@ -5024,7 +5024,8 @@ try first (F362). The items left fail with
 `expired: <what it waited for>`, each its own: the reason it was given
 itself, also when its time had come and it was with the scheduler again,
 else that of the site it waits with, else
-`waiting` (F268). A flow is one unit and has one.
+`waiting` (F268), as it stood at the deadline, however long after it the job
+is ended (F397). A flow is one unit and has one.
 
 **A flow** (§10.5) is one unit: one browser attempt of one persona. Its
 items are its steps, in order, and one last item for the page it ended on.

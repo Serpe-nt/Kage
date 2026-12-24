@@ -242,6 +242,10 @@ version's date is the day, in UTC, its tag was made.
   item ended as `cancelled` or `expired` although `GET /v1/results/{id}` said
   `ok`. A crawl that ends so keeps the page and the links on it, and the
   steps of a flow are `interrupted`, as after a restart.
+- **An item that expires says what it waited for, however often its job has
+  to be ended (F397).** When the database failed as an expired job was ended,
+  or the job was claimed some time after its deadline, an item could say
+  `expired: waiting` instead of the reason it or its site was held for.
 - **A flow whose key was disabled counts no page twice when its request
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted

@@ -883,6 +883,7 @@ impl Crawl {
     /// claimed and never asked for waits again.
     async fn resume(&mut self, runner: &Runner) -> Result<(), WorkError> {
         self.told = runner.store().job_items().waits(runner.job.id).await?;
+        let now = runner.waits_at();
         let mut open: HashMap<JobItemId, JobItem> = runner
             .store()
             .job_items()
@@ -937,7 +938,7 @@ impl Crawl {
                 // is its own: it waits by itself again, and the site's
                 // next page is asked, and told so when the site waits
                 // too (F240).
-                let attempts = if until > runner.now() {
+                let attempts = if until > now {
                     runner.work.attempts_of(item.request_id).await?
                 } else {
                     Vec::new()
@@ -947,7 +948,7 @@ impl Crawl {
                         self.alone.insert(item.id, wait);
                     }
                     None => {
-                        holds_again(&mut self.held, &site, (until, reason), runner.now());
+                        holds_again(&mut self.held, &site, (until, reason), now);
                     }
                 }
             }
@@ -2310,9 +2311,12 @@ impl Crawl {
                             } else {
                                 reason.to_owned()
                             };
-                            let ending = runner.work.abandon(&ended.item, &said, Next::Ends);
-                            let read = match ending.await {
+                            let abandoned = runner.work.abandon(&ended.item, &said, Next::Ends);
+                            let read = match abandoned.await {
                                 Err(error) if !error.is_lease_lost() => {
+                                    if ending == Ending::Expired {
+                                        runner.still_waits(ended.item.id, &said).await;
+                                    }
                                     failed = failed.take().or(Some(error));
                                     return Ok(());
                                 }
