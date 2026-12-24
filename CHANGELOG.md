@@ -683,6 +683,14 @@ version's date is the day, in UTC, its tag was made.
   (F377).** Kage took one, and the sidecar then refused every start of a
   browser, since the pinned Firefox finds no proxy there. The configuration's
   error names the key now. No browser ever started with such an address.
+- **A cookie a site did not write in UTF-8 is left out instead of being sent
+  wrongly (F409, F410).** Of a word in Latin-1 level 0 and level 1 made
+  U+FFFD and sent that back, and the browser's own such cookies reached the
+  level 1 of a Chrome persona with characters missing. Chrome sends such a
+  cookie as the site wrote it, which Kage's jar cannot, so level 0 and the
+  level 1 of a Chrome persona now go without it, and the log counts how many
+  there were. Firefox makes U+FFFD of a value itself: the level 1 of a Firefox
+  persona still sends that, and leaves a cookie out only for its name.
 - **`kage cookies list` and `clear` take an IPv6 address as `--domain`
   (F378).** It was refused, so the cookies of a site at such an address could
   be cleared only with the whole jar. It is written with or without its

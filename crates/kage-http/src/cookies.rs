@@ -56,6 +56,7 @@ use kage_store::{Store, StoreError};
 use url::Url;
 use wreq::cookie::{CookieStore, Cookies};
 
+use crate::profile::Family;
 use crate::site;
 
 /// Longest name plus value of one cookie, in bytes.
@@ -105,6 +106,9 @@ pub enum SetCookieVerdict {
     Stored,
     /// The header asked to delete a cookie (it was already expired).
     Removed,
+    /// The cookie's name or value is no text, and Kage cannot send it as the
+    /// client's browser would. An older one of its name is gone.
+    LeftOut,
     /// The header was ignored.
     Rejected(&'static str),
 }
@@ -250,21 +254,41 @@ struct ParsedSetCookie {
     http_only: bool,
     same_site: Option<CookieSameSite>,
     partitioned: bool,
+    /// What of it Kage cannot send as the client's browser would.
+    unsendable: Option<Unsendable>,
 }
 
-fn has_control(text: &str) -> bool {
-    text.bytes()
+/// The part of a cookie whose bytes are no text and which the client's
+/// browser sends in a way a jar of texts cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unsendable {
+    Name,
+    Value,
+}
+
+fn has_control(text: &[u8]) -> bool {
+    text.iter()
+        .copied()
         .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
 }
 
-fn parse_set_cookie(header: &str) -> Result<ParsedSetCookie, &'static str> {
-    let mut parts = header.split(';');
+/// `text` up to its first `=` and after it; `None` without one.
+fn split_pair(text: &[u8]) -> Option<(&[u8], &[u8])> {
+    let at = text.iter().position(|byte| *byte == b'=')?;
+    Some((&text[..at], &text[at + 1..]))
+}
+
+/// Reads a `Set-Cookie` header as a browser of `family` does. Its sizes are
+/// those of the bytes the site wrote.
+fn parse_set_cookie(
+    header: &[u8],
+    family: Option<Family>,
+) -> Result<ParsedSetCookie, &'static str> {
+    let mut parts = header.split(|byte| *byte == b';');
     let pair = parts.next().unwrap_or_default();
-    let (name, value) = match pair.split_once('=') {
-        Some((name, value)) => (name.trim(), value.trim()),
-        // A header without `=` is a cookie without a name.
-        None => ("", pair.trim()),
-    };
+    // A header without `=` is a cookie without a name.
+    let (name, value) = split_pair(pair).unwrap_or((b"", pair));
+    let (name, value) = (name.trim_ascii(), value.trim_ascii());
     if name.is_empty() && value.is_empty() {
         return Err("the cookie has neither a name nor a value");
     }
@@ -274,9 +298,19 @@ fn parse_set_cookie(header: &str) -> Result<ParsedSetCookie, &'static str> {
     if name.len() + value.len() > MAX_COOKIE_BYTES {
         return Err("the cookie is larger than 4096 bytes");
     }
+    let is_text = |bytes| std::str::from_utf8(bytes).is_ok();
+    // Without `=` it is all name in Firefox.
+    let all_name = family == Some(Family::Firefox) && name.is_empty() && !pair.contains(&b'=');
+    let unsendable = if !is_text(name) || (all_name && !is_text(value)) {
+        Some(Unsendable::Name)
+    } else if family != Some(Family::Firefox) && !is_text(value) {
+        Some(Unsendable::Value)
+    } else {
+        None
+    };
     let mut parsed = ParsedSetCookie {
-        name: name.to_owned(),
-        value: value.to_owned(),
+        name: String::from_utf8_lossy(name).into_owned(),
+        value: String::from_utf8_lossy(value).into_owned(),
         domain: None,
         path: None,
         expires: None,
@@ -285,15 +319,15 @@ fn parse_set_cookie(header: &str) -> Result<ParsedSetCookie, &'static str> {
         http_only: false,
         same_site: None,
         partitioned: false,
+        unsendable,
     };
     for attribute in parts {
-        let (key, value) = match attribute.split_once('=') {
-            Some((key, value)) => (key.trim(), value.trim()),
-            None => (attribute.trim(), ""),
-        };
-        if value.len() > MAX_ATTRIBUTE_BYTES {
+        let (key, value) = split_pair(attribute).unwrap_or((attribute, b""));
+        if value.trim_ascii().len() > MAX_ATTRIBUTE_BYTES {
             continue;
         }
+        let (key, value) = (String::from_utf8_lossy(key), String::from_utf8_lossy(value));
+        let (key, value) = (key.trim(), value.trim());
         // The last occurrence of an attribute wins.
         match key.to_ascii_lowercase().as_str() {
             "expires" => parsed.expires = parse_http_date(value).or(parsed.expires),
@@ -432,13 +466,19 @@ struct Admitted {
     secure_origin: bool,
     /// Whether it is for the partition of the site alone (`Partitioned`).
     partitioned: bool,
+    /// What of it Kage cannot send as the client's browser would.
+    unsendable: Option<Unsendable>,
 }
 
-/// Decides, from the header and the response's URL alone, whether a
-/// `Set-Cookie` header is acceptable, and what cookie it describes. The
-/// flag says whether the response came from a secure origin.
-fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<Admitted, &'static str> {
-    let parsed = parse_set_cookie(header)?;
+/// Decides, from the header and the response's URL alone, whether a client
+/// of `family` accepts a `Set-Cookie` header, and what cookie it describes.
+fn admit(
+    url: &Url,
+    header: &[u8],
+    family: Option<Family>,
+    now: DateTime<Utc>,
+) -> Result<Admitted, &'static str> {
+    let parsed = parse_set_cookie(header, family)?;
     let host = site::host_of(url).ok_or("the response has no host")?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err("the response is not from an http(s) URL");
@@ -509,6 +549,7 @@ fn admit(url: &Url, header: &str, now: DateTime<Utc>) -> Result<Admitted, &'stat
         },
         secure_origin,
         partitioned: parsed.partitioned,
+        unsendable: parsed.unsendable,
     })
 }
 
@@ -570,17 +611,72 @@ impl CookieJar {
     }
 
     /// Stores what one `Set-Cookie` header of a response from `url` asks
-    /// for.
+    /// for, as a client that is no browser's does.
     pub fn store(&self, url: &Url, header: &str, now: DateTime<Utc>) -> SetCookieVerdict {
+        self.store_header(url, header.as_bytes(), None, now)
+    }
+
+    /// Stores what the `Set-Cookie` headers of a response from `url` ask
+    /// for, as a browser of `family` would; `None` is no browser's client.
+    ///
+    /// A site can write bytes that are no UTF-8 (a word in Latin-1). Chrome
+    /// keeps and sends them as they are, Firefox those of a name; of those of
+    /// a value it makes U+FFFD. A jar holds text: a cookie it cannot send as
+    /// the browser does is left out, since a site is better sent no cookie
+    /// than a wrong one, and how many those were is logged, never which.
+    pub(crate) fn store_headers(
+        &self,
+        url: &Url,
+        headers: &mut dyn Iterator<Item = &HeaderValue>,
+        family: Option<Family>,
+        now: DateTime<Utc>,
+    ) {
+        let mut left_out = 0_usize;
+        for header in headers {
+            match self.store_header(url, header.as_bytes(), family, now) {
+                SetCookieVerdict::LeftOut => left_out += 1,
+                SetCookieVerdict::Rejected(reason) => {
+                    tracing::debug!(host = url.host_str(), reason, "ignored a Set-Cookie header");
+                }
+                SetCookieVerdict::Stored | SetCookieVerdict::Removed => {}
+            }
+        }
+        if left_out > 0 {
+            tracing::warn!(
+                host = url.host_str(),
+                cookies = left_out,
+                "left out cookies whose name or value is not UTF-8"
+            );
+        }
+    }
+
+    /// One header of [`Self::store_headers`].
+    fn store_header(
+        &self,
+        url: &Url,
+        header: &[u8],
+        family: Option<Family>,
+        now: DateTime<Utc>,
+    ) -> SetCookieVerdict {
         let Admitted {
             cookie,
             secure_origin,
             partitioned,
-        } = match admit(url, header, now) {
+            unsendable,
+        } = match admit(url, header, family, now) {
             Ok(admitted) => admitted,
             Err(reason) => return SetCookieVerdict::Rejected(reason),
         };
         let expired = cookie.is_expired(now);
+        let gone = if expired {
+            SetCookieVerdict::Removed
+        } else {
+            SetCookieVerdict::LeftOut
+        };
+        if unsendable == Some(Unsendable::Name) {
+            // No cookie of the jar has this name.
+            return gone;
+        }
 
         let mut state = self.lock();
         if !secure_origin
@@ -598,7 +694,7 @@ impl CookieJar {
         }
 
         let existing = state.position(&cookie);
-        if expired {
+        if expired || unsendable.is_some() {
             if let Some(index) = existing {
                 state.note_response(&cookie, partitioned, now);
                 state.entries.remove(index);
@@ -606,7 +702,7 @@ impl CookieJar {
                 state.drop_moot_changes(now);
                 state.dirty = true;
             }
-            return SetCookieVerdict::Removed;
+            return gone;
         }
         state.note_response(&cookie, partitioned, now);
         if let Some(index) = existing {
@@ -943,16 +1039,24 @@ pub(crate) struct HopCookies {
     jar: Arc<CookieJar>,
     url: Url,
     context: CookieContext,
+    /// The browser the client is.
+    family: Family,
     /// Whether the request carries cookies at all.
     credentials: bool,
 }
 
 impl HopCookies {
-    pub(crate) const fn new(jar: Arc<CookieJar>, url: Url, context: CookieContext) -> Self {
+    pub(crate) const fn new(
+        jar: Arc<CookieJar>,
+        url: Url,
+        context: CookieContext,
+        family: Family,
+    ) -> Self {
         Self {
             jar,
             url,
             context,
+            family,
             credentials: true,
         }
     }
@@ -996,18 +1100,8 @@ impl CookieStore for HopCookies {
         if !self.credentials {
             return;
         }
-        let now = Utc::now();
-        for header in cookie_headers {
-            let text = String::from_utf8_lossy(header.as_bytes());
-            let verdict = self.jar.store(&self.url, &text, now);
-            if let SetCookieVerdict::Rejected(reason) = verdict {
-                tracing::debug!(
-                    host = self.url.host_str(),
-                    reason,
-                    "ignored a Set-Cookie header"
-                );
-            }
-        }
+        self.jar
+            .store_headers(&self.url, cookie_headers, Some(self.family), Utc::now());
     }
 
     fn cookies(&self, _uri: &Uri, version: Version) -> Cookies {
@@ -1228,6 +1322,7 @@ mod tests {
         MemoryCookies, SetCookieVerdict, StoredJar, default_path, domain_matches, parse_http_date,
         parse_set_cookie, path_matches,
     };
+    use crate::profile::Family;
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
@@ -1264,9 +1359,13 @@ mod tests {
         jar.store(&url(from), header, now())
     }
 
+    fn read(header: &str) -> Result<super::ParsedSetCookie, &'static str> {
+        parse_set_cookie(header.as_bytes(), None)
+    }
+
     #[test]
     fn a_set_cookie_header_is_read_with_all_its_attributes() {
-        let parsed = parse_set_cookie(
+        let parsed = read(
             "sid = abc123 ; Domain=.Example.ORG; Path=/shop; Max-Age=3600; \
              Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax; Unknown=1",
         )
@@ -1286,7 +1385,7 @@ mod tests {
 
         // A value may hold `=`; the last attribute wins; odd values are
         // ignored, not fatal.
-        let parsed = parse_set_cookie(
+        let parsed = read(
             "token=a=b==; path=relative; Path=/a; path=/b; max-age=soon; samesite=whatever; \
              domain=; secure=yes",
         )
@@ -1298,25 +1397,22 @@ mod tests {
         assert_eq!(parsed.domain, None);
         assert!(parsed.secure);
 
-        assert_eq!(parse_set_cookie("flag").unwrap().name, "");
-        assert_eq!(parse_set_cookie("flag").unwrap().value, "flag");
+        assert_eq!(read("flag").unwrap().name, "");
+        assert_eq!(read("flag").unwrap().value, "flag");
+        assert_eq!(read("a=1; Max-Age=-5").unwrap().max_age, Some(-5));
         assert_eq!(
-            parse_set_cookie("a=1; Max-Age=-5").unwrap().max_age,
-            Some(-5)
-        );
-        assert_eq!(
-            parse_set_cookie("a=1; Max-Age=99999999999999999999999")
+            read("a=1; Max-Age=99999999999999999999999")
                 .unwrap()
                 .max_age,
             Some(i64::MAX)
         );
-        assert!(parse_set_cookie("").is_err());
-        assert!(parse_set_cookie("=; Path=/").is_err());
-        assert!(parse_set_cookie("a=b\u{1}c").is_err());
-        assert!(parse_set_cookie(&format!("a={}", "x".repeat(4096))).is_err());
-        assert!(parse_set_cookie(&format!("a={}", "x".repeat(4095))).is_ok());
+        assert!(read("").is_err());
+        assert!(read("=; Path=/").is_err());
+        assert!(read("a=b\u{1}c").is_err());
+        assert!(read(&format!("a={}", "x".repeat(4096))).is_err());
+        assert!(read(&format!("a={}", "x".repeat(4095))).is_ok());
         // An attribute value that is too long is skipped, the cookie is kept.
-        let long = parse_set_cookie(&format!("a=1; Path=/{}", "p".repeat(1024))).unwrap();
+        let long = read(&format!("a=1; Path=/{}", "p".repeat(1024))).unwrap();
         assert_eq!(long.path, None);
     }
 
@@ -2209,7 +2305,12 @@ mod tests {
         let jar = Arc::new(CookieJar::new());
         let target = url("https://www.example.org/");
         let uri: Uri = "https://www.example.org/".parse().unwrap();
-        let hop = HopCookies::new(Arc::clone(&jar), target.clone(), CookieContext::DIRECT);
+        let hop = HopCookies::new(
+            Arc::clone(&jar),
+            target.clone(),
+            CookieContext::DIRECT,
+            Family::Chrome,
+        );
 
         assert!(matches!(hop.cookies(&uri, Version::HTTP_2), Cookies::Empty));
 
@@ -2232,11 +2333,115 @@ mod tests {
         assert_eq!(line, "a=1; b=2; nameless");
 
         // Another host gets nothing.
-        let elsewhere = HopCookies::new(jar, url("https://example.com/"), CookieContext::DIRECT);
+        let elsewhere = HopCookies::new(
+            jar,
+            url("https://example.com/"),
+            CookieContext::DIRECT,
+            Family::Chrome,
+        );
         assert!(matches!(
             elsewhere.cookies(&uri, Version::HTTP_11),
             Cookies::Empty
         ));
+    }
+
+    /// What the client of a family sends after a site renewed `old`, which
+    /// its browser holds too, and set cookies whose bytes are no UTF-8. With
+    /// it what the browser is to be given.
+    fn after_foreign_bytes(family: Option<Family>) -> (Vec<u8>, Vec<(String, bool)>) {
+        let jar = read_from_the_browser(&["old"]);
+        let from = url("https://www.example.org/");
+        let set = |headers: &[&[u8]]| {
+            let headers: Vec<_> = headers
+                .iter()
+                .map(|header| HeaderValue::from_bytes(header).unwrap())
+                .collect();
+            jar.store_headers(&from, &mut headers.iter(), family, now());
+        };
+        set(&[b"old=\xf6; Path=/", b"kept=1; Path=/"]);
+        set(&[
+            b"value=a\xf0\x9f\x98x\xff\xfe",
+            b"n\xf6x=1",
+            "\u{f6}=\u{20ac}".as_bytes(),
+            // The bytes of an attribute are no part of the cookie.
+            b"attribute=1; Comment=\xf6",
+            b"\xf6",
+        ]);
+        let given = jar
+            .unseen(|cookie| cookie.name == "old", now())
+            .into_iter()
+            .map(|unseen| (unseen.cookie.value.clone(), unseen.cookie.is_expired(now())))
+            .collect();
+        let pairs = jar.matching(&from, CookieContext::DIRECT, now());
+        let crumbs: Vec<_> = pairs
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        (crumbs.join("; ").into_bytes(), given)
+    }
+
+    #[test]
+    fn a_cookie_whose_bytes_are_no_text_is_left_out_unless_the_browser_makes_text_of_it() {
+        let text = "\u{f6}=\u{20ac}; attribute=1";
+        // Chrome sends the bytes as they are. The value the site replaced is
+        // a wrong one in the browser as well.
+        for family in [Some(Family::Chrome), None] {
+            let (sent, given) = after_foreign_bytes(family);
+            assert_eq!(String::from_utf8(sent).unwrap(), format!("kept=1; {text}"));
+            assert_eq!(given.len(), 1);
+            assert!(given[0].1, "{family:?}: the browser loses the old one");
+        }
+        // Firefox makes U+FFFD of those of a value and keeps those of a name.
+        let (sent, given) = after_foreign_bytes(Some(Family::Firefox));
+        assert_eq!(
+            sent,
+            [
+                b"old=\xef\xbf\xbd; kept=1; value=a\xef\xbf\xbdx\xef\xbf\xbd\xef\xbf\xbd; ",
+                text.as_bytes(),
+            ]
+            .concat()
+        );
+        assert_eq!(given, [("\u{fffd}".to_owned(), false)]);
+    }
+
+    #[test]
+    fn a_header_whose_bytes_are_no_text_says_what_became_of_its_cookie() {
+        let jar = CookieJar::new();
+        let from = url("http://www.example.com/");
+        let verdict = |header: &[u8]| jar.store_header(&from, header, Some(Family::Chrome), now());
+        assert_eq!(verdict(b"a=\xf6"), SetCookieVerdict::LeftOut);
+        assert_eq!(verdict(b"\xf6=a"), SetCookieVerdict::LeftOut);
+        assert_eq!(verdict(b"a=\xf6; Max-Age=0"), SetCookieVerdict::Removed);
+        assert!(matches!(
+            verdict(b"a=\xf6; Domain=other.example"),
+            SetCookieVerdict::Rejected(_)
+        ));
+        assert!(jar.is_empty());
+        // One that ends a cookie is none that was left out.
+        assert_eq!(verdict(b"\xf6=a; Max-Age=0"), SetCookieVerdict::Removed);
+        assert!(matches!(
+            verdict(b"\xf6=a; Domain=other.example"),
+            SetCookieVerdict::Rejected(_)
+        ));
+    }
+
+    #[test]
+    fn the_limits_count_the_bytes_the_site_wrote() {
+        let from = url("http://www.example.com/");
+        let header = |bytes: usize| [b"big=".to_vec(), vec![0xf6; bytes]].concat();
+        for (family, kept) in [
+            (Some(Family::Chrome), SetCookieVerdict::LeftOut),
+            (Some(Family::Firefox), SetCookieVerdict::Stored),
+        ] {
+            let jar = CookieJar::new();
+            let set = |bytes: &[u8]| jar.store_header(&from, bytes, family, now());
+            assert_eq!(set(b"big=1"), SetCookieVerdict::Stored);
+            // One byte too many: the older one stays, in the browsers as well.
+            assert!(matches!(set(&header(4094)), SetCookieVerdict::Rejected(_)));
+            assert_eq!(jar.snapshot(now())[0].value, "1");
+            assert_eq!(set(&header(4093)), kept);
+            assert_eq!(jar.len(), usize::from(kept == SetCookieVerdict::Stored));
+        }
     }
 
     #[tokio::test]
