@@ -611,6 +611,12 @@ async fn proxies_the_pool_and_the_policies_are_an_admins_to_see_and_to_act_on() 
         .await
         .json();
     assert_eq!(preview["min_level"], 2);
+    // A name with an underscore is a host a fetch takes (F379).
+    let named = api
+        .get(&admin, "/v1/policies/domains/my_shop.news.example")
+        .await;
+    assert_eq!(named.status, StatusCode::OK, "{:?}", named.json());
+    assert_eq!(named.json()["min_level"], 2);
 
     let events = trail(&api, &admin).await;
     let probe = events

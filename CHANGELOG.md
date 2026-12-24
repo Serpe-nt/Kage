@@ -587,6 +587,11 @@ version's date is the day, in UTC, its tag was made.
   (F378).** It was refused, so the cookies of a site at such an address could
   be cleared only with the whole jar. It is written with or without its
   brackets, and what is remembered of the site's assets goes too.
+- **A host whose name has an underscore is taken wherever Kage takes a host
+  (F379).** A fetch of `my_shop.example` worked, but the policy preview and a
+  site's scout answered 422 for it, and it could not be part of an origin in
+  `server.cors_allowed_origins`, `webhooks.allowed_origins` or
+  `webhooks.private_origins`.
 
 ## [2.2.0] - 2026-12-23
 

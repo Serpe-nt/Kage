@@ -42,7 +42,7 @@ pub(crate) struct PolicyPreview {
 }
 
 /// The host a path names, normalized, when it is one: a host name (no
-/// wildcard, no empty label, no label over 63 characters, RFC 1035) or an
+/// wildcard, no empty label, no label over 63 characters) or an
 /// address in brackets. What the policy preview (F136) and a site's scout
 /// (QA round three api-03) take.
 pub(crate) fn host_named(text: &str) -> Option<String> {
