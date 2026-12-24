@@ -95,23 +95,21 @@ pub enum MixError {
     /// A chromium persona may only claim the system its Chrome runs on.
     #[error(
         "personas.mix names chromium on {os}, but a chromium persona claims the system its \
-         Chrome runs on, linux, unless engines.chromium.allow_cross_os_claims is true \
-         (docs/adr/0009)"
+         Chrome runs on, linux (docs/adr/0009)"
     )]
-    CrossOsClaim {
+    ChromiumOffLinux {
         /// The system the entry claims.
         os: ClaimedOs,
     },
 }
 
 /// Checks a mix: not empty, a weight somewhere, no entry twice, and no
-/// chromium entry for another system than Linux unless cross-OS claims are
-/// allowed (follow-up F15).
+/// chromium entry for another system than Linux.
 ///
 /// # Errors
 ///
 /// The first problem.
-pub fn validate(mix: &[MixEntry], allow_cross_os_claims: bool) -> Result<(), MixError> {
+pub fn validate(mix: &[MixEntry]) -> Result<(), MixError> {
     if mix.is_empty() {
         return Err(MixError::Empty);
     }
@@ -128,12 +126,8 @@ pub fn validate(mix: &[MixEntry], allow_cross_os_claims: bool) -> Result<(), Mix
                 os: entry.os,
             });
         }
-        if entry.engine == Engine::Chromium
-            && entry.os != ClaimedOs::Linux
-            && entry.weight > 0
-            && !allow_cross_os_claims
-        {
-            return Err(MixError::CrossOsClaim { os: entry.os });
+        if entry.engine == Engine::Chromium && entry.os != ClaimedOs::Linux {
+            return Err(MixError::ChromiumOffLinux { os: entry.os });
         }
     }
     Ok(())
@@ -446,7 +440,7 @@ mod tests {
             os: ClaimedOs::Linux,
             weight: 1,
         }];
-        assert_eq!(validate(&only_chromium, false), Ok(()));
+        assert_eq!(validate(&only_chromium), Ok(()));
         for seed in 0..50 {
             let by_country = pool(&only_chromium, 4, seed);
             assert!(by_country.values().flatten().all(|entry| *entry == 0));
@@ -493,54 +487,47 @@ mod tests {
             os,
             weight: 1,
         };
-        assert_eq!(validate(&[], false), Err(MixError::Empty));
+        assert_eq!(validate(&[]), Err(MixError::Empty));
         assert_eq!(
-            validate(
-                &[MixEntry {
-                    weight: 0,
-                    ..chromium_on(ClaimedOs::Linux)
-                }],
-                false
-            ),
+            validate(&[MixEntry {
+                weight: 0,
+                ..chromium_on(ClaimedOs::Linux)
+            }]),
             Err(MixError::NoWeight)
         );
         assert_eq!(
-            validate(
-                &[chromium_on(ClaimedOs::Linux), chromium_on(ClaimedOs::Linux)],
-                false
-            ),
+            validate(&[chromium_on(ClaimedOs::Linux), chromium_on(ClaimedOs::Linux)]),
             Err(MixError::Duplicate {
                 engine: Engine::Chromium,
                 os: ClaimedOs::Linux
             })
         );
-        // Follow-up F15: the Rust side reads the same switch as the sidecar.
+        // Refused whatever its weight: no such persona can exist (ADR 0009).
         let cross = [
             chromium_on(ClaimedOs::Linux),
-            chromium_on(ClaimedOs::Windows),
+            MixEntry {
+                weight: 0,
+                ..chromium_on(ClaimedOs::Windows)
+            },
         ];
-        let refused = validate(&cross, false).unwrap_err();
+        let refused = validate(&cross).unwrap_err();
         assert_eq!(
             refused,
-            MixError::CrossOsClaim {
+            MixError::ChromiumOffLinux {
                 os: ClaimedOs::Windows
             }
         );
-        assert!(refused.to_string().contains("allow_cross_os_claims"));
-        assert_eq!(validate(&cross, true), Ok(()));
+        assert!(refused.to_string().contains("docs/adr/0009"));
         // A firefox persona may claim any system, linux included.
         assert_eq!(
-            validate(
-                &[MixEntry {
-                    engine: Engine::Firefox,
-                    os: ClaimedOs::Linux,
-                    weight: 5
-                }],
-                false
-            ),
+            validate(&[MixEntry {
+                engine: Engine::Firefox,
+                os: ClaimedOs::Linux,
+                weight: 5
+            }]),
             Ok(())
         );
-        assert_eq!(validate(&default_mix(), false), Ok(()));
+        assert_eq!(validate(&default_mix()), Ok(()));
 
         let seed = Seed::from_u64(1);
         assert_eq!(

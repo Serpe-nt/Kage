@@ -203,14 +203,10 @@ impl PersonaManager {
     ///
     /// Fails when `personas.mix` is one no persona can be drawn from: no
     /// entry, no weight, an entry twice, or a chromium entry for another
-    /// system than Linux while `engines.chromium.allow_cross_os_claims` is
-    /// off.
+    /// system than Linux.
     pub fn new(parts: PersonaParts) -> Result<Self, PersonaError> {
-        mix::validate(
-            &parts.config.personas.mix,
-            parts.config.engines.chromium.allow_cross_os_claims,
-        )
-        .map_err(|error| PersonaError::Mix(error.to_string()))?;
+        mix::validate(&parts.config.personas.mix)
+            .map_err(|error| PersonaError::Mix(error.to_string()))?;
         let mut selftest_http =
             ClientFactory::in_memory(HttpSettings::from_config(&parts.config.http));
         if let Some(pem) = parts.echo_trust_anchor {
@@ -830,12 +826,6 @@ impl PersonaManager {
             .and_then(|index| entries.get(index))
             .ok_or_else(|| PersonaError::Mix("no entry has a weight".to_owned()))?;
         let (engine, os) = (entry.engine, entry.os);
-        if engine == Engine::Chromium
-            && os != ClaimedOs::Linux
-            && !self.config.engines.chromium.allow_cross_os_claims
-        {
-            return Err(PersonaError::CrossOsClaim { engine, os });
-        }
 
         let place = Self::place_for(proxy, engine, &seed);
         let generator = self.generator_for(proxy, engine, os).await?;
@@ -1429,9 +1419,7 @@ fn verify(
 
 #[cfg(test)]
 mod tests {
-    use kage_browser::contract::{
-        self, EngineName, GeneratePersonaRequest, InjectMode, PersonaSummary,
-    };
+    use kage_browser::contract::{self, EngineName, GeneratePersonaRequest, PersonaSummary};
     use kage_core::domain::{ClaimedOs, Engine};
     use kage_core::persona::screen::ScreenClass;
 
@@ -1464,7 +1452,6 @@ mod tests {
             engine: EngineName::Firefox,
             generator: "camoufox".to_owned(),
             hardware_concurrency: 12,
-            inject: InjectMode::None,
             languages: vec!["de".to_owned(), "en-US".to_owned(), "en".to_owned()],
             platform: "Win32".to_owned(),
             screen: contract::Screen {

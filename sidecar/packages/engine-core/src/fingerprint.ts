@@ -1,7 +1,6 @@
 import {
   ClaimedOsSchema,
   EngineNameSchema,
-  InjectModeSchema,
   ScreenSchema,
   type PersonaSummary,
 } from '@kage/contract';
@@ -20,8 +19,7 @@ export const FINGERPRINT_SCHEMA = 1;
  * context open; only the sidecar reads it. It says what the persona is
  * (`claimed_os`, `browser_version`, `user_agent`), what launch parameters
  * make true (`native`), what stays the host's whatever the persona
- * (`host_bound`), and keeps the generator's full output (`generated`) for
- * the record and for the injection path.
+ * (`host_bound`), and keeps the generator's full output (`generated`).
  */
 export const FingerprintDocumentSchema = z.strictObject({
   schema: z.literal(FINGERPRINT_SCHEMA),
@@ -45,7 +43,6 @@ export const FingerprintDocumentSchema = z.strictObject({
   }),
   /** Values every persona on one host shares, because nothing short of other hardware changes them. */
   host_bound: z.array(z.string()),
-  inject: InjectModeSchema,
   /** The generator's output, unchanged. */
   generated: z.record(z.string(), z.unknown()),
 });
@@ -133,6 +130,5 @@ export function summarize(document: FingerprintDocument): PersonaSummary {
     languages: document.languages,
     generator: document.generator,
     seed: document.seed,
-    inject: document.inject,
   };
 }

@@ -368,11 +368,6 @@ engines:
     # Chrome 155 is browser-only: its personas never use the http path, and
     # level 1 is for Firefox personas (docs/adr/0017).
     browser_major: null
-    # May a chromium persona claim another operating system than the
-    # engine host's (Linux)? Off: on the pinned Chrome such a claim is
-    # contradicted by the browser's own workers (docs/adr/0009). The
-    # sidecar has the same switch (SIDECAR_ALLOW_CROSS_OS_CLAIMS).
-    allow_cross_os_claims: false
   firefox:
     # Major version of the Firefox that Camoufox is built from. The image
     # of this release bundles Camoufox 156.0.1-beta.39: set it to 156 in a
@@ -400,8 +395,7 @@ personas:
   dir: personas
   # Shares of engines and claimed systems. A new persona gets what the pool,
   # and first of all its own country, is shortest of. chromium claims the
-  # system its Chrome runs on, linux, unless
-  # engines.chromium.allow_cross_os_claims is true.
+  # system its Chrome runs on, linux (docs/adr/0009).
   mix:
     - engine: chromium
       os: linux

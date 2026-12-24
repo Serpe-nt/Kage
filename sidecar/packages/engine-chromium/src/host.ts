@@ -62,33 +62,3 @@ export async function detectHost(chromePath: string = DEFAULT_CHROME_PATH): Prom
 export function linuxChromeUserAgent(major: number): string {
   return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
-
-/**
- * Chrome's client-hint brand list for a major version: the browser, the
- * engine and one made-up brand whose name, version and position Chromium
- * derives from the major alone. The same computation as
- * `kage_http::profile::chrome_brands`; a test pins both to what real Chrome
- * 155 sends.
- */
-export function chromeBrands(major: number): { brand: string; version: string }[] {
-  const orders = [
-    [0, 1, 2],
-    [0, 2, 1],
-    [1, 0, 2],
-    [1, 2, 0],
-    [2, 0, 1],
-    [2, 1, 0],
-  ] as const;
-  const separators = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'] as const;
-  const versions = ['8', '99', '24'] as const;
-  const madeUp = {
-    brand: `Not${separators[major % separators.length] ?? ' '}A${separators[(major + 1) % separators.length] ?? ' '}Brand`,
-    version: versions[major % versions.length] ?? '8',
-  };
-  const order = orders[major % orders.length] ?? orders[0];
-  const list: { brand: string; version: string }[] = [];
-  list[order[0]] = madeUp;
-  list[order[1]] = { brand: 'Chromium', version: String(major) };
-  list[order[2]] = { brand: 'Google Chrome', version: String(major) };
-  return list;
-}

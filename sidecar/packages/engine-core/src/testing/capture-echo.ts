@@ -211,7 +211,6 @@ export async function captureEcho(
   const root = await mkdtemp(path.join(tmpdir(), 'kage-capture-'));
   const engine = await subject.createEngine({
     personasDir: path.join(root, 'personas'),
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [],
     log: silentLog,

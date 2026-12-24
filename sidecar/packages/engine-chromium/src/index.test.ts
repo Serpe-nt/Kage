@@ -29,11 +29,9 @@ import {
   PANEL_HEIGHT,
   WEBRTC_POLICY,
   allowedCpus,
-  buildInjection,
   ChromiumContext,
   TabTargets,
   captureWhenDrawn,
-  chromeBrands,
   classifyNavigationError,
   closeTab,
   cpuListOf,
@@ -49,7 +47,7 @@ import {
   personaCpus,
   prepareProfile,
   profilePaths,
-  suiteVersion,
+  generatorVersion,
 } from './index.js';
 
 /** A directory of its own for the files a context under test would save. */
@@ -84,14 +82,13 @@ function installedVersion(packageName: string): string {
 
 const SEED = '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac';
 const OTHER_SEED = SEED.replace(/^5/, '6');
-const facts = { browserVersion: '155.0.8059.39', allowCrossOsClaims: false };
+const facts = { browserVersion: '155.0.8059.39' };
 const languages = ['de-DE', 'de', 'en-US', 'en'];
 
 describe('engine-chromium pins (fingerprint-critical, see docs/versions.md)', () => {
-  it('resolves patchright and the fingerprint suite at their exact pins', () => {
+  it('resolves patchright and the generator at their exact pins', () => {
     expect(installedVersion('patchright')).toBe('1.63.0');
-    expect(suiteVersion('fingerprint-generator')).toBe('2.1.88');
-    expect(suiteVersion('fingerprint-injector')).toBe('2.1.88');
+    expect(generatorVersion()).toBe('2.1.88');
     expect(GENERATOR_ID).toBe('fingerprint-generator@2.1.88');
   });
 
@@ -141,23 +138,12 @@ describe('host facts', () => {
     expect((notChrome as EngineError).code).toBe('browser_launch_failed');
   });
 
-  it('knows the user agent and the brand list real Chrome 155 sends', () => {
+  it('knows the user agent real Chrome 155 sends', () => {
     // Recorded from Chrome 155.0.8059.39 against the fingerprint echo
     // (tests/fixtures/fingerprints/browser/chromium-155.json).
     expect(linuxChromeUserAgent(155)).toBe(
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36',
     );
-    expect(chromeBrands(155)).toEqual([
-      { brand: 'Google Chrome', version: '155' },
-      { brand: 'Chromium', version: '155' },
-      { brand: 'Not(A:Brand', version: '24' },
-    ]);
-    // What fingerprint-generator's own data shows for Chrome 147.
-    expect(chromeBrands(147)).toEqual([
-      { brand: 'Google Chrome', version: '147' },
-      { brand: 'Not.A/Brand', version: '8' },
-      { brand: 'Chromium', version: '147' },
-    ]);
   });
 });
 
@@ -213,7 +199,6 @@ describe('generateFingerprint', () => {
       platform: 'Linux x86_64',
       languages,
       host_bound: [...HOST_BOUND],
-      inject: 'none',
     });
     expect(document.native.screen).toMatchObject({ dpr: 1, color_depth: 24 });
     expect(document.native.screen.width).toBeGreaterThanOrEqual(1280);
@@ -288,7 +273,7 @@ describe('generateFingerprint', () => {
     expect(error?.message).toContain('no fingerprint satisfies the constraints');
   });
 
-  it('refuses another operating system unless the engine allows such claims', () => {
+  it('refuses another operating system than Linux', () => {
     for (const os of ['windows', 'macos'] as const) {
       const error = (() => {
         try {
@@ -298,7 +283,7 @@ describe('generateFingerprint', () => {
           return thrown as EngineError;
         }
       })();
-      expect(error?.code).toBe('cross_os_claim_disabled');
+      expect(error?.code).toBe('invalid_request');
       expect(error?.message).toContain('ADR 0009');
     }
   });
@@ -313,69 +298,6 @@ describe('generateFingerprint', () => {
     expect(() => generateFingerprint(request, { ...facts, browserVersion: 'unknown' })).toThrow(
       expect.objectContaining({ code: 'internal' }) as Error,
     );
-  });
-
-  it('writes a Windows claim for the installed major when claims are allowed', () => {
-    const document = generateFingerprint(
-      { ...request, claimed_os: 'windows' },
-      { ...facts, allowCrossOsClaims: true },
-    );
-    expect(document).toMatchObject({ claimed_os: 'windows', platform: 'Win32', inject: 'window' });
-    expect(document.user_agent).toMatch(
-      /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\) .* Chrome\/155\.0\.0\.0 Safari\/537\.36$/,
-    );
-  });
-});
-
-describe('buildInjection', () => {
-  const windows = () =>
-    generateFingerprint(
-      { seed: SEED, claimed_os: 'windows', languages },
-      { ...facts, allowCrossOsClaims: true },
-    );
-
-  it('builds the same script from the same document, with no fresh randomness', () => {
-    const [a, b] = [buildInjection(windows()), buildInjection(windows())];
-    expect(a.sha256).toBe(b.sha256);
-    expect(a.script).toBe(b.script);
-    expect(a.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(
-      buildInjection(
-        generateFingerprint(
-          { seed: OTHER_SEED, claimed_os: 'windows', languages },
-          { ...facts, allowCrossOsClaims: true },
-        ),
-      ).sha256,
-    ).not.toBe(a.sha256);
-  });
-
-  it('never fakes history.length and names the installed browser everywhere', () => {
-    const { script, userAgentOverride } = buildInjection(windows());
-    expect(script).not.toContain('window.history');
-    expect(script).not.toContain('"historyLength"');
-    expect(script).toContain('Chrome/155.0.0.0');
-    expect(script).not.toMatch(/Chrome\/14\d\.0\.0\.0/);
-    expect(userAgentOverride).toMatchObject({
-      platform: 'Win32',
-      userAgentMetadata: {
-        brands: chromeBrands(155),
-        platform: 'Windows',
-        mobile: false,
-        model: '',
-        wow64: false,
-      },
-    });
-    expect(userAgentOverride.userAgent).toContain('Windows NT 10.0');
-    expect(userAgentOverride.userAgentMetadata.fullVersionList).toEqual([
-      { brand: 'Google Chrome', version: '155.0.8059.39' },
-      { brand: 'Chromium', version: '155.0.8059.39' },
-      { brand: 'Not(A:Brand', version: '24.0.0.0' },
-    ]);
-  });
-
-  it('is a script that parses', () => {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval -- only parsed, never run
-    expect(() => new Function(buildInjection(windows()).script)).not.toThrow();
   });
 });
 
@@ -429,7 +351,6 @@ describe('launchPlan', () => {
       },
       geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 35 },
       gl: 'llvmpipe',
-      inject: 'none',
     });
     expect(plan.args).toEqual([
       ...KAGE_SWITCHES,
@@ -975,7 +896,6 @@ describe('the bodies the driver keeps', () => {
     const engine = new ChromiumEngine(
       {
         personasDir: await mkdtemp(path.join(tmpdir(), 'kage-bodies-')),
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,
@@ -1103,7 +1023,6 @@ describe('the driver’s promise (F280)', () => {
     const engine = new ChromiumEngine(
       {
         personasDir: await mkdtemp(path.join(tmpdir(), 'kage-early-')),
-        allowCrossOsClaims: false,
         gl: 'llvmpipe',
         selftestPages: [],
         log: silentLog,

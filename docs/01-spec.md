@@ -332,10 +332,8 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    of than its share, the one the whole pool is shortest of is likeliest,
    so that twenty proxies get 8, 9 and 3 give or take one (two at the
    most, in fewer than one pool in a hundred) and no country is all one
-   browser. `engines.chromium.allow_cross_os_claims` is read at
-   generation and at `kage config check`. A chromium
-   persona claims the system its Chrome runs on, Linux in the shipped image
-   (ADR 0009). A firefox persona claims Windows or macOS: M5 measured
+   browser. A chromium persona claims the system its Chrome runs on, Linux
+   (ADR 0009); a mix that names chromium on another one is refused. A firefox persona claims Windows or macOS: M5 measured
    Camoufox under the same worker-inclusive coherence bar and both pass
    (§6.2), and the Camoufox 156 milestone measured both again on the 156
    build. The default mix is: chromium on linux 40%, firefox on windows
@@ -427,13 +425,11 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   in the shipped image (ADR 0009). M4 measured the alternative on Chrome
   155: every way of claiming another system leaves dedicated and blob
   workers, and the `Sec-CH-UA-Platform` of their requests, saying Linux, so
-  one page load shows both systems. The chromium engine is therefore
-  restricted to `claimed_os = linux` (`engines.chromium.allow_cross_os_claims`
-  and the sidecar's `SIDECAR_ALLOW_CROSS_OS_CLAIMS`, default false; a
-  persona that claims another system is refused with
-  `cross_os_claim_disabled`). The identity is made by how the browser is
+  one page load shows both systems. The chromium engine therefore makes and
+  opens personas with `claimed_os = linux` only and refuses any other with
+  `invalid_request`. The identity is made by how the browser is
   launched (display, time zone, languages, CPU affinity, WebGL through
-  Mesa), with no script in any page (`inject: none`).
+  Mesa), with no script in any page.
 - The coherence bar of a chromium persona, tested on the fixture site and
   by the self-test probe: `User-Agent` and `Sec-CH-UA-Platform` on the
   navigation, an iframe navigation, a window `fetch()`, the worker script
@@ -2146,13 +2142,9 @@ The fingerprint is generated with fingerprint-generator from a 64-hex seed
 (its randomness replaced by a seeded generator for the duration of the
 call, so the same seed gives the same document) and persisted as a small
 versioned document: generator and seed, claimed OS, the screen and CPU
-count drawn, the list of values that belong to the host and not to the
-persona, and the injection payload when there is one. The browser version
-is always read from the installed Chrome, never from the generator. With
-the default `inject: none` nothing is injected. `inject: window`
-(cross-OS claims, off by default, §6.2) applies fingerprint-injector's
-script deterministically from the persisted document through a CDP
-`User-Agent` override and one script per document.
+count drawn, and the list of values that belong to the host and not to the
+persona. The browser version is always read from the installed Chrome, never
+from the generator. Nothing is injected into a page.
 
 Rules from patchright's guidance, kept by tests: no custom UA through
 Playwright options, no `addInitScript` and no request interception from
@@ -3199,21 +3191,7 @@ Before 2.0.3 the tab stayed in front and open: the
 persona's later clicks and typed text went into it while every step said
 `ok` on the flow's page, the text reached another site where the link
 pointed there, and the tab ran on across other keys' requests until the
-persona's context closed (QA round two, flows-02). A Chromium persona with
-`inject: window` gets no override in such a tab (F203, documented, not
-fixed): the tab asks for its first page before the driver reports it, so
-before the engine can give it the `User-Agent` override and the script,
-and it asks as the browser really is. The pinned driver closes both ways
-round it (measured for 2.0.3): the engine's own debugger session can hold
-a new tab at its start, but the driver's API sends nothing to a tab
-before it reports it (Chrome allows only flat sessions there, and the
-driver's `CDPSession` reaches no flat child session), and a tab held and
-closed leaves the driver's own preparation of it rejected and unhandled
-(patchright-core 1.63.0's `CRPage` calls `setRequestInterception(true)`
-without awaiting it), which would end the sidecar. `inject: window` is
-only for cross-OS claims, off by default and failing the coherence
-self-test already (ADR 0009); the default `inject: none` shows the same
-browser in every tab.
+persona's context closed (QA round two, flows-02).
 
 **A flow's page that opens an app's link (F413).** Chrome asks over the page
 whether to open the app (`tel:`, `zoommtg:`), and as long as it asks, no
@@ -5677,7 +5655,6 @@ the `interval` of its scheduled run), `personas` (`dir`, `mix`,
 M4, 156 for the firefox image since the Camoufox 156 milestone (152 in
 M5); a set major must be served by a profile,
 verified or recorded as browser-only, or `kage config check` fails;
-`engines.chromium.allow_cross_os_claims`, default false;
 `engines.firefox.generator`, `camoufox-js` or `camoufox`, default
 `camoufox-js`; `camoufox` draws the Windows personas only, macOS ones stay
 with the default, and it is refused with a mix that asks for firefox on
@@ -6483,7 +6460,7 @@ tag `latest` names the highest version (ADR 0025).
 |---|---|---|
 | R1 | Camoufox and camoufox-js are labeled not production-stable; releases lag Firefox. | Firefox engine isolated behind the contract; Python fallback documented; persona mix can be set to 100 % chromium by config. |
 | R2 | patchright and camoufox-js need different playwright-core versions. | Separate pnpm packages with their own pins; never hoist. |
-| R3 | Chromium on Linux claiming Windows via injection may be caught on Client Hints coherence. | Self-test gate (§6.2); `allow_cross_os_claims` switch. A Chrome persona claims the Linux it runs on (ADR 0009); a Windows machine beside the containers was considered and dropped (F14). |
+| R3 | Chromium on Linux claiming Windows via injection may be caught on Client Hints coherence. | A chromium persona claims Linux only (§6.2, ADR 0009); a Windows machine beside the containers was considered and dropped (F14). |
 | R4 | 20 IPs is a small pool; a few burns stall everything. | Conservative pacing, per-domain cooldowns, breaker, replacement budget, alerting at 25 % pool unavailable. |
 | R5 | Vendors change checks weekly. | Signatures as data, nightly live suite, score history, fast pin bumps. |
 | R6 | BoringSSL build fragility and OpenSSL conflicts. | CI check that no `openssl-sys` is linked; builder image pinned. |

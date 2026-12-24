@@ -67,7 +67,6 @@ export async function captureBrowser(
 ): Promise<CaptureBrowser> {
   const engine = await createEngine({
     personasDir: path.join(root, 'personas'),
-    allowCrossOsClaims: false,
     gl: 'llvmpipe',
     selftestPages: [],
     log: silentLog,

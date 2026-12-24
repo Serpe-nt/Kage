@@ -332,7 +332,6 @@ beforeAll(async () => {
       gl: 'llvmpipe',
       selftestPages: [],
       log: silentLog,
-      allowCrossOsClaims: false,
     },
     host,
   );
