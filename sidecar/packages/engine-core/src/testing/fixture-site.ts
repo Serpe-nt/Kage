@@ -32,10 +32,16 @@ export interface FixtureSite {
 /**
  * Starts the fixture site as its own process, the way the end-to-end suite
  * and a person would, and waits for the line that names its port.
+ *
+ * The site ends with the process that started it, however that ends: it
+ * holds this process's error output, and vitest waits for that to close. A
+ * test file whose clean-up never came to `stop()` would otherwise leave the
+ * whole run waiting for the site, without an end (F442).
  */
 export async function startFixtureSite(): Promise<FixtureSite> {
-  const child = spawn(process.execPath, [SERVER, '--port', '0'], {
-    stdio: ['ignore', 'pipe', 'inherit'],
+  const child = spawn(process.execPath, [SERVER, '--port', '0', '--until-input-ends'], {
+    // Nothing is written to its input: that it ends says this process did.
+    stdio: ['pipe', 'pipe', 'inherit'],
   });
   const lines = createInterface({ input: child.stdout });
   const port = await new Promise<number>((resolve, reject) => {
