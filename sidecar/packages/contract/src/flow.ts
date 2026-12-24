@@ -22,6 +22,36 @@ import {
 
 const selector = (description: string) => z.string().min(1).max(1000).describe(description);
 
+/** Keys the browser takes for itself, whatever is held with them. */
+const BROWSER_KEYS: ReadonlySet<string> = new Set([
+  'F1',
+  'F3',
+  'F6',
+  'F7',
+  'F10',
+  'F11',
+  'F12',
+  'ContextMenu',
+]);
+
+/**
+ * Whether a key, or a combination as the driver writes it (`Control+A`),
+ * goes to the browser instead of the page: one of {@link BROWSER_KEYS},
+ * `Alt` with nothing after it, which opens the browser's menu, or `Tab`
+ * with `Control`, which goes through its tabs. The API refuses the same
+ * (`jobs/request.rs`).
+ */
+export function isBrowserKey(key: string): boolean {
+  const keys = key.split('+');
+  const isOf = (name: string | undefined, modifier: string) =>
+    name === modifier || name === `${modifier}Left` || name === `${modifier}Right`;
+  return (
+    keys.some((name) => BROWSER_KEYS.has(name)) ||
+    isOf(keys.at(-1), 'Alt') ||
+    (keys.includes('Tab') && keys.some((name) => isOf(name, 'Control') || name === 'ControlOrMeta'))
+  );
+}
+
 const human = z
   .boolean()
   .optional()
@@ -65,7 +95,13 @@ export const PressActionSchema = step('press', 'PressAction', 'Press one key.', 
     .string()
     .min(1)
     .max(40)
-    .describe('The key, as `KeyboardEvent.key` names it, for example `Enter`.'),
+    .refine((key) => !isBrowserKey(key), { error: 'a key the browser takes for itself' })
+    .describe(
+      'The key, as `KeyboardEvent.key` names it, for example `Enter`. With `human` false also a ' +
+        'combination, for example `Control+A`. Refused are the keys the browser takes for ' +
+        'itself: `F1`, `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is ' +
+        'held with them, `Alt` with nothing after it, and `Tab` with `Control`.',
+    ),
 });
 export const ScrollActionSchema = step('scroll', 'ScrollAction', 'Scroll the page.', {
   depth: z
