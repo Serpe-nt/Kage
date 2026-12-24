@@ -7217,6 +7217,89 @@ export function defineParitySuite(subject: ParitySubject): void {
     );
 
     it.runIf(subject.name === 'firefox')(
+      'closes the message of a file that broke off in a visit, as in a flow (F477)',
+      async () => {
+        const plain: BehaviorOptions = {
+          seed: SEEDS.first,
+          scroll_depth: 0.2,
+          patience_ms: 40_000,
+          dwell: 'fixed',
+          wander: false,
+        };
+        const breaks = encodeURIComponent('/download?breaks=300');
+        const page = (kind: string, run: string, ends: string) =>
+          secure(`/consent/${kind}?turns&tells&run=${run}&${ends}=${breaks}`);
+        const told = async (run: string) =>
+          (await site.reports()).filter(
+            (report) => report['page'] === 'consent' && report['run'] === run,
+          );
+        const left = (context: EngineContext) =>
+          (context as unknown as { covered(): Promise<boolean> }).covered();
+        const heard: Record<string, unknown[]> = {};
+        // The answer to a consent dialog has the file saved; the page itself
+        // does, before the persona looks at it or as it reads.
+        for (const [how, kind, ends, extra_ms] of [
+          ['answer', 'text', 'leaves', 0],
+          ['before', 'text', 'saves', 1500],
+          ['reads', 'none', 'saves', 0],
+        ] as const) {
+          await withContext(`visit-message-${how}`, async (context) => {
+            await site.reset();
+            const next = page(kind, how, ends);
+            const result = await go(context, next, {
+              dwell_ms: 600,
+              wait: { until: 'load', extra_ms },
+              behavior:
+                kind === 'none'
+                  ? plain
+                  : { ...plain, consent: { ...SHIPPED_CONSENT, answer: 'reject' } },
+            });
+            const reports = await told(how);
+            const stays = await left(context);
+            measured('a visit whose page saves a file that breaks off', {
+              how,
+              stays,
+              reports,
+              behavior: result.behavior,
+            });
+            const which = JSON.stringify([how, stays, result.error, result.behavior]);
+            expect(result, which).toMatchObject({ error: null, final_url: next });
+            expect(stays, which).toBe(false);
+            if (kind !== 'none') {
+              expect(result.behavior?.consent?.outcome, which).toBe('answered');
+            }
+            expect(
+              reports.filter((report) => 'turned' in report),
+              which,
+            ).toHaveLength(1);
+            // Behind the message the page does not scroll.
+            expect(result.behavior?.scroll_ended_by, which).toBe('depth');
+            heard[how] = reports.flatMap((report) => ('heard' in report ? [report['heard']] : []));
+          });
+        }
+        await withContext('visit-message-flow', async (context) => {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: page('none', 'flow', 'saves') },
+            rest(1500),
+            { action: 'hover', selector: 'h1' },
+            rest(300),
+          ]);
+          heard['flow'] = (await told('flow')).flatMap((report) =>
+            'heard' in report ? [report['heard']] : [],
+          );
+        });
+        measured('what a page hears of the message of a file that broke off', heard);
+        expect(heard['reads']?.toSorted()).toEqual(heard['flow']?.toSorted());
+        // It has its focus back, and hears the key let go and none go down.
+        const times = (what: string) =>
+          heard['reads']?.filter((one) => String(one).startsWith(what)).length;
+        expect([times('blur@window'), times('focus@window')]).toEqual([1, 2]);
+        expect([times('keyup@'), times('keydown@')]).toEqual([1, 0]);
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
       'closes a file to choose that the click of a visit opened, as in a flow (F443)',
       async () => {
         const plain: BehaviorOptions = {

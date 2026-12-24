@@ -65,7 +65,9 @@
 //   /consent/none            the same page with no dialog at all
 //
 // `?late=<ms>` shows the dialog that long after `load`; `?run=<name>` tells
-// one load from the next in the reports; `?turns` reports the first turn of
+// one load from the next in the reports; `?saves=<path>` has the browser save
+// that file after `load`; `?tells` reports what the page hears of its focus
+// and of keys (`heard`); `?turns` reports the first turn of
 // the wheel (`turned`): how long after `load` it came, how often the mouse
 // moved before it, and what the page was told of the focus and of being
 // shown between the first press and it. Every page reports once it has
@@ -114,6 +116,9 @@ function script(platform, setup) {
     for (const type of ['blur', 'focus', 'visibilitychange']) addEventListener(type, () => { if (pointer !== null) told.push(type); }, true);
     addEventListener('wheel', () => report({ turned: Math.round(performance.now() - loaded), moves, told }), { capture: true, passive: true, once: true });
   }
+  const asks = new URLSearchParams(location.search);
+  if (asks.has('saves')) addEventListener('load', () => setTimeout(() => { location.href = asks.get('saves'); }, 0));
+  if (asks.has('tells')) for (const type of ['blur', 'focus', 'keydown', 'keyup', 'visibilitychange']) addEventListener(type, (event) => report({ heard: type + '@' + (event.target === window ? 'window' : event.target.nodeName) }), true);
   const observer = new MutationObserver((records) => { foreign += records.length; });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   // What the page's own script changes is no one else's.

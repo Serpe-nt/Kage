@@ -8082,21 +8082,51 @@ describe('a visit whose page does more than close its consent dialog on the answ
   }, 40_000);
 
   /** Has Firefox's message of a file that broke off lie over the page, which goes with its key or stays. */
-  const broken = (made: ReturnType<typeof rig>, stays: boolean) => {
-    const { driver, tabs, done } = made;
-    const message = { shown: true };
-    tabs.focused = false;
-    tabs.frontable = false;
-    driver.covered = () => {
-      if (!stays && done.some((entry) => entry.what.startsWith('Escape'))) {
-        message.shown = false;
-        tabs.focused = true;
-      }
-      return Promise.resolve(message.shown);
+  const broken = (made: ReturnType<typeof rig>, stays: boolean, shown = true) => {
+    const { driver, tabs, file, done } = made;
+    const message = { shown, still: true, size: 1 };
+    const covers = () => message.shown && !file.open;
+    const front = driver.front.bind(driver);
+    driver.front = async () => {
+      await front();
+      tabs.focused = !message.shown;
     };
-    Object.assign(driver, {
-      downloads: { still: true, size: 1, begin: () => undefined, end: () => Promise.resolve() },
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression === 'document.hasFocus()' && (message.shown || file.open)
+          ? Promise.resolve(false)
+          : evaluate(expression),
     });
+    driver.covered = () => Promise.resolve(covers());
+    Object.assign(driver, {
+      downloads: {
+        get still() {
+          return message.still;
+        },
+        get size() {
+          return message.size;
+        },
+        begin: () => undefined,
+        end: () => Promise.resolve(),
+      },
+    });
+    const openInput = driver.openInput.bind(driver);
+    driver.openInput = async () => {
+      const device = await openInput();
+      return {
+        ...device,
+        keyDown: async (key, covered) => {
+          if (!covers()) {
+            await device.keyDown(key, covered);
+            return;
+          }
+          done.push({ what: `${key} to the message`, at: Date.now() });
+          message.shown = stays;
+        },
+      };
+    };
     return message;
   };
 
@@ -8111,6 +8141,87 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect(kinds.slice(press).filter((what) => what.startsWith('Escape'))).toEqual([]);
     expect(kinds.slice(press)).toContain('wheel down');
   }, 40_000);
+
+  it('closes the message of a file that broke off in a visit as it closes a file window, with one key (F477)', async () => {
+    const shallow = { ...bare, scroll_depth: 0.6, patience_ms: 15_000 };
+    const escapes = (made: ReturnType<typeof rig>) =>
+      made.done.map((entry) => entry.what).filter((what) => what.startsWith('Escape'));
+    // There as the hand begins, no consent dialog looked for.
+    const first = rig(() => undefined);
+    broken(first, false);
+    const began = Date.now();
+    expect(await first.visit({ behavior: shallow })).toMatchObject({ error: null });
+    const kinds = first.done
+      .map((entry) => entry.what)
+      .filter((what) => !['front', 'close', 'move'].includes(what));
+    expect(kinds.slice(0, kinds.indexOf('wheel down'))).toEqual(['Escape to the message']);
+    expect(escapes(first)).toHaveLength(1);
+    // After a look at it, and six more once the page was put in front again.
+    expect(first.done.find((entry) => entry.what.startsWith('Escape'))?.at).toBeGreaterThan(
+      began + 1000,
+    );
+    // Between two turns of the wheel, and as the persona only rests.
+    for (const behavior of [shallow, bare]) {
+      const made = rig(() => undefined);
+      const message = broken(made, false, false);
+      const comes = () => {
+        message.shown = true;
+        made.done.push({ what: 'comes', at: Date.now() });
+      };
+      if (behavior === bare) {
+        setTimeout(comes, 1000);
+      } else {
+        made.on.words = () => {
+          made.on.words = () => undefined;
+          comes();
+        };
+      }
+      expect(await made.visit({ dwell_ms: 2000, behavior })).toMatchObject({ error: null });
+      expect(escapes(made)).toEqual(['Escape to the message']);
+      expect(message.shown).toBe(false);
+      if (behavior === shallow) {
+        const next = made.after('comes', 'wheel down')[0]?.at ?? Number.NaN;
+        expect(next).toBeGreaterThan(made.after('comes', 'Escape to the message')[0]?.at ?? next);
+      }
+    }
+    // The file window first, then the message.
+    const both = rig(() => undefined);
+    broken(both, false);
+    both.file.open = true;
+    await both.visit({ behavior: shallow });
+    expect(escapes(both)).toEqual(['Escape', 'Escape to the message']);
+  }, 90_000);
+
+  it('presses no key in a visit where no file stands still or nothing lies over the page, and goes on where the message stays (F477)', async () => {
+    const shallow = { ...bare, scroll_depth: 0.6, patience_ms: 20_000 };
+    for (const how of ['stays', 'no still file', 'no file', 'no message', 'no time']) {
+      const made = rig(() => undefined);
+      const message = broken(made, true, how !== 'no message');
+      message.still = how !== 'no still file';
+      message.size = how === 'no file' ? 0 : 1;
+      const began = Date.now();
+      expect(
+        await made.visit({
+          behavior: how === 'no time' ? { ...shallow, patience_ms: 1000 } : shallow,
+          ...(how === 'no time' ? { timeout_ms: 1500 } : {}),
+        }),
+        how,
+      ).toMatchObject({ error: null });
+      const keys = made.done.filter((entry) => entry.what.startsWith('Escape'));
+      expect(keys.length, how).toBe(how === 'stays' ? 2 : 0);
+      if (how !== 'no time') {
+        expect(
+          made.done.map((entry) => entry.what),
+          how,
+        ).toContain('wheel down');
+      } else {
+        // Nor is one pressed once the time is over.
+        await sleep(2500);
+        expect(made.done.map((entry) => entry.what)).not.toContain('Escape to the message');
+        expect(Date.now() - began).toBeLessThan(8000);
+      }
+    }
+  }, 120_000);
 
   it('closes a file window an entry with no page left open before the next click on that page (F443)', async () => {
     const { tabs, done, file, session, visit } = rig(() => {

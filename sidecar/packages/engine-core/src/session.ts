@@ -2078,8 +2078,8 @@ export class PageSession {
    */
   private flowTabs: FlowTabs | null = null;
   /**
-   * What a visit with a hand closes the browser's file window with (F443),
-   * and has as {@link PageSession.flowTabs} once it saw a consent dialog;
+   * What a visit with a hand closes the browser's file window with (F443)
+   * and the message of a file that broke off (F477), and has as {@link PageSession.flowTabs} once it saw a consent dialog;
    * `null` outside one, and once the window stayed.
    */
   private visitTabs: FlowTabs | null = null;
@@ -2720,7 +2720,8 @@ export class PageSession {
    */
   private async closeMessage(tabs: FlowTabs, withinMs: number): Promise<boolean | null> {
     const { driver } = this.parts;
-    const shown = async () => driver.downloads?.still === true && (await this.messageShown());
+    const shown = async () =>
+      !tabs.messageStays && driver.downloads?.still === true && (await this.messageShown());
     if (!(await shown())) {
       return false;
     }
@@ -2736,7 +2737,8 @@ export class PageSession {
           return false;
         }
       }
-      return true;
+      // A visit may have given it up during the last look.
+      return !tabs.messageStays;
     };
     // One that goes on, of a file window too, is waited for: no second key.
     let { closing } = tabs;
@@ -2753,7 +2755,7 @@ export class PageSession {
     if (!(await overWithin(closing, withinMs))) {
       return null;
     }
-    this.ofFlow(tabs);
+    this.closes(tabs);
     return (await closing.catch(() => false)) === true || (await this.inFront());
   }
 
@@ -2767,39 +2769,45 @@ export class PageSession {
    * As {@link Cover.cleared}: a button pressed while the message is there is
    * the message's, though it may not be known yet that the file broke off.
    *
-   * @throws FlowStepError when it stays.
+   * @param withinMs how long its closing may take.
+   * @throws FlowStepError when it stays, or its closing was not over.
    */
-  private async messageCleared(tabs: FlowTabs): Promise<boolean> {
-    const until = Date.now() + FRONT_LIMIT_MS;
+  private async messageCleared(
+    tabs: FlowTabs,
+    withinMs = Number.POSITIVE_INFINITY,
+  ): Promise<boolean> {
+    const ends = Date.now() + withinMs;
+    const until = Math.min(ends, Date.now() + FRONT_LIMIT_MS);
     let there = false;
     // Without a file under way there is none, and the browser is not asked.
     while ((this.parts.driver.downloads?.size ?? 0) > 0 && (await this.messageShown())) {
       there = true;
-      if ((await this.closeMessage(tabs, Number.POSITIVE_INFINITY)) === true) {
+      const closed = await this.closeMessage(tabs, ends - Date.now());
+      if (closed === true) {
         break;
       }
       // It may have gone as its closing was given up.
-      if (Date.now() >= until && (await this.messageShown())) {
+      if (closed === null || (Date.now() >= until && (await this.messageShown()))) {
         throw new FlowStepError("a message of the browser's stays in front of the flow's page");
       }
       await sleep(FRONT_REST_MS);
-      this.ofFlow(tabs);
+      this.closes(tabs);
     }
     return there;
   }
 
   /**
    * As {@link PageSession.messageCleared} for the hand of a visit, which has
-   * no step to fail: where the message stays the visit goes on behind it, as
-   * it does behind a file window that stays (F476).
+   * no step to fail: where the message stays, or the visit's time ends, it
+   * goes on behind it, as it does behind a file window that stays (F476).
    */
   private async visitMessageCleared(): Promise<boolean> {
-    const { flowTabs: tabs } = this;
+    const tabs = this.flowTabs ?? this.visitTabs;
     if (tabs === null || tabs.messageStays) {
       return false;
     }
     try {
-      return await this.messageCleared(tabs);
+      return await this.messageCleared(tabs, (this.waitEndsBy ?? Date.now()) - Date.now());
     } catch (thrown) {
       if (!(thrown instanceof FlowStepError)) {
         throw thrown;
@@ -2811,6 +2819,23 @@ export class PageSession {
       tabs.messageStays = true;
       return false;
     }
+  }
+
+  /**
+   * Closes what the browser shows of its own over the page of a visit: the
+   * window to choose a file in (F443), then the message of a file that broke
+   * off (F477).
+   *
+   * @returns whether there was such a message, and it is gone.
+   */
+  private async clearVisit(): Promise<boolean> {
+    await this.closeVisitDialog();
+    const tabs = this.flowTabs ?? this.visitTabs;
+    if (!(await this.visitMessageCleared())) {
+      return false;
+    }
+    tabs?.back();
+    return true;
   }
 
   /**
@@ -2848,7 +2873,7 @@ export class PageSession {
     }
   }
 
-  /** As {@link PageSession.ofFlow}, for what closes the file window: a visit closes it before any consent dialog too (F443). */
+  /** As {@link PageSession.ofFlow}, for what closes the file window or a message: a visit closes them before any consent dialog too (F443, F477). */
   private closes(tabs: FlowTabs): void {
     if (this.visitTabs === tabs) {
       this.mine();
@@ -6902,7 +6927,7 @@ export class PageSession {
               this.boundReads(ownEnd);
             }
             // Only now: the waits above need no hand, and their time is the request's (F443).
-            await this.closeVisitDialog();
+            await this.clearVisit();
             // Whether the page went on to another document since the answer
             // was given, by it or a moment after it: that one is waited for
             // as after a click, and the hand comes to it as to any page (F339).
@@ -6984,8 +7009,8 @@ export class PageSession {
             // dwell its time: at most what the budget has beyond it, which
             // ends every page too long for that at the same moment. The
             // patience starts with the page, so the time an answer to a
-            // consent dialog takes comes out of it (F89), and that of a file
-            // window's closing.
+            // consent dialog takes comes out of it (F89), and that of the
+            // closing of a file window or a message.
             const scrollUntil =
               patience === null
                 ? performance.now() + Math.max(0, budget() - wanted)
@@ -6999,7 +7024,9 @@ export class PageSession {
               const ended = await acting.human.scrollTo(
                 behavior.scroll_depth,
                 scrollUntil,
-                consent === null ? undefined : () => answering(() => consent.between()),
+                async () =>
+                  (await this.clearVisit()) ||
+                  (consent !== null && (await answering(() => consent.between()))),
               );
               scroll = {
                 endedBy: ended === 'deadline' ? (patience === null ? 'budget' : 'patience') : ended,
@@ -7045,7 +7072,7 @@ export class PageSession {
         await this.backToVisit(answer.tabs, answer.until);
         this.flowTabs = null;
       }
-      await this.closeVisitDialog();
+      await this.clearVisit();
       if (error === null) {
         // The capture's reads have their reserve past the request's time,
         // and no more (F273).
