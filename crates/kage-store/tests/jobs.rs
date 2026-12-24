@@ -2840,7 +2840,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     limits!(PATIENT, store.results().insert_under(&result, lease));
     let dir = tempfile::tempdir().unwrap();
     let archive = ArtifactStore::new(
-        store.pool().clone(),
+        store.clone(),
         &ArtifactsConfig {
             dir: dir.path().to_path_buf(),
             retention_days: 1,

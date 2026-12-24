@@ -389,10 +389,8 @@ the writes after it queue behind the build. A `kage` of 2.2.0 or older waits
 without end. A later one answers such a `POST /v1/jobs` with `500 internal`
 after 30 s (`options[statement_timeout]` in `database.url` sets another
 limit), and gives up what it writes of a site's answer after 10 minutes. A
-page that could not be written is asked for again: by then, or sooner when
-such writes hold all of `database.max_connections` for longer than
-`database.connect_timeout`, or the lock outlasts `jobs.lease`. A migration
-itself is never cut, however long it takes. On a large `jobs` table, stop
+page that could not be written by then is asked for again. A migration itself
+is never cut, however long it takes. On a large `jobs` table, stop
 `kage` before the upgrade (step 2) or expect that wait. Do not make the index
 beforehand: 0021 has no `IF NOT EXISTS`, and the migration would then fail.
 Later migrations build their indexes with `CONCURRENTLY`, which holds no

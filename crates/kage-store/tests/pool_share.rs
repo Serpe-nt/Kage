@@ -1,0 +1,182 @@
+//! What is written of a site's answer takes no more than its share of the
+//! pool (F408): behind a lock on one table the rest of the store goes on.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::time::Duration;
+
+use common::{TestDb, hold, now, seed_key};
+use kage_core::config::DatabaseConfig;
+use kage_core::duration::HumanDuration;
+use kage_core::ids::{JobId, PersonaId};
+use kage_core::secret::Secret;
+use kage_store::repo::Lease;
+use kage_store::{Store, StoreError};
+use sqlx::{Connection, PgConnection};
+use tokio::task::JoinSet;
+
+/// The pool of the default configuration, and what these writes may hold of
+/// it.
+const POOL: u32 = 10;
+const SHARE: i64 = 7;
+
+/// A store as the server has it, which waits a second for a connection.
+async fn server_store(db: &TestDb, connections: u32) -> Store {
+    Store::connect(&DatabaseConfig {
+        url: Secret::new(db.url.clone()),
+        max_connections: connections,
+        connect_timeout: HumanDuration::from_secs(1),
+    })
+    .await
+    .unwrap()
+}
+
+/// A session that lets nobody write `table`, until it is released.
+async fn locked(db: &TestDb, table: &'static str) -> PgConnection {
+    let mut holder = PgConnection::connect(&db.url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; LOCK TABLE {table} IN SHARE MODE"
+    )))
+    .execute(&mut holder)
+    .await
+    .unwrap();
+    holder
+}
+
+async fn release(mut holder: PgConnection) {
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+}
+
+/// How many statements of the server's wait for a lock.
+async fn waiting(watcher: &mut PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE wait_event_type = 'Lock' AND application_name LIKE 'kage %'",
+    )
+    .fetch_one(watcher)
+    .await
+    .unwrap()
+}
+
+/// Until so many of them do.
+async fn until_waiting(watcher: &mut PgConnection, count: i64) {
+    for _ in 0..1000 {
+        if waiting(watcher).await == count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("never {count} at once");
+}
+
+/// A job this server works.
+async fn worked(db: &TestDb) -> Lease {
+    let key = seed_key(&db.store).await;
+    let job = JobId::new();
+    sqlx::query(
+        "INSERT INTO jobs (id, api_key_id, kind, state, spec, items_total, created_at)
+         VALUES ($1, $2, 'batch', 'queued', '{}', 1, now())",
+    )
+    .bind(job.as_uuid())
+    .bind(key.id.as_uuid())
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+    hold(&db.store, job, now()).await
+}
+
+/// So many writes that follow a site's answer, all at once.
+fn write(store: &Store, count: usize) -> JoinSet<Result<(), StoreError>> {
+    (0..count)
+        .map(|_| {
+            let store = store.clone();
+            async move {
+                let scouts = store.site_scouts();
+                scouts.clear("example.org", PersonaId::new()).await
+            }
+        })
+        .collect()
+}
+
+/// As many pages as may be read at once each write of their answer, and the
+/// table is locked for longer than anybody waits for a connection: none of
+/// the writes fails, and neither does what needs another table.
+#[tokio::test]
+async fn a_lock_on_one_table_leaves_connections_for_the_rest() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let lease = worked(&db).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let holder = locked(&db, "site_scouts").await;
+
+    let writes = write(&store, 24);
+    until_waiting(&mut watcher, SHARE).await;
+    let until = now() + chrono::Duration::minutes(1);
+    assert!(store.jobs().renew(lease, until).await.unwrap().is_some());
+    // Longer than a connection is waited for.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(waiting(&mut watcher).await, SHARE);
+    release(holder).await;
+    let ends = writes.join_all().await;
+    assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+}
+
+/// A write whose caller went away holds its connection until Postgres ends
+/// its statement: until then nobody has its place.
+#[tokio::test]
+async fn a_write_that_was_given_up_keeps_its_place() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let holder = locked(&db, "site_scouts").await;
+
+    let mut given_up = write(&store, 10);
+    until_waiting(&mut watcher, SHARE).await;
+    given_up.shutdown().await;
+    let writes = write(&store, 10);
+    for _ in 0..25 {
+        assert_eq!(waiting(&mut watcher).await, SHARE);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    release(holder).await;
+    let ends = writes.join_all().await;
+    assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+}
+
+/// A write that waits for a place has no limit of its own, but a store that
+/// is fenced lets nothing wait (F267).
+#[tokio::test]
+async fn a_fence_ends_the_wait_for_a_place() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let _holder = locked(&db, "site_scouts").await;
+    let _held = write(&store, 7);
+    until_waiting(&mut watcher, SHARE).await;
+
+    let waits = write(&store, 5);
+    tokio::task::yield_now().await;
+    store.fence();
+    let ends = tokio::time::timeout(Duration::from_secs(10), waits.join_all()).await;
+    for end in ends.expect("a write still waits for a place") {
+        let error = end.unwrap_err();
+        assert!(matches!(
+            error,
+            StoreError::Database(sqlx::Error::PoolClosed)
+        ));
+    }
+}
+
+/// The smallest pool there is has a place too.
+#[tokio::test]
+async fn a_pool_of_one_connection_writes_one_after_the_other() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, 1).await;
+    let ends = write(&store, 10).join_all().await;
+    assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+}

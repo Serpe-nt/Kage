@@ -4,7 +4,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use kage_core::domain::{CoolingReason, Persona, PersonaDomainState, PersonaState};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{begin_after_ask, repository};
@@ -635,7 +635,10 @@ impl PersonaDomainStateRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut PersonaDomainState) -> T,
     ) -> Result<T, StoreError> {
-        modify_state(self.pool.begin().await?, persona_id, domain, change).await
+        let mut transaction = self.pool.begin().await?;
+        let changed = modify_state(&mut transaction, persona_id, domain, change).await?;
+        transaction.commit().await?;
+        Ok(changed)
     }
 
     /// As [`Self::modify`], for what an attempt said of the persona: the
@@ -650,18 +653,15 @@ impl PersonaDomainStateRepo<'_> {
         domain: &str,
         change: impl FnOnce(&mut PersonaDomainState) -> T,
     ) -> Result<T, StoreError> {
-        modify_state(
-            begin_after_ask(self.pool).await?,
-            persona_id,
-            domain,
-            change,
-        )
-        .await
+        let mut write = begin_after_ask(self.places).await?;
+        let changed = modify_state(&mut write, persona_id, domain, change).await?;
+        write.commit().await?;
+        Ok(changed)
     }
 }
 
 async fn modify_state<T>(
-    mut transaction: Transaction<'static, Postgres>,
+    connection: &mut PgConnection,
     persona_id: PersonaId,
     domain: &str,
     change: impl FnOnce(&mut PersonaDomainState) -> T,
@@ -673,7 +673,7 @@ async fn modify_state<T>(
         persona_id.as_uuid(),
         domain,
     )
-    .execute(&mut *transaction)
+    .execute(&mut *connection)
     .await?;
     let mut state: PersonaDomainState = sqlx::query_as!(
         DomainStateRow,
@@ -683,12 +683,11 @@ async fn modify_state<T>(
         persona_id.as_uuid(),
         domain,
     )
-    .fetch_one(&mut *transaction)
+    .fetch_one(&mut *connection)
     .await?
     .try_into()?;
     let result = change(&mut state);
-    write_state(&mut transaction, &state).await?;
-    transaction.commit().await?;
+    write_state(connection, &state).await?;
     Ok(result)
 }
 

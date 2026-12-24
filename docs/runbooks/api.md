@@ -1424,6 +1424,31 @@ traps), and `kage_crawl_duplicates_total{kind}` what repeated.
 | `server.max_connections` | 1024 | Further connections wait in the accept queue |
 | `server.request_timeout` | 30 s | `408 request_timeout`, for every endpoint but a fetch, a self-test and a proxy probe |
 
+## The database pool
+
+`database.max_connections` (10) is all of Kage's connections but the one that
+holds the server's lock. What is written of sites' answers, and what jobs
+write of their items, waits up to 10 minutes for a locked table, so it has a
+share of the pool of its own and leaves the rest to everything else (F408):
+
+| `database.max_connections` | For these writes | Left at least |
+|---|---|---|
+| 1 | 1 | 0 |
+| 2 | 1 | 1 |
+| 3 | 1 | 2 |
+| 4 | 2 | 2 |
+| 5 | 3 | 2 |
+| 10 | 7 | 3 |
+| 20 | 14 | 6 |
+
+Behind a lock (`VACUUM FULL`, an index built without `CONCURRENTLY`, a
+transaction left open in `psql`) the writes beyond the share wait for their
+turn, their pages with them, and none is asked for again as long as each gets
+its table within its 10 minutes. With 1 or 2 connections there are not two to
+leave free: with 1, a locked table still stops everything. Give the pool at
+least 4, and more when many pages are read at once: a share of 1 writes one
+page's answer after the other.
+
 ## Names and the SSRF guard
 
 A target is refused before anything is fetched when its URL shows that it

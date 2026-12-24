@@ -70,6 +70,9 @@ hyper = { version = "=1.12.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false }
 
 # --- Storage --------------------------------------------------------------
+# A value given back by a function when it is dropped: a write's connection.
+# Pinned at the version lock_api already locks.
+scopeguard = { version = "=1.2.0" }
 # rustls only. `tls-native-tls` would link OpenSSL and is banned in deny.toml.
 sqlx = { version = "=0.9.1", default-features = false, features = [
     "postgres",

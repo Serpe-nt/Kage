@@ -31,11 +31,10 @@ use kage_core::config::ArtifactsConfig;
 use kage_core::domain::{Artifact, ArtifactEncoding, ArtifactKind, ContentHash};
 use kage_core::ids::{ArtifactId, RequestId};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::StoreError;
 use crate::repo::{ArtifactRepo, begin_after_ask};
+use crate::{Store, StoreError};
 
 /// Rows deleted per statement by the retention job.
 const SWEEP_BATCH: i64 = 500;
@@ -104,17 +103,18 @@ pub struct SweepReport {
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     root: PathBuf,
-    pool: PgPool,
+    store: Store,
     retention: Duration,
     gzip_min_bytes: u64,
 }
 
 impl ArtifactStore {
-    /// An artifact store rooted at the configured directory.
-    pub fn new(pool: PgPool, config: &ArtifactsConfig) -> Self {
+    /// An artifact store rooted at the configured directory, over the pool
+    /// of `store` and its places.
+    pub fn new(store: Store, config: &ArtifactsConfig) -> Self {
         Self {
             root: config.dir.clone(),
-            pool,
+            store,
             retention: config.retention(),
             gzip_min_bytes: config.gzip_min_bytes,
         }
@@ -150,7 +150,7 @@ impl ArtifactStore {
         // Hashing, compressing and writing are blocking work.
         let prepared = run_blocking(move || prepare_blob(&root, &bytes, encoding)).await?;
 
-        let mut transaction = begin_after_ask(&self.pool).await?;
+        let mut transaction = begin_after_ask(self.store.places()).await?;
         ArtifactRepo::lock_blob(&mut transaction, &prepared.hash).await?;
 
         let final_path = self.blob_path(&prepared.hash, encoding);
@@ -171,7 +171,7 @@ impl ArtifactStore {
             expires_at: kage_core::duration::after(now, self.retention),
         };
         ArtifactRepo::insert_on(&mut transaction, &artifact).await?;
-        transaction.commit().await.map_err(StoreError::from)?;
+        transaction.commit().await?;
         Ok(artifact)
     }
 
@@ -196,7 +196,7 @@ impl ArtifactStore {
         let Some(found) = self.get(source).await? else {
             return Ok(None);
         };
-        let mut transaction = self.pool.begin().await.map_err(StoreError::from)?;
+        let mut transaction = self.store.pool().begin().await.map_err(StoreError::from)?;
         // Under the blob's lock the retention job cannot remove the file
         // between the look at the row and the new row.
         ArtifactRepo::lock_blob(&mut transaction, &found.content_hash).await?;
@@ -233,7 +233,7 @@ impl ArtifactStore {
     ///
     /// Fails when the query fails.
     pub async fn get(&self, id: ArtifactId) -> Result<Option<Artifact>, ArtifactError> {
-        Ok(ArtifactRepo::new(&self.pool).get(id).await?)
+        Ok(self.store.artifacts().get(id).await?)
     }
 
     /// The artifact and its content, decompressed and checked against its
@@ -281,7 +281,7 @@ impl ArtifactStore {
     /// before the failure stay deleted; their blobs are picked up by
     /// [`ArtifactStore::sweep_orphans`].
     pub async fn sweep(&self, now: DateTime<Utc>) -> Result<SweepReport, ArtifactError> {
-        let repo = ArtifactRepo::new(&self.pool);
+        let repo = self.store.artifacts();
         let mut report = SweepReport::default();
 
         loop {
@@ -351,7 +351,7 @@ impl ArtifactStore {
         hash: &ContentHash,
         encoding: ArtifactEncoding,
     ) -> Result<Option<u64>, ArtifactError> {
-        let mut transaction = self.pool.begin().await.map_err(StoreError::from)?;
+        let mut transaction = self.store.pool().begin().await.map_err(StoreError::from)?;
         ArtifactRepo::lock_blob(&mut transaction, hash).await?;
         let freed = if ArtifactRepo::blob_in_use_on(&mut transaction, hash, encoding).await? {
             None

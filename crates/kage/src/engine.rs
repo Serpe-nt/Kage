@@ -264,7 +264,7 @@ impl Engine {
         // Bodies, screenshots and PDFs a request asks to keep go into the
         // artifact store, next to where the sidecars write their files.
         let archive: Arc<dyn Archive> = Arc::new(StoreArchive::new(ArtifactStore::new(
-            store.pool().clone(),
+            store.clone(),
             &config.artifacts,
         )));
         let pipeline = Pipeline::new(

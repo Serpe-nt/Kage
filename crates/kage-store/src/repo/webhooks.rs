@@ -76,7 +76,7 @@ impl WebhookRepo<'_> {
     ///
     /// Fails when a statement fails.
     pub async fn enqueue(&self, delivery: &WebhookDelivery) -> Result<(), StoreError> {
-        let mut transaction = begin_after_ask(self.pool).await?;
+        let mut transaction = begin_after_ask(self.places).await?;
         Self::queue(&mut transaction, delivery).await?;
         transaction.commit().await?;
         Ok(())
