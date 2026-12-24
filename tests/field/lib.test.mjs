@@ -99,8 +99,6 @@ test('a sites file is read with its defaults, and every wrong field is named', (
   assert.equal(shop.pages, 10);
   assert.equal(shop.max_depth, 2);
   assert.deepEqual(shop.window, { from: '09:30', until: '20:00' });
-  assert.equal(shop.entry.robots, 'enforce');
-  assert.equal(siteOf(parsed, 'C1').entry.robots, 'report');
   assert.throws(() => siteOf(parsed, 9), SitesError);
 
   const wrong = (site, pattern, extra) => assert.throws(() => parseSites(round([site], extra)), pattern);
@@ -115,7 +113,6 @@ test('a sites file is read with its defaults, and every wrong field is named', (
   wrong({ ...SHOP, pages: 13 }, /pages/);
   wrong({ ...SHOP, deny: ['(unclosed'] }, /deny\[0\]/);
   wrong({ ...SHOP, entry: { min_level: 2 } }, /min_level/);
-  wrong({ ...SHOP, entry: { robots: 'obey' } }, /robots/);
   assert.throws(() => parseSites(round([SHOP, { ...NEWS, persona: PERSONA_A }])), /one persona reads one site/);
   assert.throws(() => parseSites(round([SHOP, { ...SHOP }])), /index.*twice/);
   assert.throws(() => parseSites('{'), /no JSON/);
@@ -232,7 +229,6 @@ test('the policy entries are written under the shipped mapping, and the preview 
   const entry = policyEntry(shop);
   assert.match(entry, /^ {2}"shop\.example": # site 7\n/);
   assert.match(entry, /countries: \[FR\]\n {4}engines: \[firefox\]/);
-  assert.match(entry, /robots: enforce/);
   assert.match(entry, /active_hours: enforce/);
   assert.doesNotMatch(policyEntry(siteOf(parsed, 'C1')), /countries/);
   assert.match(policyEntry(shop, { key: 'site-7.example' }), /"site-7\.example"/);
@@ -258,7 +254,6 @@ test('the policy entries are written under the shipped mapping, and the preview 
       pacing: 'human',
       pacing_locked: true,
       behavior_locked: true,
-      robots: 'enforce',
       active_hours: 'enforce',
       retries: 2,
       breaker_threshold: 5,
@@ -266,8 +261,7 @@ test('the policy entries are written under the shipped mapping, and the preview 
     min_level: 3,
   };
   assert.deepEqual(policyDifferences(shop, view), []);
-  assert.deepEqual(policyDifferences(shop, { ...view, policy: { ...view.policy, robots: 'report', engines: ['chromium'] } }), [
-    ['robots', 'enforce', 'report'],
+  assert.deepEqual(policyDifferences(shop, { ...view, policy: { ...view.policy, engines: ['chromium'] } }), [
     ['engines', ['firefox'], ['chromium']],
   ]);
 });
@@ -546,8 +540,7 @@ test('a site\'s section says what was read, how, and what blocked it, and leaks 
     pages: [page('ok', { reached: 'typed' }), page('ok'), page('ok'), page('challenge_failed', { scroll_ended_by: null, word_count: 12 })],
     blocks: [{ vendor: 'akamai', type: 'bot_manager_challenge' }],
     metrics: [{ level: '3', outcome: 'ok', vendor: 'akamai', count: 3 }],
-    skipped: { robots_denied: 2, hidden: 0 },
-    robots: 'fetched by the scout, 4 allowed, 0 disallowed',
+    skipped: { denied: 2, hidden: 0 },
     ended: 'cancelled after a block that cools the persona past the day',
     pacing: 'human (locked)',
     bytes: 8_000_000,
@@ -559,7 +552,7 @@ test('a site\'s section says what was read, how, and what blocked it, and leaks 
   assert.match(section, /blocks: akamai bot_manager_challenge 1/);
   assert.match(section, /\| 3 \| firefox \| challenge_failed \| 1 \| 25\.0 \|/);
   assert.match(section, /4 pages asked, 3 read; reached: click 3, typed 1/);
-  assert.match(section, /skipped: robots_denied 2/);
+  assert.match(section, /skipped: denied 2/);
   assert.match(section, /Change: none/);
   assert.match(section, /8\.0 MB \(2\.0 MB a page\)/);
   assert.deepEqual(leaks(section, parsed), []);

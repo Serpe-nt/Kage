@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# QA round four sched: writes names4.yaml beside itself: names3 plus sc1..sc8.test, each a registrable domain of its own (fresh sites for robots scouts), a compose overlay given at `stack.sh up`
+# QA round four sched: writes names4.yaml beside itself: names3 plus sc1..sc8.test, each a registrable domain of its own (fresh sites for scouts), a compose overlay given at `stack.sh up`
 # (--overlay=/scripts/qa/infra/sched/names4.yaml) so that the proxies are never
 # recreated: the responder answers s1..s8.qa.test and n1..n6.qa.test too, and
 # the proxies relay them (with one trailing dot).

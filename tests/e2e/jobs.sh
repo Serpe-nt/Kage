@@ -26,9 +26,8 @@
 #   - the series of `/metrics` for jobs, and the admin purge of everything
 #     the key fetched, on the audit log;
 #   - a flow whose later goto meets the policy of its own site (F101): the
-#     site's floor refuses it at acceptance, the site's enforced robots.txt
-#     ends it before anything is asked, and a wall the site shows is booked
-#     to that site, not to the flow's first one;
+#     site's floor refuses it at acceptance, and a wall the site shows is
+#     booked to that site, not to the flow's first one;
 #   - a flow whose page opens a tab (F184), in each engine: the persona's
 #     later click and keys reach the flow's page and not the tab, the step
 #     names the tab, and the tab runs no more once the flow has ended;
@@ -86,11 +85,8 @@ cat >> "${policies}/domains.yaml" << 'EOF'
     pacing: fast
     min_dwell: 500ms
     active_hours: ignore
-  # and this one, a site of its own (field.test) that nobody has read when
-  # the flows come, so that it has a scout to ask for its file, enforces
-  # its robots.txt.
+  # and this one is a site of its own (field.test).
   wall.field.test:
-    robots: enforce
     pacing: fast
     min_dwell: 500ms
     active_hours: ignore
@@ -486,20 +482,6 @@ wait_flow() {
 call POST /v1/jobs "${client}" "{\"type\":\"flow\",\"level\":2,\"actions\":[{\"action\":\"goto\",\"url\":\"${site}/landing\"},{\"action\":\"goto\",\"url\":\"${rules}/landing?f101\"}]}"
 problem 422 level_below_policy "a flow's second goto under its site's floor"
 check "the refusal names the step and the floor" "${body}" "d.step === 1 && d.min_level === 3"
-# A later goto to what the site's enforced robots.txt disallows: the flow
-# ends robots_denied before anything is asked, with that address's rule.
-got "http://fixture:8088/__kage/reset" > /dev/null
-call POST /v1/jobs "${client}" "{\"type\":\"flow\",\"level\":3,\"behavior\":{\"dwell_ms\":500},\"timeout_ms\":120000,\"actions\":[{\"action\":\"goto\",\"url\":\"${site}/landing?f101\"},{\"action\":\"goto\",\"url\":\"${wall}/site/private/later\"}]}"
-expect 201 "a flow whose second goto robots.txt disallows"
-denied="$(value "${body}" "d.id")"
-wait_flow "${denied}"
-[ "${state}" = failed ] || fail "the flow to a disallowed address ended ${state}"
-call GET "/v1/jobs/${denied}/items" "${client}"
-check "it ended robots_denied with the rule of its second address" "${body}" \
-    "d.items.at(-1).outcome === 'robots_denied' && d.items.at(-1).result.robots.allowed === false && d.items.at(-1).result.robots.matched_rule === 'Disallow: /site/private'"
-seen="$(got "http://fixture:8088/__kage/requests")"
-check "the site saw its robots.txt and none of the flow's pages" "${seen}" \
-    "d.every((r) => !r.path.includes('f101') && !r.path.includes('/site/private'))"
 # A wall at the flow's second site cools the persona there and counts on
 # that site's breaker; the first site, which showed no wall, is left as it
 # was.
@@ -524,7 +506,7 @@ walled_state="$(psql "SELECT count(*) || ' ' || coalesce(max(block_count_24h), 0
 breakers="$(psql "SELECT coalesce(max(block_count_1h), 0) FROM domain_breakers WHERE domain = 'wall.field.test'")"
 [ "${breakers}" = 1 ] || fail "the wall's breaker did not count it: ${breakers}"
 [ "$(fixture_blocks)" = "${blocks_before}" ] || fail "the first site's breaker counted a wall it did not show"
-echo "    floor: 422 at step 1; robots: denied at the second address, nothing asked; wall: booked to wall.field.test (its breaker at ${breakers}), the fixture's left at ${blocks_before}"
+echo "    floor: 422 at step 1; wall: booked to wall.field.test (its breaker at ${breakers}), the fixture's left at ${blocks_before}"
 
 echo "==> a tab a flow's page opens is the flow's: the keys stay on the flow's page, the step names the tab, and it ends with the flow (F184)"
 # The round's flow (flows-02): a link with target=_blank, a wait, then a

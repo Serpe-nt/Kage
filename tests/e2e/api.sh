@@ -484,9 +484,9 @@ echo "==> a body is read by one set of rules: a NUL, a member given twice, a nul
 call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/k\u0000","level":0}'
 problem 422 validation_failed "a NUL in the URL"
 check "the refusal names the member, and nothing of the value" "${body}" "d.field === 'url' && d.detail.includes('NUL')"
-call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/","level":0,"robots":null}'
+call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/","level":0,"request_kind":null}'
 problem 422 validation_failed "a null for an enumerated member"
-check "the refusal names the member" "${body}" "d.field === 'robots'"
+check "the refusal names the member" "${body}" "d.field === 'request_kind'"
 call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/","url":"http://fixture.kage.test:8088/x","level":0}'
 problem 422 validation_failed "a member given twice"
 check "the refusal names the member" "${body}" "d.field === 'url' && d.detail.includes('twice')"
@@ -496,7 +496,7 @@ call GET /v1/results/%ff "${client}"
 problem 400 invalid_request "a path parameter that cannot be read"
 call GET '/v1/policies/domains/*.fixture.kage.test' "${client}"
 problem 422 validation_failed "a wildcard is no host name (F136)"
-echo "    validation_failed naming url, robots and url; 415 for +json; 400 for %ff; 422 for a wildcard"
+echo "    validation_failed naming url, request_kind and url; 415 for +json; 400 for %ff; 422 for a wildcard"
 
 echo "==> level 1 where only a Chrome persona may serve is refused before anything is fetched (D55)"
 call POST /v1/fetch "${client}" '{"url":"http://fixture.kage.test:8088/landing","level":1,"persona":{"engines":["chromium"]}}'

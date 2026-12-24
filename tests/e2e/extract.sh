@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# End-to-end test of extraction, robots.txt and the response cache (spec
-# §14, §15): the compose stack with real browsers and real personas on a
-# static proxy list, in the world of the fetch test
+# End-to-end test of extraction, the sitemaps of a crawl and the response
+# cache (spec §14, §15): the compose stack with real browsers and real
+# personas on a static proxy list, in the world of the fetch test
 # (deploy/compose.e2e.yaml). Nothing here needs or reaches the internet.
-#
-# The fixture site answers under two names here. The policy of
-# fixture.kage.test says nothing about robots.txt (the shipped default:
-# nobody asks); the policy of rules.kage.test enforces it. Both are one
-# site (kage.test), so the site has one scout.
 #
 # It shows, through the published port and the site's own request log:
 #   - an essay fetched with include: ["extract"] by a persona of each
@@ -21,14 +16,12 @@
 #   - a price list whose `<main>` holds a table is read whole at level 2
 #     (F141), without the link its style sheet hides (F123), and the essay
 #     cut at `max_body_bytes` says so and is a visit every time (F122);
-#   - nobody ever asked fixture.kage.test for its robots.txt;
-#   - rules.kage.test was asked for its robots.txt once, by one address
-#     that asked for no page of the site, before the first page there;
-#   - a page the file disallows is `robots_denied` with the rule, and was
-#     never asked for, by a fetch or by a crawl, nor where a reader would
-#     have gone back to a page whose script wrote that address (F53);
-#   - a crawl there reads the sitemap the file names, not the guess
-#     /sitemap.xml, by the same scout, and counts what it left out;
+#   - nobody ever asked the site for its robots.txt;
+#   - a crawl reads the site's sitemaps by one address, the scout's, that
+#     asked for no page of the site, and counts what it left out;
+#   - a page the crawl's `deny` names was never asked for, nor where a
+#     reader would have gone back to a page whose script wrote that address
+#     (F53);
 #   - the series of /metrics;
 #   - a page cannot stop a sidecar (F103): a page that stops answering ends
 #     as a timeout of its own in Chromium, and a page whose depth may crash
@@ -55,8 +48,7 @@ export KAGE_PERSONAS_WARMUP=false
 
 # The shipped policies (no persona asleep: policies.sh) with the domain
 # rules of this test: the fixture site is the operator's own, so it may be
-# read at the pace of a test, and under one of its names its robots.txt is
-# enforced.
+# read at the pace of a test.
 policies="$(mktemp -d)"
 export KAGE_E2E_POLICIES="${policies}"
 tests/e2e/policies.sh "${policies}"
@@ -72,8 +64,6 @@ cat >> "${policies}/domains.yaml" << 'EOF'
     pacing: fast
     min_dwell: 500ms
     active_hours: ignore
-  rules.kage.test:
-    robots: enforce
 EOF
 chmod --recursive a+rX "${policies}"
 # What a call to the API answered.
@@ -83,7 +73,6 @@ compose=(docker compose --file deploy/compose.yaml --file deploy/compose.e2e.yam
     --project-name "${KAGE_E2E_EXTRACT_PROJECT:-kage-e2e-extract}")
 base="http://127.0.0.1:${KAGE_PUBLISH_PORT}"
 site='http://fixture.kage.test:8088'
-rules='http://rules.kage.test:8088'
 
 cleanup() {
     local status=$?
@@ -181,14 +170,14 @@ call POST /v1/admin/keys "${admin}" '{"name":"e2e-extract","scopes":["fetch","jo
 expect 201 "POST /v1/admin/keys"
 client="$(value "${body}" "d.token")"
 
-echo "==> what a page says, the cache, robots.txt and a crawl that keeps to it, by the generated TypeScript client"
+echo "==> what a page says, the cache and a crawl with sitemaps, by the generated TypeScript client"
 summary="$(cd tests/api-client && pnpm --silent run build && KAGE_API_URL="${base}" KAGE_API_KEY="${client}" \
-    KAGE_E2E_SITE="${site}" KAGE_E2E_RULES="${rules}" pnpm --silent run e2e:extract)" || fail "the generated client failed"
+    KAGE_E2E_SITE="${site}" pnpm --silent run e2e:extract)" || fail "the generated client failed"
 keep extract-summary.json "${summary}"
 check "the essay was extracted in both engines, by a persona of each" "${summary}" \
     "d.essays.length === 2 && d.essays[0].engine === 'chromium' && d.essays[1].engine === 'firefox' && d.essays[0].reader !== d.essays[1].reader && d.essays.every((e) => e.words > 150)"
-check "what a site's policy does not let a request ask for is refused" "${summary}" \
-    "JSON.stringify(d.refusals) === JSON.stringify(['robots_ignored', 'robots_enforced', 'robots_enforced', 'cache_ttl_too_long', 'validation_failed'])"
+check "what a request may not ask for is refused" "${summary}" \
+    "JSON.stringify(d.refusals) === JSON.stringify(['cache_ttl_too_long', 'validation_failed'])"
 for index in 0 1; do
     echo "    $(value "${summary}" "d.essays[${index}].engine + ': ' + d.essays[${index}].words + ' words and ' + d.essays[${index}].links + ' links extracted; the visit took ' + d.essays[${index}].visit_ms + ' ms, the answer from the cache ' + d.essays[${index}].hit_ms + ' ms'")"
 done
@@ -214,7 +203,6 @@ seen="$(got "${site}/__kage/requests")"
 keep site-requests.json "${seen}"
 both="{\"run\":${summary},\"seen\":${seen}}"
 fixture_host='fixture.kage.test:8088'
-rules_host='rules.kage.test:8088'
 
 # The essay: one request for the first fetch and one for the other include
 # set, and none while the cache answered.
@@ -227,60 +215,44 @@ check "the site saw no request while the cache answered" "${both}" \
     "d.run.essays.every((e) => !d.seen.some((r) => r.at >= e.hit_from && r.at <= e.hit_until && r.path !== '/favicon.ico'))"
 echo "    the cache answered and the site saw nothing: $(value "${both}" "d.run.essays.map((e) => e.engine + ' ' + d.seen.filter((r) => r.path === e.path).length + ' requests for two fetches and a hit').join('; ')")"
 
-# robots.txt: never under the name whose policy leaves it alone; once under
-# the name whose policy enforces it.
-check "nobody ever asked fixture.kage.test for its robots.txt" "${both}" \
-    "!d.seen.some((r) => r.host === '${fixture_host}' && r.path === '/robots.txt')"
-check "rules.kage.test was asked for its robots.txt exactly once" "${both}" \
-    "d.seen.filter((r) => r.host === '${rules_host}' && r.path === '/robots.txt').length === 1"
-scout="$(value "${both}" "d.seen.find((r) => r.host === '${rules_host}' && r.path === '/robots.txt').from")"
+# No file of rules, and the sitemaps by the scout alone.
+check "nobody ever asked the site for its robots.txt" "${seen}" \
+    "!d.some((r) => r.path === '/robots.txt')"
+scout="$(value "${seen}" "d.find((r) => r.path === '/sitemap.xml').from")"
 keep scout.txt "${scout}"
-check "the file was asked for like a typed address, before any page under that name" "${both}" \
-    "(() => { const file = d.seen.find((r) => r.host === '${rules_host}' && r.path === '/robots.txt'); const pages = d.seen.filter((r) => r.host === '${rules_host}' && r.path.startsWith('/site/')); return !file.headers.some(([name]) => name.toLowerCase() === 'referer') && pages.length > 0 && pages.every((r) => r.at > file.at); })()"
-check "the address that asked for robots.txt asked for no page of the site, under either name" "${both}" \
-    "!d.seen.some((r) => r.from === '${scout}' && (r.path.startsWith('/site/') || r.path.startsWith('/read/')))"
-check "the scout asked for nothing but the file, the sitemaps and what a browser asks for by itself" "${both}" \
-    "d.seen.filter((r) => r.from === '${scout}').every((r) => r.host === '${rules_host}' && (r.path === '/robots.txt' || r.path === '/favicon.ico' || r.path.startsWith('/sitemaps/')))"
-check "no reader asked for robots.txt or a sitemap" "${both}" \
-    "d.seen.filter((r) => r.path === '/robots.txt' || r.path.includes('sitemap')).every((r) => r.from === '${scout}')"
-check "the readers are two other addresses" "${both}" \
-    "(() => { const readers = new Set(d.seen.filter((r) => r.path.startsWith('/site/') || r.path.startsWith('/read/')).map((r) => r.from)); return readers.size === 2 && !readers.has('${scout}'); })()"
-echo "    robots.txt: asked once, by ${scout}, which made $(value "${both}" "d.seen.filter((r) => r.from === '${scout}').length") requests in all: $(value "${both}" "d.seen.filter((r) => r.from === '${scout}').map((r) => r.path).join(' ')")"
+check "a sitemap was asked for like a typed address" "${seen}" \
+    "d.filter((r) => r.path === '/sitemap.xml').every((r) => !r.headers.some(([name]) => name.toLowerCase() === 'referer'))"
+check "the scout asked for nothing but the sitemaps and what a browser asks for by itself" "${seen}" \
+    "d.filter((r) => r.from === '${scout}').every((r) => r.path === '/favicon.ico' || r.path.includes('sitemap'))"
+check "no reader asked for a sitemap" "${seen}" \
+    "d.filter((r) => r.path.includes('sitemap')).every((r) => r.from === '${scout}')"
+check "the readers are two other addresses" "${seen}" \
+    "(() => { const readers = new Set(d.filter((r) => r.path.startsWith('/site/') || r.path.startsWith('/read/')).map((r) => r.from)); return readers.size === 2 && !readers.has('${scout}'); })()"
+echo "    the scout ${scout} made $(value "${seen}" "d.filter((r) => r.from === '${scout}').length") requests in all: $(value "${seen}" "d.filter((r) => r.from === '${scout}').map((r) => r.path).join(' ')")"
 
-# What the file disallows was never asked for.
-check "the page the file disallows was never asked for, by a fetch or by a crawl" "${both}" \
-    "!d.seen.some((r) => r.host === '${rules_host}' && r.path.startsWith('/site/private'))"
+# What a crawl's `deny` names was never asked for.
+check "the page the crawls deny was never asked for" "${seen}" \
+    "!d.some((r) => r.path.startsWith('/site/private'))"
 check "nor by going back to a page whose script had written it into the address bar, in either engine" "${both}" \
-    "d.run.views.length === 2 && d.run.views.every((v) => v.reached['/site/views/two'] === 'typed') && d.seen.filter((r) => r.host === '${rules_host}' && r.path === '/site/views').length === 2"
-check "a page the file allows was read by a persona of each engine" "${both}" \
-    "d.run.enforced.length === 2 && d.run.enforced.every((p) => d.seen.filter((r) => r.host === '${rules_host}' && r.path === '/site/a?reader=' + p.engine).length === 1)"
-echo "    the first fetch under the enforced name waited for the file: $(value "${summary}" "d.enforced.map((p) => p.engine + ' ' + p.allowed_ms + ' ms').join(', ')")"
+    "d.run.views.length === 2 && d.run.views.every((v) => v.reached['/site/views/two'] === 'typed') && d.seen.filter((r) => r.path === '/site/views').length === 2"
 
-echo "==> the crawls: the sitemap the file names, and no page the file disallows"
-check "each crawl read the file first and the sitemap it names, not the guess" "${summary}" \
-    "d.crawls.length === 2 && d.crawls.every((c) => c.sitemaps[0].url.endsWith('/robots.txt') && c.sitemaps[0].state === 'read' && c.sitemaps.some((m) => m.url.endsWith('/sitemaps/index.xml') && m.state === 'index') && !c.sitemaps.some((m) => m.url.endsWith('/sitemap.xml')))"
-check "nobody asked for the guess /sitemap.xml" "${both}" \
-    "!d.seen.some((r) => r.path === '/sitemap.xml')"
+echo "==> the crawls: the site's sitemaps, and no page they deny"
 check "each crawl counted the page it left out and read the others" "${summary}" \
-    "d.crawls.every((c) => c.skipped.robots_denied === 1 && c.pages.includes('/site/about') && c.pages.includes('/site/annex') && c.pages.includes('/site/a') && !c.pages.includes('/site/private'))"
-check "the sitemaps of each crawl were asked for by the scout, inside that crawl" "${both}" \
-    "d.run.crawls.every((c) => { const from = Date.parse(c.created_at), until = Date.parse(c.finished_at); const maps = d.seen.filter((r) => r.path.startsWith('/sitemaps/') && r.at >= from && r.at <= until); return maps.length >= 3 && maps.every((r) => r.from === '${scout}' && r.host === '${rules_host}'); })"
+    "d.crawls.length === 2 && d.crawls.every((c) => c.skipped.denied === 1 && c.pages.includes('/site/about') && c.pages.includes('/site/annex') && c.pages.includes('/site/a') && !c.pages.includes('/site/private'))"
+check "the sitemaps of each crawl were asked for by the scout, inside that crawl and before its pages" "${both}" \
+    "d.run.crawls.every((c) => { const from = Date.parse(c.created_at), until = Date.parse(c.finished_at); const mine = d.seen.filter((r) => r.at >= from && r.at <= until); const maps = mine.filter((r) => r.path.includes('sitemap')); const pages = mine.filter((r) => r.path.startsWith('/site/')); return maps.length >= 3 && pages.length > 0 && maps.every((r) => r.from === '${scout}') && pages.every((r) => r.at > maps[0].at); })"
 for index in 0 1; do
     echo "    $(value "${summary}" "'reader ' + d.crawls[${index}].engine + ': ' + d.crawls[${index}].sitemaps.map((m) => m.url.replace(/^.*8088/, '') + ' ' + m.state + ' ' + m.urls).join(', ') + '; pages ' + d.crawls[${index}].pages.join(' ') + '; skipped ' + JSON.stringify(d.crawls[${index}].skipped)")"
 done
 
-echo "==> the store: one scout for the site, one answer for the origin, the entries of the cache"
+echo "==> the store: one scout for the site, the entries of the cache"
 [ "$(psql "SELECT count(*) FROM site_scouts WHERE site = 'kage.test'")" -eq 1 ] || fail "the site has not exactly one scout: $(psql 'SELECT * FROM site_scouts')"
 [ "$(psql "SELECT count(*) FROM site_scouts")" -eq 1 ] || fail "more than one site has a scout"
-[ "$(psql "SELECT origin || ' ' || status || ' ' || unreachable::text FROM robots_cache")" = "${rules} 200 false" ] \
-    || fail "robots_cache is not the one answer: $(psql 'SELECT origin, status, unreachable FROM robots_cache')"
 [ "$(psql "SELECT count(*) FROM response_cache")" -eq 4 ] || fail "the cache does not hold the four results that named a lifetime: $(psql 'SELECT url_key FROM response_cache')"
 [ "$(psql "SELECT count(*) FROM results WHERE cached")" -eq 2 ] || fail "not exactly two results were served from the cache"
 [ "$(psql "SELECT count(*) FROM results WHERE cached AND cached_at IS NULL")" -eq 0 ] || fail "a cached result does not say since when"
-[ "$(psql "SELECT count(*) FROM requests WHERE api_key_id IS NULL AND spec ->> 'robots' = 'true'")" -eq 1 ] \
-    || fail "the request for robots.txt is not Kage's own, or there is more than one"
 
-echo "==> /metrics: the cache, robots.txt and extraction"
+echo "==> /metrics: the cache and extraction"
 call GET /metrics "${admin}"
 expect 200 "GET /metrics"
 metrics="${scratch}/metrics"
@@ -290,13 +262,11 @@ sample() {
 }
 [ "$(sample kage_cache_requests_total 'result="hit"')" = 2 ] || fail "two requests were answered from the cache: $(grep '^kage_cache_requests_total' "${metrics}")"
 [ "$(sample kage_cache_requests_total 'result="stored"')" = 4 ] || fail "four results were put into the cache: $(grep '^kage_cache_requests_total' "${metrics}")"
-[ "$(sample kage_robots_requests_total 'result="file"')" = 1 ] || fail "one robots.txt was brought: $(grep '^kage_robots_requests_total' "${metrics}")"
-[ "$(sample kage_robots_denied_total 'reason="rule"')" = 2 ] || fail "two fetches were denied by a rule: $(grep '^kage_robots_denied_total' "${metrics}")"
 grep --quiet '^kage_extract_duration_seconds_count ' "${metrics}" || fail "no sample of kage_extract_duration_seconds in /metrics"
-grep --quiet '^kage_crawl_skipped_total{.*reason="robots_denied"' "${metrics}" \
-    || fail "nothing counted as skipped for robots_denied: $(grep '^kage_crawl_skipped_total' "${metrics}")"
-keep metrics-extract.txt "$(grep --extended-regexp '^kage_(cache_|robots_|extract_|crawl_skipped)' "${metrics}")"
-echo "    $(grep --extended-regexp '^kage_(cache_requests|robots_requests|robots_denied)_total' "${metrics}" | tr '\n' ' ')"
+grep --quiet '^kage_crawl_skipped_total{.*reason="denied"' "${metrics}" \
+    || fail "nothing counted as skipped for denied: $(grep '^kage_crawl_skipped_total' "${metrics}")"
+keep metrics-extract.txt "$(grep --extended-regexp '^kage_(cache_|extract_|crawl_skipped)' "${metrics}")"
+echo "    $(grep --extended-regexp '^kage_(cache_requests|crawl_skipped)_total' "${metrics}" | tr '\n' ' ')"
 
 echo "==> a page cannot stop a sidecar (F103)"
 chromium="$("${compose[@]}" ps --quiet browser-chromium)"

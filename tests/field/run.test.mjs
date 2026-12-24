@@ -23,7 +23,7 @@ const JOB = '01900000-0000-7000-8000-0000000000b0';
 const hour = new Date().getUTCHours();
 const ZONE = hour === 12 ? 'Etc/UTC' : hour < 12 ? `Etc/GMT-${12 - hour}` : `Etc/GMT+${hour - 12}`;
 const hoursOn = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
-const ENTRY = { min_level: 3, pacing: 'human', pacing_locked: true, behavior_locked: true, robots: 'enforce', active_hours: 'enforce', retries: 2, breaker_threshold: 5 };
+const ENTRY = { min_level: 3, pacing: 'human', pacing_locked: true, behavior_locked: true, active_hours: 'enforce', retries: 2, breaker_threshold: 5 };
 
 let dir;
 let sites;
@@ -97,7 +97,7 @@ async function field(args, { items = [page(0)], cooldowns = [], cooledBefore = [
     if (path === `/v1/admin/personas/${PERSONA}`) {
       return [200, { id: PERSONA, state: 'active', ready: true, engine: 'firefox', country: 'FR', claimed_os: 'windows', cooldowns: calls.includes('POST /v1/jobs') ? cooldowns : cooledBefore }];
     }
-    if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, ...(sites.sites[0].control ? { robots: 'report' } : {}), countries: ['FR'], engines: ['firefox'] } }];
+    if (path.startsWith('/v1/policies/domains/')) return [200, { policy: { ...ENTRY, countries: ['FR'], engines: ['firefox'] } }];
     if (path === '/v1/sessions') return [201, { id: 'the-session', persona: { id: PERSONA, engine: 'firefox', country: 'FR' } }];
     if (path.startsWith('/v1/sessions/')) return [204, null];
     if (path === '/v1/jobs') return [201, { id: JOB, state: 'queued', created_at: new Date().toISOString() }];

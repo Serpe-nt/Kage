@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # QA http topic: writes /target/qa/runs/$1/extra.yaml giving the responder 40
 # more names (r1..r40.rb.qa.test, on 8091 and 8092) that the proxies relay,
-# for robots.txt work that needs a fresh origin per case; then recreates the
+# for work that needs a fresh origin per case; then recreates the
 # responder and the proxies. Usage: bash extra.sh STACK
 set -euo pipefail
 s="$1"
