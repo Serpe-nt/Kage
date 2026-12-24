@@ -111,12 +111,10 @@ pub struct CapturedTls {
     pub alpn: Vec<String>,
     /// The bodies of the extensions whose content does not change between
     /// connections, in hex, by type
-    /// ([`crate::echo::clienthello::STABLE_BODIES`]). Empty in a capture
-    /// recorded before 2.2.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// ([`crate::echo::clienthello::STABLE_BODIES`]).
     pub extension_bodies: BTreeMap<String, String>,
     /// What of the GREASE `encrypted_client_hello` is not random per
-    /// connection. `None` in a capture recorded before 2.2.
+    /// connection. `None` for a browser that sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ech: Option<CapturedEch>,
 }
@@ -547,7 +545,7 @@ mod tests {
         "ja4": "t13d1516h2_8daaf6152771_d8a2da3f94cd", "ja4_r": "t13d1516h2_x_y",
         "version": "13", "sni": "echo.kage.test", "alpn": ["h2", "http/1.1"],
         "ciphers": ["1301"], "extensions": ["0000"], "groups": ["001d"],
-        "signature_algorithms": ["0403"], "key_shares": ["001d"]
+        "signature_algorithms": ["0403"], "key_shares": ["001d"], "extension_bodies": {}
       },
       "http2": {
         "akamai": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
