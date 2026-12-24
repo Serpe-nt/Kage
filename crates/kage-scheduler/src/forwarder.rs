@@ -732,6 +732,9 @@ struct MeterState {
     /// a `5xx`: its exit could not reach the target (QA round four's
     /// guard-03).
     unreached: HashMap<Unrelayed, Instant>,
+    /// When each caller's proxy last refused the provider's credential for a
+    /// tunnel to each target: nothing went to the target (F450).
+    login_refused: HashMap<Unrelayed, Instant>,
 }
 
 /// The tunnels of one caller to one target ([`Meter::open_tunnel`]).
@@ -926,6 +929,35 @@ impl Meter {
                 .get(&(caller, host.to_ascii_lowercase(), port))
                 .is_some_and(|at| *at >= since)
         })
+    }
+
+    /// Notes that a caller's proxy refused the provider's credential for its
+    /// tunnel to `host`:`port` (`407`), besides what
+    /// [`Meter::note_unrelayed`] notes of it: no tunnel was opened, so
+    /// nothing went to the target. Of another failure of the proxy that is
+    /// not certain, and a plain request's `407` may be the site's own (F450).
+    pub fn note_login_refused(&self, caller: Caller, host: &str, port: u16) {
+        let now = Instant::now();
+        let mut state = self.state();
+        state
+            .login_refused
+            .retain(|_, at| now.duration_since(*at) < UNRELAYED_KEPT);
+        state
+            .login_refused
+            .insert((caller, host.to_ascii_lowercase(), port), now);
+    }
+
+    /// Whether the proxy of `caller` refused the provider's credential for a
+    /// tunnel to `host`:`port` at `since` or later, and no tunnel of the
+    /// caller to it was open since then: the target was asked for nothing
+    /// (F450).
+    pub fn kept_out_since(&self, caller: Caller, host: &str, port: u16, since: Instant) -> bool {
+        let refused = self
+            .state()
+            .login_refused
+            .get(&(caller, host.to_ascii_lowercase(), port))
+            .is_some_and(|at| *at >= since);
+        refused && !self.relayed_since(caller, [(host, port)], since)
     }
 
     /// Notes that the forwarder refused a credential that names `caller`
@@ -2295,6 +2327,11 @@ impl Forwarder {
         .map_err(|_| Refused::Upstream("the proxy did not answer the tunnel".to_owned()))?
         .map_err(failed)?;
         self.meter.add_for(payer, 0, answer.len() as u64);
+        if status == 407 {
+            // Before the client hears of it, whose attempt then ends and is
+            // looked up here.
+            self.meter.note_login_refused(caller, host, port);
+        }
         // The proxy's own answer goes to the client as it came: a refusal
         // of the proxy is a failed tunnel to the browser.
         client.write_all(&answer).await.map_err(gone)?;

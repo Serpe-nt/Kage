@@ -50,6 +50,7 @@ struct ProxyShared {
     routes: Mutex<HashMap<String, SocketAddr>>,
     seen: Mutex<Vec<Seen>>,
     up: AtomicBool,
+    login: AtomicBool,
     refused: AtomicUsize,
     /// Bytes received from clients and sent to them, tunnels included.
     bytes_in: AtomicU64,
@@ -109,6 +110,7 @@ impl TestProxy {
             routes: Mutex::new(HashMap::new()),
             seen: Mutex::new(Vec::new()),
             up: AtomicBool::new(true),
+            login: AtomicBool::new(true),
             refused: AtomicUsize::new(0),
             bytes_in: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),
@@ -194,6 +196,11 @@ impl TestProxy {
             self.shared.bytes_in.load(Ordering::SeqCst),
             self.shared.bytes_out.load(Ordering::SeqCst),
         )
+    }
+
+    /// Refuses the provider's credential from now on, or takes it again.
+    pub fn refuse_login(&self, refuse: bool) {
+        self.shared.login.store(!refuse, Ordering::SeqCst);
     }
 
     /// Takes the proxy down (connections are closed at once) or up again.
@@ -285,7 +292,8 @@ async fn serve(mut client: TcpStream, shared: &ProxyShared) -> std::io::Result<(
         name.eq_ignore_ascii_case("proxy-authorization")
             .then(|| value.trim().to_owned())
     });
-    if authorization.as_deref() != Some(shared.expected.as_str()) {
+    let known = authorization.as_deref() == Some(shared.expected.as_str());
+    if !known || !shared.login.load(Ordering::SeqCst) {
         shared.refused.fetch_add(1, Ordering::SeqCst);
         return answer(
             &mut client,
