@@ -7,8 +7,9 @@
 //!
 //! An attempt is stored before this is written down. A server that goes
 //! away in between leaves it to whoever takes the request up again, from
-//! what is stored of the attempt, and a page is counted once
-//! ([`Pipeline::read_before`]). Of a flow it is written down before its
+//! what is stored of the attempt, and a page is counted once for each
+//! attempt, whoever counts it and however late (F396,
+//! [`Pipeline::read_before`]). Of a flow it is written down before its
 //! persona is given back, also when the attempt could not be stored yet and
 //! is tried again: until it is, only this says what the persona read (F398).
 //! What was stored of a flow is the way of the
@@ -50,15 +51,15 @@ impl Pipeline {
         course: &Course,
         read: &[Url],
     ) -> Result<(), SchedulerError> {
-        let Some(persona) = course.last_persona.as_ref().map(|persona| persona.id) else {
+        let Some(attempt) = course.attempts.last() else {
             return Ok(());
         };
         let hosts = elsewhere(course, read);
         let mut steps = Steps::default();
-        self.read_there(&mut steps, course, persona, &hosts).await
+        self.read_there(&mut steps, course, attempt, &hosts).await
     }
 
-    /// The same for the flow `persona` just ran: every page its tab went to,
+    /// The same for the flow that `attempt` just ran: every page its tab went to,
     /// whichever step sent it there, and the tabs its page opened (whether one
     /// of those was answered is not reported: it counts as read). The
     /// sites its steps name are its own, counted when it began.
@@ -66,54 +67,49 @@ impl Pipeline {
         &self,
         steps: &mut Steps,
         course: &Course,
-        persona: PersonaId,
+        attempt: &Attempt,
         output: &AttemptOutput,
     ) -> Result<(), SchedulerError> {
         if kept_nothing(output.outcome(), output.reason.as_deref()) {
             return Ok(());
         }
         let hosts = elsewhere(course, &read_by_flow(output, &course.order.url));
-        self.read_there(steps, course, persona, &hosts).await
+        self.read_there(steps, course, attempt, &hosts).await
     }
 
     /// The same for the attempts a request had before it was taken up again.
-    /// A host whose page was counted when the attempt was made, or by an
-    /// earlier claim, has seen the persona since the attempt began and is
-    /// not counted again. An attempt older than `egress.scout_quarantine`
+    /// An attempt older than `egress.scout_quarantine`
     /// keeps nobody from scouting any more: its persona may be the site's
     /// scout again.
     pub(super) async fn read_before(&self, course: &Course) -> Result<(), SchedulerError> {
         for attempt in &course.attempts {
-            let Some(persona) = attempt.persona_id else {
-                continue;
-            };
             if attempt.finished_at < self.lately() {
                 continue;
             }
-            for (host, site) in elsewhere(course, &read_by(attempt)) {
-                self.backend()
-                    .read_since(persona, &host, attempt.started_at, attempt.finished_at)
-                    .await?;
-                self.no_scout_of(course, persona, &site).await?;
-            }
+            let hosts = elsewhere(course, &read_by(attempt));
+            let mut steps = Steps::default();
+            self.read_there(&mut steps, course, attempt, &hosts).await?;
         }
         Ok(())
     }
 
-    /// Counts a page of each of `hosts` that `persona` read just now, and
-    /// takes it off as the scout of their sites. In this order: a choice of
-    /// a site's scout made in between finds the persona among the readers
-    /// and leaves it alone.
+    /// Counts a page of each of `hosts` that the persona of `attempt` read in
+    /// it, and takes it off as the scout of their sites (at level 0 there is
+    /// no persona). In this order: a choice of a site's scout made in between
+    /// finds the persona among the readers and leaves it alone.
     async fn read_there(
         &self,
         steps: &mut Steps,
         course: &Course,
-        persona: PersonaId,
+        attempt: &Attempt,
         hosts: &[Elsewhere],
     ) -> Result<(), SchedulerError> {
-        let at = self.now();
+        let Some(persona) = attempt.persona_id else {
+            return Ok(());
+        };
+        let of = (attempt.id, attempt.finished_at);
         for (host, site) in hosts {
-            steps.once(self.backend().led(persona, host, at)).await?;
+            steps.once(self.backend().led(persona, host, of)).await?;
             steps.once(self.no_scout_of(course, persona, site)).await?;
         }
         Ok(())

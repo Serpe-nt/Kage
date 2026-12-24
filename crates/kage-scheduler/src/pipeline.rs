@@ -53,6 +53,10 @@
 //! it stopped: its earlier attempts stay in the record and count toward
 //! the retry budget.
 //!
+//! A flow that acted (clicked, typed, pressed a key or selected) is never made
+//! again, by this process or another, whatever ended it (D63, ADR 0026): what
+//! says so is written before its first such input ([`Backend::acted_at`]).
+//!
 //! # A server that stops
 //!
 //! [`Pipeline::wind_down`] waits for the attempts that are under way,
@@ -117,9 +121,8 @@ use crate::SchedulerError;
 use crate::archive::{Archive, Archived, Keep};
 use crate::backend::Backend;
 use crate::executor::{
-    ANSWER_TOO_LARGE, Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish,
-    CONTEXT_BUSY, CONTEXT_CONFLICT, FLOW_INTERRUPTED, FLOW_STEP_FAILED, FlowPlan, PROXY_REFUSED,
-    PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits, TAB_CLOSED, TOO_MANY_REDIRECTS,
+    Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
+    CONTEXT_CONFLICT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits,
     default_capture, default_wait, found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
@@ -127,6 +130,11 @@ use crate::metrics;
 use crate::scheduler::{Grant, PlainGrant, Scheduler};
 use crate::scout::{Desk, ScoutSettings};
 use crate::verdicts::Verdicts;
+
+/// Why a flow is not run again that would have been: it had clicked, typed,
+/// pressed a key or selected, and nothing of that is sent twice by itself
+/// (D63). A result's reason only; its attempt says what stopped it.
+pub const FLOW_ACTED: &str = "flow_acted";
 
 /// One fetch as a caller asks for it.
 #[derive(Debug, Clone)]
@@ -174,6 +182,9 @@ pub struct FetchOrder {
     pub api_key: Option<ApiKeyId>,
     /// The job the fetch belongs to.
     pub job: Option<JobId>,
+    /// The lease that job is held under: a flow of a job acts only while it
+    /// is (F388).
+    pub lease: Option<Lease>,
     /// The caller's session.
     pub session: Option<SessionId>,
     /// The personas that read the domain for the job the fetch belongs to,
@@ -249,6 +260,7 @@ impl FetchOrder {
             max_body_bytes: None,
             api_key: None,
             job: None,
+            lease: None,
             session: None,
             visitors: None,
             patience: None,
@@ -1002,6 +1014,8 @@ struct Course {
     /// holder may write it: a request ended without an answer of the
     /// site's ([`Pipeline::abandon`]; QA round four F249, review of #113).
     fence: Option<Lease>,
+    /// Since when the request's flow may have acted (F388).
+    acted: Option<DateTime<Utc>>,
     /// Whether the request was taken up again: a job's item after a wait,
     /// a pause or a restart. A refusal it meets was counted, if at all,
     /// when it first met one.
@@ -1070,14 +1084,39 @@ impl Course {
             .is_some_and(|last| last.reason.as_deref() == Some(INTERRUPTED))
     }
 
-    /// Whether this is a flow taken up again that ran to its end before:
-    /// its last stored attempt is one that would not have been made again.
-    /// Its result was never written, and it is not run again for that,
-    /// whatever is left of its retries: its clicks and forms were sent
-    /// (F374).
-    fn flow_ran(&self) -> bool {
-        let last = self.attempts.last();
-        self.order.flow.is_some() && self.last.is_none() && last.is_some_and(ended_for_good)
+    /// What the request ends with after the attempt that `ruling` is of;
+    /// `None` when another follows. After a flow that acted none does,
+    /// whatever ended it (D63): where only that forbids another, it is the
+    /// reason, beside the outcome that stopped the flow.
+    fn end_after(&self, ruling: &Ruling) -> Option<(Outcome, Option<String>)> {
+        if self.ends_by(ruling) {
+            return Some(self.standing());
+        }
+        let (outcome, _) = self.standing();
+        self.acted.map(|_| (outcome, Some(FLOW_ACTED.to_owned())))
+    }
+
+    /// What a request taken up again ends with though it has retries left:
+    /// its last attempt failed and was not to be made again (F455). A page
+    /// that was read, or a flow that only read, is asked for again: nobody has
+    /// what was read. `None` once this run made an attempt.
+    fn ended_before(&self) -> Option<(Outcome, Option<String>)> {
+        let last = self.attempts.last().filter(|_| self.last.is_none())?;
+        (last.is_final && !last.outcome.is_success()).then(|| self.standing())
+    }
+
+    /// What a flow taken up again ends with that had acted: as
+    /// [`Self::ended_before`], else with `flow_acted`, beside the outcome of
+    /// the attempt it acted in where that is stored and failed.
+    fn acted_before(&self) -> Option<(Outcome, Option<String>)> {
+        let acted = self.acted?;
+        let stopped = self
+            .attempts
+            .last()
+            .filter(|last| last.finished_at >= acted && !last.outcome.is_success())
+            .map_or(Outcome::ProviderError, |last| last.outcome);
+        let why = || (stopped, Some(FLOW_ACTED.to_owned()));
+        Some(self.ended_before().unwrap_or_else(why))
     }
 
     /// Whether the crawl's `deny` patterns name `url`.
@@ -1102,33 +1141,6 @@ impl Course {
             (None, None) => (Outcome::ProviderError, None),
         }
     }
-}
-
-/// The walls of `policies/block-signatures.yaml` that no other persona is
-/// sent to: they ask for a login, a consent or a script engine.
-const FINAL_WALLS: [&str; 3] = ["login_wall", "consent_wall", "js_required"];
-
-/// Whether a stored attempt of a flow ended in a way that no other persona
-/// would change, which its record does not say in so many words: a success,
-/// an address that is refused, a step that failed on a page, a tab that
-/// closed, a flow cut off once it had acted, one whose answer was too large,
-/// or one of [`FINAL_WALLS`].
-fn ended_for_good(attempt: &Attempt) -> bool {
-    let reason = attempt.reason.as_deref();
-    let wall = attempt.block.as_ref();
-    !attempt.outcome.is_retryable()
-        || reason.is_some_and(|reason| {
-            [
-                FLOW_STEP_FAILED,
-                TAB_CLOSED,
-                FLOW_INTERRUPTED,
-                ANSWER_TOO_LARGE,
-                TOO_MANY_REDIRECTS,
-                PROXY_REFUSED,
-            ]
-            .contains(&reason)
-        })
-        || wall.is_some_and(|wall| FINAL_WALLS.contains(&wall.block_type.as_str()))
 }
 
 /// The writes that book one attempt. One that was made is not made again when
@@ -1461,6 +1473,11 @@ impl Pipeline {
         } else {
             self.former_exits(sites.cloned().collect()).await?
         };
+        let acted = if resumed && order.flow.is_some() {
+            self.backend().acted_at(id).await?
+        } else {
+            None
+        };
         let course = Course {
             former_exits,
             progress,
@@ -1486,6 +1503,7 @@ impl Pipeline {
             flight: None,
             cancel: None,
             fence: None,
+            acted,
             resumed,
         };
         // What the attempts before this claim were led to may not have been
@@ -1727,17 +1745,21 @@ impl Pipeline {
                 .await?,
             );
         }
-        // A request that was taken up again with nothing left of its
-        // budget ends with what its last attempt reached, and so does a
-        // flow that ran to its end.
-        if !course.progress.attempts_left() || course.flow_ran() {
-            let (outcome, reason) = course.standing();
+        // A flow that acted is not run again (D63), and a request that was
+        // taken up again with nothing left of its budget ends with what its
+        // last attempt reached.
+        let spent = || (!course.progress.attempts_left()).then(|| course.standing());
+        if let Some((outcome, reason)) = course.acted_before().or_else(spent) {
             return finished(self.conclude(course, outcome, reason, None).await?);
         }
         let mut course = match Box::pin(self.before(course, stop.as_ref())).await? {
             Ok(course) => course,
             Err(ran) => return Ok(ran),
         };
+        // Once it is known that it was led nowhere it may not go.
+        if let Some((outcome, reason)) = course.ended_before() {
+            return finished(self.conclude(course, outcome, reason, None).await?);
+        }
         if course.order.level == Level::Plain {
             return Box::pin(self.run_plain(course, stop)).await;
         }
@@ -1807,8 +1829,7 @@ impl Pipeline {
                 Ok(course) => course,
                 Err(ran) => return Ok(ran),
             };
-            if course.ends_by(&ruling) {
-                let (outcome, reason) = course.standing();
+            if let Some((outcome, reason)) = course.end_after(&ruling) {
                 return finished(self.conclude(course, outcome, reason, None).await?);
             }
             course.retry = Some(self.retry_pause(&course));
@@ -2535,6 +2556,9 @@ impl Pipeline {
             let verdict = AttemptVerdict::of(&output.classification);
             course.progress.record(Some(persona.id), verdict)
         };
+        if output.acted {
+            course.acted = Some(started_at);
+        }
 
         // What the persona answers for, on the site that showed it: a flow
         // that ended on another site than its first met that site's wall,
@@ -2565,6 +2589,7 @@ impl Pipeline {
                 .as_ref()
                 .and_then(|behavior| behavior.patience)
                 .and_then(|patience| u64::try_from(patience.as_millis()).ok()),
+            is_final: course.ends_by(&ruling),
         };
         // Counted before it is written down: it was made whether its record
         // is taken or not, as that of a worker whose job another claim took
@@ -2608,8 +2633,8 @@ impl Pipeline {
         // A write that did not reach the database is tried again beside what
         // follows, not before it: each try may wait long for a locked table,
         // and the persona is not kept that long (F398).
-        let again =
-            ended_for_good(&attempt) && matches!(&saved, Err(error) if error.is_store_away());
+        let over = course.end_after(&ruling).is_some();
+        let again = over && matches!(&saved, Err(error) if error.is_store_away());
         let write = async {
             match saved {
                 Err(error) if again => self.save_run(&attempt, error).await,
@@ -2648,7 +2673,7 @@ impl Pipeline {
                     .await;
                 let led = match (&settled, &course.order.flow) {
                     (Ok(_), Some(_)) => {
-                        self.read_in_a_flow(&mut steps, course, persona.id, &output)
+                        self.read_in_a_flow(&mut steps, course, &attempt, &output)
                             .await
                     }
                     _ => Ok(()),
@@ -2692,7 +2717,7 @@ impl Pipeline {
         let unbooked = settled.as_ref().err().or(led.as_ref().err());
         if let Some(error) = unbooked
             && course.order.flow.is_some()
-            && course.ends_by(&ruling)
+            && over
         {
             tracing::error!(request = %attempt.request_id, persona = %persona.id, %error, "what a flow's attempt says of its persona is lost: it could not be stored");
         } else {
@@ -2758,10 +2783,11 @@ impl Pipeline {
         Ok(view.map(|view| view.network))
     }
 
-    /// Tries the write of a flow's attempt again that ended for good and
+    /// Tries the write of a flow's attempt again after which none follows and
     /// whose first write failed with `error`, as the database could not be
-    /// reached: a flow that is not known to have run is run again, clicks and
-    /// forms included (F374). Any other attempt is made again anyway. The
+    /// reached: a flow that is not known to have run is run again, or ends
+    /// without what stopped it where it acted (F374, F388). Any other attempt
+    /// is made again anyway. The
     /// persona does not wait for this: each try may wait as long for a locked
     /// table as the first (F398).
     async fn save_run(
@@ -2863,6 +2889,7 @@ impl Pipeline {
             seed: None,
             reason: output.reason.clone(),
             patience_ms: None,
+            is_final: course.ends_by(&ruling),
         };
         // Counted whether its record is taken or not (F268).
         note(&attempt, Level::Plain, &course.domain, None, &output);
@@ -2914,6 +2941,7 @@ impl Pipeline {
             judged_bytes: Some(self.body_limit(None)),
             hop_rules: Some(self.hop_rules(course, Some(persona.id))),
             flow: course.order.flow.clone(),
+            lease: course.order.lease,
             arrival: arrival_of(course, dispatch.render),
             tab: course.order.tab.clone(),
             // The recognisers in force now: a reload reaches the next
@@ -3083,28 +3111,7 @@ fn pick_plain_exit(site: &str, exits: &[ProxyId]) -> Option<ProxyId> {
 mod tests {
     use kage_core::schedule::retry::Unmade;
 
-    use super::{
-        CONTEXT_BUSY, CONTEXT_CONFLICT, FINAL_WALLS, REDIRECT_SCOUT, STORE_UNAVAILABLE, unmade_by,
-    };
-
-    /// F374: the walls a flow is not run again for are those the shipped
-    /// signatures never retry.
-    #[test]
-    fn the_final_walls_are_those_of_the_shipped_signatures() {
-        let shipped = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../policies/block-signatures.yaml"
-        ));
-        let mut never: Vec<&str> = shipped
-            .split("\n  - id: ")
-            .filter(|rule| rule.contains("\n    retryable: false\n"))
-            .filter_map(|rule| rule.split("\n    type: ").nth(1)?.lines().next())
-            .collect();
-        never.sort_unstable();
-        let mut walls = FINAL_WALLS;
-        walls.sort_unstable();
-        assert_eq!(never, walls);
-    }
+    use super::{CONTEXT_BUSY, CONTEXT_CONFLICT, REDIRECT_SCOUT, STORE_UNAVAILABLE, unmade_by};
 
     /// An attempt never made says why, and counts against nothing: a busy
     /// context, one open with other parameters, a cookie jar the database

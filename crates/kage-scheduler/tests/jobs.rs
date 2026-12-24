@@ -526,6 +526,51 @@ async fn a_request_that_is_taken_up_again_keeps_its_attempts_and_its_budget() {
     world.shut_down().await;
 }
 
+/// F455: the server went away between a page's attempt and its result. One
+/// that failed for good is not asked for again, though it has retries left; one
+/// that was read is, as nobody has what was read.
+#[tokio::test(start_paused = true)]
+async fn a_page_that_failed_for_good_is_not_asked_for_again_after_a_restart() {
+    let mut world = World::with(6, false, DEFAULT_DOMAINS, &[]);
+    let mut wall = blocked(Outcome::SoftBlock, 1.0);
+    wall.classification.retryable = false;
+    world.script.then(wall);
+    let made = world.pipeline.fetch(page("https://shop.example/a")).await;
+    let made = made.unwrap();
+    assert_eq!(made.outcome, Outcome::SoftBlock);
+    assert_eq!(made.attempts.len(), 1);
+    assert!(made.attempts[0].is_final);
+
+    let mut seen = world.script.seen().len();
+    let read = Attempt {
+        outcome: Outcome::Ok,
+        block: None,
+        status: Some(200),
+        ..made.attempts[0].clone()
+    };
+    for (attempt, ends, asked) in [
+        (made.attempts[0].clone(), Outcome::SoftBlock, 0),
+        (read, Outcome::Ok, 1),
+    ] {
+        let request = RequestId::new();
+        let earlier = Attempt {
+            request_id: request,
+            ..attempt
+        };
+        let order = page("https://shop.example/a");
+        let again = world
+            .pipeline
+            .fetch_for_job(request, order, Some(vec![earlier]), never().1)
+            .await
+            .unwrap();
+        let again = finished(again);
+        assert_eq!(again.outcome, ends, "{:?}", again.reason);
+        seen += asked;
+        assert_eq!(world.script.seen().len(), seen, "{ends:?}");
+    }
+    world.shut_down().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_synchronous_fetch_that_outlasted_its_wall_time_waits_like_a_job() {
     // One persona, so that the retry after its block has nobody to go to
