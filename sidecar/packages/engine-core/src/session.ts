@@ -24,6 +24,7 @@ import {
   type EntryReport,
   type ExportStateRequest,
   type ExportStateResponse,
+  type FlowAction,
   type FlowEvent,
   type FlowRequest,
   type ImportStateRequest,
@@ -122,6 +123,13 @@ import {
   type FlowHost,
   type PageMark,
 } from './flow/executor.js';
+import {
+  INPUT_LOST,
+  givesInput,
+  inputLost,
+  inputSeenExpression,
+  type InputSeen,
+} from './flow/input-reached.js';
 import { urlMatcher } from './flow/url-glob.js';
 import {
   ADDRESS_LIMIT,
@@ -1488,6 +1496,10 @@ const ERROR_PAGE_LOOK_MS = 100;
  */
 const APP_LINK_HOLD_MS = 3000;
 
+/** How long a page may take to say that it got a step's input, and the rest between two looks (F413). */
+const INPUT_SEEN_MS = 1000;
+const INPUT_LOOK_MS = 50;
+
 /**
  * How far a page has loaded, or that a service worker serves it: Firefox's
  * driver tells of what such a worker holds back only once it answered.
@@ -1792,6 +1804,11 @@ interface FlowTabs {
   readonly closeByHand: (what: InTheWay) => Promise<boolean>;
   /** The closing of the browser's file window that goes on: one at a time, as a second key would be the page's (F292). */
   closing: Promise<void> | null;
+  /**
+   * Whether a page of the flow opened an app's link, as Chrome announces it:
+   * its question may lie over the tab from then on, whatever page comes (F413).
+   */
+  openedApp: boolean;
 }
 
 export class PageSession {
@@ -2126,6 +2143,7 @@ export class PageSession {
           what,
         ),
       closing: null,
+      openedApp: false,
     };
     return tabs;
   }
@@ -2452,6 +2470,60 @@ export class PageSession {
     if (closed) {
       tabs.back();
     }
+  }
+
+  /** What the page says of the input it was given; `null` where it does not say it at once. */
+  private async inputSeen(selector: string | null): Promise<InputSeen | null> {
+    if (this.awaited() !== null) {
+      return null;
+    }
+    const seen = await Promise.race([
+      this.page.evaluate<InputSeen | null>(inputSeenExpression(selector)),
+      sleep(INPUT_SEEN_MS).then(() => null),
+    ]).catch(() => null);
+    return typeof seen?.born === 'number' ? seen : null;
+  }
+
+  /**
+   * As {@link FlowHost.watchInput}: only in Chrome, and only once a page of
+   * the flow opened an app's link. No other step asks a page anything for it.
+   *
+   * @param hand what the hand did so far: a tab with nothing to go back to is sent no key, and a
+   *   scroll whose time is over turns no wheel.
+   */
+  private async watchInput(
+    tabs: FlowTabs,
+    action: FlowAction,
+    hand: () => BehaviorCounts,
+  ): Promise<((thrown?: unknown) => Promise<string | null>) | null> {
+    if (!tabs.openedApp || this.parts.driver.appLinksUntold === true || !givesInput(action)) {
+      return null;
+    }
+    const selector = 'selector' in action ? (action.selector ?? null) : null;
+    const before = await this.inputSeen(selector);
+    if (before === null) {
+      return null;
+    }
+    const { keys, notches } = hand();
+    return async (thrown) => {
+      if (
+        (action.action === 'back' && hand().keys === keys) ||
+        (action.action === 'scroll' && (action.human ?? true) && hand().notches === notches)
+      ) {
+        return null;
+      }
+      const until = Date.now() + INPUT_SEEN_MS;
+      for (;;) {
+        const after = await this.inputSeen(selector);
+        if (after === null || !inputLost(action, before, after, thrown)) {
+          return null;
+        }
+        if (Date.now() >= until) {
+          return INPUT_LOST;
+        }
+        await sleep(INPUT_LOOK_MS);
+      }
+    };
   }
 
   /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
@@ -2817,7 +2889,12 @@ export class PageSession {
         if (live()) {
           this.received(failed);
           if (this.asksDocument(failed)) {
-            this.document.openedApp ||= !/^https?:/i.test(failed.url());
+            if (!/^https?:/i.test(failed.url())) {
+              this.document.openedApp = true;
+              if (this.flowTabs !== null) {
+                this.flowTabs.openedApp = true;
+              }
+            }
             if (this.leaving?.chain === this.beganWith(failed)) {
               // Its page comes no more, where the tab does not show it yet.
               this.leaving.answered = false;
@@ -7089,6 +7166,8 @@ export class PageSession {
       screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),
       pdf: (options) => snapshot({ ...nothing, pdf: options }, null),
       keepFront: (withinMs) => this.keepFront(withinMs),
+      watchInput: (action) =>
+        this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
       openedTabs: () => this.openedTabs(),
       unansweredNavigation: (stepBegan) => {
         // On Firefox too, whose reads did not wait for it (F235).

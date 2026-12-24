@@ -760,6 +760,28 @@ navigator.serviceWorker.register('/opens-app-worker.js', { scope: '/opens-app' }
       ),
     );
   },
+  // A page with a link to an app, whose question Chrome shows over it (F413):
+  // things to click, to type in, to choose from and to point at, a frame of its
+  // own site and one of another, one of each that goes as it is pressed, and a button
+  // far below. It writes down the
+  // presses, keys and turns of the wheel it hears of, where that moves nothing.
+  '/asks-app': (req, res) =>
+    html(
+      res,
+      page(
+        'Asks for an app',
+        `<p id="heard" style="height:4em;overflow:hidden"></p><p><a id="app" href="zoommtg://join.example/join?confno=1">Open it</a> <button id="off" disabled>Not now</button></p>
+<p><input id="q"> <select id="s"><option value="1">one</option><option value="2">two</option><option value="3">three</option></select></p>
+<iframe id="own" src="/landing" width="300" height="90"></iframe> <iframe id="other" src="http://other.localhost:${req.socket.localPort}/landing" width="300" height="90"></iframe>
+<iframe id="going" srcdoc="<!doctype html><title>Goes</title><p>Close</p><script>addEventListener('pointerdown', () => frameElement.remove());</script>" width="300" height="90"></iframe>
+<iframe id="hides" src="http://other.localhost:${req.socket.localPort}/asks-app/hides" width="300" height="90"></iframe>
+<div style="height:3000px"></div><button id="far">Far below</button>
+<script>addEventListener('message', () => { document.getElementById('hides').style.display = 'none'; });
+for (const type of ['pointerdown', 'keydown', 'keyup', 'wheel']) addEventListener(type, (event) => { document.getElementById('heard').textContent += type + (event.key ? ':' + event.key : '') + ' '; }, { capture: true, passive: true });</script>`,
+      ),
+    ),
+  '/asks-app/hides': (_req, res) =>
+    html(res, page('Hides', `<p>Close</p><script>addEventListener('pointerdown', () => parent.postMessage('hide', '*'));</script>`)),
   // The worker of `/opens-app?worker=`.
   '/opens-app-worker.js': (_req, res) =>
     send(

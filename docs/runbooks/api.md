@@ -1010,6 +1010,15 @@ A flow is a script of steps in one browser, by one persona:
   for it (`an address of more than 8192
   characters at https://ads.example`). To read
   what such a link points to, `goto` its address.
+- A click on a link to an app (`tel:`, `zoommtg:`) is `ok`, and in a Chrome
+  persona it is as a rule the last thing a flow does by hand: the browser asks
+  over the page whether to open the app, and no later click, key or scroll
+  reaches the tab, also after a `goto` (F413). The next such step fails, but
+  for a few of which the page cannot tell, with
+  `the page got none of this step's input: …`. The steps that only read still
+  work, and so do `goto`, and `type` and `select` with `human: false`. Put
+  such a click last, read the link's address in place of clicking it, or do
+  what comes after it in a flow of its own, which gets a fresh tab.
 
 ### Crawls
 

@@ -23,6 +23,7 @@ import {
   type ConsentOptions,
   type EngineName,
   type Entry,
+  type FlowAction,
   type FlowEvent,
   type FlowRequest,
   type NavigateRequest,
@@ -1858,6 +1859,127 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(late.documents).toEqual([slow]);
       });
     });
+
+    /** What `/asks-app` heard of the hand. */
+    const heardBy = (result: PageResult | null | undefined) =>
+      /<p id="heard"[^>]*>([^<]*)</.exec(result?.dom_html ?? '')?.[1]?.trim();
+
+    it.runIf(subject.name === 'chromium')(
+      'fails a step whose input Chrome’s question whether to open an app kept from the page (F413)',
+      async () => {
+        const asked = [
+          { action: 'goto', url: secure('/landing') },
+          { action: 'goto', url: secure('/asks-app') },
+          { action: 'click', selector: '#app' },
+          { action: 'wait_for', ms: 2500 },
+        ] as const;
+        const lost: readonly FlowAction[] = [
+          { action: 'click', selector: '#q' },
+          { action: 'click', selector: '#own' },
+          { action: 'click', selector: '#other' },
+          { action: 'click', selector: '#far' },
+          { action: 'hover', selector: '#q' },
+          { action: 'type', selector: '#q', text: 'hello' },
+          { action: 'select', selector: '#s', value: '3' },
+          { action: 'press', key: 'Tab' },
+          { action: 'scroll', depth: 0.5 },
+          { action: 'back', timeout_ms: 5000 },
+          { action: 'click', selector: '#q', human: false },
+          { action: 'hover', selector: '#q', human: false },
+          { action: 'press', key: 'Tab', human: false },
+          { action: 'scroll', depth: 0.5, human: false },
+        ];
+        await withContext('asks-app', async (context) => {
+          for (const step of lost) {
+            const what = JSON.stringify(step);
+            const { steps, final } = await flow(context, {
+              capture: DOM,
+              actions: [...asked, step],
+            });
+            expect(
+              steps.map(({ ok }) => ok),
+              what,
+            ).toEqual([true, true, true, true, false]);
+            expect(steps[4]?.error, what).toContain('whether to open an app');
+            // The press on the link, and nothing after it: the question is not closed either.
+            expect(heardBy(final.result), what).toBe('pointerdown');
+          }
+
+          // The driver fills and chooses without any input. The next page is behind the question too.
+          const { steps } = await flow(context, {
+            actions: [
+              ...asked,
+              { action: 'type', selector: '#q', text: 'hello', human: false },
+              { action: 'select', selector: '#s', value: '3', human: false },
+              { action: 'goto', url: secure('/asks-app?next') },
+              { action: 'click', selector: '#q' },
+            ],
+          });
+          expect(steps.slice(0, -1).filter(({ ok }) => !ok)).toEqual([]);
+          expect(steps).toHaveLength(8);
+          expect(steps[7]?.error).toContain('whether to open an app');
+
+          // A new flow is not.
+          const anew = await flow(context, {
+            capture: DOM,
+            actions: [
+              { action: 'goto', url: secure('/asks-app') },
+              { action: 'press', key: 'Tab' },
+            ],
+          });
+          expect(anew.final.ok).toBe(true);
+          expect(heardBy(anew.final.result)).toBe('keydown:Tab keyup:Tab');
+        });
+      },
+      400_000,
+    );
+
+    it('fails no step for an app’s link where nothing is in front of the page (F413)', async () => {
+      await withContext('asked-app', async (context) => {
+        const actions: FlowAction[] = [
+          { action: 'goto', url: secure('/asks-app') },
+          { action: 'click', selector: '#app' },
+          { action: 'wait_for', ms: 1500 },
+          { action: 'press', key: 'Escape' },
+          { action: 'extract', capture: DOM },
+          { action: 'click', selector: '#off' },
+          { action: 'click', selector: '#own' },
+          // Its frame is gone with the press, and the count of it.
+          { action: 'click', selector: '#going' },
+          // Another site's, which the page hides for it.
+          { action: 'click', selector: '#hides' },
+          { action: 'click', selector: '#other' },
+          { action: 'click', selector: '#other' },
+          { action: 'press', key: 'Tab' },
+          { action: 'hover', selector: '#q' },
+          { action: 'hover', selector: '#q' },
+          { action: 'type', selector: '#q', text: 'hello' },
+          { action: 'select', selector: '#s', value: '3' },
+          { action: 'press', key: 'ArrowUp' },
+          { action: 'click', selector: '#far' },
+          // Its time is over before the wheel turns.
+          { action: 'scroll', depth: 0, human: false },
+          { action: 'scroll', depth: 0.9, timeout_ms: 1500 },
+          { action: 'scroll', depth: 1 },
+          { action: 'scroll', depth: 0, human: false },
+          { action: 'goto', url: secure('/asks-app?next') },
+          { action: 'scroll', depth: 0.3 },
+          { action: 'click', selector: '#q', human: false },
+          { action: 'press', key: 'Tab', human: false },
+          { action: 'hover', selector: '#off', human: false },
+          { action: 'back' },
+        ];
+        const { steps } = await flow(context, { timeout_ms: 170_000, actions });
+        expect(steps.filter(({ ok }) => !ok)).toEqual([]);
+        expect(steps).toHaveLength(actions.length);
+        // Chrome's question was there, and went with the key: the page hears only its end.
+        expect(heardBy(steps[4]?.capture)).toBe(
+          subject.name === 'chromium'
+            ? 'pointerdown keyup:Escape'
+            : 'pointerdown keydown:Escape keyup:Escape',
+        );
+      });
+    }, 200_000);
 
     it('takes a page that opened an app’s link before its load for loaded, which no browser ever says (F290)', async () => {
       const app = 'zoommtg://join.example/join?confno=1';

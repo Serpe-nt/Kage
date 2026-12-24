@@ -403,6 +403,41 @@ describe('the flow executor', () => {
     }
   });
 
+  it('fails a step whose input the host says did not reach the page, and ends the flow there (F413)', async () => {
+    const lost = 'the page got none of it';
+    const runs = async (fails: boolean) => {
+      const { host, calls } = rig();
+      const events: FlowEvent[] = [];
+      const hover = () =>
+        fails ? Promise.reject(new Error('cannot be reached')) : Promise.resolve();
+      await runFlow(
+        {
+          actions: [
+            { action: 'press', key: 'Tab', human: false },
+            { action: 'hover', selector: '#a', human: false },
+            { action: 'press', key: 'Tab', human: false },
+          ],
+          capture,
+        },
+        {
+          ...host,
+          driver: { ...host.driver, hover },
+          watchInput: (action) =>
+            Promise.resolve(
+              action.action === 'press'
+                ? null
+                : (thrown) => Promise.resolve(fails === (thrown !== undefined) ? lost : null),
+            ),
+        },
+        (event) => events.push(event),
+      );
+      expect(calls.filter((call) => call.startsWith('driver.press'))).toHaveLength(1);
+      return events.flatMap((event) => (event.type === 'step' ? [event.error] : []));
+    };
+    expect(await runs(false)).toEqual([null, lost]);
+    expect(await runs(true)).toEqual([null, `cannot be reached; ${lost}`]);
+  });
+
   it('reports a driver action that ran out of what was left of its step’s time with the step’s budget (F255)', async () => {
     const stepErrorOf = (events: readonly FlowEvent[]): string | null => {
       const first = events[0];
