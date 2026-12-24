@@ -228,6 +228,10 @@ version's date is the day, in UTC, its tag was made.
   cannot be ended (F384).** The request was then ended as if it were the page
   of the flow's first step, and a site that another step names was counted
   once more for the persona.
+- **The last item of a flow that was ended early names the flow's request
+  (F385).** A flow that was cancelled, expired or failed in its first run
+  named its request in none of its items, and one that was taken up again
+  named it in its first. It is the last item now, as in a flow that ran.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a
