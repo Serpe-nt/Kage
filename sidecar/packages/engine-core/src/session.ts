@@ -50,6 +50,7 @@ import {
   BehaviorError,
   GatedInput,
   Human,
+  InputCovered,
   childGrant,
   currentGrant,
   motorProfile,
@@ -4121,7 +4122,8 @@ export class PageSession {
           on: () => this.flowTabs?.covered === true,
           lifted: () => this.keepFront(),
           random: () =>
-            this.flowTabs?.random() ?? new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
+            this.flowTabs?.random() ??
+            new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${requestSeed}`),
         },
       }),
     };
@@ -4438,7 +4440,19 @@ export class PageSession {
     const { downloads } = this;
     // What the click asks for is what the visit went through (F53).
     this.entering = null;
-    await human.pressButton();
+    try {
+      await human.pressButton();
+    } catch (thrown) {
+      if (!(thrown instanceof InputCovered)) {
+        throw thrown;
+      }
+      this.freshOnNavigation = 'never';
+      if (Date.now() >= deadline) {
+        throw this.notCome('the time of the navigation ran out before the link was clicked');
+      }
+      // Something came in front as the button went down: looked at anew.
+      return this.clickThrough(target, mode, until, human, deadline);
+    }
     const clicked = Date.now();
     // A click is watched for a moment whatever the budget says: whether it
     // asked for a document decides between a link that leads nowhere and a
@@ -5512,6 +5526,9 @@ export class PageSession {
           const limit = Math.min(deadline - CAPTURE_RESERVE_MS, Date.now() + MOVED_SETTLE_MS);
           // What the tab shows then is what the result describes (below).
           await this.afterClick(loadedWith, request.wait.until, limit).catch(() => false);
+        } else if (thrown instanceof BehaviorError && thrown.reason === 'window_stays') {
+          // The hand does nothing more; the page is there, and is the result.
+          this.parts.log.warn({ url: request.url }, thrown.message);
         } else if (!(thrown instanceof PageUnanswering)) {
           throw thrown;
         }

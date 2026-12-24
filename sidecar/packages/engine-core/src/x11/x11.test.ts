@@ -2,7 +2,7 @@ import net from 'node:net';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { KeyLevels } from '../behavior/device.js';
+import { InputCovered, type KeyLevels } from '../behavior/device.js';
 import { motorProfile } from '../behavior/profile.js';
 import { planTyping } from '../behavior/typing.js';
 import { DisplayPool, keyboardLayoutOf, startXvfb, type VirtualDisplay } from '../display.js';
@@ -10,6 +10,7 @@ import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
 
 import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
+import { FileWindow, InputBesideFileWindow } from './file-window.js';
 import { WindowFocus, activateWindowOn, focusTopWindow, focusTopWindowOn } from './focus.js';
 import { Keymap, X11Input } from './input.js';
 import { KEYSYM_LEVEL3, KEYSYM_SHIFT, NAMED_KEYSYMS, keysymsOf, unicodeKeysym } from './keysyms.js';
@@ -1122,6 +1123,8 @@ describe('the keyboard focus of a display', () => {
       expect(await connection.windowState(large)).toEqual({
         viewable: true,
         overrideRedirect: false,
+        x: 0,
+        y: 0,
         width: 640,
         height: 480,
       });
@@ -1130,6 +1133,87 @@ describe('the keyboard focus of a display', () => {
       expect(await focusOf(connection)).toBe(large);
     } finally {
       connection.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('tells the browser’s window to choose a file in from any other, and gives it the keys', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const units = (value: number) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32LE(value, 0);
+      return data;
+    };
+    const window = await FileWindow.on(started.display.name);
+    const input = await X11Input.open(started.display.name);
+    try {
+      const make = windowMaker(other);
+      const set = async (id: number, name: string, value: string) => {
+        const data = units(await other.internAtom(value));
+        other.changeProperty(id, await other.internAtom(name), 4, 32, data);
+      };
+      const tab = make(400, 300, true);
+      other.setInputFocus(tab);
+      // A menu, a dialog that is not modal, and one not shown yet.
+      make(100, 200, true, true);
+      await set(make(200, 100, true), '_NET_WM_WINDOW_TYPE', '_NET_WM_WINDOW_TYPE_DIALOG');
+      const chooser = make(300, 200, false);
+      await set(chooser, '_NET_WM_WINDOW_TYPE', '_NET_WM_WINDOW_TYPE_DIALOG');
+      await set(chooser, '_NET_WM_STATE', '_NET_WM_STATE_MODAL');
+      await other.sync();
+      expect(await window.shown()).toBe(false);
+      expect(await window.takesKeys()).toBe(false);
+      expect(await other.inputFocus()).toBe(tab);
+      other.send(8, 0, units(chooser));
+      await other.sync();
+      expect(await window.shown()).toBe(true);
+      expect(await window.takesKeys()).toBe(true);
+      expect(await other.inputFocus()).toBe(chooser);
+      // At its foot, and in no window that is none.
+      expect(await window.emptySpot(chooser)).toEqual({ x: 75, y: 177 });
+      expect(await window.emptySpot(tab)).toBeNull();
+      expect(await window.emptySpot(0)).toBeNull();
+      // UnmapWindow (10).
+      other.send(10, 0, units(chooser));
+      await other.sync();
+      expect(await window.shown()).toBe(false);
+      expect(await window.emptySpot(chooser)).toBeNull();
+      // It opens between the look and the press: the press is told to be its own.
+      await input.pointerMove(280, 20);
+      const looks = {
+        shown: async () => {
+          other.send(8, 0, units(chooser));
+          await other.sync();
+          return false;
+        },
+        takesKeys: () => window.takesKeys(),
+        emptySpot: (id: number) => window.emptySpot(id),
+        close: () => undefined,
+      };
+      const beside = new InputBesideFileWindow(input, looks);
+      expect(await input.windowUnderPointer()).toBe(tab);
+      await beside.buttonDown('left');
+      expect(await input.windowUnderPointer()).toBe(chooser);
+      await expect(beside.buttonUp('left')).rejects.toBeInstanceOf(InputCovered);
+      expect(await input.pointerPosition()).toEqual({ x: 280, y: 20 });
+      // One that opens after the press has nothing of it.
+      other.send(10, 0, units(chooser));
+      await other.sync();
+      const after = new InputBesideFileWindow(input, {
+        ...looks,
+        shown: () => Promise.resolve(false),
+      });
+      await after.buttonDown('left');
+      other.send(8, 0, units(chooser));
+      await other.sync();
+      await after.buttonUp('left');
+      await input.flush();
+    } finally {
+      await input.close();
+      window.close();
+      other.close();
       await started.display.stop();
       pool.release(started.number);
     }
