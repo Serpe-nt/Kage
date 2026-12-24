@@ -745,9 +745,11 @@ the rule is not stricter:
   of reaching a page that was measured starts an `AudioContext` in
   Firefox without input: typed, by a link, or back in history.)
 
-A probe page older than this check (a copy on a static host that nobody
-updated) reports nothing about activation and gets a warning, so that
-nobody trusts a check that did not run.
+A probe page that leaves out a value the page of this version sends (a copy
+on a static host that nobody updated) fails the self-test: `probe.complete`
+names the values, and the checks that need one fail too, so that nobody
+trusts a check that did not run. Such a page cools every persona it judges:
+update the copy (`tests/fixtures/site/probe/`) before you update Kage.
 
 ## Moving to a new Chrome
 
