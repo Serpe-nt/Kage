@@ -1,4 +1,4 @@
-//! Extraction, `robots.txt` and the response cache through the API (spec
+//! Extraction, sitemaps and the response cache through the API (spec
 //! §14, §15): the router of `kage serve` over the scheduler's lab, with
 //! the job worker running as `kage serve` runs it. The site is shown to
 //! the browsers by the mock sidecar, which records every navigation it
@@ -22,16 +22,12 @@ use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
 use serde_json::{Value, json};
-use wiremock::matchers::{header_regex, method, path};
+use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-/// A persona may leave a page after half a second, and nobody asks for a
-/// `robots.txt`. Every request here is level 3: a person's browser.
+/// A persona may leave a page after half a second.
 const BROWSER_FAST: &str =
     "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms }\ndomains: {}\n";
-
-/// The same, with the site's `robots.txt` enforced.
-const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, min_dwell: 500ms }\ndomains:\n  kage.test: { robots: enforce }\n";
 
 /// A worker that looks often: a test does not wait seconds for it.
 fn quick(config: &mut Config) {
@@ -97,6 +93,19 @@ fn show_file(api: &Api, path: &str, body: &str) {
             }),
         );
     });
+}
+
+/// A sitemap of these addresses.
+fn urlset(urls: &[String]) -> String {
+    let urls: Vec<String> = urls
+        .iter()
+        .map(|url| format!("<url><loc>{url}</loc></url>"))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{}</urlset>",
+        urls.concat()
+    )
 }
 
 /// Every navigation the browsers were asked for so far: the path and the
@@ -170,11 +179,6 @@ async fn a_fetch_returns_what_the_page_says_and_the_cache_answers_the_second_tim
         (&first["cached"], &first["cached_at"]),
         (&json!(false), &Value::Null)
     );
-    // Nobody asked for the site's robots.txt, and the result says so.
-    assert_eq!(
-        first["robots"],
-        json!({ "fetched": false, "allowed": true, "matched_rule": null, "crawl_delay": null })
-    );
     let extract = &first["extract"];
     assert_eq!(extract["title"], "The budget");
     assert_eq!(extract["description"], "About The budget.");
@@ -231,7 +235,6 @@ async fn a_fetch_returns_what_the_page_says_and_the_cache_answers_the_second_tim
         "headers",
         "final_url",
         "persona",
-        "robots",
         // The page is the one the first visit got: what the persona did
         // on it and what a capture fired there are that visit's.
         "behavior",
@@ -319,157 +322,30 @@ async fn a_fetch_returns_what_the_page_says_and_the_cache_answers_the_second_tim
         .await
         .problem(StatusCode::UNPROCESSABLE_ENTITY, "cache_ttl_too_long");
     assert_eq!(problem["maximum_s"], 86_400);
-    // And a site whose policy leaves its robots.txt alone has nothing a
-    // request could have enforced.
-    let mut enforcing = asking.clone();
-    enforcing["robots"] = json!("enforce");
-    let problem = api
-        .post(&other, "/v1/fetch", &enforcing)
-        .await
-        .problem(StatusCode::UNPROCESSABLE_ENTITY, "robots_ignored");
-    assert_eq!(problem["field"], "robots");
     assert_eq!(paths(&api).len(), 4);
-    assert_eq!(count(&api, "robots_cache").await, 0);
-    api.shut_down().await;
-}
-
-#[tokio::test]
-async fn where_a_robots_txt_is_enforced_a_scout_asks_and_what_it_disallows_is_not_fetched() {
-    let mut api = Api::start(3, 155, ENFORCED).await;
-    let token = api.key(&[Scope::Fetch]).await;
-    show_file(
-        &api,
-        "/robots.txt",
-        "User-agent: *\nDisallow: /private\nCrawl-delay: 1\n",
-    );
-    show(&api, "/open", &article("Open", &[]), &[]);
-    show(&api, "/private/ledger", &article("Ledger", &[]), &[]);
-    let quickly = |path: &str| {
-        json!({
-            "url": Api::url(path),
-            "level": 3,
-            "behavior": { "scroll_depth": 0, "dwell_ms": 1000 },
-            "max_retries": 0,
-        })
-    };
-
-    // The first fetch of the origin waits for the file: the scout asks for
-    // it, typed, in its own window, and the reader then reads the page.
-    let reply = api.post(&token, "/v1/fetch", &quickly("/open")).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    let open = reply.json();
-    assert_eq!(open["outcome"], "ok");
-    assert_eq!(
-        open["robots"],
-        json!({ "fetched": true, "allowed": true, "matched_rule": null, "crawl_delay": 1.0 })
-    );
-    let asked = navigated(&api);
-    assert_eq!(
-        asked
-            .iter()
-            .map(|(path, _)| path.as_str())
-            .collect::<Vec<_>>(),
-        ["/robots.txt", "/open"]
-    );
-    let (scout, reader) = (asked[0].1.clone(), asked[1].1.clone());
-    assert_ne!(scout, reader);
-    let file = api
-        .lab
-        .chromium
-        .with(|sidecar| sidecar.navigated[0].clone());
-    assert_eq!(file["behavior"]["entry"]["strategy"], "direct");
-    assert_eq!(file["capture"]["raw"], true);
-    assert_eq!(count(&api, "robots_cache").await, 1);
-    assert_eq!(count(&api, "site_scouts").await, 1);
-
-    // What the file disallows is not asked for: the answer is a result
-    // that names the rule, and nothing reached the site.
-    let reply = api
-        .post(&token, "/v1/fetch", &quickly("/private/ledger"))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    let denied = reply.json();
-    assert_eq!(denied["outcome"], "robots_denied");
-    assert_eq!(denied["attempts"], json!([]));
-    assert_eq!(
-        (&denied["status"], &denied["persona"]),
-        (&Value::Null, &Value::Null)
-    );
-    assert_eq!(
-        denied["robots"],
-        json!({
-            "fetched": true, "allowed": false, "matched_rule": "Disallow: /private",
-            "crawl_delay": 1.0,
-        })
-    );
-    assert_eq!(navigated(&api).len(), 2);
-    let stored = api
-        .get(
-            &token,
-            &format!("/v1/results/{}", denied["id"].as_str().unwrap()),
-        )
-        .await
-        .json();
-    assert_eq!(stored["outcome"], "robots_denied");
-    assert_eq!(stored["robots"], denied["robots"]);
-
-    // More pages: one request for the file, and the scout reads none.
-    for _ in 0..3 {
-        let again = api
-            .post(&token, "/v1/fetch", &quickly("/open"))
-            .await
-            .json();
-        assert_eq!(again["outcome"], "ok");
-    }
-    let asked = navigated(&api);
-    assert_eq!(
-        asked
-            .iter()
-            .filter(|(path, _)| path == "/robots.txt")
-            .count(),
-        1
-    );
-    let readers: BTreeSet<&str> = asked
-        .iter()
-        .filter(|(path, _)| path != "/robots.txt")
-        .map(|(_, window)| window.as_str())
-        .collect();
-    assert!(!readers.contains(scout.as_str()), "{asked:?}");
-
-    // A request cannot ask for less than the policy enforces.
-    for wish in ["ignore", "report"] {
-        let mut asking = quickly("/private/ledger");
-        asking["robots"] = json!(wish);
-        let problem = api
-            .post(&token, "/v1/fetch", &asking)
-            .await
-            .problem(StatusCode::UNPROCESSABLE_ENTITY, "robots_enforced");
-        assert_eq!(problem["field"], "robots");
-    }
-    assert_eq!(navigated(&api).len(), asked.len());
     api.shut_down().await;
 }
 
 #[tokio::test]
 async fn the_operator_gives_a_site_another_scout_and_the_trail_says_so() {
-    let mut api = Api::start(3, 155, ENFORCED).await;
-    let token = api.key(&[Scope::Fetch]).await;
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let admin = api.key(&[Scope::Admin]).await;
-    show_file(&api, "/robots.txt", "User-agent: *\nAllow: /\n");
+    show_file(&api, "/sitemap.xml", &urlset(&[Api::url("/open")]));
     show(&api, "/open", &article("Open", &[]), &[]);
-    let fetched = api
-        .post(
-            &token,
-            "/v1/fetch",
-            &json!({
-                "url": Api::url("/open"),
-                "level": 3,
-                "behavior": { "scroll_depth": 0, "dwell_ms": 1000 },
-                "max_retries": 0,
-            }),
-        )
-        .await;
-    assert_eq!(fetched.json()["outcome"], "ok", "{:?}", fetched.json());
+    let crawl = json!({
+        "type": "crawl",
+        "seeds": [Api::url("/open")],
+        "use_sitemaps": true,
+        "defaults": { "level": 3, "behavior": { "scroll_depth": 0, "dwell_ms": 1000 } },
+    });
+    let reply = api.post(&token, "/v1/jobs", &crawl).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    work.stop().await;
     let scout_row = || async {
         sqlx::query_scalar::<_, uuid::Uuid>(
             "SELECT persona_id FROM site_scouts WHERE site = 'kage.test'",
@@ -480,8 +356,8 @@ async fn the_operator_gives_a_site_another_scout_and_the_trail_says_so() {
         .to_string()
     };
     let first = scout_row().await;
-    // Who asked a host of the site: the scout for the file, the reader for
-    // the page.
+    // Who asked a host of the site: the scout for the sitemap, the reader
+    // for the page.
     let asked: Vec<String> = sqlx::query_scalar::<_, uuid::Uuid>(
         "SELECT persona_id FROM persona_domain_state WHERE last_request_at IS NOT NULL",
     )
@@ -578,38 +454,16 @@ async fn the_operator_gives_a_site_another_scout_and_the_trail_says_so() {
     api.shut_down().await;
 }
 
+/// The sitemap is read by the site's scout, before the first page and by
+/// nobody that reads one; what a crawl read is there for a fetch.
 #[tokio::test]
-async fn a_crawl_keeps_to_an_enforced_robots_txt_and_reads_the_sitemaps_it_names() {
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
+async fn a_crawls_scout_reads_the_sitemap_and_its_reader_the_pages() {
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    show_file(
-        &api,
-        "/robots.txt",
-        &format!(
-            "User-agent: *\nDisallow: /private\nSitemap: {}\nSitemap: http://elsewhere.test/map.xml\n",
-            Api::url("/maps/pages.xml")
-        ),
-    );
-    show_file(
-        &api,
-        "/maps/pages.xml",
-        &format!(
-            "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
-             <url><loc>{}</loc></url><url><loc>{}</loc></url></urlset>",
-            Api::url("/only"),
-            Api::url("/private/listed"),
-        ),
-    );
-    show(
-        &api,
-        "/",
-        &article("Home", &["/about", "/private/ledger"]),
-        &["/about", "/private/ledger"],
-    );
+    show_file(&api, "/sitemap.xml", &urlset(&[Api::url("/only")]));
+    show(&api, "/", &article("Home", &["/about"]), &["/about"]);
     show(&api, "/about", &article("About", &[]), &[]);
     show(&api, "/only", &article("Only", &[]), &[]);
-    show(&api, "/private/ledger", &article("Ledger", &[]), &[]);
-    show(&api, "/private/listed", &article("Listed", &[]), &[]);
 
     let body = json!({
         "type": "crawl",
@@ -631,39 +485,34 @@ async fn a_crawl_keeps_to_an_enforced_robots_txt_and_reads_the_sitemaps_it_names
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
 
-    // The file was read first, then the sitemap it names (and not the
-    // guess, and not another site's), then the pages it allows.
     let asked = navigated(&api);
-    let order: Vec<&str> = asked.iter().map(|(path, _)| path.as_str()).collect();
-    assert_eq!(order[..2], ["/robots.txt", "/maps/pages.xml"]);
-    let mut pages: Vec<&str> = order[2..].to_vec();
+    assert_eq!(asked[0].0, "/sitemap.xml", "{asked:?}");
+    let mut pages: Vec<&str> = asked[1..].iter().map(|(path, _)| path.as_str()).collect();
     pages.sort_unstable();
     assert_eq!(pages, ["/", "/about", "/only"]);
     assert_eq!(
         done["crawl"]["sitemaps"],
         json!([
-            { "site": "kage.test", "url": Api::url("/robots.txt"), "state": "read", "urls": 1 },
-            { "site": "kage.test", "url": Api::url("/maps/pages.xml"), "state": "read", "urls": 2 },
+            { "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "read", "urls": 1 },
         ])
     );
-    // What the file disallows was never asked for and is no item: it is
-    // counted, with its reason.
-    assert_eq!(done["crawl"]["skipped"]["robots_denied"], 2);
     assert_eq!(done["items"]["total"], 3);
-    // One scout for the file and the sitemap, and it read no page.
-    let scouts: BTreeSet<&str> = asked[..2]
-        .iter()
-        .map(|(_, window)| window.as_str())
-        .collect();
-    let readers: BTreeSet<&str> = asked[2..]
-        .iter()
-        .map(|(_, window)| window.as_str())
-        .collect();
-    assert_eq!(scouts.len(), 1);
-    assert!(scouts.is_disjoint(&readers), "{asked:?}");
+    // The scout typed the address, wants the file as it was sent, and read
+    // no page.
+    let file = api
+        .lab
+        .chromium
+        .with(|sidecar| sidecar.navigated[0].clone());
+    assert_eq!(file["behavior"]["entry"]["strategy"], "direct");
+    assert_eq!(file["capture"]["raw"], true);
+    let scout = asked[0].1.clone();
+    assert!(
+        asked[1..].iter().all(|(_, window)| *window != scout),
+        "{asked:?}"
+    );
     assert_eq!(count(&api, "site_scouts").await, 1);
 
-    // Every page's result has what was extracted from it and the verdict.
+    // Every page's result has what was extracted from it.
     let items = api.job_items(&token, &id).await;
     assert_eq!(items.len(), 3);
     for item in &items {
@@ -675,8 +524,6 @@ async fn a_crawl_keeps_to_an_enforced_robots_txt_and_reads_the_sitemaps_it_names
             .await
             .json();
         assert_eq!(result["cached"], false);
-        assert_eq!(result["robots"]["fetched"], true);
-        assert_eq!(result["robots"]["allowed"], true);
         assert_eq!(result["extract"]["thin_content"], false);
         assert_eq!(result["extract"]["markdown"], Value::Null);
         assert!(result["extract"]["links"].is_array());
@@ -713,21 +560,14 @@ async fn a_crawl_keeps_to_an_enforced_robots_txt_and_reads_the_sitemaps_it_names
         .map(|(path, _)| path.as_str())
         .collect();
     later.sort_unstable();
-    // The file is known, and the sitemap is asked for by the same scout.
-    assert_eq!(later, ["/", "/about", "/maps/pages.xml", "/only"]);
-    assert_eq!(
-        asked
-            .iter()
-            .filter(|(path, _)| path == "/robots.txt")
-            .count(),
-        1
-    );
+    assert_eq!(later, ["/", "/about", "/only", "/sitemap.xml"]);
+    // By the same scout.
     let sitemap_scouts: BTreeSet<&str> = asked
         .iter()
-        .filter(|(path, _)| path == "/maps/pages.xml")
+        .filter(|(path, _)| path == "/sitemap.xml")
         .map(|(_, window)| window.as_str())
         .collect();
-    assert_eq!(sitemap_scouts, scouts);
+    assert_eq!(sitemap_scouts, BTreeSet::from([scout.as_str()]));
     work.stop().await;
     api.shut_down().await;
 }
@@ -822,141 +662,6 @@ async fn the_items_of_a_batch_are_answered_from_the_cache_and_a_flow_extracts_wh
     api.shut_down().await;
 }
 
-/// A file of the site that the server could not give: a `503`.
-fn show_down(api: &Api, path: &str) {
-    api.lab.chromium.with(|sidecar| {
-        sidecar.pages.insert(
-            Api::url(path),
-            json!({
-                "status": 503,
-                "title": "Service Unavailable",
-                "headers": [{ "name": "content-type", "value": "text/html" }],
-                "dom_html": "<html><head><title>Service Unavailable</title></head><body><h1>503</h1></body></html>",
-            }),
-        );
-    });
-}
-
-#[tokio::test]
-async fn a_crawl_waits_for_an_enforced_robots_txt_and_reads_on_where_it_is_only_reported() {
-    let crawl = json!({
-        "type": "crawl",
-        "seeds": [Api::url("/")],
-        "use_sitemaps": true,
-        "max_depth": 0,
-        "defaults": { "level": 3, "behavior": { "scroll_depth": 0, "dwell_ms": 1000 } },
-    });
-
-    // Enforced, and the file cannot be had: nothing of the origin is asked
-    // for, not the sitemap either. The crawl waits until the file is asked
-    // for again, in nobody's hands, and says what it waits for.
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    show_down(&api, "/robots.txt");
-    show(&api, "/", &article("Home", &[]), &[]);
-    let reply = api.post(&token, "/v1/jobs", &crawl).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
-    let work = api.work();
-    let paused = api
-        .job_until(&token, &id, |job| job["state"] == "paused")
-        .await;
-    assert_eq!(paused["paused"]["reason"], "robots_unavailable", "{paused}");
-    assert!(paused["paused"]["until"].is_string());
-    assert_eq!(
-        paused["crawl"]["sitemaps"],
-        json!([{ "site": "kage.test", "url": Api::url("/robots.txt"), "state": "waiting", "urls": 0 }])
-    );
-    assert_eq!(paused["items"]["total"], 0);
-    assert_eq!(paths(&api), ["/robots.txt"]);
-    // A fetch of the origin is told the same, with the time to come back.
-    let fetched = api
-        .post(
-            &token,
-            "/v1/fetch",
-            &json!({ "url": Api::url("/"), "level": 3 }),
-        )
-        .await
-        .json();
-    assert_eq!(fetched["outcome"], "robots_denied");
-    assert_eq!(fetched["reason"], "robots_unavailable");
-    assert!(fetched["retry_at"].is_string());
-    assert_eq!(fetched["robots"]["fetched"], false);
-    assert_eq!(paths(&api), ["/robots.txt"]);
-    let cancelled = api
-        .post(&token, &format!("/v1/jobs/{id}/cancel"), &json!({}))
-        .await;
-    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.json());
-    let done = api.job_until(&token, &id, ended).await;
-    assert_eq!(done["state"], "cancelled", "{done}");
-    work.stop().await;
-    api.shut_down().await;
-
-    // Only reported, and there is no file: everything is allowed, the
-    // guess takes the place of what a file would have named, and the crawl
-    // reads its page.
-    let reported = ENFORCED.replace("robots: enforce", "robots: report");
-    let mut api = Api::start_with(3, 155, &reported, quick).await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    api.lab.chromium.with(|sidecar| {
-        sidecar.pages.insert(
-            Api::url("/robots.txt"),
-            json!({ "status": 404, "title": "Not found", "dom_html": "<html><body><h1>Not found</h1></body></html>" }),
-        );
-        sidecar.pages.insert(
-            Api::url("/sitemap.xml"),
-            json!({
-                "title": "",
-                "dom_html": "<html><body><pre>a sitemap</pre></body></html>",
-                "raw_body": {
-                    "data": format!(
-                        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>{}</loc></url></urlset>",
-                        Api::url("/only")
-                    ),
-                    "encoding": "utf8", "bytes": 120, "truncated": false,
-                },
-            }),
-        );
-    });
-    show(&api, "/", &article("Home", &[]), &[]);
-    show(&api, "/only", &article("Only", &[]), &[]);
-    let reply = api.post(&token, "/v1/jobs", &crawl).await;
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
-    let work = api.work();
-    let done = api.job_until(&token, &id, ended).await;
-    assert_eq!(done["state"], "succeeded", "{done}");
-    assert_eq!(
-        done["crawl"]["sitemaps"],
-        json!([
-            { "site": "kage.test", "url": Api::url("/robots.txt"), "state": "missing", "urls": 0 },
-            { "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "read", "urls": 1 },
-        ])
-    );
-    let asked = navigated(&api);
-    let order: Vec<&str> = asked.iter().map(|(path, _)| path.as_str()).collect();
-    assert_eq!(order[..2], ["/robots.txt", "/sitemap.xml"]);
-    let mut pages: Vec<&str> = order[2..].to_vec();
-    pages.sort_unstable();
-    assert_eq!(pages, ["/", "/only"]);
-    // One scout for both files, and it read neither page.
-    assert_eq!(asked[0].1, asked[1].1);
-    assert!(asked[2..].iter().all(|(_, window)| *window != asked[0].1));
-    // Every page's result says that the file was asked for and allows it.
-    for item in api.job_items(&token, &id).await {
-        let result = api
-            .get(
-                &token,
-                &format!("/v1/results/{}", item["request_id"].as_str().unwrap()),
-            )
-            .await
-            .json();
-        assert_eq!(result["robots"]["fetched"], true, "{result}");
-        assert_eq!(result["robots"]["allowed"], true);
-    }
-    work.stop().await;
-    api.shut_down().await;
-}
-
 /// Serves a file to the http path: the bytes as the site sends them, with
 /// `content_type`.
 async fn serve(api: &Api, at: &str, content_type: &str, body: impl Into<Vec<u8>>) {
@@ -988,31 +693,18 @@ async fn asked_over_http(api: &Api) -> Vec<String> {
 
 /// QA round one's api-01, crawl-02, crawl-03, ssrf-05 (F99) and
 /// extract-03, crawl-04 (F100), through the plain client of level 0 against
-/// a site that sends real bytes: the `robots.txt` a level 0 crawl asks for
-/// first is kept as the site sent it and enforced at every level, the
-/// sitemap it names is read, and a page is read in the encoding it
-/// declares, by its header or by its `<meta>`, so that its title, its text
-/// and its links are what it says.
+/// a site that sends real bytes: the sitemap is read, and a page is read in
+/// the encoding it declares, by its header or by its `<meta>`, so that its
+/// title, its text and its links are what it says.
 #[tokio::test]
 async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() {
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    let file = format!(
-        "User-agent: *\nDisallow: /private\nCrawl-delay: 1\nSitemap: {}\n",
-        Api::url("/maps/pages.xml")
-    );
-    serve(&api, "/robots.txt", "text/plain", file.clone()).await;
     serve(
         &api,
-        "/maps/pages.xml",
+        "/sitemap.xml",
         "application/xml",
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-             <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
-             <url><loc>{}</loc></url><url><loc>{}</loc></url></urlset>",
-            Api::url("/only"),
-            Api::url("/private/listed"),
-        ),
+        urlset(&[Api::url("/only")]),
     )
     .await;
     let words = (0..120)
@@ -1020,7 +712,7 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         .collect::<Vec<_>>()
         .join(" ");
     // The home page in ISO-8859-1, declared by its header: a link to a page
-    // whose name is not ASCII, and one to a page the file disallows.
+    // whose name is not ASCII.
     serve(
         &api,
         "/",
@@ -1028,7 +720,7 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         latin1(&format!(
             "<!doctype html><html><head><title>Café</title></head><body><article>\
              <h1>Café Müller</h1><p>Straße München {words}</p>\
-             <p><a href=\"/für\">für</a> <a href=\"/private/ledger\">ledger</a></p>\
+             <p><a href=\"/für\">für</a></p>\
              </article></body></html>"
         )),
     )
@@ -1053,16 +745,6 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         article("Only", &[]),
     )
     .await;
-    for private in ["/private/ledger", "/private/listed"] {
-        serve(
-            &api,
-            private,
-            "text/html; charset=utf-8",
-            article("Private", &[]),
-        )
-        .await;
-    }
-
     let body = json!({
         "type": "crawl",
         "seeds": [Api::url("/")],
@@ -1077,29 +759,20 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
 
-    // The file first, then the sitemap it names, then the pages it allows;
-    // nobody's browser was asked for anything.
+    // The sitemap first, then the pages; nobody's browser was asked for
+    // anything.
     let asked = asked_over_http(&api).await;
-    assert_eq!(asked[..2], ["/robots.txt", "/maps/pages.xml"], "{asked:?}");
-    let mut pages: Vec<&str> = asked[2..].iter().map(String::as_str).collect();
+    assert_eq!(asked[0], "/sitemap.xml", "{asked:?}");
+    let mut pages: Vec<&str> = asked[1..].iter().map(String::as_str).collect();
     pages.sort_unstable();
     assert_eq!(pages, ["/", "/f%C3%BCr", "/only"]);
     assert_eq!(paths(&api), Vec::<String>::new());
     assert_eq!(
         done["crawl"]["sitemaps"],
         json!([
-            { "site": "kage.test", "url": Api::url("/robots.txt"), "state": "read", "urls": 1 },
-            { "site": "kage.test", "url": Api::url("/maps/pages.xml"), "state": "read", "urls": 2 },
+            { "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "read", "urls": 1 },
         ])
     );
-    assert_eq!(done["crawl"]["skipped"]["robots_denied"], 2, "{done}");
-    // What is kept of the file is what the site sent (F99: it was empty).
-    let kept: Vec<Option<String>> = sqlx::query_scalar("SELECT body FROM robots_cache")
-        .fetch_all(api.lab.store().pool())
-        .await
-        .unwrap();
-    assert_eq!(kept, [Some(file)]);
-
     // Each page says what it says, in the encoding it declared (F100).
     let items = api.job_items(&token, &id).await;
     let mut read = BTreeSet::new();
@@ -1115,8 +788,6 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
             .as_str()
             .unwrap()
             .trim_start_matches(&Api::url(""));
-        assert_eq!(result["robots"]["allowed"], true, "{at}");
-        assert_eq!(result["robots"]["crawl_delay"], 1.0, "{at}");
         let title = result["extract"]["title"].as_str().unwrap().to_owned();
         read.insert((at.to_owned(), title));
         if at == "/" {
@@ -1130,7 +801,7 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
                 .iter()
                 .map(|link| link["url"].as_str().unwrap())
                 .collect();
-            assert_eq!(links, [Api::url("/f%C3%BCr"), Api::url("/private/ledger")]);
+            assert_eq!(links, [Api::url("/f%C3%BCr")]);
             // The body as text is the decoded text too, and the stored
             // result says the same.
             let raw = result["raw_body"].as_str().unwrap();
@@ -1151,26 +822,8 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         ])
     );
 
-    // The file a level 0 crawl read first is enforced at every level: a
-    // page it disallows is not asked for, of the site or of a browser.
-    for level in [0, 3] {
-        let denied = api
-            .post(
-                &token,
-                "/v1/fetch",
-                &json!({ "url": Api::url("/private/elsewhere"), "level": level }),
-            )
-            .await
-            .json();
-        assert_eq!(denied["outcome"], "robots_denied", "{denied}");
-        assert_eq!(denied["robots"]["matched_rule"], "Disallow: /private");
-    }
-    assert_eq!(asked_over_http(&api).await.len(), asked.len());
-    assert_eq!(paths(&api), Vec::<String>::new());
-
     // The host with the DNS root's dot is the same site (F104): the page is
-    // asked for without it, under the file that is kept, which is not asked
-    // for again.
+    // asked for without it.
     let dotted = Api::url("/only").replacen("shop.kage.test", "shop.kage.test.", 1);
     let read = api
         .post(&token, "/v1/fetch", &json!({ "url": dotted, "level": 0 }))
@@ -1178,17 +831,9 @@ async fn at_level_zero_the_plain_clients_files_are_read_and_its_pages_decoded() 
         .json();
     assert_eq!(read["outcome"], "ok", "{read}");
     assert_eq!(read["final_url"], Api::url("/only"));
-    assert_eq!(read["robots"]["fetched"], true);
     let asked_now = asked_over_http(&api).await;
     assert_eq!(asked_now.len(), asked.len() + 1);
     assert_eq!(asked_now.last().map(String::as_str), Some("/only"));
-    assert_eq!(
-        asked_now
-            .iter()
-            .filter(|path| *path == "/robots.txt")
-            .count(),
-        1
-    );
     work.stop().await;
     api.shut_down().await;
 }
@@ -1541,25 +1186,45 @@ async fn an_extraction_in_a_browser_lists_the_links_a_reader_sees() {
     api.shut_down().await;
 }
 
-/// Every file a `robots.txt` names counts towards `crawl.max_sitemaps`; the
-/// `robots.txt` of the seed's origin, which the crawl lists by itself, does
-/// not count there.
+/// The files an index names count towards `crawl.max_sitemaps` with the
+/// index: what is beyond it is listed and not read. A file on another host
+/// of the site is the site's, one of another site is not.
 #[tokio::test]
-async fn a_crawl_asks_for_as_many_files_of_a_robots_txt_as_it_may() {
-    let mut api = Api::start_with(3, 155, ENFORCED, |config| {
+async fn a_crawl_reads_as_many_sitemaps_of_an_index_as_it_may() {
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, |config| {
         quick(config);
-        config.crawl.max_sitemaps = 2;
+        config.crawl.max_sitemaps = 3;
     })
     .await;
-    let named = ["/maps/robots.txt", "/maps/a.xml", "/maps/b.xml"];
-    let lines: String = named
-        .iter()
-        .map(|path| format!("Sitemap: {}\n", Api::url(path)))
-        .collect::<Vec<_>>()
-        .concat();
-    serve(&api, "/robots.txt", "text/plain", lines).await;
-    let home = article("Home", &[]);
-    serve(&api, "/", "text/html; charset=utf-8", home).await;
+    // The other host of the site is served by the same server.
+    for proxy in &api.lab.proxies {
+        proxy.route("maps.kage.test:80", *api.lab.site.address());
+    }
+    let named = [
+        Api::url("/maps/a.xml"),
+        "http://elsewhere.test/map.xml".to_owned(),
+        "http://maps.kage.test/b.xml".to_owned(),
+        Api::url("/maps/c.xml"),
+    ];
+    let index = format!(
+        "<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{}</sitemapindex>",
+        named
+            .iter()
+            .map(|url| format!("<sitemap><loc>{url}</loc></sitemap>"))
+            .collect::<Vec<_>>()
+            .concat()
+    );
+    serve(&api, "/sitemap.xml", "application/xml", index).await;
+    for (at, page) in [
+        ("/maps/a.xml", Api::url("/from-a")),
+        ("/b.xml", "http://maps.kage.test/from-b".to_owned()),
+        ("/maps/c.xml", Api::url("/from-c")),
+    ] {
+        serve(&api, at, "application/xml", urlset(&[page])).await;
+    }
+    for page in ["/", "/from-a", "/from-b", "/from-c"] {
+        serve(&api, page, "text/html; charset=utf-8", article("Page", &[])).await;
+    }
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let body = json!({
         "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
@@ -1569,62 +1234,50 @@ async fn a_crawl_asks_for_as_many_files_of_a_robots_txt_as_it_may() {
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id = reply.json()["id"].as_str().unwrap().to_owned();
     let work = api.work();
-    let done = api
-        .job_until(&token, &id, |job| job["finished_at"].is_string())
-        .await;
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
     let listed: Vec<_> = done["crawl"]["sitemaps"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|file| file["url"].as_str().unwrap().to_owned())
+        .map(|file| {
+            let text = |name: &str| file[name].as_str().unwrap().to_owned();
+            (text("url"), text("state"), file["urls"].as_u64().unwrap())
+        })
         .collect();
-    let expected = ["/robots.txt", named[0], named[1]].map(Api::url);
+    let expected = [
+        (Api::url("/sitemap.xml"), "index", 3),
+        (named[0].clone(), "read", 1),
+        (named[2].clone(), "read", 1),
+        (named[3].clone(), "not_read", 0),
+    ]
+    .map(|(url, state, urls)| (url, state.to_owned(), urls));
     assert_eq!(listed, expected, "{done}");
+    let mut asked = asked_over_http(&api).await;
+    asked.sort_unstable();
+    assert_eq!(
+        asked,
+        [
+            "/",
+            "/b.xml",
+            "/from-a",
+            "/from-b",
+            "/maps/a.xml",
+            "/sitemap.xml"
+        ]
+    );
     work.stop().await;
     api.shut_down().await;
 }
 
-/// QA round one's crawl-01 (F118) and crawl-05 (F119), through the plain
-/// client of level 0: a crawl takes links from HTML only, never from the
-/// escaped quotes of a JSON body, a plain file or an XML file, which a
-/// browser shows as text; and where the site's robots.txt is enforced, a
-/// sitemap the file disallows is not asked for, whether a `Sitemap:` line
-/// names it or it is the guess, and `crawl.sitemaps` says why.
+/// QA round one's crawl-01 (F118), through the plain client of level 0: a
+/// crawl takes links from HTML only, never from the escaped quotes of a JSON
+/// body, a plain file or an XML file, which a browser shows as text. A site
+/// without a sitemap is read without one, and `crawl.sitemaps` says so.
 #[tokio::test]
-async fn a_crawl_takes_links_from_html_only_and_asks_for_no_sitemap_the_file_disallows() {
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
+async fn a_crawl_takes_links_from_html_only() {
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    let file = format!(
-        "User-agent: *\nDisallow: /maps/hidden\nSitemap: {}\nSitemap: {}\n",
-        Api::url("/maps/hidden.xml"),
-        Api::url("/maps/pages.xml")
-    );
-    serve(&api, "/robots.txt", "text/plain", file).await;
-    let urlset = |paths: &[&str]| {
-        let urls: String = paths
-            .iter()
-            .map(|path| format!("<url><loc>{}</loc></url>", Api::url(path)))
-            .collect::<Vec<_>>()
-            .concat();
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-             <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{urls}</urlset>"
-        )
-    };
-    serve(
-        &api,
-        "/maps/pages.xml",
-        "application/xml",
-        urlset(&["/only"]),
-    )
-    .await;
-    serve(
-        &api,
-        "/maps/hidden.xml",
-        "application/xml",
-        urlset(&["/secret"]),
-    )
-    .await;
     serve(
         &api,
         "/",
@@ -1662,14 +1315,7 @@ async fn a_crawl_takes_links_from_html_only_and_asks_for_no_sitemap_the_file_dis
         "<?xml version=\"1.0\"?><doc><a href=\"/fromxml\">x</a></doc>",
     )
     .await;
-    for page in [
-        "/only",
-        "/secret",
-        "/fromjson",
-        "/fromtxt",
-        "/fromxml",
-        "/fromuntyped",
-    ] {
+    for page in ["/fromjson", "/fromtxt", "/fromxml", "/fromuntyped"] {
         serve(&api, page, "text/html; charset=utf-8", article("Page", &[])).await;
     }
 
@@ -1688,22 +1334,18 @@ async fn a_crawl_takes_links_from_html_only_and_asks_for_no_sitemap_the_file_dis
     assert_eq!(done["state"], "succeeded", "{done}");
 
     let asked = asked_over_http(&api).await;
-    // The file, the sitemap it names and allows; never the one it
-    // disallows, nor the page only that one names.
-    assert_eq!(asked[..2], ["/robots.txt", "/maps/pages.xml"], "{asked:?}");
-    let mut pages: Vec<&str> = asked[2..].iter().map(String::as_str).collect();
+    assert_eq!(asked[0], "/sitemap.xml", "{asked:?}");
+    let mut pages: Vec<&str> = asked[1..].iter().map(String::as_str).collect();
     pages.sort_unstable();
     assert_eq!(
         pages,
-        ["/", "/json", "/only", "/txt", "/untyped", "/xml"],
+        ["/", "/json", "/txt", "/untyped", "/xml"],
         "{asked:?}"
     );
     assert_eq!(
         done["crawl"]["sitemaps"],
         json!([
-            { "site": "kage.test", "url": Api::url("/robots.txt"), "state": "read", "urls": 2 },
-            { "site": "kage.test", "url": Api::url("/maps/hidden.xml"), "state": "robots_denied", "urls": 0 },
-            { "site": "kage.test", "url": Api::url("/maps/pages.xml"), "state": "read", "urls": 1 },
+            { "site": "kage.test", "url": Api::url("/sitemap.xml"), "state": "missing", "urls": 0 },
         ])
     );
     // The files were read and gave no links.
@@ -1717,257 +1359,6 @@ async fn a_crawl_takes_links_from_html_only_and_asks_for_no_sitemap_the_file_dis
             assert_eq!(item["crawl"]["links"]["found"], 0, "{item}");
         }
     }
-    work.stop().await;
-    api.shut_down().await;
-}
-
-/// An address of the other host of the lab's site (crawl-03).
-fn on_maps(path: &str) -> String {
-    format!("http://maps.kage.test{path}")
-}
-
-/// A mock that answers on one host of the lab's site only.
-fn on_host(host: &str, at: &str, answer: ResponseTemplate) -> Mock {
-    Mock::given(method("GET"))
-        .and(path(at))
-        .and(header_regex(
-            "host",
-            &format!("^{}(:|$)", host.replace('.', "\\.")),
-        ))
-        .respond_with(answer)
-}
-
-/// A sitemap of these addresses.
-fn urlset(urls: &[String]) -> String {
-    let urls: Vec<String> = urls
-        .iter()
-        .map(|url| format!("<url><loc>{url}</loc></url>"))
-        .collect();
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{}</urlset>",
-        urls.concat()
-    )
-}
-
-/// QA round three's crawl-03 world: the seed host's robots.txt names an
-/// index on its host and a sitemap on `maps.kage.test`; the index names two
-/// sitemaps there. The other host's own file answers `maps_robots`, and
-/// when it is read it disallows `/m/blocked`.
-async fn two_hosts_of_one_site(api: &Api, maps_robots: ResponseTemplate) {
-    let ok = |content_type: &str, body: String| {
-        ResponseTemplate::new(200).set_body_raw(body.into_bytes(), content_type)
-    };
-    let mocks = [
-        on_host(
-            "shop.kage.test",
-            "/robots.txt",
-            ok(
-                "text/plain",
-                format!(
-                    "User-agent: *\nDisallow: /nothing-here\nSitemap: {}\nSitemap: {}\n",
-                    Api::url("/maps/index.xml"),
-                    on_maps("/m/blocked-line.xml")
-                ),
-            ),
-        ),
-        on_host("maps.kage.test", "/robots.txt", maps_robots),
-        on_host(
-            "shop.kage.test",
-            "/maps/index.xml",
-            ok(
-                "application/xml",
-                format!(
-                    "<?xml version=\"1.0\"?><sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
-                     <sitemap><loc>{}</loc></sitemap><sitemap><loc>{}</loc></sitemap></sitemapindex>",
-                    on_maps("/m/blocked-child.xml"),
-                    on_maps("/m/ok-child.xml")
-                ),
-            ),
-        ),
-        on_host(
-            "maps.kage.test",
-            "/m/ok-child.xml",
-            ok("application/xml", urlset(&[on_maps("/m/page")])),
-        ),
-        on_host(
-            "maps.kage.test",
-            "/m/blocked-line.xml",
-            ok("application/xml", urlset(&[on_maps("/m/from-line")])),
-        ),
-        on_host(
-            "maps.kage.test",
-            "/m/blocked-child.xml",
-            ok("application/xml", urlset(&[on_maps("/m/from-child")])),
-        ),
-        on_host(
-            "shop.kage.test",
-            "/",
-            ok("text/html; charset=utf-8", article("Home", &[])),
-        ),
-        on_host(
-            "maps.kage.test",
-            "/m/page",
-            ok("text/html; charset=utf-8", article("Page", &[])),
-        ),
-    ];
-    for mock in mocks {
-        mock.mount(&api.lab.site).await;
-    }
-    // The other host of the site is served by the same server.
-    for proxy in &api.lab.proxies {
-        proxy.route("maps.kage.test:80", *api.lab.site.address());
-    }
-}
-
-/// What the lab's site was asked for, in order: host and path.
-async fn asked_by_host(api: &Api) -> Vec<String> {
-    api.lab
-        .site
-        .received_requests()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|request| {
-            let host = request
-                .headers
-                .get("host")
-                .and_then(|host| host.to_str().ok())
-                .unwrap_or_default()
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            format!("{host}{}", request.url.path())
-        })
-        .collect()
-}
-
-/// The crawl of crawl-03's world, at level 0 with its sitemaps.
-fn two_hosts_crawl() -> Value {
-    json!({
-        "type": "crawl",
-        "seeds": [Api::url("/")],
-        "use_sitemaps": true,
-        "max_depth": 1,
-        "defaults": { "level": 0 },
-    })
-}
-
-/// QA round three's crawl-03: where the site's robots.txt is enforced, a
-/// sitemap on another host of the site (a `Sitemap:` line, an index's
-/// child) is not asked for before that host's own file is read, nor at all
-/// when that file disallows it; it is listed `robots_denied`. The seed
-/// host's file read first was no answer for the other host's.
-#[tokio::test]
-async fn a_sitemap_on_another_host_of_the_site_waits_for_that_hosts_robots_txt() {
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    two_hosts_of_one_site(
-        &api,
-        ResponseTemplate::new(200)
-            .set_body_raw("User-agent: *\nDisallow: /m/blocked\n", "text/plain"),
-    )
-    .await;
-    let reply = api.post(&token, "/v1/jobs", &two_hosts_crawl()).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
-    let work = api.work();
-    let done = api.job_until(&token, &id, ended).await;
-    assert_eq!(done["state"], "succeeded", "{done}");
-
-    let asked = asked_by_host(&api).await;
-    // The other host's file before anything of that host, and never what it
-    // disallows.
-    let file = asked
-        .iter()
-        .position(|seen| seen == "maps.kage.test/robots.txt")
-        .unwrap_or_else(|| panic!("the other host's robots.txt was not read: {asked:?}"));
-    let first_of_maps = asked
-        .iter()
-        .position(|seen| seen.starts_with("maps.kage.test/"))
-        .unwrap();
-    assert_eq!(first_of_maps, file, "{asked:?}");
-    for never in [
-        "maps.kage.test/m/blocked-line.xml",
-        "maps.kage.test/m/blocked-child.xml",
-        "maps.kage.test/m/from-line",
-        "maps.kage.test/m/from-child",
-    ] {
-        assert!(
-            !asked.iter().any(|seen| seen == never),
-            "{never}: {asked:?}"
-        );
-    }
-    assert!(
-        asked.iter().any(|seen| seen == "maps.kage.test/m/page"),
-        "{asked:?}"
-    );
-    let states: std::collections::BTreeMap<String, String> = done["crawl"]["sitemaps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|one| {
-            (
-                one["url"].as_str().unwrap().to_owned(),
-                one["state"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        states[&on_maps("/m/blocked-line.xml")],
-        "robots_denied",
-        "{states:?}"
-    );
-    assert_eq!(
-        states[&on_maps("/m/blocked-child.xml")],
-        "robots_denied",
-        "{states:?}"
-    );
-    assert_eq!(states[&on_maps("/m/ok-child.xml")], "read", "{states:?}");
-    work.stop().await;
-    api.shut_down().await;
-}
-
-/// The review of crawl-03: where the other host's robots.txt cannot be had
-/// (503) under `enforce`, nothing of that host is asked for: its sitemaps
-/// wait with the site for the file, as the seed's own origin's do. Nothing
-/// known of the file had let the sitemaps go at once.
-#[tokio::test]
-async fn a_sitemap_on_another_host_waits_while_that_hosts_robots_txt_cannot_be_had() {
-    let mut api = Api::start_with(3, 155, ENFORCED, quick).await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl, Scope::Fetch]).await;
-    two_hosts_of_one_site(&api, ResponseTemplate::new(503)).await;
-    let reply = api.post(&token, "/v1/jobs", &two_hosts_crawl()).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
-    let work = api.work();
-    // The other host's file is asked for, and then a while goes by.
-    let mut asked = Vec::new();
-    for _ in 0..200 {
-        asked = asked_by_host(&api).await;
-        if asked.iter().any(|seen| seen == "maps.kage.test/robots.txt") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(
-        asked.iter().any(|seen| seen == "maps.kage.test/robots.txt"),
-        "{asked:?}"
-    );
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let asked = asked_by_host(&api).await;
-    let of_maps: Vec<&String> = asked
-        .iter()
-        .filter(|seen| seen.starts_with("maps.kage.test/") && !seen.ends_with("/robots.txt"))
-        .collect();
-    assert_eq!(of_maps, Vec::<&String>::new(), "{asked:?}");
-    let job = api.get(&token, &format!("/v1/jobs/{id}")).await.json();
-    assert_ne!(job["state"], "succeeded", "{job}");
-    let cancelled = api
-        .post(&token, &format!("/v1/jobs/{id}/cancel"), &json!({}))
-        .await;
-    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.json());
     work.stop().await;
     api.shut_down().await;
 }

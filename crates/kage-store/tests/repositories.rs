@@ -15,8 +15,8 @@ use kage_core::domain::{
     GeoRecord, Header, HealthEvent, HealthFailure, HeldCookie, HttpCookie, Job, JobItem,
     JobItemState, JobKind, JobOrigin, JobState, Level, MissingPart, OfferedCookie, PacingApplied,
     Persona, PersonaDomainState, PersonaState, PersonaSummary, ProxyHealth, ProxyProviderKind,
-    ProxyReplacement, ProxyState, Render, ReplaceReason, RequestRecord, RobotsVerdict, SavedFile,
-    Scope, SelftestRun, Session, SessionId, SessionLimits, SubjectKind, Timing, Visit,
+    ProxyReplacement, ProxyState, Render, ReplaceReason, RequestRecord, SavedFile, Scope,
+    SelftestRun, Session, SessionId, SessionLimits, SubjectKind, Timing, Visit,
 };
 use kage_core::ids::{
     ApiKeyId, ArtifactId, AttemptId, AuditEventId, FrontierId, HealthEventId, JobId, JobItemId,
@@ -28,8 +28,7 @@ use kage_core::seed::Seed;
 use kage_store::StoreError;
 use kage_store::repo::{
     BrowserUpgrade, HeldPersona, HttpAsset, Inserted, KeptFrom, Lease, MAX_ASSET_BYTES,
-    MAX_ASSET_VALIDATOR_BYTES, MAX_ASSETS, OpenOfKey, ResponseCacheEntry, RobotsCacheEntry,
-    Upgraded,
+    MAX_ASSET_VALIDATOR_BYTES, MAX_ASSETS, OpenOfKey, ResponseCacheEntry, Upgraded,
 };
 
 // One proxy followed through its whole life: each step needs the one before.
@@ -1160,7 +1159,7 @@ async fn a_key_never_has_more_open_sessions_than_it_may_have() {
 
 /// QA round four's F248: a session records the host it was opened for,
 /// and the personas of the open sessions for a host of a site are the ones
-/// that may not become its `robots.txt` scout.
+/// that may not become its scout.
 #[tokio::test]
 async fn the_personas_of_a_sites_open_sessions_are_known() {
     let db = TestDb::migrated().await;
@@ -1434,7 +1433,6 @@ async fn a_keys_requests_are_counted_since_a_moment() {
             artifacts: Vec::new(),
             persona: None,
             block: None,
-            robots: None,
             cached,
             cached_at: cached.then_some(at),
             reason: None,
@@ -1649,13 +1647,6 @@ async fn requests_attempts_and_results_round_trip() {
             country: Some("DE".parse().unwrap()),
         }),
         block: None,
-        robots: Some(RobotsVerdict {
-            fetched: true,
-            allowed: true,
-            matched_rule: None,
-            crawl_delay: None,
-            url: None,
-        }),
         cached: false,
         cached_at: None,
         reason: None,
@@ -1781,7 +1772,6 @@ async fn requests_attempts_and_results_round_trip() {
         artifacts: Vec::new(),
         persona: None,
         block: Some(block()),
-        robots: None,
         cached: true,
         cached_at: Some(now()),
         reason: Some("domain_paused".to_owned()),
@@ -2351,45 +2341,6 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     assert_eq!(frontier.all(other_crawl.id).await.unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn what_is_known_of_a_robots_txt_is_kept_until_it_is_asked_for_again() {
-    let db = TestDb::migrated().await;
-    let robots = db.store.robots_cache();
-    let fetched_at = now();
-    let later = fetched_at + Duration::hours(25);
-
-    let mut entry = RobotsCacheEntry {
-        origin: "https://www.example.org".to_owned(),
-        site: "example.org".to_owned(),
-        fetched_at,
-        expires_at: fetched_at + Duration::hours(24),
-        status: Some(200),
-        body: Some("User-agent: *\nDisallow: /private\n".to_owned()),
-        unreachable: false,
-    };
-    robots.put(&entry).await.unwrap();
-    assert_eq!(
-        robots.get("https://www.example.org").await.unwrap(),
-        Some(entry.clone())
-    );
-    // An origin is a scheme, a host and a port: another of the same site
-    // has a file of its own.
-    assert_eq!(robots.get("http://www.example.org").await.unwrap(), None);
-    assert_eq!(robots.get("https://example.org").await.unwrap(), None);
-    // Asking again replaces the entry; a file that could not be had has
-    // no status and no body.
-    entry.fetched_at = later;
-    entry.expires_at = later + Duration::hours(1);
-    entry.status = None;
-    entry.body = None;
-    entry.unreachable = true;
-    robots.put(&entry).await.unwrap();
-    assert_eq!(
-        robots.get("https://www.example.org").await.unwrap(),
-        Some(entry)
-    );
-}
-
 /// F283: a request's domain holds an IPv6 address in its brackets, and the
 /// site's name has none. No reader of such a site was ever found, neither
 /// for the choice of its scout nor for that of its plain exit.
@@ -2431,7 +2382,7 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     let stranger = common::seed_persona(&db.store).await;
     let at = now();
     // Readers are those that asked since a moment: before it, a persona
-    // may scout the site again (`robots.scout_quarantine`).
+    // may scout the site again (`egress.scout_quarantine`).
     let lately = at - Duration::days(30);
 
     assert_eq!(scouts.get("example.org").await.unwrap(), None);
@@ -2562,7 +2513,6 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: None,
