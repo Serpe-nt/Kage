@@ -322,6 +322,9 @@ version's date is the day, in UTC, its tag was made.
   part of a line, an error's message and stack included. For a line written
   inside a fetch, its `trace_id` leads to Kage's lines, which name the request;
   the address asked for is in the store. What a caller is answered is as it was.
+- **An error nobody caught ends a sidecar with a line of its log.** It has the
+  shape of every other line, the level `FATAL` and the error under
+  `fields.error`, on standard error. The exit code is 1, as before.
 
 ### Fixed
 
