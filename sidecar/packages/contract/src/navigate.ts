@@ -405,7 +405,7 @@ export const CapturedBodySchema = z
       .int()
       .nonnegative()
       .describe(
-        'Size of the whole decoded body in bytes. Of a file the browser saved (`download`) that was cut: how much of it the browser had written when it was cut, more than `data` holds; nobody waited for its whole size.',
+        'Size of the whole decoded body in bytes. Of one that was cut (`truncated`): how many it has at least, more than `data` holds, since nobody reads on to learn its whole size; of a file the browser saved (`download`), how much of it the browser had written by then.',
       ),
     truncated: z.boolean().describe('Whether `data` holds less than the whole body.'),
     encoding: BodyEncodingSchema.describe('How `data` is written.'),
@@ -440,7 +440,7 @@ export const XhrResponseSchema = z
     status: z.number().int().describe('The response status.'),
     content_type: z.string().nullable().describe('The response media type, without parameters.'),
     body: CapturedBodySchema.nullable().describe(
-      'The response body; null when the browser no longer held it.',
+      'The response body; null when the browser no longer held it, or it is too large to be read.',
     ),
   })
   .meta({ id: 'XhrResponse', description: 'One XHR or fetch() response a page received.' });
@@ -747,7 +747,7 @@ export const MissingReasonSchema = z
   .meta({
     id: 'MissingReason',
     description:
-      "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the request's time was over before the body was read. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it.",
+      "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body, or it is too large to be read. `print_unavailable`: the browser could not print the page. `timeout`: the request's time was over before the body was read. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it.",
   });
 export type MissingReason = z.infer<typeof MissingReasonSchema>;
 
