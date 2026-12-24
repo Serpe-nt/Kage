@@ -17,7 +17,6 @@ export const DEFAULT_ENTRY = {
   pacing: 'human',
   pacing_locked: true,
   behavior_locked: true,
-  robots: 'enforce',
   active_hours: 'enforce',
   retries: 2,
   breaker_threshold: 5,
@@ -171,8 +170,7 @@ export function parseSites(text) {
     const siteDeny = site.deny ?? [];
     checkPatterns(siteDeny, `${where}.deny`, fail);
     if (deny.length + siteDeny.length > 32) fail(`${where}.deny`, 'a crawl takes at most 32 patterns with the common ones');
-    const entry = { ...DEFAULT_ENTRY, ...(site.control ? { robots: 'report' } : {}), ...(site.entry ?? {}) };
-    if (!['ignore', 'report', 'enforce'].includes(entry.robots)) fail(`${where}.entry.robots`, 'ignore, report or enforce');
+    const entry = { ...DEFAULT_ENTRY, ...(site.entry ?? {}) };
     if (!['prefer', 'enforce', 'ignore'].includes(entry.active_hours)) fail(`${where}.entry.active_hours`, 'prefer, enforce or ignore');
     if (!DURATION.test(entry.breaker_pause) || !DURATION.test(entry.min_dwell)) fail(`${where}.entry`, 'durations as 30m, 2s');
     if (entry.min_level !== 3) fail(`${where}.entry.min_level`, 'every page of the round is read at level 3');
@@ -387,7 +385,6 @@ export function policyEntry(site, { key = site.domain, comment = `site ${site.in
     `    pacing: ${entry.pacing}`,
     `    pacing_locked: ${entry.pacing_locked}`,
     `    behavior_locked: ${entry.behavior_locked}`,
-    `    robots: ${entry.robots}`,
     `    active_hours: ${entry.active_hours}`,
     `    retries: ${entry.retries}`,
     `    breaker_threshold: ${entry.breaker_threshold}`,
@@ -422,7 +419,6 @@ export function policyDifferences(site, view) {
     pacing: site.entry.pacing,
     pacing_locked: site.entry.pacing_locked,
     behavior_locked: site.entry.behavior_locked,
-    robots: site.entry.robots,
     active_hours: site.entry.active_hours,
     retries: site.entry.retries,
     breaker_threshold: site.entry.breaker_threshold,
@@ -507,8 +503,8 @@ export function afterBlock(persona, site, end, shownBy = null) {
  * null for none. Kage lists those that are not over by its own clock. A
  * site's persona reads that site, so what refused it was the site or a host
  * the site sent it to: any but the `spared` ones, those of its warm-up and of
- * the round's other sites (it reads the controls, and asks as a scout for
- * another site's robots.txt). The reader of a control has a site of its own too: there, the
+ * the round's other sites (it reads the controls, and may be another site's
+ * scout). The reader of a control has a site of its own too: there, the
  * control's own hosts count. `sentTo`, the hosts the site is known to have
  * sent its pages to, count for either.
  */
@@ -786,7 +782,7 @@ const SERVICES = new Set(
   online pay queue reader retail secure security service shop signin site sites sso static status store support verify visit visits web
   access answer bandwidth batch block blocked blocks challenge captcha control cookie cookies country decision denied document documents
   engine error errors failed field forbidden hard http kind level limited network ok page pages passed persona proxy rate read redirect
-  redirects refused report robots round rule rules scroll soft stop time timeout tls typed vendor waf wait wall warm warmup word words`.split(/\s+/),
+  redirects refused report round rule rules scroll soft stop time timeout tls typed vendor waf wait wall warm warmup word words`.split(/\s+/),
 );
 /** Whether a label of a host says no name: a service's, `www2`, a number. */
 const noName = (label) => SERVICES.has(label) || /^(?:www)?\d*$/.test(label);
@@ -1065,7 +1061,6 @@ function summary(record) {
     `scrolling ended by ${ends || '-'}`,
     `median words ${words ?? '-'}`,
     `skipped: ${skipped || 'none'}`,
-    `robots.txt: ${record.robots}`,
     // The record keeps the moment; the report says the hour.
     `ended: ${toTheHour(record.ended)}`,
   ].join('; ') + '.';
