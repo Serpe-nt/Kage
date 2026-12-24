@@ -52,9 +52,7 @@
 //! defaults to what the outcome implies ([`Outcome::is_retryable`],
 //! [`Outcome::default_cooldown`]); a rule overrides them when the evidence
 //! says otherwise, for example a script-only shell that another persona
-//! would get just the same. The `escalate` of 1.x is gone: nothing moves a
-//! request from the http path to a browser since 2.0 (spec §25), and a
-//! signature file that still names it is refused.
+//! would get just the same.
 //!
 //! A *hint* never blocks. It records which vendor fronts a site, because
 //! protected sites set their vendor's cookies on good responses too. What
@@ -72,7 +70,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{Header, Render};
 use crate::outcome::{Block, BlockType, CooldownClass, Outcome, Vendor};
-use crate::policy::Retired;
 use text::{shown_frames, visible_text};
 
 /// The only signature file version this build reads.
@@ -296,10 +293,6 @@ struct RuleSpec {
     /// Overrides of what the outcome implies by default.
     #[serde(default)]
     retryable: Option<bool>,
-    /// The hint of 1.x, read only to be refused (see the module's
-    /// documentation).
-    #[serde(default)]
-    escalate: Option<Retired>,
     #[serde(default)]
     cooldown: Option<CooldownClass>,
     /// Free text for maintainers; not used by the engine.
@@ -959,14 +952,6 @@ impl SignatureSet {
                 return Err(invalid(
                     &spec.id,
                     format!("a rule cannot give the outcome {}", spec.outcome),
-                ));
-            }
-            if spec.escalate.is_some() {
-                return Err(invalid(
-                    &spec.id,
-                    "escalate is gone in 2.0: the level a request names decides its path and \
-                     nothing moves it to a browser (spec §25); remove the key"
-                        .to_owned(),
                 ));
             }
             let overrides = spec.retryable.is_some() || spec.cooldown.is_some();
@@ -1820,8 +1805,6 @@ rules:
     fn hints_that_contradict_the_outcome_are_rejected() {
         for (outcome, overrides, needle) in [
             ("ok", "    retryable: true\n", "outcome ok cannot set"),
-            ("forbidden", "    escalate: true\n", "escalate is gone"),
-            ("ok", "    escalate: false\n", "escalate is gone"),
             ("ok", "    cooldown: none\n", "outcome ok cannot set"),
             (
                 "provider_error",
@@ -1835,10 +1818,13 @@ rules:
                 "{outcome} {overrides:?}: {error}"
             );
         }
-        assert!(matches!(
-            hinted("forbidden", "    cooldown: forever\n"),
-            Err(SignatureError::Parse(_))
-        ));
+        // A word that is no cooldown, and a key nobody reads.
+        for unread in ["    cooldown: forever\n", "    escalate: true\n"] {
+            assert!(
+                matches!(hinted("forbidden", unread), Err(SignatureError::Parse(_))),
+                "{unread:?}"
+            );
+        }
     }
 
     #[test]
