@@ -123,6 +123,9 @@ pub struct Attempt {
     /// §10.4), and kept with it so that the visit replays whatever the
     /// configuration says by then. `None` on the http path and for a flow.
     pub patience_ms: Option<u64>,
+    /// Whether no attempt was to follow it: a request taken up again whose
+    /// result was never written goes by it (F455).
+    pub is_final: bool,
 }
 
 /// One response header. A list keeps order and repeated names.

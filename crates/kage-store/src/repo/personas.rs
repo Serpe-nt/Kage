@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use kage_core::domain::{CoolingReason, DomainBreaker, Persona, PersonaDomainState, PersonaState};
-use kage_core::ids::{PersonaId, ProxyId};
+use kage_core::ids::{AttemptId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -509,6 +509,7 @@ struct DomainStateRow {
     last_outcome: Option<String>,
     block_count_24h: i32,
     block_window_started_at: Option<DateTime<Utc>>,
+    led_by: Vec<Uuid>,
 }
 
 impl TryFrom<DomainStateRow> for PersonaDomainState {
@@ -529,6 +530,7 @@ impl TryFrom<DomainStateRow> for PersonaDomainState {
             )?,
             block_count_24h: to_u32((TABLE, "block_count_24h"), row.block_count_24h)?,
             block_window_started_at: row.block_window_started_at,
+            led_by: row.led_by.into_iter().map(AttemptId::from_uuid).collect(),
         })
     }
 }
@@ -548,7 +550,8 @@ impl PersonaDomainStateRepo<'_> {
         sqlx::query_as!(
             DomainStateRow,
             "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
-                    last_request_at, last_outcome, block_count_24h, block_window_started_at
+                    last_request_at, last_outcome, block_count_24h, block_window_started_at,
+                    led_by
              FROM persona_domain_state WHERE persona_id = $1 AND domain = $2",
             persona_id.as_uuid(),
             domain,
@@ -571,7 +574,8 @@ impl PersonaDomainStateRepo<'_> {
         sqlx::query_as!(
             DomainStateRow,
             "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
-                    last_request_at, last_outcome, block_count_24h, block_window_started_at
+                    last_request_at, last_outcome, block_count_24h, block_window_started_at,
+                    led_by
              FROM persona_domain_state WHERE domain = $1 ORDER BY persona_id",
             domain,
         )
@@ -594,7 +598,8 @@ impl PersonaDomainStateRepo<'_> {
         sqlx::query_as!(
             DomainStateRow,
             "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
-                    last_request_at, last_outcome, block_count_24h, block_window_started_at
+                    last_request_at, last_outcome, block_count_24h, block_window_started_at,
+                    led_by
              FROM persona_domain_state WHERE persona_id = $1 ORDER BY domain",
             persona_id.as_uuid(),
         )
@@ -702,7 +707,8 @@ async fn modify_state<T>(
     let mut state: PersonaDomainState = sqlx::query_as!(
         DomainStateRow,
         "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,
-                    last_request_at, last_outcome, block_count_24h, block_window_started_at
+                    last_request_at, last_outcome, block_count_24h, block_window_started_at,
+                    led_by
              FROM persona_domain_state WHERE persona_id = $1 AND domain = $2 FOR UPDATE",
         persona_id.as_uuid(),
         domain,
@@ -723,8 +729,8 @@ async fn write_state(
     sqlx::query!(
         "INSERT INTO persona_domain_state (persona_id, domain, cooldown_until, requests_today,
                                            counter_day, last_request_at, last_outcome,
-                                           block_count_24h, block_window_started_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                           block_count_24h, block_window_started_at, led_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (persona_id, domain) DO UPDATE
          SET cooldown_until = EXCLUDED.cooldown_until,
              requests_today = EXCLUDED.requests_today,
@@ -732,7 +738,8 @@ async fn write_state(
              last_request_at = EXCLUDED.last_request_at,
              last_outcome = EXCLUDED.last_outcome,
              block_count_24h = EXCLUDED.block_count_24h,
-             block_window_started_at = EXCLUDED.block_window_started_at",
+             block_window_started_at = EXCLUDED.block_window_started_at,
+             led_by = EXCLUDED.led_by",
         state.persona_id.as_uuid(),
         state.domain,
         state.cooldown_until,
@@ -742,6 +749,11 @@ async fn write_state(
         state.last_outcome.map(Outcome::as_str),
         to_i32((TABLE, "block_count_24h"), state.block_count_24h)?,
         state.block_window_started_at,
+        &state
+            .led_by
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
     )
     .execute(connection)
     .await?;

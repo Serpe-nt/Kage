@@ -841,6 +841,7 @@ domains:
                 seed: None,
                 reason: None,
                 patience_ms: None,
+                is_final: false,
             }],
             last: Some(last),
             headers: Vec::new(),
