@@ -592,6 +592,21 @@ site's own. Nor can Kage tell a cookie the site set again with the same
 value and expiry from one it left alone: a change of level 1 then still goes
 in.
 
+The order cookies are sent in moves with them (F447). An export has it, and
+the jar takes it over. Chrome lists its cookies in that order; Firefox does
+not, so the engine learns the order from the `Cookie` headers of the browser's
+own requests to the host, of which it keeps names only. A cookie none of them
+carried since the browser started is where the browser lists it, and one its
+last answer ended and set again is where the last request had it, until the
+next one. Before a page of Firefox the jar's order stands. Toward the browser the
+cookies go in the jar's order. One that was gone at level 1 and is set again
+(`moved` of `http_cookie_changes`) is ended and set in Firefox in one step,
+between which no request goes out, so that it is a new one there too. Chrome
+has no such step: there such a cookie keeps its place where its value is the
+one the browser holds, and level 1 takes that place over (a limit that
+stays). Firefox's requests do not tell a host's own cookie from its domain's of
+the same name and path: those two may change places.
+
 A site's header can also write bytes that are no UTF-8, a word in Latin-1 say.
 Chrome keeps and sends them as they are; Firefox does so in a name, and in a
 value makes U+FFFD of them. Kage's jar and the contract hold text, and so do
@@ -1517,6 +1532,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   Chrome refuses the whole header, for a tab inside an attribute as well, and
   an older cookie of that name stays (F430). A client without a persona takes
   a text without `=` as a value and keeps a tab in a name or a value.
+
+  Cookies go out with the longest path first, then in the order they came in.
+  One that was gone, deleted or run out, and is set again is a new one. One
+  that is set again while it is there keeps its place, in Chrome only where
+  its value is the same (F447).
 - **Capture.** Status, final URL, HTTP version, response headers, the
   decoded body up to `http.max_body_bytes` (default 10 MB; a request may
   ask for less, never for more, and the limit is the same at every level:
@@ -1984,7 +2004,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.17.0: everything M5 added (1.1.0) is optional in
+The contract is at 1.18.0: everything M5 added (1.1.0) is optional in
 requests and additional in responses, and so is what M9 added (1.2.0: a
 flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
 added: `behavior.patience_ms` and what the scrolling came to
@@ -2058,7 +2078,12 @@ pinned Firefox finds no proxy at one). A sidecar of before answers `invalid_requ
 such a host, as it did: the page is read, and its cookies stay with the
 browser. F414 names the origin of a tab whose address is too long for
 `opened_tabs` (1.17.0, §10.5); a sidecar of before says only that there was
-one, and Kage counts no site for it.
+one, and Kage counts no site for it. F447 gave the cookies of an export and an
+import an order (1.18.0, §6.4): no field of either changed. With a Firefox
+sidecar of before, or one that has not said its version yet, the jar's own
+order stands, and a cookie to be set anew is given as any other and keeps its
+place in the browser; none is lost or there twice. A Kage of before asks for
+none to be set anew, and does not read the order.
 
 A breaking change of the contract needs a new major of the contract
 version; `just contract-check` compares the committed document with the

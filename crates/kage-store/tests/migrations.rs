@@ -515,6 +515,75 @@ async fn the_column_on_jobs_holds_nobody_up_while_it_waits() {
     assert_eq!(lost, [0]);
 }
 
+/// F447: 0032 lets everybody through while it waits for `http_cookie_changes`,
+/// and a change of before kept its place.
+#[tokio::test]
+async fn the_column_on_cookie_changes_holds_nobody_up_while_it_waits() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let proxy = common::proxy("ref-1");
+    store.proxies().insert(&proxy).await.unwrap();
+    let persona = common::persona(proxy.id);
+    store.personas().insert(&persona).await.unwrap();
+    for back in [
+        "ALTER TABLE http_cookie_changes DROP COLUMN moved",
+        "DELETE FROM _sqlx_migrations WHERE version = 32",
+    ] {
+        sqlx::query(back).execute(store.pool()).await.unwrap();
+    }
+
+    let mut reader = store.pool().begin().await.unwrap();
+    sqlx::query("SELECT name FROM http_cookie_changes")
+        .execute(&mut *reader)
+        .await
+        .unwrap();
+    let migrating = tokio::spawn({
+        let store = store.clone();
+        async move { store.migrate().await }
+    });
+    let mut waits = false;
+    for _ in 0..1000 {
+        waits = sqlx::query_scalar(
+            "SELECT count(*) > 0 FROM pg_locks
+             WHERE NOT granted AND relation = 'http_cookie_changes'::regclass",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        if waits {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(waits, "the migration does not wait for the reader");
+    let mut writer = store.pool().begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '30s'")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO http_cookie_changes
+             (proxy_id, persona_id, domain, host_only, path, name, secure, offered)
+         VALUES ($1, $2, 'shop.example', false, '/', 'sid', true, false)",
+    )
+    .bind(proxy.id.as_uuid())
+    .bind(persona.id.as_uuid())
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    writer.commit().await.unwrap();
+    assert!(!migrating.is_finished());
+    reader.rollback().await.unwrap();
+
+    migrating.await.unwrap().unwrap();
+    assert!(store.migration_status().await.unwrap().is_clean());
+    let moved: Vec<bool> = sqlx::query_scalar("SELECT moved FROM http_cookie_changes")
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(moved, [false]);
+}
+
 /// The migrations that build an index on a table they did not create
 /// without `CONCURRENTLY`, which holds every write to the table while the
 /// index is built, and every read too for a constraint's index (0014 and

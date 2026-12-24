@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO http_cookie_changes (proxy_id, persona_id, domain, host_only, path,\n                                          name, secure, held_value, held_expires_at,\n                                          offered, offered_value,\n                                          offered_expires_at, offered_secure, moved)\n         SELECT $1::uuid, $2::uuid, *\n         FROM UNNEST($3::text[], $4::boolean[], $5::text[], $6::text[], $7::boolean[],\n                     $8::text[], $9::timestamptz[], $10::boolean[],\n                     $11::text[], $12::timestamptz[], $13::boolean[],\n                     $14::boolean[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "BoolArray",
+        "TextArray",
+        "TextArray",
+        "BoolArray",
+        "TextArray",
+        "TimestamptzArray",
+        "BoolArray",
+        "TextArray",
+        "TimestamptzArray",
+        "BoolArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4e5d378f4fdb514762e8ab404138be778fa1fc2db62131967e6292bf3b5805dd"
+}

@@ -31,8 +31,9 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Duration, Utc};
 use kage_browser::contract::{ExportStateRequest, ImportStateRequest};
 use kage_browser::cookies::{from_row, to_row};
-use kage_core::domain::{HeldCookie, HttpCookie, OfferedCookie, Persona};
-use kage_http::cookies::{CookieJar, Unseen};
+use kage_core::domain::{Engine, HeldCookie, HttpCookie, OfferedCookie, Persona};
+use kage_http::Family;
+use kage_http::cookies::{CookieJar, Listing, Unseen};
 use url::{Host, Url};
 use uuid::Uuid;
 
@@ -158,7 +159,40 @@ fn newer_than(
         .collect()
 }
 
+/// Makes the jar's cookies of those `covers` picks the browser's, but for
+/// what the http path changed since. Those are returned, and what the browser
+/// is to be sent of them.
+fn settle(
+    jar: &CookieJar,
+    covers: impl Fn(&HttpCookie) -> bool + Copy,
+    listing: Listing<'_>,
+    now: DateTime<Utc>,
+) -> (Vec<HttpCookie>, Vec<HttpCookie>) {
+    let newer = newer_than(jar, covers, listing.cookies, now);
+    jar.absorb(covers, listing, &newer, now);
+    jar.to_hand_over(&newer, listing, now)
+}
+
 impl PersonaManager {
+    /// What an engine's browser `holds`, `loaded` where a page of the host was
+    /// just read.
+    ///
+    /// Chrome lists its cookies in the order it sends them. Of Firefox the
+    /// engine knows the order from what the browser sent the host since it
+    /// started, and before a page that may be nothing; only it takes a deletion
+    /// and the cookie after it in one step. Both came with contract 1.18.0: a sidecar that
+    /// is older, or not known yet, is asked for neither.
+    fn listing<'a>(&self, engine: Engine, holds: &'a [HttpCookie], loaded: bool) -> Listing<'a> {
+        let family = Family::of_engine(engine);
+        let firefox = family == Family::Firefox && self.is_up_to_date(engine);
+        Listing {
+            family,
+            cookies: holds,
+            in_order: family == Family::Chrome || (firefox && loaded),
+            sets_anew: firefox,
+        }
+    }
+
     /// The cookies the persona's open context holds for the host of `url`.
     async fn browser_cookies(
         &self,
@@ -216,9 +250,9 @@ impl PersonaManager {
         let holds = self.browser_cookies(persona, context, &url).await?;
         let moved = holds.len();
         let covers = |cookie: &HttpCookie| is_of_host(cookie, &url);
-        // Left from an import that failed before the page.
-        let newer = newer_than(client.jar(), covers, &holds, self.now());
-        client.jar().absorb(covers, &holds, &newer);
+        // What is newer is left from an import that failed before the page.
+        let listing = self.listing(persona.engine, &holds, true);
+        settle(client.jar(), covers, listing, self.now());
         client.persist().await;
         Ok(Handoff {
             origin: origin.to_owned(),
@@ -268,8 +302,8 @@ impl PersonaManager {
         }
         let holds = self.browser_cookies(persona, context, &url).await?;
         let now = self.now();
-        let newer = newer_than(client.jar(), covers, &holds, now);
-        client.jar().absorb(covers, &holds, &newer);
+        let listing = self.listing(persona.engine, &holds, false);
+        let (newer, sent) = settle(client.jar(), covers, listing, now);
         client.jar().offered(&newer, &holds, now);
         client.persist().await;
         if newer.is_empty() {
@@ -281,7 +315,7 @@ impl PersonaManager {
             .import_state(
                 context,
                 &ImportStateRequest {
-                    cookies: newer.iter().map(from_row).collect(),
+                    cookies: sent.iter().map(from_row).collect(),
                     origin: asked_as(&url),
                 },
             )
@@ -336,10 +370,13 @@ impl PersonaManager {
 mod tests {
     use std::collections::BTreeMap;
 
-    use chrono::Utc;
+    use chrono::{DateTime, Duration, TimeZone, Utc};
+    use http::HeaderValue;
     use kage_core::domain::HttpCookie;
+    use kage_http::Family;
+    use kage_http::cookies::{CookieContext, CookieJar, Listing};
 
-    use super::{asked_as, is_of_host, origin_of};
+    use super::{asked_as, is_of_host, origin_of, settle};
     use crate::PersonaError;
 
     fn cookie(domain: &str, host_only: bool, secure: bool) -> HttpCookie {
@@ -433,6 +470,137 @@ mod tests {
             ("http://[2001:db8::1]", "https://[2001:db8::1]"),
         ] {
             assert_eq!(asked_as(&origin_of(page).unwrap()), asked);
+        }
+    }
+
+    /// A browser's cookies of one host, by the rules measured in Chrome 155
+    /// and Firefox 156.
+    struct Browser {
+        family: Family,
+        /// In the order it sends them.
+        sends: Vec<(String, String)>,
+        /// In the order it lists them.
+        lists: Vec<String>,
+    }
+
+    impl Browser {
+        fn set(&mut self, name: &str, value: &str) {
+            let at = self.sends.iter().position(|(held, _)| held == name);
+            let same = at.is_some_and(|at| self.sends[at].1 == value);
+            match at {
+                Some(at) if same || self.family == Family::Firefox => {
+                    value.clone_into(&mut self.sends[at].1);
+                }
+                _ => {
+                    self.end(name);
+                    self.sends.push((name.to_owned(), value.to_owned()));
+                }
+            }
+            // Firefox lists a cookie it wrote again last, wherever it sends it.
+            self.lists.retain(|listed| listed != name);
+            self.lists.push(name.to_owned());
+        }
+
+        fn end(&mut self, name: &str) {
+            self.sends.retain(|(held, _)| held != name);
+            self.lists.retain(|listed| listed != name);
+        }
+
+        fn holds(&self, in_order: bool, now: DateTime<Utc>) -> Vec<HttpCookie> {
+            let as_sent = self.sends.iter().map(|(name, _)| name);
+            let names: Vec<&String> = if in_order {
+                as_sent.collect()
+            } else {
+                self.lists.iter().collect()
+            };
+            let value = |name: &String| self.sends.iter().find(|(held, _)| held == name);
+            names
+                .into_iter()
+                .map(|name| HttpCookie {
+                    name: name.clone(),
+                    value: value(name).unwrap().1.clone(),
+                    created_at: now,
+                    last_used_at: now,
+                    ..cookie("www.shop.example", true, false)
+                })
+                .collect()
+        }
+    }
+
+    /// Whatever a site sets and ends in the browser and at level 1, the two
+    /// send the same cookies in the same order after a page was read, and
+    /// once the browser was given what level 1 changed.
+    #[test]
+    fn level_one_and_the_browser_send_the_same_order() {
+        let page = origin_of("https://www.shop.example").unwrap();
+        let covers = |cookie: &HttpCookie| is_of_host(cookie, &page);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut roll = |sides: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % sides
+        };
+        for family in [Family::Chrome, Family::Firefox] {
+            for round in 0..300 {
+                let jar = CookieJar::new();
+                let mut now = Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap();
+                let mut browser = Browser {
+                    family,
+                    sends: Vec::new(),
+                    lists: Vec::new(),
+                };
+                let mut story = Vec::new();
+                for _ in 0..6 {
+                    // The site changes cookies in the browser, whose page is
+                    // read then; and at level 1, before the browser's next.
+                    for at_level_one in [false, true] {
+                        for _ in 0..roll(4) {
+                            now += Duration::milliseconds(10);
+                            let name = ["a", "b", "c", "d"][usize::try_from(roll(4)).unwrap()];
+                            let value = ["1", "2", "", "short"][usize::try_from(roll(4)).unwrap()];
+                            story.push(format!("{at_level_one} {name}={value}"));
+                            match (at_level_one, value) {
+                                (false, "") => browser.end(name),
+                                (false, value) => browser.set(name, value),
+                                (true, value) => {
+                                    let end = match value {
+                                        "" => "; Max-Age=0",
+                                        "short" => "; Max-Age=1",
+                                        _ => "",
+                                    };
+                                    let header = format!("{name}={value}; Path=/{end}");
+                                    let header = HeaderValue::from_str(&header).unwrap();
+                                    let headers = &mut std::iter::once(&header);
+                                    jar.store_headers(&page, headers, Some(family), now);
+                                }
+                            }
+                        }
+                        // What was set for a second has run out by then.
+                        now += Duration::milliseconds(1_010);
+                        let in_order = !at_level_one || family == Family::Chrome;
+                        let holds = browser.holds(in_order, now);
+                        let listing = Listing {
+                            family,
+                            cookies: &holds,
+                            in_order,
+                            sets_anew: family == Family::Firefox,
+                        };
+                        let (given, sent) = settle(&jar, covers, listing, now);
+                        for cookie in &sent {
+                            if cookie.is_expired(now) {
+                                browser.end(&cookie.name);
+                            } else {
+                                browser.set(&cookie.name, &cookie.value);
+                            }
+                        }
+                        jar.handed_over(&given, now);
+                        let level_one = jar.matching(&page, CookieContext::DIRECT, now);
+                        assert_eq!(level_one, browser.sends, "{family:?} {round}: {story:?}");
+                        assert_eq!(jar.changes(), [], "{family:?} {round}: {story:?}");
+                    }
+                }
+            }
         }
     }
 }

@@ -1132,6 +1132,64 @@ async fn a_deletion_reaches_the_one_cookie_the_site_ended() {
     assert_eq!(left, ["deeper", "host-and-below", "wide"]);
 }
 
+/// Level 1 sends the cookies in the browser's order, and the browser is asked
+/// to set a cookie anew that was gone at level 1; neither of a sidecar that
+/// is older, which has no order and no such step.
+#[tokio::test]
+async fn the_order_of_the_cookies_moves_with_them_where_the_sidecar_knows_it() {
+    let order = |cookies: &[(String, String)]| -> String {
+        cookies.iter().map(|(name, _)| name.as_str()).collect()
+    };
+    for (contract, sent, asked) in [
+        (kage_browser::contract::CONTRACT_VERSION, "cab", "baa"),
+        ("1.17.0", "abc", "ba"),
+    ] {
+        let shop = Shop::after_a_page_with(&[("a", "1"), ("b", "1"), ("c", "1")]).await;
+        shop.harness
+            .firefox
+            .with(|state| contract.clone_into(&mut state.contract));
+        shop.harness.manager.sweep().await;
+        // As the engine lists them: the page got `a` and `b` anew.
+        shop.browser_gets("a", "1");
+        shop.browser_gets("b", "1");
+        shop.page_read().await.unwrap();
+        let level_one = async || {
+            let client = shop.client().await;
+            let page = Shop::ORIGIN.parse().unwrap();
+            order(
+                &client
+                    .jar()
+                    .matching(&page, CookieContext::DIRECT, Utc::now()),
+            )
+        };
+        assert_eq!(level_one().await, sent, "{contract}");
+
+        for header in ["a=; Max-Age=0", "a=1", "b=2"] {
+            let header = format!("{header}; Domain=shop.example; Path=/; Secure");
+            shop.level_one_sets(Shop::ORIGIN, &header).await;
+        }
+        shop.restart().await;
+        let handed = shop.next_page().await.unwrap();
+        assert_eq!((handed.moved, handed.rejected.len()), (2, 0), "{contract}");
+        let import = shop.harness.firefox.with(|state| state.imported[0].clone());
+        let import: Vec<(String, String)> = import["cookies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cookie| {
+                let text = |field: &str| cookie[field].as_str().unwrap().to_owned();
+                (text("name"), text("value"))
+            })
+            .collect();
+        assert_eq!(order(&import), asked, "{contract}: {import:?}");
+        assert_eq!(
+            shop.browser(),
+            pairs(&[("a", "1"), ("b", "2"), ("c", "1")]),
+            "{contract}"
+        );
+    }
+}
+
 /// A sidecar of before contract 1.11.0 refuses a cookie that expired, that
 /// one only: the others arrive, and the browser's own stands.
 #[tokio::test]

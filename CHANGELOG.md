@@ -761,6 +761,11 @@ version's date is the day, in UTC, its tag was made.
   (F377).** Kage took one, and the sidecar then refused every start of a
   browser, since the pinned Firefox finds no proxy there. The configuration's
   error names the key now. No browser ever started with such an address.
+- **A persona's cookies keep one order at both levels (F447).** The jar of the
+  http path gives a renewed cookie the place the persona's browser gives it,
+  and the order moves with the cookies in both directions. Migration 0032 adds
+  a column to `http_cookie_changes`; the sidecar contract is 1.18.0, with no
+  field changed.
 - **A cookie a site did not write in UTF-8 is left out instead of being sent
   wrongly (F409, F410).** Of a word in Latin-1 level 0 and level 1 made
   U+FFFD and sent that back, and the browser's own such cookies reached the

@@ -3044,6 +3044,7 @@ async fn a_cookie_with_too_long_a_key_is_left_out_and_the_others_are_stored() {
         secure: cookie.secure,
         held: None,
         offered: None,
+        moved: false,
     };
     let sid = http_cookie("www.example.org", "sid");
     let jar = [far_too_long, longest.clone(), too_long, sid.clone()];
@@ -3088,6 +3089,7 @@ async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
             }),
         },
         held,
+        moved: name == "sid",
     };
     let jar = [http_cookie("www.example.org", "sid")];
     let changes = [

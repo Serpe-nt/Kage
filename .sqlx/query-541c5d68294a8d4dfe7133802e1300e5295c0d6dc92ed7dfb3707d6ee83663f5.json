@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT domain, host_only, path, name, secure, held_value, held_expires_at,\n                    offered, offered_value, offered_expires_at,\n                    offered_secure\n             FROM http_cookie_changes\n             WHERE proxy_id = $1 AND persona_id IS NOT DISTINCT FROM $2\n             ORDER BY domain, host_only, path, name",
+  "query": "SELECT domain, host_only, path, name, secure, held_value, held_expires_at,\n                    offered, offered_value, offered_expires_at,\n                    offered_secure, moved\n             FROM http_cookie_changes\n             WHERE proxy_id = $1 AND persona_id IS NOT DISTINCT FROM $2\n             ORDER BY domain, host_only, path, name",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "offered_secure"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "moved",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "http_cookie_changes",
+            "name": "moved"
+          }
+        }
       }
     ],
     "parameters": {
@@ -142,8 +153,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "3f93f459fca2e1c84bbb1aef8dd6f3b721728bc63c6ba3ed0f36a6ac03d24674"
+  "hash": "541c5d68294a8d4dfe7133802e1300e5295c0d6dc92ed7dfb3707d6ee83663f5"
 }

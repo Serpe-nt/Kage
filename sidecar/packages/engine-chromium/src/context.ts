@@ -625,7 +625,12 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return cookies.map(listedCookie);
   }
 
-  async setCookie(cookie: Cookie): Promise<boolean> {
+  async setCookie(cookie: Cookie, ended: Cookie | null): Promise<boolean> {
+    // Two commands, between which a request may go out: Kage asks for this
+    // of Firefox only.
+    if (ended !== null) {
+      await this.tab.session.send('Network.setCookie', toBrowserCookieParam(ended));
+    }
     const result = await this.tab.session.send('Network.setCookie', toBrowserCookieParam(cookie));
     return result.success;
   }

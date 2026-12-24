@@ -18,7 +18,9 @@
 //!   cookies only to secure origins; `SameSite=Strict` only with requests
 //!   from the cookie's own site, `Lax` (also when the attribute is missing)
 //!   additionally with a top-level navigation by a safe method; the order is
-//!   longest path first, then oldest first.
+//!   longest path first, then oldest first. A cookie set again after it was
+//!   gone is a new one. One that is replaced keeps its age, in Chrome only
+//!   where its value stays the same.
 //!
 //! # The browser's side
 //!
@@ -119,6 +121,13 @@ struct Entry {
     sequence: u64,
 }
 
+impl Entry {
+    /// Its place in the order cookies of one path length are sent in.
+    const fn place(&self) -> (DateTime<Utc>, u64) {
+        (self.cookie.created_at, self.sequence)
+    }
+}
+
 #[derive(Default)]
 struct State {
     entries: Vec<Entry>,
@@ -154,6 +163,7 @@ impl State {
             secure: held.map_or(cookie.secure, |held| held.secure),
             held: held.map(HeldCookie::of),
             offered: None,
+            moved: false,
         };
         self.changes.push(change);
         if self.changes.len() > MAX_COOKIES {
@@ -182,7 +192,7 @@ impl State {
             .iter()
             .filter(|entry| !entry.cookie.is_expired(now))
             .collect();
-        entries.sort_by_key(|entry| (entry.cookie.created_at, entry.sequence));
+        entries.sort_by_key(|entry| entry.place());
         entries.iter().map(|entry| entry.cookie.clone()).collect()
     }
 
@@ -197,6 +207,14 @@ impl State {
         }
     }
 
+    /// Whether the http path put `cookie` at the end of the order since the
+    /// browser held it.
+    fn has_moved(&self, cookie: &HttpCookie) -> bool {
+        self.changes
+            .iter()
+            .any(|change| change.is_of(cookie) && change.moved)
+    }
+
     fn forget_change(&mut self, cookie: &HttpCookie) {
         self.changes.retain(|change| !change.is_of(cookie));
     }
@@ -207,9 +225,38 @@ impl State {
         if let Some(index) = self.position(&cookie) {
             self.entries[index].cookie = cookie;
         } else {
-            let sequence = self.next_sequence;
-            self.next_sequence += 1;
-            self.entries.push(Entry { cookie, sequence });
+            self.push(cookie);
+        }
+    }
+
+    /// Puts a cookie the jar does not hold behind those of its time.
+    fn push(&mut self, cookie: HttpCookie) {
+        let sequence = self.next_sequence;
+        self.next_sequence += 1;
+        self.entries.push(Entry { cookie, sequence });
+    }
+
+    /// Puts the cookies in `order`, which the jar holds, in the order they
+    /// are named in, among those of one path length: only there does the
+    /// order decide what is sent. One that is not behind the one before it
+    /// was moved to the end since, and is given the time `now`.
+    fn arrange(&mut self, order: &[HttpCookie], now: DateTime<Utc>) {
+        let mut last: HashMap<usize, (DateTime<Utc>, u64)> = HashMap::new();
+        for cookie in order {
+            let Some(index) = self.position(cookie) else {
+                continue;
+            };
+            let fresh = self.next_sequence;
+            let entry = &mut self.entries[index];
+            let before = last.get(&cookie.path.len()).copied();
+            if let Some(before) = before
+                && entry.place() <= before
+            {
+                entry.cookie.created_at = now.max(before.0);
+                entry.sequence = fresh;
+                self.next_sequence += 1;
+            }
+            last.insert(cookie.path.len(), entry.place());
         }
     }
 }
@@ -224,6 +271,42 @@ pub struct Unseen {
     pub held: Option<HeldCookie>,
     /// What was sent to the browser with no answer read, if anything.
     pub offered: Option<OfferedCookie>,
+}
+
+/// What a persona's browser holds of some cookies, as its engine lists them.
+#[derive(Debug, Clone, Copy)]
+pub struct Listing<'a> {
+    /// The browser.
+    pub family: Family,
+    /// The cookies it holds.
+    pub cookies: &'a [HttpCookie],
+    /// Whether they are in the order the browser sends them in. Chrome lists
+    /// them so. Of Firefox the engine knows the order from what the browser
+    /// sent, so not before it loaded a page of the host.
+    pub in_order: bool,
+    /// Whether it can be made to take a cookie it holds for a new one, with
+    /// no request going out without it meanwhile.
+    pub sets_anew: bool,
+}
+
+impl Listing<'_> {
+    fn of(&self, cookie: &HttpCookie) -> Option<&HttpCookie> {
+        self.cookies.iter().find(|held| held.same_as(cookie))
+    }
+
+    /// Whether the browser puts `cookie` at the end of the order by itself
+    /// as it is given it: it holds none, or is Chrome and holds another value.
+    fn puts_last(&self, cookie: &HttpCookie) -> bool {
+        self.of(cookie)
+            .is_none_or(|held| self.family == Family::Chrome && held.value != cookie.value)
+    }
+
+    /// Whether `cookie` is to be ended in the browser before it is set: it
+    /// was gone at level 1 (`moved`), and the browser would leave it in its
+    /// old place.
+    fn is_set_anew(&self, cookie: &HttpCookie, moved: bool) -> bool {
+        self.sets_anew && moved && !self.puts_last(cookie)
+    }
 }
 
 /// The cookies of one client.
@@ -662,7 +745,7 @@ impl CookieJar {
     /// a value it makes U+FFFD. A jar holds text: a cookie it cannot send as
     /// the browser does is left out, since a site is better sent no cookie
     /// than a wrong one, and how many those were is logged, never which.
-    pub(crate) fn store_headers(
+    pub fn store_headers(
         &self,
         url: &Url,
         headers: &mut dyn Iterator<Item = &HeaderValue>,
@@ -731,6 +814,7 @@ impl CookieJar {
             return SetCookieVerdict::Rejected("an insecure origin cannot replace a Secure cookie");
         }
 
+        // One that ran out is gone: what is set again after it is new.
         let existing = state.position(&cookie);
         if expired || unsendable.is_some() {
             if let Some(index) = existing {
@@ -744,20 +828,31 @@ impl CookieJar {
         }
         state.note_response(&cookie, partitioned, now);
         if let Some(index) = existing {
-            // A replaced cookie keeps its age, and so its place in the
-            // order it is sent in.
+            // A replaced cookie keeps its age, and so its place in the order
+            // it is sent in; in Chrome only with the same value.
             let entry = &mut state.entries[index];
-            entry.cookie = HttpCookie {
-                created_at: entry.cookie.created_at,
-                ..cookie
-            };
-        } else {
-            let sequence = state.next_sequence;
-            state.next_sequence += 1;
-            let site = site_key(&cookie.domain);
-            state.entries.push(Entry { cookie, sequence });
-            evict(&mut state, &site, now);
+            if !entry.cookie.is_expired(now)
+                && (family != Some(Family::Chrome) || entry.cookie.value == cookie.value)
+            {
+                entry.cookie = HttpCookie {
+                    created_at: entry.cookie.created_at,
+                    ..cookie
+                };
+                state.dirty = true;
+                return SetCookieVerdict::Stored;
+            }
+            state.entries.remove(index);
         }
+        if let Some(change) = state
+            .changes
+            .iter_mut()
+            .find(|change| change.is_of(&cookie))
+        {
+            change.moved = true;
+        }
+        let site = site_key(&cookie.domain);
+        state.push(cookie);
+        evict(&mut state, &site, now);
         state.dirty = true;
         SetCookieVerdict::Stored
     }
@@ -891,10 +986,14 @@ impl CookieJar {
     }
 
     /// Replaces what the jar holds of the cookies `covers` picks with what
-    /// the browser `holds` of them: a cookie the browser no longer has goes,
-    /// and a change of the http path the browser was not given is over. Only
-    /// the cookies in `newer` stay as the http path left them. A cookie that
-    /// stays keeps its age, and so its place in the order it is sent in.
+    /// the browser's `listing` has of them: a cookie the browser no longer has
+    /// goes, and a change of the http path the browser was not given is over.
+    /// Only the cookies in `newer` stay as the http path left them.
+    ///
+    /// The cookies are then in the order the browser sends them in: the
+    /// listing's where it has that, the jar's otherwise. Those in `newer` are
+    /// where the browser will have them once it is given them
+    /// ([`Self::to_hand_over`]).
     ///
     /// A browser lists the cookies of its partitions (those a frame in
     /// another site got) without saying so. One it lists twice has two
@@ -903,9 +1002,11 @@ impl CookieJar {
     pub fn absorb(
         &self,
         covers: impl Fn(&HttpCookie) -> bool,
-        holds: &[HttpCookie],
+        listing: Listing<'_>,
         newer: &[HttpCookie],
+        now: DateTime<Utc>,
     ) {
+        let holds = listing.cookies;
         let mut state = self.lock();
         let is_newer = |cookie: &HttpCookie| newer.iter().any(|other| other.same_as(cookie));
         let times = |cookie: &HttpCookie| holds.iter().filter(|held| held.same_as(cookie)).count();
@@ -937,7 +1038,57 @@ impl CookieJar {
             }
             state.put(cookie);
         }
+        let own = state.live(now);
+        let (last, own): (Vec<_>, Vec<_>) = own
+            .into_iter()
+            .filter(|cookie| covers(cookie))
+            .partition(|cookie| {
+                is_newer(cookie)
+                    && (listing.puts_last(cookie)
+                        || listing.is_set_anew(cookie, state.has_moved(cookie)))
+            });
+        let mut order = own;
+        if listing.in_order {
+            let at = |cookie: &HttpCookie| holds.iter().position(|held| held.same_as(cookie));
+            order.sort_by_key(at);
+        }
+        order.extend(last);
+        state.arrange(&order, now);
         state.dirty = true;
+    }
+
+    /// The cookies in `newer` as the jar has them, in its order, and what the
+    /// browser with this `listing` is to be sent so that it has them in the
+    /// same order: right before a cookie to be set anew stands its deletion.
+    pub fn to_hand_over(
+        &self,
+        newer: &[HttpCookie],
+        listing: Listing<'_>,
+        now: DateTime<Utc>,
+    ) -> (Vec<HttpCookie>, Vec<HttpCookie>) {
+        let state = self.lock();
+        let mut given: Vec<HttpCookie> = newer
+            .iter()
+            .filter(|cookie| cookie.is_expired(now))
+            .cloned()
+            .collect();
+        given.extend(
+            state
+                .live(now)
+                .into_iter()
+                .filter(|cookie| newer.iter().any(|other| other.same_as(cookie))),
+        );
+        let mut sent = Vec::new();
+        for cookie in &given {
+            if !cookie.is_expired(now)
+                && listing.is_set_anew(cookie, state.has_moved(cookie))
+                && let Some(change) = state.changes.iter().find(|change| change.is_of(cookie))
+            {
+                sent.push(change.deletion(now));
+            }
+            sent.push(cookie.clone());
+        }
+        (given, sent)
     }
 
     /// Notes that the cookies in `newer` are about to be sent to the
@@ -982,10 +1133,15 @@ impl CookieJar {
         let mut state = self.lock();
         for cookie in given {
             let gone = cookie.is_expired(now);
+            let place = state
+                .position(cookie)
+                .map(|index| state.entries[index].cookie.created_at);
             let unchanged = match state.position(cookie) {
                 Some(index) => {
                     let current = &state.entries[index].cookie;
-                    current.value == cookie.value && current.expires_at == cookie.expires_at
+                    current.value == cookie.value
+                        && current.expires_at == cookie.expires_at
+                        && current.created_at == cookie.created_at
                 }
                 None => gone,
             };
@@ -997,6 +1153,7 @@ impl CookieJar {
                 change.offered = None;
                 change.secure = cookie.secure;
                 change.held = (!gone).then(|| HeldCookie::of(cookie));
+                change.moved = place != Some(cookie.created_at);
             }
         }
         state.dirty = true;
@@ -1356,9 +1513,9 @@ mod tests {
     use wreq::cookie::{CookieStore, Cookies};
 
     use super::{
-        CookieBackend, CookieContext, CookieJar, HopCookies, JarOwner, MAX_COOKIES_PER_SITE,
-        MemoryCookies, SetCookieVerdict, StoredJar, default_path, domain_matches, parse_http_date,
-        parse_set_cookie, path_matches,
+        CookieBackend, CookieContext, CookieJar, HopCookies, JarOwner, Listing,
+        MAX_COOKIES_PER_SITE, MemoryCookies, SetCookieVerdict, StoredJar, default_path,
+        domain_matches, parse_http_date, parse_set_cookie, path_matches,
     };
     use crate::profile::Family;
 
@@ -2013,9 +2170,19 @@ mod tests {
             .iter()
             .map(|name| cookie(name, Some(now() + Duration::days(1)), now()))
             .collect();
-        jar.absorb(|_| true, &holds, &[]);
+        jar.absorb(|_| true, listing(&holds), &[], now());
         assert_eq!(jar.changes(), []);
         jar
+    }
+
+    /// What a Firefox holds that sent the host nothing yet.
+    fn listing(cookies: &[HttpCookie]) -> Listing<'_> {
+        Listing {
+            family: Family::Firefox,
+            cookies,
+            in_order: false,
+            sets_anew: true,
+        }
     }
 
     fn unseen(jar: &CookieJar) -> Vec<(String, bool, Option<String>)> {
@@ -2152,7 +2319,8 @@ mod tests {
             host_only: false,
             ..own.clone()
         };
-        jar.absorb(|_| true, &[own.clone(), deeper.clone(), wide.clone()], &[]);
+        let holds = [own.clone(), deeper.clone(), wide.clone()];
+        jar.absorb(|_| true, listing(&holds), &[], now());
         let page = url("https://www.example.org/account/a");
         jar.store(&page, "sid=; Path=/; Max-Age=0", now());
         let given: Vec<HttpCookie> = jar
@@ -2197,15 +2365,16 @@ mod tests {
         let jar = read_from_the_browser(&["known", "unknown"]);
         jar.absorb(
             |_| true,
-            &[
+            listing(&[
                 held("known", "frame"),
                 held("known", "1"),
                 held("unknown", "2"),
                 held("unknown", "frame"),
                 held("new", "a"),
                 held("new", "b"),
-            ],
+            ]),
             &[],
+            now(),
         );
         assert_eq!(
             jar.matching(&site, CookieContext::DIRECT, now()),
@@ -2275,7 +2444,12 @@ mod tests {
             .collect();
         holds[2].value = "browser".to_owned();
         assert!(jar.take_dirty());
-        jar.absorb(|cookie| cookie.domain == "www.example.org", &holds, &newer);
+        jar.absorb(
+            |cookie| cookie.domain == "www.example.org",
+            listing(&holds),
+            &newer,
+            now(),
+        );
         assert!(jar.take_dirty());
 
         assert_eq!(
@@ -2290,6 +2464,87 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["c", "other"]
         );
+    }
+
+    /// The `Cookie` header after `responses`, a second apart.
+    fn sent_in_order(family: Option<Family>, responses: &[&[&str]]) -> String {
+        let jar = CookieJar::new();
+        let from = url("https://www.example.org/s/a");
+        let mut at = now();
+        for response in responses {
+            let headers: Vec<_> = response
+                .iter()
+                .map(|header| HeaderValue::from_str(header).unwrap())
+                .collect();
+            jar.store_headers(&from, &mut headers.iter(), family, at);
+            at += Duration::seconds(1);
+        }
+        jar.matching(&from, CookieContext::DIRECT, at)
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_cookie_set_again_has_the_place_the_clients_browser_gives_it() {
+        const SET: &[&str] = &["a=1; Path=/", "b=1; Path=/", "c=1; Path=/"];
+        const DEEP: &[&str] = &["a=1; Path=/", "a=1; Path=/s", "b=1; Path=/", "b=1; Path=/s"];
+        // What Chrome 155 and Firefox 156 sent.
+        for (responses, chrome, firefox) in [
+            (&[SET, &["a=1; Path=/"]][..], "a=1 b=1 c=1", "a=1 b=1 c=1"),
+            (&[SET, &["a=2; Path=/"]], "b=1 c=1 a=2", "a=2 b=1 c=1"),
+            (
+                &[SET, &["a=1; Path=/; Max-Age=900; HttpOnly"]],
+                "a=1 b=1 c=1",
+                "a=1 b=1 c=1",
+            ),
+            (
+                &[SET, &["a=2; Path=/", "a=1; Path=/"]],
+                "b=1 c=1 a=1",
+                "a=1 b=1 c=1",
+            ),
+            (
+                &[SET, &["b=2; Path=/", "a=2; Path=/"]],
+                "c=1 b=2 a=2",
+                "a=2 b=2 c=1",
+            ),
+            (
+                &[SET, &["a=; Path=/; Max-Age=0"], &["a=1; Path=/"]],
+                "b=1 c=1 a=1",
+                "b=1 c=1 a=1",
+            ),
+            (
+                &[SET, &["a=; Path=/; Max-Age=0", "a=1; Path=/"]],
+                "b=1 c=1 a=1",
+                "b=1 c=1 a=1",
+            ),
+            // One that ran out before it was set again.
+            (
+                &[
+                    &["a=1; Path=/; Max-Age=1", "b=1; Path=/", "c=1; Path=/"],
+                    &["a=1; Path=/"],
+                ],
+                "b=1 c=1 a=1",
+                "b=1 c=1 a=1",
+            ),
+            (
+                &[DEEP, &["a=2; Path=/"]],
+                "a=1 b=1 b=1 a=2",
+                "a=1 b=1 a=2 b=1",
+            ),
+            (
+                &[DEEP, &["a=2; Path=/s"]],
+                "b=1 a=2 a=1 b=1",
+                "a=2 b=1 a=1 b=1",
+            ),
+        ] {
+            let sent = |family| sent_in_order(family, responses);
+            assert_eq!(sent(Some(Family::Chrome)), chrome, "{responses:?}");
+            assert_eq!(sent(Some(Family::Firefox)), firefox, "{responses:?}");
+            // No browser's client goes on as it did.
+            assert_eq!(sent(None), firefox, "{responses:?}");
+        }
     }
 
     #[test]
