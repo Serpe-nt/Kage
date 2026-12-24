@@ -2300,9 +2300,11 @@ look at it, as long as at an empty tab (§10.5), it is given the keys for an
 Escape, and the page hears `cancel` and then `focus`, as of a person
 (F292). A step that acts does so as it ends, or the next one before it
 begins; one whose time that does not fit in fails, and so does one behind a
-window that is there still after three times. A step whose page does not
-get the focus back from another window
-fails, and a PDF's keys go out only once the page has it (F282). From when
+window that is there still after three times. A visit has it closed in the
+same way: as its hand begins on the page that came, before a later click, key
+or turn of the wheel, and before the page is captured; it goes on where the
+window stays (F443). A step whose page does not get the focus back from
+another window fails, and a PDF's keys go out only once the page has it (F282). From when
 the display makes a window, before it is shown, a flow's hand presses no
 key and no button until the open tab's window has the focus again and its
 page says so (2 s for a window that is never shown; none for menus and

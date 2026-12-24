@@ -222,6 +222,11 @@ version's date is the day, in UTC, its tag was made.
   tab. After a short look the persona now presses Escape and goes on in the
   page, which hears `cancel` as of a person. No file is chosen. A step
   fails where the window does not go, or where its time ends before that.
+- **A visit closes that window too (F443).** Where the click on a link
+  opened it in Firefox, it stayed over the page the link leads to: the
+  answer to a consent dialog there, the wheel and the click on the next
+  link were lost. It is closed in the same way. A visit goes on where the
+  window does not go.
 - **A page that opens an app's link before it has loaded no longer runs into the
   timeout (F290).** No browser fires `load` on a page that sends the tab to
   `tel:`, `zoommtg:` and the like before that event, so the attempt waited for

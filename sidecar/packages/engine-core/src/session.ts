@@ -2067,6 +2067,12 @@ export class PageSession {
    * once.
    */
   private flowTabs: FlowTabs | null = null;
+  /**
+   * What a visit with a hand closes the browser's file window with (F443),
+   * and has as {@link PageSession.flowTabs} once it saw a consent dialog;
+   * `null` outside one, and once the window stayed.
+   */
+  private visitTabs: FlowTabs | null = null;
   /** Whether the open tab is being replaced by a fresh one (F96). */
   private replacing = false;
 
@@ -2153,7 +2159,7 @@ export class PageSession {
                 await outsideRequest(() => this.parts.driver.openInput()),
               )),
             going: () => {
-              this.ofFlow(tabs);
+              this.closes(tabs);
             },
             inFront: () => this.inFront(),
           },
@@ -2163,6 +2169,21 @@ export class PageSession {
       openedApp: false,
     };
     return tabs;
+  }
+
+  /** The tabs the page opened, where something of theirs is in the way of its hand. */
+  private covering(): FlowTabs | null {
+    return this.flowTabs !== null && this.inTheWay(this.flowTabs) ? this.flowTabs : null;
+  }
+
+  /**
+   * Whether the browser's file window is open over the page of a visit that
+   * closes it (F443), or a closing by hand still goes on there, a message's
+   * too (F390): the hand does nothing beside it.
+   */
+  private behindDialog(): boolean {
+    const { visitTabs: tabs } = this;
+    return tabs !== null && (tabs.closing !== null || this.parts.driver.dialog?.open() === true);
   }
 
   /** Closes every tab of the context besides the open one (F184). */
@@ -2419,14 +2440,48 @@ export class PageSession {
       this.mine();
       log.warn(
         { err: thrown },
-        'the persona did not come back from a tab the answer to a consent dialog opened: it is closed',
+        'the persona did not come back from a tab or a window the answer to a consent dialog opened: a tab is closed',
       );
+      if (driver.dialog?.open() === true) {
+        // Closed as often as it is by hand, and there still.
+        this.visitTabs = null;
+      }
     }
     if (back === null) {
       tabs.look?.end();
       this.flowTabs = null;
     }
     await this.closeOtherTabs();
+  }
+
+  /**
+   * Closes the file window that the page of a visit opened, as a flow's is
+   * closed (F443): a link the hand clicked may open it and lead on, and the
+   * window stays over the page that comes. A visit has no step to fail:
+   * where the window stays, or its time ends, it goes on behind it, and no
+   * more is tried.
+   */
+  private async closeVisitDialog(): Promise<void> {
+    const { visitTabs: tabs, waitEndsBy } = this;
+    const { driver, log } = this.parts;
+    if (tabs === null || driver.dialog === undefined) {
+      return;
+    }
+    const until = waitEndsBy ?? Date.now();
+    let why: unknown = 'the time of the visit ended';
+    const closed = await this.closeDialog(tabs, until - Date.now()).catch((thrown: unknown) => {
+      // Work of a request that is over ends here.
+      this.mine();
+      why = thrown;
+      return null;
+    });
+    if (closed === null) {
+      log.warn(
+        { err: why },
+        'the window to choose a file in stays in front of the page of a visit',
+      );
+      this.visitTabs = null;
+    }
   }
 
   /**
@@ -2469,7 +2524,7 @@ export class PageSession {
       if (!(await overWithin(closing, withinMs - (Date.now() - began)))) {
         return null;
       }
-      this.ofFlow(tabs);
+      this.closes(tabs);
     }
     return Date.now() - began;
   }
@@ -2753,6 +2808,15 @@ export class PageSession {
     this.mine();
     if (this.flowTabs !== tabs) {
       throw new TabGivenUp('the flow whose page this put in front is over');
+    }
+  }
+
+  /** As {@link PageSession.ofFlow}, for what closes the file window: a visit closes it before any consent dialog too (F443). */
+  private closes(tabs: FlowTabs): void {
+    if (this.visitTabs === tabs) {
+      this.mine();
+    } else {
+      this.ofFlow(tabs);
     }
   }
 
@@ -3867,6 +3931,7 @@ export class PageSession {
   private async tabFor(name: string | null): Promise<void> {
     // What the request before it had opened is no longer looked at.
     this.flowTabs = null;
+    this.visitTabs = null;
     await this.takeBack();
     // A page that answers no read is given up, whoever named its tab (F103).
     // So is one whose tab waits for a document, in time or not: the next
@@ -5194,15 +5259,16 @@ export class PageSession {
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
         ...(this.parts.driver.ear === undefined ? {} : { ear: this.parts.driver.ear }),
         cover: {
-          on: () => this.flowTabs !== null && this.inTheWay(this.flowTabs),
-          lifted: () => this.flowTabs?.lifted() ?? Promise.resolve(),
+          on: () => this.covering() !== null || this.behindDialog(),
+          lifted: () => this.covering()?.lifted() ?? this.closeVisitDialog(),
           cleared: async () => this.flowTabs !== null && (await this.messageCleared(this.flowTabs)),
           came: () => this.parts.driver.comings?.() ?? 0,
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
           elsewhere: async () => !(await this.inFront()),
           random: () =>
-            this.flowTabs?.random() ?? new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
+            (this.flowTabs ?? this.visitTabs)?.random() ??
+            new SeededRandom(this.parts.personaSeed, EMPTY_TAB_LABEL),
         },
       }),
     };
@@ -6445,6 +6511,7 @@ export class PageSession {
     }
     this.idle = true;
     this.flowTabs = null;
+    this.visitTabs = null;
     // The tabs its page opened end with it, answered or not (F280); one the
     // page opens from now on is closed as it opens. The load is stopped
     // meanwhile, not after: a tab that does not close is waited for, and
@@ -6586,6 +6653,17 @@ export class PageSession {
       asked: number;
       shows: DriverResponse | null;
     } = { tabs: null, until: 0, asked: 0, shows: null };
+    const tabs: FlowTabs | null =
+      acting === null
+        ? null
+        : this.newFlowTabs(
+            acting.seed,
+            (random) => {
+              acting.human.backOnPage(random);
+            },
+            () => (tabs === null ? Promise.resolve() : this.backToVisit(tabs, answer.until)),
+          );
+    this.visitTabs = tabs;
     // The answer to a consent dialog (F89), with a stream of its own.
     const consent =
       acting !== null && behavior?.consent !== undefined
@@ -6598,14 +6676,8 @@ export class PageSession {
               answer.until = now + CONSENT_ANSWER_ALLOWANCE_MS;
               answer.asked = this.documentsAsked;
               answer.shows = this.document.response;
-              if (answer.tabs === null) {
-                const tabs: FlowTabs = this.newFlowTabs(
-                  acting.seed,
-                  (random) => {
-                    acting.human.backOnPage(random);
-                  },
-                  () => this.backToVisit(tabs, answer.until),
-                );
+              if (answer.tabs === null && tabs !== null) {
+                tabs.comings = driver.comings?.() ?? 0;
                 answer.tabs = tabs;
                 this.flowTabs = tabs;
               }
@@ -6779,6 +6851,7 @@ export class PageSession {
         if (error === null) {
           const budget = () => Math.max(0, remaining() - CAPTURE_RESERVE_MS);
           if (acting !== null && behavior !== null) {
+            const here = performance.now();
             const wanted =
               behavior.dwell === 'human' ? acting.human.drawDwell() : (request.dwell_ms ?? 0);
             if (patience !== null) {
@@ -6786,6 +6859,8 @@ export class PageSession {
               ownEnd = Math.max(deadline, Date.now() + patience + wanted);
               this.boundReads(ownEnd);
             }
+            // Only now: the waits above need no hand, and their time is the request's (F443).
+            await this.closeVisitDialog();
             // Whether the page went on to another document since the answer
             // was given, by it or a moment after it: that one is waited for
             // as after a click, and the hand comes to it as to any page (F339).
@@ -6867,8 +6942,12 @@ export class PageSession {
             // dwell its time: at most what the budget has beyond it, which
             // ends every page too long for that at the same moment. The
             // patience starts with the page, so the time an answer to a
-            // consent dialog takes comes out of it (F89).
-            const scrollUntil = performance.now() + (patience ?? Math.max(0, budget() - wanted));
+            // consent dialog takes comes out of it (F89), and that of a file
+            // window's closing.
+            const scrollUntil =
+              patience === null
+                ? performance.now() + Math.max(0, budget() - wanted)
+                : here + patience;
             // A consent dialog is answered before the first turn of the wheel
             // (F89); one that shows only later, between two turns.
             if (consent !== null) {
@@ -6924,6 +7003,7 @@ export class PageSession {
         await this.backToVisit(answer.tabs, answer.until);
         this.flowTabs = null;
       }
+      await this.closeVisitDialog();
       if (error === null) {
         // The capture's reads have their reserve past the request's time,
         // and no more (F273).
