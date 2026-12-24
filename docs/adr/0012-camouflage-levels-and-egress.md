@@ -46,8 +46,8 @@ policy is the operator saying how little they will accept for that site.
      does so must never be one that reads the site as a person.
      `plain_exit_unavailable` when the site's exit is not usable, never
      another address.
-     The SSRF guard, the key's limits, the daily budget, robots.txt as
-     the site's policy says and the cache apply as at every level.
+     The SSRF guard, the key's limits, the daily budget and the cache apply
+     as at every level (robots.txt did too, until ADR 0027).
    - **1, http-emulated**: a persona's http client (wreq with the
      persona's verified browser profile, header tables and cookie jar),
      the persona's pacing. Refused with `level_unavailable` while no
@@ -79,7 +79,7 @@ policy is the operator saying how little they will accept for that site.
    so the pool and the host's address are never used for one site by
    turns.
 4. **What a level changes and what it never changes.** The persona
-   handle, sessions, jobs, crawls, flows, webhooks, extraction, robots,
+   handle, sessions, jobs, crawls, flows, webhooks, extraction,
    the cache and the results keep their shape; a result says the level
    applied; `persona` is null at level 0; a session cannot be opened at
    level 0 (`session_needs_persona`); a job's `defaults.level` applies to
