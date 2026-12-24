@@ -769,6 +769,9 @@ version's date is the day, in UTC, its tag was made.
   it was to begin held one of the site's seats. The trial, the page and the
   time go back now, and the seat is free unless a session holds it. Such an
   attempt is still a failure, and spends a retry as before.
+- **A click on an element one or two pixels high or wide lands on it (F426).**
+  It could land on the pixel beside it: the step said `ok`, and the page heard
+  a click on something else. A click on any larger element lands where it did.
 
 ## [2.2.0] - 2026-12-23
 

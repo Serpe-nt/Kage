@@ -478,6 +478,50 @@ describe('mouse paths', () => {
     expect(Math.abs(tiny.y - 12)).toBeLessThanOrEqual(1);
   });
 
+  it('keeps the click on an element of a pixel or two, and moves no other (F426)', () => {
+    /** The point as it was planned before, which could lie on the far edge. */
+    const before = (box: Box, random: SeededRandom) => {
+      const near = (center: number, size: number) => {
+        const reach = Math.max(0, size / 2 - Math.min(3, size / 4));
+        const offset = Math.max(-reach, Math.min(reach, random.normal(0, size / 6)));
+        return Math.round(center + offset);
+      };
+      return {
+        x: near(box.x + box.width / 2, box.width),
+        y: near(box.y + box.height / 2, box.height),
+      };
+    };
+    const within = (point: number, start: number, size: number) =>
+      point >= start && point < start + size;
+    const boxes = stream('thin boxes');
+    let beside = 0;
+    for (let count = 0; count < 2000; count += 1) {
+      const fraction = count % 2 === 0 ? 0 : boxes.uniform(0, 1);
+      const box: Box = {
+        x: Math.floor(boxes.uniform(0, 900)) + fraction,
+        y: Math.floor(boxes.uniform(0, 900)) + fraction,
+        width: boxes.uniform(1, 2),
+        height: count % 3 === 0 ? 1 : 2,
+      };
+      const point = planClickPoint(box, stream(`thin ${count}`));
+      expect([box, within(point.x, box.x, box.width)]).toEqual([box, true]);
+      expect([box, within(point.y, box.y, box.height)]).toEqual([box, true]);
+      beside += within(before(box, stream(`thin ${count}`)).y, box.y, box.height) ? 0 : 1;
+    }
+    expect(beside).toBeGreaterThan(100);
+    // Above two pixels the same seed gives the point it always gave.
+    for (let count = 0; count < 5000; count += 1) {
+      const box: Box = {
+        x: boxes.uniform(-50, 1800),
+        y: boxes.uniform(-50, 1000),
+        width: 2.001 + boxes.uniform(0, count % 2 === 0 ? 4 : 900),
+        height: 2.001 + boxes.uniform(0, count % 3 === 0 ? 4 : 300),
+      };
+      const label = `ordinary ${count}`;
+      expect([box, planClickPoint(box, stream(label))]).toEqual([box, before(box, stream(label))]);
+    }
+  });
+
   it('wanders slowly and stays inside the page', () => {
     const area: Box = { x: 0, y: 80, width: 800, height: 500 };
     const random = stream('wander');

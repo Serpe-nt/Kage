@@ -1159,6 +1159,27 @@ ${
     html(res, page('Opens a file', '<p><a id="file" target="_blank" rel="noopener" href="/download?endless&popup" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>')),
   '/downloads/given-up': (_req, res) => json(res, givenUp),
   '/status/404': (_req, res) => html(res, page('Not found', '<h1>404</h1>'), {}, 404),
+  // Links of one pixel's height or width, and which of them was pressed, or
+  // `beside` for a press that met none of them (F426).
+  '/input/thin': (_req, res) => {
+    const links = Array.from(
+      { length: 10 },
+      (_, index) =>
+        `<a id="t${index}" href="#t${index}" style="left:${40 + index * 60}px;${index % 2 === 0 ? 'width:50px;height:1px' : 'width:1px;height:50px'}"></a>`,
+    ).join('');
+    html(
+      res,
+      page(
+        'Thin',
+        `<style>a{position:absolute;top:120px;background:#234}</style><h1>Thin</h1>${links}<pre id="pressed"></pre>
+<script>
+addEventListener('mousedown', (event) => {
+  document.getElementById('pressed').textContent += (event.target.id || 'beside') + ' ';
+}, true);
+</script>`,
+      ),
+    );
+  },
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
   // `focus=1` gives its input the focus, so that a stray Enter submits the
