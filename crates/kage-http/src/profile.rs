@@ -537,6 +537,10 @@ pub fn own_majors(family: Family) -> Vec<u32> {
 /// major, OS) this build has a profile of exactly that major for,
 /// wreq-util's newest ([`newest_major`]) or Kage's own ([`own_majors`]).
 /// Each row has a fingerprint fixture.
+///
+/// No browser Kage ships is a `chrome_149` or a `firefox_151`: the first is
+/// here for the probe client of the pool and the tests of a Chrome with an
+/// http path, the second as the base `firefox_156` is built on.
 pub fn mapping_table() -> Vec<MappingRow> {
     let mut rows = Vec::new();
     for family in [Family::Chrome, Family::Firefox] {
