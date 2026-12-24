@@ -5289,6 +5289,41 @@ describe('a page that stops answering (F103)', () => {
     expect(tabs.fresh).toBe(3);
   });
 
+  it('says of a body left out that it was, however long the picture took after it (F464)', async () => {
+    const { driver } = scriptedDriver();
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 200,
+    });
+    const artifacts: OperationEnv = {
+      artifacts: new ArtifactWriter(await mkdtemp(path.join(tmpdir(), 'kage-late-'))),
+      defaultArtifactPrefix: 'sidecar/test',
+    };
+    // Longer than a body is waited for, and within a picture's own time.
+    const screenshot = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { data: Buffer.from('png'), sideEffects: [], format: 'png' as const };
+    };
+    const missing = async (boundedBody: SessionDriver['boundedBody']) => {
+      Object.assign(driver, { screenshot, boundedBody });
+      const options = { ...capture, raw: true, screenshot: { full_page: false, format: 'png' } };
+      const request = { url: site('/a'), wait: { until: 'load' }, capture: options } as const;
+      const page = await on.navigate(request as NavigateRequest, artifacts);
+      expect(page.screenshot).not.toBeNull();
+      return page.missing;
+    };
+    expect(await missing(() => Promise.resolve(null))).toEqual([
+      { what: 'raw_body', reason: 'not_kept' },
+    ]);
+    // One that does not come at all is late.
+    expect(await missing(() => new Promise(() => undefined))).toEqual([
+      { what: 'raw_body', reason: 'timeout' },
+    ]);
+  });
+
   it('keeps a page whose picture the browser cannot draw, and says so (F333)', async () => {
     const { driver } = scriptedDriver();
     const artifacts: OperationEnv = {
