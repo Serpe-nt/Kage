@@ -235,14 +235,15 @@ const printed = async (printer: PdfPrinter) =>
 const PAGE = { data: 'the page', after: 10 };
 
 describe('the options of a PDF Firefox cannot follow (F340)', () => {
-  it('are said with every PDF, for its page is never the paper asked for', () => {
-    for (const options of [
-      {},
-      { format: 'a4', landscape: false, print_background: true },
-    ] as const) {
-      expect(ignoredPdfOptions(options)).toMatch(/whatever `format` and `landscape` ask for$/);
-    }
-    expect(ignoredPdfOptions({ print_background: false })).toMatch(/always with backgrounds$/);
+  it('are said where the PDF is another than was asked for, and only there', () => {
+    // The default is A4.
+    expect(ignoredPdfOptions({}, 'a4')).toBeNull();
+    expect(ignoredPdfOptions({ format: 'letter', landscape: false }, 'letter')).toBeNull();
+    expect(ignoredPdfOptions({}, 'letter')).toMatch(/upright US Letter, .* whatever `format` /);
+    expect(ignoredPdfOptions({ format: 'letter' }, 'a4')).toMatch(/upright A4, .*`format` /);
+    expect(
+      ignoredPdfOptions({ format: 'letter', landscape: true, print_background: false }, 'letter'),
+    ).toMatch(/whatever `landscape` and `print_background` asked for$/);
   });
 });
 

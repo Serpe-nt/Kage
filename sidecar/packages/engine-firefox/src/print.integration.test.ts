@@ -316,8 +316,8 @@ const PAGES: Readonly<Record<string, string>> = {
   </script>`,
 };
 
-/** How many pages a PDF has, as Firefox writes one: its objects are in deflated streams. */
-function pagesOf(data: Buffer): number {
+/** The objects of a PDF as text, as Firefox writes one: they are in deflated streams. */
+function objectsOf(data: Buffer): string {
   const raw = data.toString('latin1');
   const streams = [...raw.matchAll(/stream\r?\n/g)].map((found) => {
     try {
@@ -328,8 +328,21 @@ function pagesOf(data: Buffer): number {
       return '';
     }
   });
-  return (raw + streams.join('')).match(/\/Type\s*\/Page[^s]/g)?.length ?? 0;
+  return raw + streams.join('');
 }
+
+/** How many pages a PDF has. */
+const pagesOf = (data: Buffer): number =>
+  objectsOf(data).match(/\/Type\s*\/Page[^s]/g)?.length ?? 0;
+
+/** The sizes its pages have, in whole points. */
+const sizesOf = (data: Buffer): string[] => [
+  ...new Set(
+    [...objectsOf(data).matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)/g)].map(
+      ([, width, height]) => `${Number(width).toFixed()}x${Number(height).toFixed()}`,
+    ),
+  ),
+];
 
 const capture = (pdf: boolean): CaptureOptions => ({
   dom: false,
@@ -490,17 +503,20 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     pdf === null ? null : pagesOf(await readFile(path.join(root, 'artifacts', pdf.path)));
 
   /** Runs `act` in a context of its own. */
-  const withContext = async (act: (context: EngineContext) => Promise<void>) => {
+  const withContext = async (
+    act: (context: EngineContext) => Promise<void>,
+    document = persona,
+  ) => {
     count += 1;
     const context = await engine.openContext({
       persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
-      fingerprint: persona,
+      fingerprint: document,
       proxy: { server: proxy.server, username: proxy.username, password: proxy.password },
       locale: 'de-DE',
       languages: ['de-DE', 'de', 'en'],
       timezone: 'Europe/Berlin',
       geolocation: { latitude: 52.52, longitude: 13.405, accuracy_m: 35 },
-      screen: { width: 1920, height: 1080, dpr: 1, color_depth: 24 },
+      screen: document.native.screen,
       profile_dir: `personas/p${String(count)}`,
     });
     try {
@@ -633,6 +649,35 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       throw error;
     }
   };
+
+  it.each([
+    ['windows', '612x792', true],
+    ['macos', '612x792', true],
+    // The persona's locale is German.
+    ['linux', '595x842', false],
+  ] as const)('has the paper of a new Firefox on %s (F340)', async (os, size, noted) => {
+    const { fingerprint } = await engine.generatePersona({
+      seed: 'ab'.repeat(32),
+      claimed_os: os,
+      languages: ['de-DE', 'de', 'en'],
+    });
+    await withContext(async (context) => {
+      const result = await context.navigate(
+        {
+          url: 'http://print.localhost/asked',
+          wait: { until: 'load', extra_ms: 0 },
+          capture: capture(true),
+        },
+        env(),
+      );
+      const file = await readFile(path.join(root, 'artifacts', result.pdf?.path ?? ''));
+      expect(sizesOf(file)).toEqual([size]);
+      // The PDF asked for is an A4 one.
+      expect(result.capture_notes?.map((note) => note.kind)).toEqual(
+        noted ? ['options_ignored'] : [],
+      );
+    }, fingerprint as FingerprintDocument);
+  });
 
   it('is the page asked for, where another request’s page printed itself at length', async () => {
     await withContext(async (context) => {

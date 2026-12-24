@@ -403,7 +403,6 @@ probe's check").
 - `pageshow.persisted` is never true after back and forward: the driver
   turns the back-forward cache off (upstream's own list of what remains
   visible, row 106), and `camoufox.cfg` does too.
-- A printed PDF has pages of the persona's screen, not of A4 (F340, below).
 - Every PNG a canvas exports carries a 16-byte `deBG` chunk that differs
   per browser session. A stock Firefox 152 writes it too: it is Firefox's
   own, not a mark of this build.
@@ -626,14 +625,29 @@ ends with the page before, or the blank tab, as its final page, and stops
 the load with its own end. A page whose whole body came is left alone,
 though the driver reports it as shown only 7 to 61 ms later (2026-12-20).
 
-A PDF's page is the persona's screen (F340): 1440 by 810 points for a
-screen of 1920 by 1080, whatever the paper preferences say. Camoufox gives
-the printing device the size of `screen.width` and `screen.height`, too. Of
-a page's own `@page` size a silent print takes the orientation alone, as
-Firefox's own code does. Backgrounds are always printed. So the request's
+A PDF's page is the paper a new Firefox prints on with "Save to PDF"
+(F340). On Windows and macOS that is US Letter for everybody: the size in
+the defaults of `nsPrintSettings`, to which neither system adds anything.
+On Linux GTK says it by the country of the system's locale: US Letter in
+the 14 countries Unicode's CLDR lists for it, A4 elsewhere. The engine sets
+it by preferences (`print_paper_*` of the printer), since the browser runs
+without a system locale and would take A4 for everybody.
+
+They have an effect only because `screen.width` and `screen.height` are not
+in the configuration the browser starts with: Camoufox gives the printing
+device their size, too, and a PDF had pages as large as the screen. The
+browser reads the size of its display instead, which is the persona's
+screen, and `screen.*`, the media features and `avail*` are what they were
+(16 comparisons of about 195 readings each, all screen classes of Windows
+and macOS, 2026-12-24). So no window may be larger than its screen:
+`shownWindow` cuts one that is.
+
+Of a page's own `@page` size a silent print takes the orientation alone, as
+Firefox's own code does. Backgrounds are always printed. The request's
 `format`, `landscape` and `print_background: false` are not honored on this
-engine, and `capture_notes` of the result says so with every PDF
-(`options_ignored`). A page whose print styles load images of their own
+engine: they would have to be set as the browser starts. `capture_notes`
+says so where the PDF is another than was asked for (`options_ignored`). A
+page whose print styles load images of their own
 gets its PDF once they came: Firefox makes the print's file only then, and
 the engine waits up to 16 s for it (F345). Where one never comes the page is
 kept without its PDF, `capture_notes` says so, and the browser is replaced
