@@ -30,6 +30,8 @@ const START: &str = "https://free.example/start";
 const HOME: &str = "https://free.example/home";
 const ELSEWHERE: &str = "https://other.example/page";
 const OTHER: &str = "other.example";
+/// What the sidecar says of a tab at a very long address there (F414).
+const OVERLONG: &str = "an address of more than 8192 characters at https://other.example";
 const LOOSE: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
                      domains:\n  free.example: { robots: ignore }\n  \
                      other.example: { robots: ignore }\n";
@@ -361,7 +363,16 @@ async fn a_scout_that_a_flow_led_to_its_site_gives_the_role_up() {
             home.clone(),
             vec![step(Some(*captured), &[])],
         ),
-        ("a tab a click opened", home, vec![step(None, &[ELSEWHERE])]),
+        (
+            "a tab a click opened",
+            home.clone(),
+            vec![step(None, &[ELSEWHERE])],
+        ),
+        (
+            "a tab whose address was too long to name",
+            home,
+            vec![step(None, &[OVERLONG])],
+        ),
     ] {
         let mut world = world(1).await;
         flow(&world, &[START], &page, steps).await;
@@ -383,7 +394,10 @@ async fn a_flow_that_read_nothing_of_the_site_leaves_its_scout() {
         &world,
         &[START],
         &silent,
-        vec![step(None, &["about:blank"])],
+        vec![step(
+            None,
+            &["about:blank", "an address of more than 8192 characters"],
+        )],
     )
     .await;
     assert_eq!(world.backend.scout_of(OTHER), Some(id(0)));
