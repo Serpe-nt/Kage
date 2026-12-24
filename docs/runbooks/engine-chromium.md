@@ -356,8 +356,8 @@ kage selftest browser --persona <persona id> --third-party
 | `--idle-before` | Keep the context open and untouched for this long (for example `10m`) before the pages load. For measuring what the browser sends by itself; the sidecar's `SIDECAR_CONTEXT_IDLE_MS` must be longer, or it closes the context meanwhile. |
 | `--json` | One JSON document instead of a table. |
 
-Until personas exist (M6) the command stands in with one pseudo-persona per
-proxy and engine: its seed is derived from the proxy's id and its profile
+With `--proxy` the command stands in with one pseudo-persona per proxy
+and engine: its seed is derived from the proxy's id and its profile
 directory is `selftest/<engine>/<proxy id>` (`selftest/chromium/...`), so a
 proxy shows the same browser on every run and the two engines never share a
 profile. The command needs to reach the sidecar (`sidecar.chromium_url`);

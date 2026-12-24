@@ -269,8 +269,10 @@ pub struct ProxyHealthConfig {
     /// How often the host address is read again.
     #[serde(default = "default_host_ip_refresh")]
     pub host_ip_refresh: HumanDuration,
-    /// wreq-util emulation profile of the probe client until personas
-    /// supply their own (milestone M6).
+    /// wreq-util emulation profile of the probe client of
+    /// `kage proxy health`, and of the server's for a proxy without a
+    /// persona or with one the http path does not serve. The server probes
+    /// any other as its persona.
     #[serde(default = "default_probe_profile")]
     pub profile: String,
     /// Platform the probe client claims: windows, macos or linux.
