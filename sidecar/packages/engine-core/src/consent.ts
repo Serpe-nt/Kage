@@ -8,7 +8,7 @@ import {
   type ConsentText,
 } from '@kage/contract';
 
-import { systemClock, type Clock, type Point } from './behavior/device.js';
+import { InputCovered, systemClock, type Clock, type Point } from './behavior/device.js';
 import { BehaviorError, VIEW_MARGIN, type Human } from './behavior/human.js';
 import type { EngineLog } from './engine.js';
 import type { SeededRandom } from './seeded-random.js';
@@ -850,7 +850,15 @@ export class ConsentHand {
         return { clicked: false, layer, missed: 'not_on_control' };
       }
     }
-    await this.hand.pressButton();
+    try {
+      await this.hand.pressButton();
+    } catch (thrown) {
+      if (!(thrown instanceof InputCovered)) {
+        throw thrown;
+      }
+      // Something came in front as the button went down: looked at anew.
+      return this.click(control, layer, until, saving);
+    }
     return { clicked: true, layer, missed: null };
   }
 }
