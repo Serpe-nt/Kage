@@ -7,8 +7,9 @@
 //! for again. So each takes a place before it takes a connection.
 
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
-use std::time::Duration;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use scopeguard::ScopeGuard;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -20,6 +21,9 @@ use crate::StoreError;
 /// The longest a statement of a write that follows a site's answer may run,
 /// its wait for a lock included.
 const AFTER_ASK: &str = "10min";
+
+/// How long a write waits for a place before the operator is told.
+const TELL_AFTER: Duration = Duration::from_secs(5);
 
 /// How many of a pool's connections the writes after a site's answer may
 /// hold at once: seven of ten, and never the last two, but always one.
@@ -35,6 +39,7 @@ pub(crate) struct Places {
     pool: PgPool,
     after_ask: Arc<Semaphore>,
     renewals: Arc<Semaphore>,
+    line: Arc<Line>,
 }
 
 impl Places {
@@ -45,6 +50,7 @@ impl Places {
             pool: pool.clone(),
             after_ask: Arc::new(Semaphore::new(share(connections))),
             renewals: Arc::new(Semaphore::new(1)),
+            line: Arc::default(),
         }
     }
 
@@ -57,6 +63,68 @@ impl Places {
             pool: self.pool.clone(),
             _permit: permit.map_err(|_| sqlx::Error::PoolClosed)?,
         })
+    }
+}
+
+/// The writes after a site's answer that wait for a place. A stretch in which
+/// some always do is logged once as it grows long and once as it ends.
+#[derive(Debug, Default)]
+struct Line(Mutex<Stretch>);
+
+#[derive(Debug, Default)]
+struct Stretch {
+    waiting: usize,
+    told: bool,
+    longest: Duration,
+}
+
+impl Line {
+    fn join(&self) -> Waiter<'_> {
+        self.stretch().waiting += 1;
+        Waiter {
+            line: self,
+            since: Instant::now(),
+        }
+    }
+
+    fn stretch(&self) -> MutexGuard<'_, Stretch> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One of them, until this is dropped.
+struct Waiter<'a> {
+    line: &'a Line,
+    since: Instant,
+}
+
+impl Waiter<'_> {
+    fn tell(&self) {
+        let mut stretch = self.line.stretch();
+        if !std::mem::replace(&mut stretch.told, true) {
+            tracing::warn!(
+                waiting = stretch.waiting,
+                oldest_ms = millis(self.since.elapsed()),
+                "what sites answered waits to be written: such writes hold their whole share of the database's connections"
+            );
+        }
+    }
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        let mut stretch = self.line.stretch();
+        stretch.waiting -= 1;
+        stretch.longest = stretch.longest.max(self.since.elapsed());
+        if stretch.waiting == 0 {
+            let over = std::mem::take(&mut *stretch);
+            if over.told {
+                tracing::info!(
+                    longest_ms = millis(over.longest),
+                    "no write of what a site answered waits for a connection any more"
+                );
+            }
+        }
     }
 }
 
@@ -139,7 +207,18 @@ fn give_up((transaction, place): Held) {
 /// It takes one of the places of these writes first, and waits for it as long
 /// as it takes; the limit of its statements begins after that.
 pub(crate) async fn begin_after_ask(places: &Places) -> Result<Write, StoreError> {
-    let place = places.take(&places.after_ask).await?;
+    let place = {
+        let waiter = places.line.join();
+        let mut place = pin!(places.take(&places.after_ask));
+        tokio::select! {
+            biased;
+            place = &mut place => place?,
+            () = tokio::time::sleep(TELL_AFTER) => {
+                waiter.tell();
+                place.await?
+            }
+        }
+    };
     let mut write = Write::holding(places.pool.begin().await?, Some(place));
     sqlx::query(
         "SELECT set_config('statement_timeout',

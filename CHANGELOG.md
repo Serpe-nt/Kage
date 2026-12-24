@@ -325,11 +325,11 @@ version's date is the day, in UTC, its tag was made.
   `database.connect_timeout` failed, as did the renewals of the jobs' leases
   and whatever else needed the database. These writes now hold at most seven
   of ten connections and never the last two; the others wait their turn,
-  however long. The renewals go one at a time and give up after a sixtieth of
-  `jobs.lease` behind a lock (2 s at most), to be made again a little later: a
-  cancel of a job whose writes wait may be seen that much later. With
-  `database.max_connections` of 1 or 2 there are not two to leave free: one
-  connection is for these writes.
+  however long, and the log says when that begins and ends. The renewals go
+  one at a time and give up after a sixtieth of `jobs.lease` behind a lock
+  (2 s at most), to be made again a little later: a cancel of a job whose
+  writes wait may be seen that much later. With `database.max_connections` of
+  1 or 2 there are not two to leave free: one connection is for these writes.
 - **A persona no longer waits for the record of its flow (F398).** With
   `attempts` locked, the write of a finished flow was tried up to four times
   of 10 minutes each, and its persona did nothing else meanwhile. It is free

@@ -6,6 +6,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestDb, hold, now, seed_key};
@@ -189,6 +190,77 @@ async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
     for lease in leases {
         let renewed = store.jobs().renew(lease, until, PATIENCE).await.unwrap();
         assert!(renewed.is_some());
+    }
+}
+
+/// What this test's thread logs.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn lines(&self) -> Vec<String> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines().map(str::to_owned).collect()
+    }
+}
+
+/// However many writes wait for a place, the operator is told once, while they
+/// do, and once when none does any more. A short wait is not worth a line.
+#[tokio::test]
+async fn a_long_wait_for_a_place_is_logged_once() {
+    let log = Log::default();
+    let sink = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || sink.clone())
+        .with_ansi(false)
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let told = |text: &str| {
+        log.lines()
+            .iter()
+            .filter(|line| line.contains(text))
+            .count()
+    };
+    let (waits, over) = ("waits to be written", "waits for a connection any more");
+
+    for (long, times) in [(false, 0), (true, 1)] {
+        let holder = locked(&db, "site_scouts").await;
+        let writes = write(&store, 12);
+        until_waiting(&mut watcher, SHARE).await;
+        if long {
+            for _ in 0..1000 {
+                if told(waits) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // The others have waited as long by now.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        release(holder).await;
+        for end in writes.join_all().await {
+            end.unwrap();
+        }
+        assert_eq!(
+            (told(waits), told(over)),
+            (times, times),
+            "{:?}",
+            log.lines()
+        );
     }
 }
 
