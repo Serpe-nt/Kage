@@ -2888,7 +2888,8 @@ focus while no tab is reported yet is given 1.5 s for the report, since a
 driver reports a tab once its first document has come. The step during
 which the browser reported the tab names it in its result (`opened_tabs`,
 the address the tab was loading, in the sidecar's step event and the
-public job item's `step`); nothing of the tab is captured, its requests are
+public job item's `step`; one longer than 8192 characters without its
+fragment is told of in words that are no address, as in `documents`, F293); nothing of the tab is captured, its requests are
 no part of the flow's capture, and the page the flow ended on is the
 flow's own. Every such tab is closed when the flow ends, before the flow is
 reported done, whether it succeeded or not. A tab a page opens while no

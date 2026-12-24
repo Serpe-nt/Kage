@@ -489,6 +489,9 @@ version's date is the day, in UTC, its tag was made.
   and rebuild the Firefox image:** the engine refuses the released archive
   and answers `browser_launch_failed`. The script changes an installed
   build in place and downloads nothing again.
+- **A tab opened at a very long address no longer breaks its flow's answer
+  (F293).** `opened_tabs` says in words that such a tab was opened, where its
+  address has more than 8192 characters.
 - **A window that opens in the middle of a typed text no longer takes
   letters of it unnoticed in Firefox (F282).** Kage presses no key from
   when the window is made until the page has the keys again, and types on
