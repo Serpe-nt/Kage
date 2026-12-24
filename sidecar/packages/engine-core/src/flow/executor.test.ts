@@ -743,7 +743,7 @@ describe('the flow executor', () => {
     expect(within[1]).toBeLessThanOrEqual(DEFAULT_STEP_TIMEOUT_MS);
     expect(events.at(-1)).toMatchObject({
       error:
-        "no element matched #gone within 2500 ms (1500 ms of the step's time passed at a tab the page had opened)",
+        "no element matched #gone within 2500 ms (1500 ms of the step's time passed at a tab or a window the page had opened)",
     });
     // A look the step's time does not hold fails it, and it sends nothing.
     within.length = 0;
@@ -754,7 +754,7 @@ describe('the flow executor', () => {
     expect(events.at(-1)).toMatchObject({
       action: 'click',
       error:
-        "a tab the page opened, whose site has not answered, was still in front of the flow's page after the 4000 ms the step had",
+        "a tab the page opened, whose site has not answered, or a window to choose a file in was still in front of the flow's page after the 4000 ms the step had",
     });
     // A step that only reads waits for no look, and one that acted is done
     // though the look after it is not over.

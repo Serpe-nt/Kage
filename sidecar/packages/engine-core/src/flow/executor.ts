@@ -678,7 +678,7 @@ export async function runFlow(
           const waited = await host.keepFront(within);
           if (waited === null) {
             throw new FlowStepError(
-              `a tab the page opened, whose site has not answered, was still in front of the flow's page after the ${within} ms the step had`,
+              `a tab the page opened, whose site has not answered, or a window to choose a file in was still in front of the flow's page after the ${within} ms the step had`,
             );
           }
           looked = waited;
@@ -726,7 +726,7 @@ export async function runFlow(
         }
         error = (await host.tabGone?.()) ?? error;
         if (looked > 0) {
-          error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab the page had opened)`;
+          error = `${error} (${Math.round(looked)} ms of the step's time passed at a tab or a window the page had opened)`;
         }
       }
     }

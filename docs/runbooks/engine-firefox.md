@@ -767,7 +767,11 @@ window in front of it. The dialogs of `<input type=file>` and
 colour's has the focus until the flow's page is put in front again, some
 1.5 s later. The file's is modal: a flow's clicks and keys do not reach the
 page behind it, nor a PDF's print, as before, and no window has the focus
-while it is open. Both go with their tab. To
+while it is open. The persona closes it with Escape after a look of 0.7 to
+2 s (F292): the window has the keys for that one press, and loses them
+again where it stays. A step says `the window to choose a file in was
+closed 3 times and is still in front of the flow's page` where it does not
+go. Both go with their tab. To
 see what Firefox does with its focus, start it with
 `MOZ_LOG=timestamp,sync,Focus:5,WidgetFocus:5` and `MOZ_LOG_FILE`, and
 look for `Lowered` and `Raised`.

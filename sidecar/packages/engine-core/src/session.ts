@@ -326,6 +326,17 @@ export interface SessionDriver {
    */
   withheld?(): Promise<boolean>;
   /**
+   * That dialog, which the persona closes by hand (F292).
+   */
+  readonly dialog?: {
+    /** Whether one is open that keeps the open tab from input. */
+    open(): boolean;
+    /** Gives it the keys, for the one that closes it: whether it has them. */
+    giveKeys(): Promise<boolean>;
+    /** Takes them from it where it is still open. */
+    takeKeys(): Promise<void>;
+  };
+  /**
    * How many windows the browser began to open so far (F282): it grows at
    * once, before the browser gives a key to the new one, and long before it
    * reports a tab. An engine without it does not know.
@@ -794,6 +805,9 @@ const FRONT_LIMIT_MS = 5000;
  * has the focus again (F280).
  */
 const EMPTY_TAB_LOOKS = 3;
+
+/** How often the persona closes the browser's file window in a row before a step says that it stays (F292). */
+const DIALOG_CLOSINGS = 3;
 /** How many addresses of documents a session remembers its tab to have shown. */
 const SHOWN_LIMIT = 256;
 /** How often a page that still glides from the last flick is asked where it is, and the rest between two looks. */
@@ -1729,6 +1743,8 @@ interface FlowTabs {
   readonly lifted: () => Promise<unknown>;
   /** Closes something of the browser's own that keeps the page from the keys: see {@link closeByHand}. */
   readonly closeByHand: (what: InTheWay) => Promise<boolean>;
+  /** The closing of the browser's file window that goes on: one at a time, as a second key would be the page's (F292). */
+  closing: Promise<void> | null;
 }
 
 export class PageSession {
@@ -2060,6 +2076,7 @@ export class PageSession {
           },
           what,
         ),
+      closing: null,
     };
     return tabs;
   }
@@ -2252,6 +2269,12 @@ export class PageSession {
         await sleep(FRONT_REST_MS);
         this.ofFlow(tabs);
       }
+      // First: behind it the page counts as one in front.
+      const closed = await this.closeDialog(tabs, withinMs - waited);
+      if (closed === null) {
+        return null;
+      }
+      waited += closed;
       const comings = this.parts.driver.comings?.() ?? 0;
       const others = this.parts.driver.otherTabs();
       if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
@@ -2306,6 +2329,80 @@ export class PageSession {
       this.flowTabs = null;
     }
     await this.closeOtherTabs();
+  }
+
+  /**
+   * Closes the browser's own window in which a file is chosen, as a person
+   * does who chooses none: after a look at it, with Escape (F292). While it
+   * is open no click and no key reaches the page. The page hears `cancel`
+   * and then `focus`, as of a person.
+   *
+   * @param withinMs how long that is waited for; it goes on after that, and the next step waits for its end.
+   * @returns the milliseconds waited; `null` when it was not over.
+   * @throws FlowStepError when it stays, or the page opens it again each time.
+   */
+  private async closeDialog(tabs: FlowTabs, withinMs: number): Promise<number | null> {
+    const { dialog } = this.parts.driver;
+    if (dialog === undefined) {
+      return 0;
+    }
+    const began = Date.now();
+    for (let nth = 0; tabs.closing !== null || dialog.open(); nth += 1) {
+      if (tabs.closing === null) {
+        if (currentGrant()?.active !== true) {
+          // A report of the browser's brought this here, which has no hand: the step closes it.
+          return 0;
+        }
+        if (withinMs <= 0) {
+          return null;
+        }
+        if (nth >= DIALOG_CLOSINGS) {
+          throw new FlowStepError(
+            `the window to choose a file in was closed ${DIALOG_CLOSINGS} times and is still in front of the flow's page`,
+          );
+        }
+        const closing = this.closeDialogByHand(tabs, dialog).finally(() => {
+          tabs.closing = null;
+        });
+        tabs.closing = closing;
+      }
+      const left = withinMs - (Date.now() - began);
+      // One that failed, a step before that began it having ended say, is begun anew.
+      const over = tabs.closing.then(
+        () => true,
+        () => true,
+      );
+      if (
+        !(await (Number.isFinite(left)
+          ? Promise.race([over, sleep(left).then(() => false)])
+          : over))
+      ) {
+        return null;
+      }
+      this.ofFlow(tabs);
+    }
+    return Date.now() - began;
+  }
+
+  private async closeDialogByHand(
+    tabs: FlowTabs,
+    dialog: NonNullable<SessionDriver['dialog']>,
+  ): Promise<void> {
+    let closed = false;
+    try {
+      closed = await tabs.closeByHand({
+        shown: () => Promise.resolve(dialog.open()),
+        ready: () => dialog.giveKeys(),
+        key: 'Escape',
+      });
+    } finally {
+      if (!closed) {
+        await dialog.takeKeys();
+      }
+    }
+    if (closed) {
+      tabs.back();
+    }
   }
 
   /** Puts the tabs that were reported behind the flow's page, as {@link PageSession.keepFront} says. */
