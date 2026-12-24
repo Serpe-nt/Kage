@@ -254,11 +254,16 @@ pub struct SidecarState {
     /// The flows that were asked for, each with its context.
     pub flows: Vec<Value>,
     /// What the next flows do other than succeed, one entry per flow:
-    /// `fail: { index, error }` ends it at a step, `captures: { "<index>":
+    /// `fail: { index, error }` ends it at a step (one that acts has asked
+    /// by then, unless `fail.asked` is false), `captures: { "<index>":
     /// page }` is laid over a step's capture, `final: page` over the page
     /// it ends on, and `interrupted: true` ends the answer without its
     /// final event.
     pub next_flows: VecDeque<Value>,
+    /// The permits of the flows that asked to act (F388) and were let.
+    pub permitted: Vec<Value>,
+    /// Whether a flow has given up by the time it is let act.
+    pub gives_up: bool,
     /// How long the next flows take to answer.
     pub flow_delay: Option<Duration>,
     /// Run when the next page or flow is asked for, then dropped.
@@ -645,6 +650,7 @@ impl SidecarResponder {
         let mut history: Vec<String> = Vec::new();
         let mut lines: Vec<String> = Vec::new();
         let mut ok = true;
+        let mut asked_to_act = false;
         let actions = body["actions"].as_array().cloned().unwrap_or_default();
         for (index, action) in actions
             .iter()
@@ -653,6 +659,14 @@ impl SidecarResponder {
         {
             let name = action["action"].as_str().unwrap_or_default();
             let failed = fail_at == Some(index);
+            if !asked_to_act
+                && matches!(name, "click" | "type" | "press" | "select")
+                && !(failed && script["fail"]["asked"] == json!(false))
+            {
+                asked_to_act = true;
+                let permit = uuid::Uuid::now_v7();
+                lines.push(json!({ "type": "acts", "index": index, "permit": permit }).to_string());
+            }
             if !failed {
                 match name {
                     "goto" => {
@@ -797,6 +811,14 @@ impl Respond for SidecarResponder {
             state.failed.push(format!("{method} {operation}"));
             return refusal(500, "internal", "the sidecar failed");
         }
+        // Beside the flow that waits for it.
+        if operation == "flow/permit" {
+            let taken = !state.gives_up;
+            if taken {
+                state.permitted.push(body["permit"].clone());
+            }
+            return ResponseTemplate::new(200).set_body_json(json!({ "taken": taken }));
+        }
         if state.runs(context) {
             state.refused_busy.push(format!("{method} {operation}"));
             return refusal(
@@ -895,6 +917,8 @@ impl MockSidecar {
             navigated: Vec::new(),
             flows: Vec::new(),
             next_flows: VecDeque::new(),
+            permitted: Vec::new(),
+            gives_up: false,
             flow_delay: None,
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),

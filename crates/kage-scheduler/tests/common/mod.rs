@@ -316,6 +316,7 @@ fn answered(outcome: Outcome, block: Option<Block>, status: u16) -> AttemptOutpu
         asked: Vec::new(),
         asked_by: Vec::new(),
         unopened: false,
+        acted: false,
         behavior: None,
         flow: None,
         reached: None,
