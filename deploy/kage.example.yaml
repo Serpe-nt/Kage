@@ -780,9 +780,9 @@ crawl:
   # bits are flagged as near-duplicates. 6 flags 95 in 100 pages with one
   # word in a hundred changed and no two unrelated pages; 3 is stricter.
   near_duplicate_bits: 6
-  # With use_sitemaps: most sitemap files read per site (the one at
-  # /sitemap.xml and those an index names) and most addresses read from
-  # one file.
+  # Most sitemap files a crawl reads per site (those it names, the one at
+  # /sitemap.xml with use_sitemaps, and those an index names) and most
+  # addresses read from one file.
   max_sitemaps: 10
   max_sitemap_urls: 50000
   # Endings of addresses that are files and not pages, without the dot. A

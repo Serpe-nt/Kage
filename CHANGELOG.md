@@ -40,8 +40,8 @@ version's date is the day, in UTC, its tag was made.
   read without regard to its file**: keeping to a site's rules is yours now,
   with a crawl's `allow` and `deny` and with what you ask for.
 - **A crawl looks for sitemaps at `/sitemap.xml` only**, and at what an index
-  there names. One that only a `robots.txt` named is not found: give its
-  pages as `seeds`.
+  there names. One that only a `robots.txt` named is not found: name it in
+  the crawl's new `sitemaps`.
 - **`robots.scout_quarantine` is `egress.scout_quarantine`**, and the
   constraint of a `409 session_persona_conflict` that was `robots.scout` is
   `site.scout`.
@@ -49,6 +49,9 @@ version's date is the day, in UTC, its tag was made.
 
 ### Added
 
+- **A crawl can name its sitemaps**: `sitemaps`, addresses on the sites of
+  its seeds, at most `crawl.max_sitemaps` of one site, read before the first
+  page with or without `use_sitemaps`. Each is refused as a seed is.
 - **A page's script can ask another origin at level 1 (F32).** A `fetch` or
   `xhr` that a browser would preflight is preceded by that preflight, as a
   Firefox persona's browser sends it, and takes the headers a script may
