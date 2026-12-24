@@ -10,7 +10,7 @@ name: nightly-live
 # other proxies per run, against `selftest.browser.third_party_pages`, in
 # the Chromium sidecar image built here). Since M5 the browser self-test
 # runs for the Firefox engine as well, through the same two proxies, in the
-# Firefox sidecar image built here. The workflow is fully wired in M12.
+# Firefox sidecar image built here.
 #
 # Beside it, every night and needing no secret: the load test's design B
 # (`just test-load`, M12), 200 queued fetches of the fixture site under the

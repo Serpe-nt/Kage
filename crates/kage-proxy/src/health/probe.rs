@@ -13,20 +13,21 @@
 //!
 //! # The client-factory seam
 //!
-//! A probe gets its HTTP client from a [`ProbeClientFactory`]. Until
-//! personas exist the factory is [`EmulatedClientFactory`]: a fresh client
-//! of the http path (`kage-http`) per request, with one emulation profile
-//! named in the configuration, so the probe presents the TLS, HTTP/2 and
-//! header fingerprint of a current browser. A fresh client means a fresh
-//! tunnel every time, without cookies, so the measured latency includes the
+//! A probe gets its HTTP client from a [`ProbeClientFactory`]. The server's
+//! is `PersonaProbeClients` of `kage-persona`: a client with the fingerprint
+//! of the persona bound to the proxy, so that a probe looks like that
+//! persona's other traffic. A proxy without a persona, or with one the http
+//! path does not serve, is probed by [`EmulatedClientFactory`], with the one
+//! emulation profile named in the configuration: the TLS, HTTP/2 and header
+//! fingerprint of a current browser. So is every proxy by the command
+//! `kage proxy health`, which knows no personas. Both build a fresh client
+//! of the http path (`kage-http`) per request, which means a fresh tunnel
+//! every time, without cookies, so the measured latency includes the
 //! `CONNECT` and the handshake.
 //!
-//! Milestone M6 replaces the factory with one that returns the client of
-//! the persona bound to the proxy, so that a probe is indistinguishable
-//! from that persona's other traffic. A factory must return a client whose
-//! every request goes through the given proxy and nowhere else: no
-//! environment proxy, no direct fallback. Every client of `kage-http` is
-//! built that way.
+//! A factory must return a client whose every request goes through the
+//! given proxy and nowhere else: no environment proxy, no direct fallback.
+//! Every client of `kage-http` is built that way.
 //!
 //! # Where the time goes
 //!
@@ -168,7 +169,7 @@ pub trait ProbeClientFactory: Send + Sync + fmt::Debug {
     fn client(&self, target: &ProxyEndpoint) -> Result<HttpClient, ProbeClientError>;
 }
 
-/// The probe client until personas exist: one emulation profile for every
+/// The probe client that knows no persona: one emulation profile for every
 /// proxy, a fresh client of the http path per request.
 #[derive(Debug)]
 pub struct EmulatedClientFactory {

@@ -9,8 +9,8 @@
 //! sees the exit address of the proxy that asks, which is why only this
 //! command and the gated live suite ever ask it, and the server never does.
 //!
-//! The persona flag arrives with personas (milestone M6); until then the
-//! profile and the proxy are named separately.
+//! Here the profile and the proxy are named separately. With `--persona`
+//! the command runs as that persona, by `persona_cmd::selftest`.
 
 use std::io::Write;
 

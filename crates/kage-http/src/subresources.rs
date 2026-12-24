@@ -47,8 +47,9 @@
 //!
 //! A failing asset never fails the fetch. The header values of asset
 //! requests (their `Accept`, `Priority` and order) are written from
-//! published captures and are confirmed when M4 and M5 record the real
-//! browsers.
+//! published captures. Kage's own captures of the real browsers
+//! (`tests/fixtures/fingerprints/browser/`) hold no asset request, so
+//! nothing here has confirmed them.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
