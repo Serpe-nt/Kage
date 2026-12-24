@@ -213,6 +213,17 @@ version's date is the day, in UTC, its tag was made.
   tab. After a short look the persona now presses Escape and goes on in the
   page, which hears `cancel` as of a person. No file is chosen. A step
   fails where the window does not go, or where its time ends before that.
+- **A page that opens an app's link before it has loaded no longer runs into
+  the timeout (F290).** No browser fires `load` on a page that sends the tab
+  to `tel:`, `zoommtg:` and the like before that event, so the attempt waited
+  for it until its time was over, with the page there and its status 200. It
+  counts as loaded now 3 s after the browser stopped loading it (Chrome) or
+  has loaded all of it (Firefox), with `load_ms` `null`. Where the page goes
+  on to a web page within these 3 s, that one is the result, as before; where
+  it does so later, the result is now the page that opened the app. A site
+  sees nothing else than before. A page that goes to the app by a redirect
+  still ends at the timeout, and so does one in Firefox that keeps asking for
+  something or that a service worker serves.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a

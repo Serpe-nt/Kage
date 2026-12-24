@@ -237,6 +237,8 @@ export interface FirefoxContextParts {
  * its console.
  */
 export class FirefoxContext implements EngineContext, SessionDriver {
+  /** Camoufox 156 tells its driver nothing of such a link, and loads the page on without a `load` (F290). */
+  readonly appLinksUntold = true;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
