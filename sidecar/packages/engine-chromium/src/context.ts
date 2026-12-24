@@ -48,7 +48,7 @@ import type { BrowserContext, CDPSession, Page } from 'patchright';
 
 import { DocumentRequests } from './document-requests.js';
 import { judgeOf, TOLD_WITHIN_MS } from './key-ear.js';
-import { listedCookie } from './listed-cookie.js';
+import { addressesOf, listedCookie, withWholePaths } from './listed-cookie.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
 
@@ -620,9 +620,18 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return Promise.resolve(this.protocols.get(addressKey(response.url())) ?? null);
   }
 
-  async cookies(): Promise<BrowserCookie[]> {
+  async cookies(origin: string): Promise<BrowserCookie[]> {
     const { cookies } = await this.parts.browserSession.send('Storage.getCookies');
-    return cookies.map(listedCookie);
+    const { hostname } = new URL(origin);
+    const near = cookies.filter(({ domain }) =>
+      `.${hostname}`.endsWith(`.${domain.replace(/^\./, '')}`),
+    );
+    const urls = addressesOf(near);
+    if (urls.length === 0) {
+      return near.map(listedCookie);
+    }
+    const { cookies: sent } = await this.tab.session.send('Network.getCookies', { urls });
+    return withWholePaths(near, sent).map(listedCookie);
   }
 
   async setCookie(cookie: Cookie, ended: Cookie | null): Promise<boolean> {

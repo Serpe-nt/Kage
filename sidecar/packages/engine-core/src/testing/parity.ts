@@ -1341,6 +1341,32 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // Neither browser sends a cookie to a page whose path is only the part of
+    // its own that is UTF-8. Chrome lists it with that part.
+    it('hands over no cookie for more pages than the browser sends it to (F428)', async () => {
+      await withContext('state-latin-path', async (context) => {
+        await go(context, named('/latin-paths'));
+        const sent = async () => {
+          await go(context, named('/cookies'));
+          const last = (await site.requests()).filter(({ path }) => path === '/cookies').at(-1);
+          return last?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1];
+        };
+        expect(await sent()).toBe('whole=1');
+
+        const { cookies } = await context.exportState({ origin: named('') });
+        const there = cookies.filter(({ path }) => path === '/cookies');
+        expect(there.map(({ name }) => name)).toEqual(['whole']);
+        // One of that name for the path itself is another cookie.
+        const [cookie = never()] = there;
+        const own = { ...cookie, name: 'cut', value: '2' };
+        expect(await context.importState({ origin: named(''), cookies: [own] })).toEqual({
+          imported: 1,
+          rejected: [],
+        });
+        expect((await sent())?.split('; ').sort()).toEqual(['cut=2', 'whole=1']);
+      });
+    });
+
     // The http path keeps the order the browser sends cookies in, and learns
     // it from an export. Chrome sends a cookie last once its value changed,
     // Firefox where it was; a new one is last in both, one that was gone too.
