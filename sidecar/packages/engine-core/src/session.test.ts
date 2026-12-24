@@ -3140,7 +3140,8 @@ describe('the tab a request runs in (F96)', () => {
       const opened = await navigate(on, page, { timeout_ms: 20_000 });
       expect(opened, how).toMatchObject({ final_url: page, status: 200, error: null });
       expect(opened.timing.load_ms, how).toBeNull();
-      expect(Date.now() - began, how).toBeGreaterThanOrEqual(3000);
+      // Three seconds: a timer may be over a little before its time (F481).
+      expect(Date.now() - began, how).toBeGreaterThan(2900);
       const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 20_000 }]);
       expect(run.steps[0], how).toMatchObject({ ok: true });
     }
