@@ -470,8 +470,8 @@ rate: give that scope to consumers you would let use that address.
 ## Checking a deployment
 
 `kage config check` validates the configuration and the policies (a
-policy file that still has `render`, or a crossing of the modes, is
-refused there) and reports where requests leave from:
+policy file with a key Kage does not know, or a crossing of the modes,
+is refused there) and reports where requests leave from:
 
 ```json
 "egress": {
@@ -528,7 +528,7 @@ caller.
    (`POST /v1/jobs/{id}/cancel`).
 2. **Remove `render` from `policies/domains.yaml`.** The shipped 1.x file
    had `render: auto` under `defaults`; a file that still has `render`,
-   anywhere, is refused with a message that names `min_level`. Delete the
+   anywhere, is refused as one with an unknown key. Delete the
    key; where a site had `render: browser` because it watches, give it
    `min_level: 3`. The 2.0 file sets `min_level: 3` for the detection
    pages.
