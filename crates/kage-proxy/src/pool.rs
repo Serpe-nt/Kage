@@ -16,10 +16,9 @@
 //! address, so one recorded leak makes the whole pool unsafe:
 //! [`Pool::egress_unsafe`] returns `true`.
 //!
-//! **While the flag is set nothing may be fetched.** The scheduler
-//! (milestone M7) must refuse to dispatch any request, on any proxy, and
-//! answer `provider_error` instead: the host address must never reach a
-//! target (decision D17).
+//! **While the flag is set nothing may be fetched.** The scheduler refuses
+//! to dispatch any request, on any proxy, and answers `provider_error`
+//! instead: the host address must never reach a target (decision D17).
 //!
 //! The flag clears only when a probe through the same proxy shows a
 //! distinct exit address again, or when an operator clears it with
@@ -27,15 +26,14 @@
 //! does not clear it. The flag lives in the stored health record, so it
 //! survives a restart and is the same for every process.
 //!
-//! # Hooks for later milestones
+//! # Hooks
 //!
-//! [`Pool::subscribe`] delivers [`PoolEvent`]s. Personas (M6) are generated
+//! [`Pool::subscribe`] delivers [`PoolEvent`]s. Personas are generated
 //! when a proxy first becomes `healthy`, cool down when it enters `backoff`
 //! and retire when it is `retired`; a changed geo record means the
 //! persona's timezone and locale no longer match its address.
-//! [`Pool::report_traffic_ok`] lets the scheduler (M7) tell the pool that a
-//! real request just went through a proxy, which postpones that proxy's
-//! next active probe.
+//! [`Pool::report_traffic_ok`] tells the pool that a real request just went
+//! through a proxy, which postpones that proxy's next active probe.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -680,8 +678,7 @@ impl Pool {
 
     /// Tells the pool that a real request just succeeded through a proxy.
     /// The health checker postpones that proxy's next active probe: a proxy
-    /// that just served a page is known to be reachable. Nothing calls this
-    /// before the scheduler exists (milestone M7).
+    /// that just served a page is known to be reachable.
     pub fn report_traffic_ok(&self, proxy: ProxyId) {
         let now = self.clock.now();
         self.memory().traffic.insert(proxy, now);

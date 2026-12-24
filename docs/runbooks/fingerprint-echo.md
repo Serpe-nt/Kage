@@ -33,9 +33,8 @@ of its own build.
 | `tests/live/http-selftest.sh` (`just test-live`) | the gated live suite | the same choice | one request through each of two proxies; one that opens no tunnel is passed over for another |
 
 The server never contacts a third-party echo on a timer. The scheduled
-check of each persona (spec §7.4, every 24 h) arrives with personas in M6
-and runs only against the operator's own echo, when `selftest.http.echo_url`
-is set.
+check of each persona (spec §7.4, every 24 h) runs only against the
+operator's own echo, when `selftest.http.echo_url` is set.
 
 The CI gate is what makes a version bump safe: a change of the wreq or
 wreq-util pin, or of Kage's header tables, that moves any of the five
@@ -53,6 +52,7 @@ kage selftest http --proxy <proxy id> --profile firefox_151 --platform macos --j
 | `--proxy` | The proxy to leave through (`kage proxy list` shows the ids). A retired proxy is refused. |
 | `--profile` | The emulation profile. `chrome_149`, `firefox_151` or `firefox_156`: `kage config check` names what this build serves under `http.exact_profiles` and `http.own_profiles`. |
 | `--platform` | The OS the profile claims: `windows` (default), `macos` or `linux`. |
+| `--persona` | Run as this persona instead of `--proxy` and `--profile`: its profile, its identity, its proxy. The run is recorded for the persona. |
 | `--echo` | Ask this echo instead of the configured one. `https` only. |
 | `--json` | One JSON document instead of a table. |
 
@@ -72,9 +72,9 @@ either way, and raises the alert `http_selftest_failed` (stored as a health
 event for the proxy) on a difference. The last lines show where the time
 went (tunnel, handshake, first byte, total) and the address the echo saw.
 
-A Firefox profile with `--platform linux` is refused until M6: the profile's
-own `User-Agent` names a Linux distribution, and only a persona supplies the
-exact one.
+A Firefox profile with `--platform linux` is refused: the profile's own
+`User-Agent` names a Linux distribution, and only a persona supplies the
+exact one (`kage selftest http --persona`).
 
 ### When it fails
 
@@ -87,8 +87,7 @@ exact one.
 | `http_version` | The echo, or something in front of it, offered HTTP/1.1 only. | Do not use an `h1.` host name for the self-test; check what fronts the echo. |
 
 Until the difference is explained, do not send that profile to targets over
-http. From M6 on a failed self-test also puts the persona into `cooling`
-(spec §6.3).
+http. A persona whose own self-test fails goes into `cooling` (spec §6.3).
 
 "The self-test could not be judged" means there was no answer to compare:
 the echo was unreachable, answered with an error, or is not an echo Kage
@@ -127,8 +126,8 @@ What a deployment needs for the result to mean something:
   records whether one was sent. An echo addressed by IP gives every client
   a different JA4 from the recorded one.
 - **A certificate the client trusts.** A public one (ACME) is the simple
-  choice and the only one that also works for the browser captures of M4
-  and M5 without touching the browsers' trust stores. For the http path
+  choice and the only one that also works for the captures of the real
+  browsers without touching the browsers' trust stores. For the http path
   alone a private authority works too: name its certificate in
   `selftest.http.echo_ca_file` and the self-test client trusts it in
   addition to the public roots. `kage config check` refuses a file it
@@ -340,8 +339,9 @@ work records a richer capture first: which trust anchor IDs `ca34`
 carries, and in which order, which this capture does not hold. One header
 value differs as well: the navigation `Accept` now names `image/jxl`.
 
-The capture also holds what F6 (M8) needs: the header sets of `fetch()` and
-`XMLHttpRequest` as the real browser sends them.
+The capture also holds the header sets of `fetch()` and `XMLHttpRequest` as
+the real browser sends them, which the http path's request kinds follow
+(F6).
 
 ### Firefox 156: verified, on Kage's own profile
 
