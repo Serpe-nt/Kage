@@ -742,7 +742,8 @@ pub(crate) struct CrawlView {
     pub(crate) max_depth: u32,
     /// How the pages were reached.
     pub(crate) reached: ReachedCounts,
-    /// The sitemaps of a crawl with `use_sitemaps`.
+    /// The sitemaps of a crawl that reads them (`use_sitemaps`,
+    /// `sitemaps`).
     pub(crate) sitemaps: Vec<SitemapView>,
     /// Why the crawl stopped reading: `completed` (nothing inside its
     /// scope is left), `max_pages`, `cancelled` or `expired`; null until the

@@ -348,8 +348,9 @@ reads the site asks for them itself: one address both reads a site and
 asks for its `/sitemap.xml`, which is the mark the scout rule exists to
 avoid. With more host personas another one asks, but every one of them
 has the host's address: the scout keeps a persona apart, not an address.
-Under `direct`, leave `use_sitemaps` off (the default) for the sites the
-host reads unless their sitemaps are worth that mark.
+Under `direct`, leave `use_sitemaps` off (the default) and name no
+`sitemaps` for the sites the host reads unless their sitemaps are worth
+that mark.
 
 **Changing the mode.** From `direct` to `proxies`, the host's rows are
 retired at the next start (`egress_mode`) and their personas with them:
