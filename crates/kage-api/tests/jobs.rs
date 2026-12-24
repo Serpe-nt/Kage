@@ -19,7 +19,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, OnFlow, SITE, article};
-use common::{Api, Background, Reply, ask, hold_back, request};
+use common::{Api, Background, Held, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use kage_api::jobs::webhook::retry_wait;
 use kage_api::{DirectTransport, WebhookSender};
@@ -1733,7 +1733,7 @@ async fn a_runner_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     let other = uuid::Uuid::now_v7();
     let claimed = store
         .jobs()
-        .claim(other, later, later + chrono::Duration::minutes(10), 10)
+        .claim(other, later, later + chrono::Duration::minutes(10), 10, &[])
         .await
         .unwrap();
     assert_eq!(
@@ -6774,5 +6774,190 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
         ..request
     };
     assert!(backend.save_request(&next).await.is_err());
+    api.shut_down().await;
+}
+
+/// A batch of one page that is under way: its answer waits for the test. The
+/// job, the key's token, and the test's side of the answer.
+async fn page_under_way(api: &Api) -> (String, String, Held) {
+    let (hold, mut answer) = hold_back();
+    let hold = std::sync::Mutex::new(Some(hold));
+    Mock::given(method("GET"))
+        .and(path("/held/1"))
+        .respond_with(move |_: &wiremock::Request| {
+            let first = hold.lock().unwrap().take();
+            if let Some(hold) = first {
+                hold();
+            }
+            page("One")
+        })
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let order = batch_of(&[Api::url("/held/1")]);
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    answer.asked().await;
+    (id, token, answer)
+}
+
+/// The claim a job is held under.
+async fn claim_of(api: &Api, job: &str) -> Option<uuid::Uuid> {
+    sqlx::query_scalar("SELECT worker FROM jobs WHERE id = $1")
+        .bind(job.parse::<uuid::Uuid>().unwrap())
+        .fetch_one(api.lab.db.store.pool())
+        .await
+        .unwrap()
+}
+
+/// The page under way is let go: its job ends by it, and it was asked for
+/// once.
+async fn read_once(api: &Api, token: &str, id: &str, answer: Held) {
+    answer.go();
+    let done = api.job_until(token, id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(asked(api, "/held").await, ["/held/1"]);
+    let items = api.job_items(token, id).await;
+    assert_eq!(personas_of(api, &items[0]).await.len(), 1, "one attempt");
+}
+
+/// F407: a job whose lease ran out while its server works it is claimed by
+/// neither of the server's own claims, as another job of it is.
+#[tokio::test]
+async fn a_server_claims_no_job_it_works() {
+    // With a place free any job is claimed, without one those that are over.
+    for places in [2, 1] {
+        let mut api = Api::start_with(2, 149, FAST, |config| {
+            quick(config);
+            config.jobs.max_running = places;
+            // No renewal comes in between.
+            config.jobs.lease = HumanDuration::from_secs(600);
+        })
+        .await;
+        pages(&api, "/next", page("Next")).await;
+        let work = api.work();
+        let (id, token, answer) = page_under_way(&api).await;
+        let claim = claim_of(&api, &id).await;
+        assert!(claim.is_some());
+        sqlx::query(
+            "UPDATE jobs SET lease_until = now() - interval '1 hour',
+                             deadline = CASE WHEN $1 THEN now() - interval '1 hour'
+                                             ELSE deadline END",
+        )
+        .bind(places == 1)
+        .execute(api.lab.db.store.pool())
+        .await
+        .unwrap();
+
+        // Whichever claim takes the next job finds this one before it. The
+        // site answers nobody meanwhile: the next one only has to be begun.
+        let next = batch_of(&[Api::url("/next/1")]);
+        let reply = api.post(&token, "/v1/jobs", &next).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let next = reply.json()["id"].as_str().unwrap().to_owned();
+        if places == 1 {
+            let cancel = format!("/v1/jobs/{next}/cancel");
+            api.post(&token, &cancel, &json!({})).await;
+        }
+        api.job_until(&token, &next, |job| !job["started_at"].is_null())
+            .await;
+        assert_eq!(claim_of(&api, &id).await, claim, "{places} places");
+        let lapsed: bool =
+            sqlx::query_scalar("SELECT lease_until < now() FROM jobs ORDER BY created_at LIMIT 1")
+                .fetch_one(api.lab.db.store.pool())
+                .await
+                .unwrap();
+        assert!(lapsed, "a renewal came in between");
+
+        read_once(&api, &token, &id, answer).await;
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F407: `jobs` is locked for longer than a lease. The renewal and a claim
+/// wait for it together, the claim began after the renewed lease ends, and it
+/// is let through first: no second worker takes the job.
+#[tokio::test]
+async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.jobs.lease = HumanDuration::from_secs(1);
+    })
+    .await;
+    api.lab.limit_statements().await;
+    pages(&api, "/next", page("Next")).await;
+    // Past the lock on the table a renewal waits for the test: which of the
+    // two is first is not left to chance.
+    sqlx::raw_sql(
+        "CREATE FUNCTION second() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF current_query() LIKE 'UPDATE jobs SET lease_until%' THEN
+                 PERFORM pg_advisory_xact_lock_shared(407);
+             END IF; RETURN NULL; END $$;
+         CREATE TRIGGER second BEFORE UPDATE ON jobs EXECUTE FUNCTION second();",
+    )
+    .execute(api.lab.db.store.pool())
+    .await
+    .unwrap();
+    let work = api.work();
+    let (id, token, answer) = page_under_way(&api).await;
+    let claim = claim_of(&api, &id).await;
+    assert!(claim.is_some());
+
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    sqlx::raw_sql(
+        "SET statement_timeout = 0; SELECT pg_advisory_lock(407);
+         BEGIN; LOCK TABLE jobs IN SHARE MODE",
+    )
+    .execute(&mut holder)
+    .await
+    .unwrap();
+    let mut late = false;
+    for _ in 0..1000 {
+        // Within a transaction the sessions are looked at once otherwise.
+        sqlx::raw_sql("SELECT pg_stat_clear_snapshot()")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        // The first renewal behind the lock began within a third of the lease.
+        late = sqlx::query_scalar(
+            "SELECT count(*) FILTER (WHERE query LIKE 'UPDATE jobs SET lease_until%') > 0
+                AND count(*) FILTER (
+                    WHERE query LIKE '%SELECT id FROM jobs%WHERE state IN%'
+                      AND query_start > now() + interval '2 s') > 0
+             FROM pg_locks JOIN pg_stat_activity USING (pid)
+             WHERE NOT granted AND relation = 'jobs'::regclass",
+        )
+        .fetch_one(&mut holder)
+        .await
+        .unwrap();
+        if late {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    assert!(late, "no renewal and late claim waited for `jobs` together");
+
+    // The claims go on, and one that takes the next job finds this one first.
+    let next = batch_of(&[Api::url("/next/1")]);
+    let reply = api.post(&token, "/v1/jobs", &next).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let next = reply.json()["id"].as_str().unwrap().to_owned();
+    api.job_until(&token, &next, |job| !job["started_at"].is_null())
+        .await;
+    assert_eq!(claim_of(&api, &id).await, claim);
+
+    // The renewals too: the job is still its worker's.
+    sqlx::raw_sql("SELECT pg_advisory_unlock(407)")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    read_once(&api, &token, &id, answer).await;
+    work.stop().await;
     api.shut_down().await;
 }

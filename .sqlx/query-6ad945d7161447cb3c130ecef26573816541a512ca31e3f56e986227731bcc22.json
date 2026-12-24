@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs\n             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),\n                 state = CASE WHEN state = 'queued' THEN 'running' ELSE state END\n             WHERE id IN (\n                 SELECT id FROM jobs\n                 WHERE (cancel_requested OR deadline <= $2)\n                   AND state IN ('queued', 'running', 'paused')\n                   AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL\n                        OR paused_until <= $2)\n                   AND (lease_until IS NULL OR lease_until <= $2)\n                 ORDER BY created_at, id\n                 LIMIT $4\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
+  "query": "UPDATE jobs\n             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),\n                 state = CASE WHEN state = 'queued' THEN 'running' ELSE state END\n             WHERE id IN (\n                 SELECT id FROM jobs\n                 WHERE state IN ('queued', 'running', 'paused')\n                   AND (lease_until IS NULL OR lease_until <= $2)\n                   AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL\n                        OR paused_until <= $2 OR deadline <= $2)\n                   AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL\n                        OR paused_until <= $2)\n                   AND id <> ALL($5)\n                 ORDER BY created_at, id\n                 LIMIT $4\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING id, api_key_id, kind, state, spec, idempotency_key, idempotency_hash,\n                       idempotency_until, origin, webhook_url, webhook_secret, items_total,\n                       items_succeeded, items_failed, items_cancelled, cancel_requested, error,\n                       deadline, paused_until, paused_reason, created_at, started_at, finished_at",
   "describe": {
     "columns": [
       {
@@ -262,7 +262,8 @@
         "Uuid",
         "Timestamptz",
         "Timestamptz",
-        "Int8"
+        "Int8",
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -291,5 +292,5 @@
       true
     ]
   },
-  "hash": "96a15aa279e9b21e2be663f08a7bb6f5cf51e23bd9b4dd2ddca70eebfdb8689b"
+  "hash": "6ad945d7161447cb3c130ecef26573816541a512ca31e3f56e986227731bcc22"
 }

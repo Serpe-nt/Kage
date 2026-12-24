@@ -665,6 +665,10 @@ impl JobRepo<'_> {
     /// on: a new one for every claim, so that a worker that held a job
     /// before writes nothing more of it ([`Lease`]).
     ///
+    /// None of `held` is claimed, the jobs the caller works itself: behind a
+    /// lock on `jobs` their leases run out while their renewals wait, and a
+    /// claim that waited there too may be let through first (F407).
+    ///
     /// # Errors
     ///
     /// Fails when the query fails or a row does not parse.
@@ -674,7 +678,9 @@ impl JobRepo<'_> {
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
         limit: u32,
+        held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
+        let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
         sqlx::query_as!(
             JobRow,
             "UPDATE jobs
@@ -688,6 +694,7 @@ impl JobRepo<'_> {
                         OR paused_until <= $2 OR deadline <= $2)
                    AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
                         OR paused_until <= $2)
+                   AND id <> ALL($5)
                  ORDER BY created_at, id
                  LIMIT $4
                  FOR UPDATE SKIP LOCKED)
@@ -699,6 +706,7 @@ impl JobRepo<'_> {
             now,
             lease_until,
             page_limit(limit),
+            &held,
         )
         .fetch_all(self.pool)
         .await?
@@ -719,7 +727,7 @@ impl JobRepo<'_> {
     /// fetched any more, and they end at once (F109, F321). One whose last
     /// run failed inside (`release` with `error`) is left until its time: no
     /// limit would hold back a run that fails each time. A queued job becomes
-    /// `running`.
+    /// `running`. None of `held` is claimed, as by [`Self::claim`].
     ///
     /// # Errors
     ///
@@ -730,7 +738,9 @@ impl JobRepo<'_> {
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
         limit: u32,
+        held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
+        let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
         sqlx::query_as!(
             JobRow,
             "UPDATE jobs
@@ -743,6 +753,7 @@ impl JobRepo<'_> {
                    AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
                         OR paused_until <= $2)
                    AND (lease_until IS NULL OR lease_until <= $2)
+                   AND id <> ALL($5)
                  ORDER BY created_at, id
                  LIMIT $4
                  FOR UPDATE SKIP LOCKED)
@@ -754,6 +765,7 @@ impl JobRepo<'_> {
             now,
             lease_until,
             page_limit(limit),
+            &held,
         )
         .fetch_all(self.pool)
         .await?

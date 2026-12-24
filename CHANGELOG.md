@@ -319,6 +319,10 @@ version's date is the day, in UTC, its tag was made.
   after the first try now, as soon as what the flow says of it is stored (a
   cooldown, the pages of other sites), so that its next visit goes by that.
   A flow is run a second time no sooner than before.
+- **A long lock on `jobs` no longer has a job worked twice (F407).** When the
+  lock lasted longer than `jobs.lease`, the server could claim a job again
+  that it was still working, and ask for the pages under way twice. A
+  server now leaves the jobs it works out of its claims.
 - **A database that is away costs no retry before the site is asked
   (F366).** When it could not say which proxy a persona has, the attempt
   ended `persona_error`, a failure of the request. It is now
