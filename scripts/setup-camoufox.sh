@@ -143,6 +143,9 @@ if [ -x "${camoufox}" ] && [ -r "${dir}/version.json" ] \
     && { changed || released; }; then
     unpacked=1
 fi
+if [ -z "${unpacked}" ] && [ -x "${camoufox}" ]; then
+    echo "The build in ${dir} is another one, or has other changes of the driver: Camoufox ${build} is unpacked anew"
+fi
 if [ -n "${unpacked}" ] && [ "$(reported)" = "${build}" ] \
     && command -v Xvfb > /dev/null && command -v setxkbmap > /dev/null; then
     if changed; then
@@ -195,7 +198,7 @@ if [ -z "${unpacked}" ]; then
     if echo "${checksum}  ${archive}" | sha256sum --check --strict --status 2> /dev/null; then
         echo "==> Camoufox ${build} from ${archive}"
     else
-        echo "==> downloading Camoufox ${build}"
+        echo "==> downloading Camoufox ${build} from its GitHub release (1.3 GB; KAGE_CAMOUFOX_ARCHIVE names a copy to use instead)"
         mkdir -p "$(dirname "${archive}")"
         curl --fail --silent --show-error --location --retry 3 --output "${archive}" \
             "https://github.com/daijro/camoufox/releases/download/v${build}/camoufox-${build}-lin.x86_64.zip"
