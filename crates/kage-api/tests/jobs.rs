@@ -1865,7 +1865,6 @@ async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
                 artifacts: Vec::new(),
                 persona: None,
                 block: None,
-                robots: None,
                 cached: false,
                 cached_at: None,
                 reason: Some("the other runner".to_owned()),
@@ -2793,9 +2792,7 @@ async fn a_proxy_failure_of_its_visitor_asks_a_retry_that_waits_by_itself_again(
 #[tokio::test]
 async fn a_page_that_stopped_for_its_scout_does_not_hold_the_batch() {
     const OTHER: &str = "shop.other.test";
-    const IGNORED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                           domains:\n  shop.other.test: { robots: ignore }\n";
-    let mut api = Api::start_with(2, 149, IGNORED, |config| {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
         config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
     })
@@ -5631,9 +5628,7 @@ async fn a_crawl_that_is_cut_as_it_ends_a_request_ends_at_the_next_claim() {
 #[tokio::test]
 async fn a_proxy_failure_on_another_site_asks_a_waiting_retry_again() {
     const OTHER: &str = "shop.other.test";
-    const IGNORED: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                           domains:\n  shop.other.test: { robots: ignore }\n";
-    let mut api = Api::start_with(2, 149, IGNORED, |config| {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
         config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
     })
@@ -6735,9 +6730,7 @@ async fn a_client_that_hangs_up_at_the_wall_time_leaves_its_fetch_whole() {
 /// are asked for once, and nothing of them is missing.
 async fn pages_read_while_locked(table: &str, order: fn(&[String]) -> Value) {
     const OTHER: &str = "shop.other.test";
-    const TWO_SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                             domains:\n  shop.other.test: { robots: ignore }\n";
-    let mut api = Api::start_with(2, 149, TWO_SITES, |config| {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
         // Longer than the lock is held: the job stays its worker's.
         config.jobs.lease = HumanDuration::from_secs(60);
@@ -7213,11 +7206,9 @@ impl metrics::Recorder for Panics {
 async fn a_job_whose_runner_panicked_is_taken_up_again() {
     // Two sites, so that both pages are under way at once.
     const OTHER: &str = "shop.other.test";
-    const TWO_SITES: &str = "defaults: { pacing: fast, active_hours: ignore }\n\
-                             domains:\n  shop.other.test: { robots: ignore }\n";
     let recorder = Panics::at_an_item();
     let _recorder = metrics::set_default_local_recorder(&recorder);
-    let mut api = Api::start_with(2, 149, TWO_SITES, quick).await;
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
     for proxy in &api.lab.proxies {
         proxy.route(&format!("{OTHER}:80"), *api.lab.site.address());
     }
@@ -7374,48 +7365,17 @@ async fn a_carried_fetch_that_panics_is_asked_for_once() {
     }
 }
 
-/// F456, of a `robots.txt` that is enforced: the pages of its origin wait as
-/// for one the site answers a 503 for, and none of them asks for it again.
+/// F456, of the sitemap a crawl reads first: it is noted as failed, and the
+/// pages are read.
 #[tokio::test]
-async fn an_enforced_robots_file_that_panics_is_asked_for_once() {
-    const ENFORCED: &str = "defaults: { pacing: fast, active_hours: ignore, robots: enforce }\n";
+async fn a_sitemap_that_panics_does_not_stop_its_crawl() {
     let recorder = Panics {
         at: "kage_attempts_total",
-        of: Some(SITE),
-        left: usize::MAX.into(),
-    };
-    let _recorder = metrics::set_default_local_recorder(&recorder);
-    let mut api = Api::start_with(8, 149, ENFORCED, quick).await;
-    pages(&api, "/closed", page("Closed")).await;
-    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
-    let work = api.work();
-    let urls = [1, 2, 3].map(|number| Api::url(&format!("/closed/{number}")));
-    let reply = api.post(&token, "/v1/jobs", &batch_of(&urls)).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
-    let paused = api
-        .job_until(&token, &id, |job| job["state"] == "paused" || ended(job))
-        .await;
-    assert_eq!(paused["paused"]["reason"], "robots_unavailable", "{paused}");
-    // One attempt panicked, that for the file.
-    assert_eq!(recorder.left(), usize::MAX - 1);
-    assert_eq!(asked(&api, "/closed").await.len(), 0);
-    work.stop().await;
-    api.shut_down().await;
-}
-
-/// F456, of the `robots.txt` a crawl reads for its sitemaps: it is
-/// noted as failed, and the pages are read.
-#[tokio::test]
-async fn a_robots_file_that_panics_does_not_stop_its_crawl() {
-    const ASKED: &str = "defaults: { pacing: fast, active_hours: ignore, robots: report }\n";
-    let recorder = Panics {
-        at: "kage_robots_requests_total",
         of: None,
         left: 1.into(),
     };
     let _recorder = metrics::set_default_local_recorder(&recorder);
-    let mut api = Api::start_with(8, 149, ASKED, quick).await;
+    let mut api = Api::start_with(8, 149, FAST, quick).await;
     pages(&api, "/sound", page("Sound")).await;
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let work = api.work();
@@ -7428,7 +7388,7 @@ async fn a_robots_file_that_panics_does_not_stop_its_crawl() {
     assert_eq!(done["state"], "succeeded", "{done}");
     assert_eq!(recorder.left(), 0);
     let file = &done["crawl"]["sitemaps"][0];
-    assert_eq!(file["url"], Api::url("/robots.txt"), "{done}");
+    assert_eq!(file["url"], Api::url("/sitemap.xml"), "{done}");
     assert_eq!(file["state"], "failed", "{done}");
     work.stop().await;
     api.shut_down().await;

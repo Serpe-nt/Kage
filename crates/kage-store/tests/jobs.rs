@@ -17,8 +17,8 @@ use kage_core::config::{ArtifactsConfig, DatabaseConfig};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, DeliveryState, Engine, Exit, FetchRecord, FrontierEntry,
     FrontierSource, FrontierState, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
-    PersonaSummary, Render, RobotsVerdict, Scope, SessionId, Timing, Visit, WebhookAttempt,
-    WebhookDelivery, WebhookEvent,
+    PersonaSummary, Render, Scope, SessionId, Timing, Visit, WebhookAttempt, WebhookDelivery,
+    WebhookEvent,
 };
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{
@@ -26,9 +26,7 @@ use kage_core::ids::{
 };
 use kage_core::outcome::{Block, Outcome};
 use kage_core::secret::Secret;
-use kage_store::repo::{
-    AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, RobotsCacheEntry, Tally,
-};
+use kage_store::repo::{AttemptEnd, Created, Deleted, JobCursor, Lease, ReadItem, Tally};
 use kage_store::{ArtifactStore, NewArtifact, Store, StoreError};
 use sqlx::Connection;
 use uuid::Uuid;
@@ -1684,7 +1682,6 @@ async fn fetched(
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: None,
@@ -2457,7 +2454,6 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: Some("cancelled".to_owned()),
@@ -3120,13 +3116,6 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
             country: persona.country,
         }),
         block: Some(block),
-        robots: Some(RobotsVerdict {
-            fetched: true,
-            allowed: false,
-            matched_rule: Some("Disallow: /q".to_owned()),
-            crawl_delay: Some(2.5),
-            url: Some("https://a.example/q".to_owned()),
-        }),
         cached: true,
         cached_at: Some(start),
         reason: Some("server_error".to_owned()),
@@ -3287,7 +3276,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
              RETURN NULL; END $$;
          DO $$ DECLARE t text; BEGIN
              FOREACH t IN ARRAY ARRAY['requests', 'attempts', 'results', 'artifacts',
-                 'persona_domain_state', 'domain_breakers', 'robots_cache', 'jobs',
+                 'persona_domain_state', 'domain_breakers', 'jobs',
                  'job_items', 'crawl_frontier', 'webhook_deliveries',
                  'site_scouts'] LOOP
                  EXECUTE format('CREATE TRIGGER note BEFORE INSERT OR UPDATE OR DELETE ON %I
@@ -3368,7 +3357,6 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: None,
@@ -3401,16 +3389,6 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
         bytes: b"<p>read</p>",
     };
     limits!(PATIENT, archive.put(body, at));
-    let robots = RobotsCacheEntry {
-        origin: "https://a.example".to_owned(),
-        site: "a.example".to_owned(),
-        fetched_at: at,
-        expires_at: at + Duration::hours(24),
-        status: Some(404),
-        body: None,
-        unreachable: false,
-    };
-    limits!(PATIENT, store.robots_cache().put(&robots));
     let scouts = store.site_scouts();
     limits!(PATIENT, scouts.set("a.example", persona.id, at));
     limits!(PATIENT, scouts.clear("a.example", persona.id));
