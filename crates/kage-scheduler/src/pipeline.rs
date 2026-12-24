@@ -83,7 +83,7 @@ use kage_core::classifier::Classification;
 use kage_core::config::{Config, MAX_ATTEMPT_TIMEOUT};
 use kage_core::domain::{
     ArtifactRef, Attempt, CountryCode, Engine, Exit, FetchRecord, Header, Level, Persona,
-    PersonaSummary, Render, RenderMode, RequestRecord, SessionId, Visit, redact_set_cookie,
+    PersonaSummary, Render, RequestRecord, SessionId, Visit, redact_set_cookie,
 };
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, ProxyId, RequestId, ResultId};
 use kage_core::outcome::{Block, Outcome};
@@ -1428,8 +1428,7 @@ impl Pipeline {
             url: order.url.to_string(),
             method: order.method.to_string(),
             domain: domain.clone(),
-            render: RenderMode::from(order.level.render()),
-            level: Some(order.level),
+            level: order.level,
             spec: order.spec.clone(),
             created_at: self.now(),
             finished_at: None,
@@ -1653,8 +1652,7 @@ impl Pipeline {
             url: page.final_url.clone(),
             method: http::Method::GET.to_string(),
             domain,
-            render: RenderMode::Browser,
-            level: Some(capture.level),
+            level: capture.level,
             spec: capture.spec,
             created_at: now,
             finished_at: None,
