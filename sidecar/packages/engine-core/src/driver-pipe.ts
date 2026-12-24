@@ -46,8 +46,8 @@ interface DriverTransport {
 }
 
 /** The browser's process, as the driver holds it. */
-interface BrowserProcess {
-  readonly process?: Pick<NodeJS.EventEmitter, 'once'>;
+interface HeldProcess {
+  readonly process?: Pick<NodeJS.EventEmitter, 'once'> & { readonly pid?: number };
   /** Asks the browser to end, and waits until it has. */
   close?(): Promise<unknown>;
   kill?(): Promise<unknown>;
@@ -57,8 +57,43 @@ interface BrowserProcess {
 interface DriverSide {
   readonly _browser?: {
     readonly _connection?: { readonly _transport?: DriverTransport };
-    readonly options?: { readonly browserProcess?: BrowserProcess };
+    readonly options?: { readonly browserProcess?: HeldProcess };
   };
+}
+
+/** The process of a browser that runs. */
+export interface BrowserProcess {
+  readonly pid: number;
+  /** Ends it at once, and waits until it has. */
+  kill(): Promise<unknown>;
+}
+
+/** The driver's own side of a context; `undefined` where it has none. */
+function sideOf(context: object): DriverSide | undefined {
+  const { _connection: connection } = context as {
+    _connection?: { toImpl?(of: object): DriverSide | undefined };
+  };
+  try {
+    return connection?.toImpl?.(context);
+  } catch (error) {
+    // The driver knows the context no more.
+    throw new Error('the browser ended as it started', { cause: error });
+  }
+}
+
+/**
+ * The process of a context's browser. The names it reads are private, as
+ * those of {@link boundMessages} are.
+ *
+ * @throws where the driver has none.
+ */
+export function browserProcessOf(context: object): BrowserProcess {
+  const held = sideOf(context)?._browser?.options?.browserProcess;
+  const pid = held?.process?.pid;
+  if (pid === undefined || typeof held?.kill !== 'function') {
+    throw new Error('the driver is not the one Kage knows: it has no process of the browser');
+  }
+  return { pid, kill: held.kill.bind(held) };
 }
 
 /** The events that name a request: Chrome's two, the first of them Firefox's too. */
@@ -166,17 +201,7 @@ export function boundMessages(
   heard: (message: DriverMessage) => void = () => undefined,
   room = ROOM,
 ): () => Promise<unknown> {
-  const { _connection: connection } = context as {
-    _connection?: { toImpl?(of: object): DriverSide | undefined };
-  };
-  let side: DriverSide | undefined;
-  try {
-    side = connection?.toImpl?.(context);
-  } catch (error) {
-    // The driver knows the context no more.
-    throw new Error('the browser ended as it started', { cause: error });
-  }
-  const browser = side?._browser;
+  const browser = sideOf(context)?._browser;
   const transport = browser?._connection?._transport;
   const pipe = transport?._pipeRead;
   const handOn = transport?.onmessage;
