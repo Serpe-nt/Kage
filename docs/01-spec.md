@@ -1999,6 +1999,9 @@ and Chrome let an `AudioContext` run. Since M5.1:
   when the page is or has been active without an event that grants
   activation, unless it was reached from a page of its own origin (Chrome
   carries activation over a same-origin link click).
+  `probe.complete` is a hard failure when the probe page left out a value
+  the page of this version sends, `null` where the browser has none: a copy
+  of the page nobody updated, whose checks did not run.
   `automation.audio_autoplay` warns for sound that may start by itself
   under the same conditions: an `AudioContext` that runs, or a browser
   that answers `allowed` to `navigator.getAutoplayPolicy()`. The engine parity suite asserts all of it on an
