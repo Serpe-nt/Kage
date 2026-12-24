@@ -104,7 +104,6 @@ const pageResult = {
     seed: SEED,
     profile_id: '3451761c17e3a615',
     entry: {
-      strategy: 'link',
       outcome: 'arrived',
       from_url: 'https://www.example.org/',
       referer: 'https://www.example.org/',
@@ -365,7 +364,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       artifact_prefix: 'requests/0199c1f4-aaaa',
       behavior: {
         seed: SEED,
-        entry: { strategy: 'link', from_url: 'https://www.example.org/', fallback: 'stop' },
+        entry: { from_url: 'https://www.example.org/', max_backs: 0 },
         scroll_depth: 0.8,
         dwell: 'human',
         wander: true,
@@ -410,7 +409,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       capture: { dom: true, raw: false, xhr: null, console: false, screenshot: null, pdf: null },
       timeout_ms: 45_000,
       dwell_ms: 2400,
-      behavior: { seed: SEED, mode: 'still', entry: { strategy: 'direct' } },
+      behavior: { seed: SEED, mode: 'still' },
     },
     {
       // A crawl's next page: the crawl names its tab, so that the
@@ -421,13 +420,7 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
       timeout_ms: 60_000,
       behavior: {
         seed: SEED,
-        entry: {
-          strategy: 'link',
-          from_url: 'https://example.org/listing?page=2',
-          fallback: 'none',
-          from_open_page: true,
-          max_backs: 3,
-        },
+        entry: { from_url: 'https://example.org/listing?page=2', max_backs: 3 },
       },
       tab: '0199c1f4-bbbb-7c3e-9d41-2f8a5b6c7d8e',
     },
