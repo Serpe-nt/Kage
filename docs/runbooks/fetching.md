@@ -55,7 +55,8 @@ stored document, and the answer has no attempt and relayed nothing.
 `--extract`, `--level`, `--persona` and `--engine` are part of an entry's
 key (a page fetched at one level never answers a request at another); the
 timeout, the retries, the pacing and `--robots` are not. Entries of 1.x
-are never served: the key is at version 2 since 2.0.
+are never served, nor are those of 2.2 or older after an upgrade to the
+release after it: the key is at version 4 there.
 
 The command shares the store with the server, so cooldowns, daily caps,
 breakers, the leak flag and the bandwidth budget hold for it. It does not
@@ -254,14 +255,17 @@ while one is open and no time when none is.
   reason `interrupted`; it cools no persona and counts on no breaker. The
   request is taken up again after the restart (a job's, a carried
   fetch's) and counts that attempt against its retries, so the site sees
-  that page twice. A fetch whose caller still waited ends with it.
+  that page twice. A flow is taken up from its first step: its sites see
+  the earlier pages again as well, and what it clicked or sent is clicked
+  and sent again. A fetch whose caller still waited ends with it.
 - `jobs.wind_down: 0s` is a stop that waits for nothing: every page under
   way is cut and written down.
 - Docker kills a container that has not stopped after
   `stop_grace_period`; `deploy/compose.yaml` gives `kage` 200 s, which is
   `jobs.wind_down` and 50 s. Raise both together. A killed process writes
-  nothing: its pages are fetched again when `jobs.lease` (1 min) has run
-  out, and nothing says they had been asked for.
+  nothing: its pages are fetched again (a flow from its first step) when
+  `jobs.lease` (1 min) has run out, and nothing says they had been asked
+  for.
 
 The log says what happened: `the server stops: the pages that are being
 read are finished first` with their number, and a warning with the number
@@ -292,9 +296,9 @@ deploy/compose.override.yaml ...` ([first-start.md](first-start.md)). One
 that names only `compose.yaml`, as they are written here, starts Kage
 without your settings and without a policy directory of your own.
 
-1. Read the release's notes in `CHANGELOG.md`, and for 2.2 the list
-   below. Then check out the new tag and build its images. Kage goes on
-   serving meanwhile:
+1. Read the release's notes in `CHANGELOG.md`, and below the list
+   "Before the first start" of every release newer than yours. Then check
+   out the new tag and build its images. Kage goes on serving meanwhile:
 
    ```bash
    git checkout <new tag>
@@ -344,7 +348,13 @@ not count: the persona tries it again after
 `personas.warmup.max_wait` (12 hours) without having visited anything. The
 log warns `the sidecar is older than Kage` with the engine and both
 contracts, and `/readyz` names the engine in `outdated_sidecars`; it says
-`ready` all the same, so that an upgrade under way is not stopped:
+`ready` all the same, so that an upgrade under way is not stopped.
+
+For the release after 2.2 the limit is contract 1.13.0, and 2.2.0 has
+1.11.0. A sidecar of before 1.13.0 refuses every warm-up visit, every page
+at level 2 or 3 that asks for neither `dom` nor `raw`, and some that set
+`max_body_bytes`, with the same `sidecar_error`. Other pages work, so a
+fetch that succeeds does not show that the sidecars are new. This does:
 
 ```bash
 curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complete upgrade
@@ -373,6 +383,18 @@ curl -s http://127.0.0.1:8080/readyz   # "outdated_sidecars": [] after a complet
 - **A caller's `Authorization` header goes at level 0 only.** Level 1,
   where an installation had it, took the header; it now refuses it
   (`422 header_denied`). Send such a request at level 0.
+
+**Before the first start of the release after 2.2** (the first one with
+migration 0025; step 3):
+
+- **Build both sidecars** (step 1). Those of 2.2 refuse warm-up visits and
+  some pages (above).
+- **The response cache starts empty in effect.** Its key is at version 4
+  (2.2.0 had 3), so no entry of before is served: a page that was cached is
+  asked for once more. Nothing needs to be done.
+- **Three settings are new, and none has to be set:** `list_url`,
+  `engines.firefox.generator` and `selftest.browser.like_headless_warn`.
+  2.2.0 does not start with them ("Going back").
 
 **A migration holds writes while it builds an index.** `docker compose up` of
 a new release without step 2 runs `migrate` while the old `kage` still serves:
@@ -417,8 +439,12 @@ version".) The backup is the only way back.
 First take out of your own files what the older release does not know, or
 it does not start. 2.1.0 refuses a configuration with
 `server.audit_retention_days` (in `kage.yaml` or the environment) and a
-`domains.yaml` with `consent:`. The shipped policies need nothing: they
-are in the image, and the older image has its own.
+`domains.yaml` with `consent:`. 2.2.0 refuses a configuration with
+`list_url` (`KAGE__LIST_URL__SOURCES` too), `engines.firefox.generator` or
+`selftest.browser.like_headless_warn`, and it knows neither
+`proxies.provider: list_url` nor a declared proxy without a login. The
+shipped policies need nothing: they are in the image, and the older image
+has its own.
 
 Then restore the backup into an empty database and start the older
 release with its own images. Do not leave out the build: without it the
@@ -447,7 +473,13 @@ If you copied `personas` and `artifacts` in step 2, put the copies back
 before the last command. Without them the browser profiles and the stored
 pages stay as the newer release left them.
 
-What was fetched after the upgrade is not in the backup.
+What was fetched after the upgrade is not in the backup, and what was still
+to do when it was taken is done again. A job that was open then goes on from
+there, though the newer release has ended it since: its sites are asked again
+for the pages read after the upgrade, a flow clicks and sends its forms again,
+and its webhook is sent again. For a job that must not run twice, cancel it
+once the older release is up (`POST /v1/jobs/{id}/cancel`). It may have
+asked for some pages by then.
 
 ## Pace
 

@@ -325,7 +325,8 @@ page (how far it was scrolled matters for what the document holds);
 - **"The same" is strict.** Another `include` set, another `level`,
   other `wait`, `behavior`, `extract`, `screenshot`, `pdf`, `xhr` or
   persona hints, another method, body or header: each is another entry.
-  No entry of 1.x is served (the key is at version 2 since 2.0).
+  No entry of 2.2 or older is served (the key is at version 4 in the
+  release after it).
   A request for fewer parts is not served from a result with more.
   `timeout_ms`, `max_retries`, `pacing` and `robots` do not matter.
 - **A key's entries are its own.** Another key's identical request is a
