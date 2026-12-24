@@ -95,7 +95,7 @@ pub enum Guard {
 }
 
 /// Who says whether the target of a redirect may be asked for, besides the
-/// SSRF guard: the site's `robots.txt` and a crawl's `deny` patterns
+/// SSRF guard: a crawl's `deny` patterns, and who may read the site
 /// (spec §14, F53). Kage knows them, the client follows the redirects: it
 /// asks before every hop after the first address.
 #[async_trait]

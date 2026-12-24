@@ -1,7 +1,7 @@
-//! What a persona read of sites that are not its request's (spec §14, D46):
+//! What a persona read of sites that are not its request's (spec §14, D64):
 //! a browser follows a redirect, and a flow's click, before anybody can
 //! tell where it leads. The page is counted where it was read, which keeps
-//! the persona from scouting that site for `robots.scout_quarantine`, and
+//! the persona from scouting that site for `egress.scout_quarantine`, and
 //! where the persona was the site's scout it is so no more: the site gets
 //! another when one is needed.
 //!
@@ -27,7 +27,9 @@ use url::Url;
 use super::landing::host_of;
 use super::{Course, Pipeline, Steps};
 use crate::SchedulerError;
-use crate::executor::{AttemptOutput, REDIRECT_DENIED, REDIRECT_SCOUT, same_page};
+use crate::executor::{
+    AttemptOutput, REDIRECT_DENIED, REDIRECT_SCOUT, STORE_UNAVAILABLE, same_page,
+};
 
 /// The reason of an attempt whose chain was too long: nothing of it is kept.
 const TOO_MANY_REDIRECTS: &str = "too_many_redirects";
@@ -77,7 +79,7 @@ impl Pipeline {
     /// The same for the attempts a request had before it was taken up again.
     /// A host whose page was counted when the attempt was made, or by an
     /// earlier claim, has seen the persona since the attempt began and is
-    /// not counted again. An attempt older than `robots.scout_quarantine`
+    /// not counted again. An attempt older than `egress.scout_quarantine`
     /// keeps nobody from scouting any more: its persona may be the site's
     /// scout again.
     pub(super) async fn read_before(&self, course: &Course) -> Result<(), SchedulerError> {
@@ -125,7 +127,7 @@ impl Pipeline {
         persona: PersonaId,
         site: &str,
     ) -> Result<(), SchedulerError> {
-        if course.order.scout || self.robots.own_scout {
+        if course.order.scout || self.scouts.own_scout {
             return Ok(());
         }
         if self.drop_scout(site, persona).await? {
@@ -184,10 +186,10 @@ fn read_by(attempt: &Attempt) -> Vec<Url> {
         return Vec::new();
     }
     let unread = match attempt.render {
-        Render::Http => {
-            attempt.outcome == Outcome::RobotsDenied
-                || matches!(reason, Some(REDIRECT_DENIED | REDIRECT_SCOUT))
-        }
+        Render::Http => matches!(
+            reason,
+            Some(REDIRECT_DENIED | REDIRECT_SCOUT | STORE_UNAVAILABLE)
+        ),
         Render::Browser => attempt.status.is_none() && !attempt.outcome.is_success(),
     };
     let last = attempt.final_url.iter().filter(|_| !unread);

@@ -185,27 +185,14 @@ pub(crate) struct Way {
     /// in `chain` of the `http` address it tried. Chrome asks a public host
     /// for such an address over https first and, where that comes to
     /// nothing, goes back to it by an internal 307, which it reports as a
-    /// hop. Nobody sent it there: only a crawl's `deny` speaks of it. The
-    /// `robots.txt` of an https origin that does not answer can never be
-    /// had, and the address itself is judged by its own (F53).
+    /// hop. Nobody sent it there, but it was asked for: a crawl's `deny`
+    /// speaks of it (F53).
     pub(crate) tried: Vec<(usize, Url)>,
     /// The addresses the tab was sent to and that never answered
-    /// ([`ssrf::unanswered_addresses`]): nothing of them was read. What is
-    /// known speaks of them, since the tab did ask for them: a crawl's
-    /// `deny`, and a `robots.txt` Kage holds. Nobody asks for their files,
-    /// they are no pages the persona read, and they are stored as no hops.
+    /// ([`ssrf::unanswered_addresses`]): nothing of them was read. A
+    /// crawl's `deny` speaks of them, since the tab did ask for them; they
+    /// are no pages the persona read, and they are stored as no hops.
     pub(crate) unanswered: Vec<Url>,
-}
-
-/// One address of a [`Way`] that is judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Step<'a> {
-    /// One the attempt was led to.
-    Hop(&'a Url),
-    /// The browser's own try of https.
-    OwnTry(&'a Url),
-    /// One that never answered.
-    Unanswered(&'a Url),
 }
 
 impl Way {
@@ -351,17 +338,17 @@ impl Way {
     /// after the first, each of the browser's own tries after the address
     /// it tried, and at the end those that never answered. With each, how
     /// many of `chain` came before it.
-    pub(crate) fn steps(&self) -> Vec<(usize, Step<'_>)> {
+    pub(crate) fn steps(&self) -> Vec<(usize, &Url)> {
         let mut steps = Vec::new();
         for (at, hop) in self.chain.iter().enumerate() {
             if at > 0 {
-                steps.push((at, Step::Hop(hop)));
+                steps.push((at, hop));
             }
             let own = self.tried.iter().filter(|(place, _)| *place == at);
-            steps.extend(own.map(|(_, https)| (at + 1, Step::OwnTry(https))));
+            steps.extend(own.map(|(_, https)| (at + 1, https)));
         }
         let silent = self.unanswered.iter();
-        steps.extend(silent.map(|url| (self.chain.len(), Step::Unanswered(url))));
+        steps.extend(silent.map(|url| (self.chain.len(), url)));
         steps
     }
 }
@@ -903,7 +890,7 @@ impl AttemptOutput {
     /// The body of the main response as the site sent it: the raw body of
     /// the page a browser loaded, else the body the http path fetched
     /// (levels 0 and 1). `None` when the attempt brought neither. What
-    /// reads a file the site sent (a `robots.txt`, a sitemap) reads it from
+    /// reads a file the site sent (a sitemap) reads it from
     /// here, at every level (F99).
     pub fn sent_body(&self) -> Option<Vec<u8>> {
         match self.page.as_deref() {
@@ -999,11 +986,10 @@ impl AttemptOutput {
     /// over `hop`, which a rule keeps the request from (F53). Nothing that
     /// was read is kept; `final_url` names the hop, and `redirects` the
     /// addresses before it.
-    pub(crate) fn bar(&mut self, why: (Outcome, Option<&str>), before: &[Url], hop: &Url) {
-        let (outcome, reason) = why;
-        self.classification = unanswered(outcome, reason.unwrap_or(HOP_DISALLOWED));
+    pub(crate) fn bar(&mut self, reason: &str, before: &[Url], hop: &Url) {
+        self.classification = unanswered(Outcome::ProviderError, reason);
         self.classification.retryable = false;
-        self.reason = reason.map(str::to_owned);
+        self.reason = Some(reason.to_owned());
         self.status = None;
         self.headers.clear();
         self.final_url = Some(hop.to_string());
@@ -1766,32 +1752,9 @@ fn denied_by_forwarder(denial: &Denial) -> AttemptOutput {
 pub const REDIRECT_DENIED: &str = "redirect_denied";
 
 /// The reason of a fetch whose client (level 1) stopped at a redirect to a
-/// site whose `robots.txt` scout the persona is, which reads none of the
-/// site's pages (D46): another persona makes it, unless it is a `POST`.
+/// site whose scout the persona is, which reads none of the site's pages
+/// (D64): another persona makes it, unless it is a `POST`.
 pub const REDIRECT_SCOUT: &str = "redirect_scout";
-
-/// What [`HopRules`] say of an address its site's enforced `robots.txt`
-/// disallows. The attempt is `robots_denied` with no reason, as a fetch of
-/// the address would be.
-pub(crate) const HOP_DISALLOWED: &str = "disallowed";
-
-/// What an attempt comes to that its client stopped at a redirect (F53):
-/// the site answered, and nothing was asked of the address it pointed at.
-/// The reason `robots_unavailable` says that nothing was known of that
-/// address's file: the pipeline finds it out and has the attempt made
-/// again. Every other reason stands.
-fn hop_refused(reason: &str) -> AttemptOutput {
-    let outcome = if reason == REDIRECT_DENIED || reason == REDIRECT_SCOUT {
-        Outcome::ProviderError
-    } else {
-        Outcome::RobotsDenied
-    };
-    let mut output = AttemptOutput::failed(outcome, reason, Courtesy::Answered).finally();
-    if reason == HOP_DISALLOWED {
-        output.reason = None;
-    }
-    output
-}
 
 /// What the classifier sees of the answer that did not let a page's script
 /// go on: no document, since the browser reads none of it.
@@ -2295,7 +2258,10 @@ pub const CONTEXT_CONFLICT: &str = "context_conflict";
 /// The reason of an attempt whose persona's proxy or cookie jar could not be
 /// read because the database could not be reached (a cut, a fenced store):
 /// nothing was asked of the site, and the pipeline counts it against
-/// nothing, as it counts [`CONTEXT_BUSY`] (review of #98).
+/// nothing, as it counts [`CONTEXT_BUSY`] (review of #98). Also of one whose
+/// client stopped at a redirect (level 1) as nobody could say whether the
+/// persona is the scout of the site it pointed at: its `final_url` is that
+/// address.
 pub const STORE_UNAVAILABLE: &str = "store_unavailable";
 
 /// The reason of an attempt whose sidecar speaks another contract than Kage:
@@ -2811,7 +2777,11 @@ impl PathExecutor {
                 Courtesy::NotTheSite,
             )
             .finally(),
-            HttpError::HopRefused { reason, .. } => hop_refused(reason),
+            // The site answered, and nothing was asked of the address it
+            // pointed at (F53). Whether it is made again is the pipeline's.
+            HttpError::HopRefused { reason, .. } => {
+                AttemptOutput::failed(Outcome::ProviderError, reason, Courtesy::Answered).finally()
+            }
             // A hop to another site whose own exit cannot be had now (F166):
             // nothing of the hop was asked for, and no other address may.
             HttpError::HopExitUnavailable { .. } => AttemptOutput::failed(
@@ -3538,7 +3508,7 @@ mod tests {
         };
         let refused = HttpError::HopRefused {
             url: "https://other.kage.test/a/b?token=secret-value".to_owned(),
-            reason: super::HOP_DISALLOWED,
+            reason: super::REDIRECT_DENIED,
         };
         let lines: Vec<String> = [&denied, &too_many, &unparsed, &hop, &refused]
             .into_iter()
@@ -3551,7 +3521,7 @@ mod tests {
                 "more than 10 redirects; the last one pointed at https://shop.kage.test:8443",
                 "redirect hop 2 to a location without a host denied: the location is not a valid URL",
                 "the redirect to https://other.kage.test was not followed: its exit cannot carry traffic now",
-                "the redirect to https://other.kage.test was not followed: disallowed",
+                "the redirect to https://other.kage.test was not followed: redirect_denied",
             ]
         );
         for (error, line) in [&denied, &too_many, &unparsed, &hop, &refused]
@@ -5032,15 +5002,9 @@ mod tests {
             (Outcome::ProviderError, Some("redirect_denied".to_owned()))
         );
         assert_eq!(
-            refused(super::HOP_DISALLOWED),
-            (Outcome::RobotsDenied, None)
+            refused(super::REDIRECT_SCOUT),
+            (Outcome::ProviderError, Some("redirect_scout".to_owned()))
         );
-        for reason in ["robots_unavailable", "robots_enforced", "robots_ignored"] {
-            assert_eq!(
-                refused(reason),
-                (Outcome::RobotsDenied, Some(reason.to_owned()))
-            );
-        }
     }
 
     fn refusal(status: u16, headers: &[(&str, &str)]) -> Refusal {

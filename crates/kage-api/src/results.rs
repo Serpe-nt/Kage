@@ -169,7 +169,6 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: item.error.clone(),

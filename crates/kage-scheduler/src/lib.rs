@@ -17,8 +17,8 @@
 //!   cooldowns scaled by confidence, the breaker.
 //! - [`archive`]: what a request keeps of its page, stored as artifacts
 //!   with its result.
-//! - [`robots`]: the rules of `robots.txt` (spec §14): whether a site's
-//!   file is asked for, who asks, what is kept of the answer.
+//! - [`scout`]: the one persona of a site that asks for what no reader asks
+//!   for (spec §14, §25), and how it is chosen.
 //! - [`forwarder`]: the one proxy every persona's traffic leaves through
 //!   (follow-up F10): the provider's credentials stay in this process and
 //!   every byte is counted.
@@ -38,8 +38,8 @@ pub mod forwarder;
 mod memory;
 pub mod metrics;
 pub mod pipeline;
-pub mod robots;
 pub mod scheduler;
+pub mod scout;
 pub mod verdicts;
 
 use kage_core::config::Config;
@@ -62,12 +62,11 @@ pub use forwarder::{
 pub use memory::MemoryBackend;
 pub use pipeline::{
     CANCELLED, CachePlan, Canceller, Capture, CrawlReading, Deferred, FetchOrder, FetchReport,
-    INTERRUPTED, JOB_PATIENCE, JobFetch, Kept, NewScout, PacingReport, Peek, Pipeline,
-    PipelineSettings, ROBOTS_NO_SCOUT, ROBOTS_UNAVAILABLE, ReadLink, RobotsRead, Running,
-    SESSION_PERSONA_CONFLICT, ScoutNeed, Stop, Synchronous, WoundDown, at_the_proxy,
+    INTERRUPTED, JOB_PATIENCE, JobFetch, Kept, NewScout, PacingReport, Pipeline, PipelineSettings,
+    ReadLink, Running, SESSION_PERSONA_CONFLICT, Stop, Synchronous, WoundDown, at_the_proxy,
 };
-pub use robots::{Conflict, RobotsSettings, RobotsWish};
 pub use scheduler::{Grant, PlainGrant, Refused, Scheduler, SchedulerGate};
+pub use scout::ScoutSettings;
 pub use verdicts::Verdicts;
 
 /// Name of this crate as recorded in its manifest.
@@ -120,14 +119,7 @@ pub fn describe(config: &Config) -> serde_json::Value {
             "bind": config.forwarder.bind.to_string(),
             "advertise": config.forwarder.advertise,
         },
-        // Whether a site's robots.txt is asked for at all is its policy's.
-        "robots": {
-            "ttl_s": config.robots.ttl.get().as_secs(),
-            "error_ttl_s": config.robots.error_ttl.get().as_secs(),
-            "max_bytes": config.robots.max_bytes,
-            "agents": config.robots.agents,
-            "scout_quarantine_s": config.robots.scout_quarantine.get().as_secs(),
-        },
+        "scout_quarantine_s": config.egress.scout_quarantine.get().as_secs(),
         "cache": {
             "max_ttl_s": config.cache.max_ttl.get().as_secs(),
         },
@@ -196,11 +188,7 @@ mod tests {
         assert_eq!(described["bandwidth"]["cap_bytes"], 250_000_000_000_u64);
         assert_eq!(described["bandwidth"]["hard_stop"], true);
         assert_eq!(described["forwarder"]["advertise"], "http://kage:8899");
-        assert_eq!(described["robots"]["ttl_s"], 86_400);
-        assert_eq!(described["robots"]["error_ttl_s"], 3600);
-        assert_eq!(described["robots"]["max_bytes"], 524_288);
-        assert_eq!(described["robots"]["agents"], serde_json::json!(["kage"]));
-        assert_eq!(described["robots"]["scout_quarantine_s"], 2_592_000);
+        assert_eq!(described["scout_quarantine_s"], 2_592_000);
         assert_eq!(described["cache"]["max_ttl_s"], 86_400);
         assert_eq!(described["extract"]["thin_words"], 80);
     }

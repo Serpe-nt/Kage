@@ -19,7 +19,7 @@
 //!   pages are the same for everybody.
 //!
 //! Not in it: how long a result may be served for, the timeout, the
-//! retries, the pacing, what to do about `robots.txt`.
+//! retries, the pacing.
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};

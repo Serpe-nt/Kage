@@ -1,34 +1,11 @@
-//! The policy's `cache` section and the default of `robots` (spec §14,
-//! §15).
+//! The policy's `cache` section (spec §15).
 
 use std::time::Duration;
 
-use super::{CachePolicy, DomainPolicies, PolicyError, RobotsMode, is_host_name};
+use super::{CachePolicy, DomainPolicies, PolicyError, is_host_name};
 use crate::duration::HumanDuration;
 
 const DAY: Duration = Duration::from_hours(24);
-
-#[test]
-fn robots_txt_is_not_asked_for_unless_a_policy_says_so() {
-    let nothing = DomainPolicies::default().resolve("example.org");
-    assert_eq!(nothing.robots, RobotsMode::Ignore);
-    let policies = DomainPolicies::from_yaml(
-        "defaults: {}\ndomains:\n  example.org: { robots: enforce }\n  report.example: { robots: report }\n",
-    )
-    .unwrap();
-    assert_eq!(
-        policies.resolve("www.example.org").robots,
-        RobotsMode::Enforce
-    );
-    assert_eq!(
-        policies.resolve("report.example").robots,
-        RobotsMode::Report
-    );
-    assert_eq!(policies.resolve("other.example").robots, RobotsMode::Ignore);
-    // The defaults block may say it for every site.
-    let all = DomainPolicies::from_yaml("defaults: { robots: report }\n").unwrap();
-    assert_eq!(all.resolve("any.example").robots, RobotsMode::Report);
-}
 
 #[test]
 fn the_cache_of_a_site_is_its_keys_alone_unless_the_policy_shares_it() {

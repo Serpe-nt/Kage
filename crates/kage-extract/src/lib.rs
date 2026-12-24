@@ -1,7 +1,7 @@
 //! What a page says, read from the document a visit captured (spec §14):
 //! its metadata, its structured data, its links, its main content as text
 //! and as markdown, its headings, and whether it gave a reader anything at
-//! all; and what a site's `robots.txt` says about an address.
+//! all.
 //!
 //! Nothing here fetches anything. [`extract`] works on the one tree the
 //! page reader of `kage-crawl` parsed ([`Document`]), with the same rules
@@ -11,7 +11,6 @@
 //! - [`extract`]: everything `include: ["extract"]` returns.
 //! - [`main_content`]: the main content alone.
 //! - [`meta`]: what a page says about itself.
-//! - [`robots`]: `robots.txt`, parsed and asked about an address.
 
 #![forbid(unsafe_code)]
 
@@ -19,7 +18,6 @@ mod content;
 mod dom;
 pub mod meta;
 mod render;
-pub mod robots;
 
 pub use kage_crawl::html::Document;
 use kage_crawl::html::MAX_ADDRESS;

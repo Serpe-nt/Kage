@@ -13,17 +13,8 @@
 //! With `use_sitemaps` the sitemaps of the seeds' sites are read before
 //! the first page of each site, by a persona that is not the site's reader
 //! (the site's scout) and never by the reader itself: a reader does not
-//! ask for `/sitemap.xml`. Where the site's policy has its `robots.txt`
-//! asked for, that file is read first, by the same scout, and the
-//! sitemaps it names take the place of the guess. A scout is a Firefox
-//! persona when one is there, because Chrome saves a gzipped sitemap as a
-//! file and shows nothing of it.
-//!
-//! Where a site's `robots.txt` is enforced, an address the file is known
-//! to disallow is never made a page of the crawl: it is left out with the
-//! reason `robots_denied`, like an address the guard refuses. The first
-//! page of an origin whose file is not known yet waits for it in the
-//! pipeline, like any fetch.
+//! ask for `/sitemap.xml`. A scout is a Firefox persona when one is there,
+//! because Chrome saves a gzipped sitemap as a file and shows nothing of it.
 //!
 //! What a crawl keeps besides its frontier (its counters, the tab of every
 //! visitor, the pages under way, its sitemaps) is stored with the job
@@ -43,7 +34,6 @@ use kage_core::domain::{
 };
 use kage_core::ids::{FrontierId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
-use kage_core::policy::RobotsMode;
 use kage_core::schedule::planner::Visitors;
 use kage_core::schedule::queue::Priority;
 use kage_crawl::frontier::{
@@ -52,8 +42,7 @@ use kage_crawl::frontier::{
 use kage_crawl::scope::DenyRules;
 use kage_crawl::{site, sitemap};
 use kage_scheduler::{
-    Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, Peek, Reached, RobotsRead,
-    RobotsWish, SchedulerError, ScoutNeed, caught, robots,
+    Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, Reached, caught,
 };
 use kage_store::StoreError;
 use serde_json::{Map, Value, json};
@@ -68,7 +57,7 @@ use super::{
     waits_alone,
 };
 use crate::error::ErrorCode;
-use crate::fetch::request::{MAX_URL_BYTES, RobotsField};
+use crate::fetch::request::MAX_URL_BYTES;
 use crate::fetch::result::ScrollEndField;
 use crate::jobs::crawl::{
     CrawlItemView, CrawlRules, Flight, Kept, LinksView, NearDuplicateView, ReachedField,
@@ -99,24 +88,7 @@ enum Back {
         /// key's day, and what came of it.
         end: Box<(Option<RequestId>, ItemEnd)>,
     },
-    /// The `robots.txt` of a seed's origin, read for the sitemaps it
-    /// names.
-    Robots {
-        site: String,
-        url: String,
-        read: Result<RobotsRead, SchedulerError>,
-    },
-    /// The `robots.txt` of another origin of the site, read before a
-    /// sitemap there is asked for (`url`, the sitemap; crawl-03).
-    RobotsFirst {
-        site: String,
-        url: String,
-        read: Result<RobotsRead, SchedulerError>,
-    },
 }
-
-/// The path of the file a site says its rules for robots in.
-const ROBOTS_PATH: &str = "/robots.txt";
 
 /// What became of an attempt to begin a page.
 enum Begun {
@@ -453,28 +425,18 @@ struct SiteFiles<'a> {
     site: &'a str,
     /// The address of every file listed, of any site.
     known: HashSet<String>,
-    /// The `robots.txt` of every seed's origin, which the crawl lists by
-    /// itself.
-    own: HashSet<String>,
-    /// How many files of the site are listed, and how many of them are the
-    /// crawl's own or are not read.
+    /// How many files of the site are listed, and how many of them are not
+    /// read.
     all: usize,
-    robots: usize,
     not_read: usize,
 }
 
 impl<'a> SiteFiles<'a> {
-    fn open(sitemaps: &'a mut Vec<SitemapView>, site: &'a str, seeds: &[Url]) -> Self {
+    fn open(sitemaps: &'a mut Vec<SitemapView>, site: &'a str) -> Self {
         let mut files = Self {
             known: HashSet::with_capacity(sitemaps.len()),
-            own: seeds
-                .iter()
-                .filter_map(|seed| seed.join(ROBOTS_PATH).ok())
-                .map(String::from)
-                .collect(),
             site,
             all: 0,
-            robots: 0,
             not_read: 0,
             sitemaps,
         };
@@ -491,16 +453,9 @@ impl<'a> SiteFiles<'a> {
         let one = &self.sitemaps[at];
         if one.site == self.site {
             self.all += 1;
-            self.robots += usize::from(self.own.contains(&one.url));
             self.not_read += usize::from(one.state == NOT_READ);
         }
         self.known.insert(one.url.clone());
-    }
-
-    /// How many files of the site are listed beside the crawl's own, of
-    /// which a site has at most `most` too.
-    fn named(&self, most: usize) -> usize {
-        self.all - self.robots.min(most)
     }
 
     /// Lists a file of the site in a state, unless the list has it. One
@@ -542,21 +497,6 @@ impl<'a> SiteFiles<'a> {
         }
         taken
     }
-
-    /// Lists files to be read until the site has `most` of them beside the
-    /// crawl's own, and says how many were listed.
-    fn add_named<'u>(&mut self, urls: impl IntoIterator<Item = &'u Url>, most: usize) -> u64 {
-        let mut named = 0;
-        for url in urls {
-            if self.named(most) >= most {
-                break;
-            }
-            if site::of(url).as_deref() == Some(self.site) && self.add(url, WAITING) {
-                named += 1;
-            }
-        }
-        named
-    }
 }
 
 /// One crawl in the hands of its runner.
@@ -569,8 +509,6 @@ struct Crawl {
     session: Option<String>,
     /// The persona of the job's session, which reads every page.
     pinned: Option<PersonaId>,
-    /// What the crawl's pages say about `robots.txt`.
-    robots: RobotsWish,
     /// The level of its pages (spec §25). At 0 every page is typed and
     /// nobody is a site's visitor.
     level: Level,
@@ -600,9 +538,6 @@ struct Crawl {
     busy: HashSet<(String, usize)>,
     /// The sites a scout is reading a sitemap of.
     scouting: HashSet<String>,
-    /// The origins whose `robots.txt` was read for a sitemap there, so
-    /// that a file that cannot be kept is not read without end.
-    read_first: HashSet<String>,
 }
 
 impl Crawl {
@@ -670,12 +605,6 @@ impl Crawl {
                 .map(|found| found.persona.id),
             None => None,
         };
-        let robots = request
-            .defaults
-            .as_ref()
-            .and_then(|defaults| defaults.get("robots"))
-            .and_then(|wish| serde_json::from_value::<RobotsField>(wish.clone()).ok())
-            .map_or(RobotsWish::Policy, RobotsWish::from);
         // A crawl of 1.x names none: its pages are refused when they are
         // planned, with `level_required`.
         let level = request
@@ -691,7 +620,6 @@ impl Crawl {
             defaults: request.defaults.clone(),
             session: request.session_id.clone(),
             pinned,
-            robots,
             level,
             frontier,
             unsaved: Vec::new(),
@@ -705,7 +633,6 @@ impl Crawl {
             told: HashMap::new(),
             busy: HashSet::new(),
             scouting: HashSet::new(),
-            read_first: HashSet::new(),
         }))
     }
 
@@ -859,14 +786,7 @@ impl Crawl {
             let (Some(site), true) = (site::of(seed), self.rules.use_sitemaps) else {
                 continue;
             };
-            // Where the site's robots.txt is asked for, it is read first:
-            // the sitemaps it names take the place of the guess.
-            let first = if self.robots_mode(runner, seed) == RobotsMode::Ignore {
-                "/sitemap.xml"
-            } else {
-                ROBOTS_PATH
-            };
-            let Ok(file) = seed.join(first) else {
+            let Ok(file) = seed.join("/sitemap.xml") else {
                 continue;
             };
             let sitemaps = &mut self.kept.progress.sitemaps;
@@ -1142,11 +1062,11 @@ impl Crawl {
             .filter_map(|seq| self.open_at(entry_at(*seq)))
             .collect();
         for url in addresses {
-            if !self.may_be_asked(runner, &url).await? {
+            if self.deny.as_ref().is_some_and(|deny| deny.names(&url)) {
                 tracing::debug!(
                     job = %runner.job.id,
                     "a page of a crawl is not gone back to: its tab would ask for an address that \
-                     deny or robots.txt names"
+                     deny names"
                 );
                 self.slot(site, slot).tab.clear();
                 self.type_instead(seq);
@@ -1161,16 +1081,6 @@ impl Crawl {
         if let Some(flight) = self.kept.flights.get_mut(&seq) {
             flight.from = None;
         }
-    }
-
-    /// Whether nothing known speaks against asking for `url`: the crawl's
-    /// `deny`, and the enforced `robots.txt` of its site.
-    async fn may_be_asked(&self, runner: &Runner, url: &Url) -> Result<bool, WorkError> {
-        if self.deny.as_ref().is_some_and(|deny| deny.names(url)) {
-            return Ok(false);
-        }
-        let pipeline = &runner.work.engine.pipeline;
-        Ok(pipeline.robots_peek(url, self.robots).await? == Peek::Go)
     }
 
     /// Hands a page to the scheduler.
@@ -1289,26 +1199,6 @@ impl Crawl {
                 .is_err()
             {
                 self.frontier.refuse(pick.entry);
-                self.persist(runner).await?;
-                continue;
-            }
-            // What the site's enforced robots.txt is known to disallow is
-            // left out the same way: no item, no request, no page of the
-            // budget.
-            let peek = runner
-                .work
-                .engine
-                .pipeline
-                .robots_peek(&url, self.robots)
-                .await?;
-            if let Peek::Denied(verdict) = peek {
-                tracing::debug!(
-                    job = %runner.job.id,
-                    origin = kage_scheduler::robots::origin_of(&url),
-                    rule = verdict.matched_rule.as_deref(),
-                    "a page of a crawl is disallowed by robots.txt"
-                );
-                self.frontier.disallow(pick.entry);
                 self.persist(runner).await?;
                 continue;
             }
@@ -1448,19 +1338,10 @@ impl Crawl {
 
     // --- sitemaps --------------------------------------------------------
 
-    /// What applies to the `robots.txt` of an address's site for this
-    /// crawl: its policy's mode, as far as the crawl's wish may move it. A
-    /// wish the policy does not allow asks nobody.
-    fn robots_mode(&self, runner: &Runner, url: &Url) -> RobotsMode {
-        let host = url.host_str().unwrap_or_default();
-        let policy = runner.work.state.policies().current().domains.resolve(host);
-        robots::mode(policy.robots, self.robots).unwrap_or(RobotsMode::Ignore)
-    }
-
     /// Who the crawl needs a site's scout not to be, and how many readers
     /// the site has to keep: the personas that read the site for the
     /// crawl, and as many as it has visitors.
-    fn scout_need(&self, site: &str, patience: Duration) -> ScoutNeed {
+    fn scout_need(&self, site: &str) -> (Vec<PersonaId>, usize) {
         let mut readers: Vec<PersonaId> = self
             .kept
             .slots
@@ -1470,50 +1351,19 @@ impl Crawl {
             .filter_map(|slot| slot.persona)
             .collect();
         readers.extend(self.pinned);
-        ScoutNeed {
-            readers,
-            // A session's persona reads whatever else happens.
-            readers_needed: if self.pinned.is_some() {
-                0
-            } else {
-                usize::try_from(self.rules.visitors.max(1)).unwrap_or(1)
-            },
-            priority: Priority::Job,
-            patience: Some(patience),
-            level: self.level,
-        }
-    }
-
-    /// Whether the site's `robots.txt`, enforced, disallows a sitemap: the
-    /// guess `/sitemap.xml`, or a file a `Sitemap:` line or an index names
-    /// alike. It is then not asked for, and listed `robots_denied` (F119).
-    /// The file is known by then: it is read before any sitemap, the seed's
-    /// origin's for the sitemaps it names, another origin's before a
-    /// sitemap there ([`Crawl::start_sitemaps`], crawl-03).
-    async fn robots_denies(
-        &mut self,
-        runner: &Runner,
-        url: &Url,
-        file: &str,
-    ) -> Result<bool, WorkError> {
-        let peek = runner
-            .work
-            .engine
-            .pipeline
-            .robots_peek(url, self.robots)
-            .await?;
-        if !matches!(peek, Peek::Denied(_)) {
-            return Ok(false);
-        }
-        self.note_sitemap(file, "robots_denied", 0);
-        self.persist(runner).await?;
-        Ok(true)
+        // A session's persona reads whatever else happens.
+        let needed = if self.pinned.is_some() {
+            0
+        } else {
+            usize::try_from(self.rules.visitors.max(1)).unwrap_or(1)
+        };
+        (readers, needed)
     }
 
     /// Sends a scout for the next sitemap of every site that has one
     /// waiting and nobody reading. Returns whether one could not start
     /// because every place in the scheduler is taken.
-    #[allow(clippy::too_many_lines)] // Every file a crawl asks for, one check after the other.
+    #[allow(clippy::too_many_lines)] // One file, one check after the other.
     async fn start_sitemaps(
         &mut self,
         runner: &Runner,
@@ -1538,79 +1388,16 @@ impl Crawl {
                 self.note_sitemap(&file, "failed", 0);
                 continue;
             };
-            let need = self.scout_need(&site, runner.work.patience());
-            if url.path() == ROBOTS_PATH {
-                // The site's robots.txt, for the sitemaps it names: asked
-                // for by the site's scout when it is not known yet.
-                let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
-                    return Ok(true);
-                };
-                self.scouting.insert(site.clone());
-                self.held.remove(&site);
-                let pipeline = runner.work.engine.pipeline.clone();
-                let stop = runner.stop.subscribe();
-                let wish = self.robots;
-                set.spawn(async move {
-                    let _place = place;
-                    let read = caught(pipeline.robots_read(&url, wish, need, stop)).await;
-                    Back::Robots {
-                        site,
-                        url: file,
-                        read: read.and_then(|read| read),
-                    }
-                });
-                continue;
-            }
-            let origin = kage_scheduler::robots::origin_of(&url);
-            if origin
-                .as_ref()
-                .is_some_and(|origin| !self.read_first.contains(origin))
-                && !runner
-                    .work
-                    .engine
-                    .pipeline
-                    .robots_settled(&url, self.robots)
-                    .await?
-            {
-                // A sitemap on another origin of the site (a `Sitemap:`
-                // line, an index's child): the origin's own file is read
-                // first, by the site's scout, and the sitemap waits for it
-                // (crawl-03: it was asked before the file that disallows
-                // it).
-                let Ok(place) = Arc::clone(&runner.hub().in_flight).try_acquire_owned() else {
-                    return Ok(true);
-                };
-                if let Some(origin) = origin {
-                    self.read_first.insert(origin);
-                }
-                self.scouting.insert(site.clone());
-                self.held.remove(&site);
-                let pipeline = runner.work.engine.pipeline.clone();
-                let stop = runner.stop.subscribe();
-                let wish = self.robots;
-                set.spawn(async move {
-                    let _place = place;
-                    let read = caught(pipeline.robots_read(&url, wish, need, stop)).await;
-                    Back::RobotsFirst {
-                        site,
-                        url: file,
-                        read: read.and_then(|read| read),
-                    }
-                });
-                continue;
-            }
-            if self.robots_denies(runner, &url, &file).await? {
-                continue;
-            }
-            // The site's scout: whoever asked for its robots.txt or a
-            // sitemap before, else one chosen now. One marked address a
-            // site, not two. A plain client that leaves from the host or
-            // from a plain exit of the pool's own asks by itself.
+            // The site's scout: whoever asked for a sitemap of it before,
+            // else one chosen now. One marked address a site, not two. A
+            // plain client that leaves from the host or from a plain exit of
+            // the pool's own asks by itself.
             let plain = self.level == Level::Plain;
             let pipeline = &runner.work.engine.pipeline;
             let scout = if pipeline.needs_scout(&site, self.level).await? {
+                let (readers, needed) = self.scout_need(&site);
                 let scout = pipeline
-                    .scout_for(&url, &need.readers, need.readers_needed, self.level)
+                    .scout_for(&url, &readers, needed, self.level)
                     .await?;
                 let Some(scout) = scout else {
                     // Nobody but the reader could ask, and a reader does
@@ -1771,148 +1558,11 @@ impl Crawl {
             }
             sitemap::Kind::Index => {
                 let most = usize::try_from(config.max_sitemaps).unwrap_or(usize::MAX);
-                let taken =
-                    SiteFiles::open(&mut self.kept.progress.sitemaps, site, &self.rules.seeds)
-                        .add_index(read.entries.iter().map(|entry| &entry.url), most);
+                let taken = SiteFiles::open(&mut self.kept.progress.sitemaps, site)
+                    .add_index(read.entries.iter().map(|entry| &entry.url), most);
                 self.note_sitemap(file, "index", taken);
             }
         }
-    }
-
-    /// Adds sitemaps of a site to those that wait to be read, when the
-    /// crawl does not know them and the site has not as many as it may.
-    /// Returns how many were added.
-    fn add_sitemaps(&mut self, runner: &Runner, site: &str, urls: &[Url]) -> u64 {
-        let most =
-            usize::try_from(runner.work.state.config().crawl.max_sitemaps).unwrap_or(usize::MAX);
-        SiteFiles::open(&mut self.kept.progress.sitemaps, site, &self.rules.seeds)
-            .add_named(urls, most)
-    }
-
-    /// Takes the `robots.txt` of a seed's origin that came back: the
-    /// sitemaps it names wait to be read, and where it names none (or
-    /// there is no file) the guess `/sitemap.xml` does, as without it.
-    async fn robots_back(
-        &mut self,
-        runner: &Runner,
-        site: String,
-        file: &str,
-        read: Result<RobotsRead, SchedulerError>,
-    ) -> Result<(), WorkError> {
-        self.scouting.remove(&site);
-        let Ok(origin) = Url::parse(file) else {
-            self.note_sitemap(file, "failed", 0);
-            return self.persist(runner).await;
-        };
-        let guess = origin.join("/sitemap.xml").ok();
-        let (state, named, guessed) = match read {
-            Ok(RobotsRead::Read { found, sitemaps }) => {
-                // A sitemap of another site is that site's.
-                let urls: Vec<Url> = sitemaps
-                    .iter()
-                    .filter_map(|sitemap| Url::parse(sitemap).ok())
-                    .collect();
-                let named = self.add_sitemaps(runner, &site, &urls);
-                (if found { "read" } else { "missing" }, named, named == 0)
-            }
-            // The site's policy leaves the file alone by now.
-            Ok(RobotsRead::NotAsked) => (NOT_READ, 0, true),
-            Ok(RobotsRead::Unreachable { until }) => {
-                if self.robots_mode(runner, &origin) == RobotsMode::Enforce {
-                    // Nothing of the origin is asked for until the file
-                    // can be had: the site waits, and the file with it.
-                    self.held
-                        .insert(site, (until, kage_scheduler::ROBOTS_UNAVAILABLE.to_owned()));
-                    return self.persist(runner).await;
-                }
-                ("failed", 0, true)
-            }
-            // Nobody but a reader could ask, for the file or for a
-            // sitemap, and a reader does not.
-            Ok(RobotsRead::NoScout) => ("no_scout", 0, false),
-            Ok(RobotsRead::Later(deferred)) => {
-                let reason = deferred.reason.as_str();
-                let until = deferred
-                    .retry_at
-                    .unwrap_or_else(|| later(runner.now(), default_wait(reason)));
-                let long = until > later(runner.now(), PATIENCE);
-                if long && self.robots_mode(runner, &origin) != RobotsMode::Enforce {
-                    // Where the file is only reported nothing waits for
-                    // it: the scout is away (the site turned it away, or
-                    // it sleeps), and the crawl reads on without the file
-                    // and without the sitemaps only it could ask for.
-                    ("no_scout", 0, false)
-                } else {
-                    self.held.insert(site, (until, reason.to_owned()));
-                    return self.persist(runner).await;
-                }
-            }
-            // Nobody asked it to stop yet: it waits its turn again.
-            Ok(RobotsRead::Stopped) => return Ok(()),
-            Err(error) => {
-                tracing::warn!(job = %runner.job.id, file, %error, "a robots.txt could not be read for a crawl");
-                ("failed", 0, true)
-            }
-        };
-        self.note_sitemap(file, state, named);
-        if guessed && let Some(guess) = guess {
-            self.add_sitemaps(runner, &site, &[guess]);
-        }
-        self.persist(runner).await
-    }
-
-    /// Takes the file of another origin that was read before a sitemap
-    /// there (`file`). The sitemap waits as it did: it is weighed again
-    /// with the file known, and one the file disallows is listed
-    /// `robots_denied` and never asked for (crawl-03).
-    async fn robots_first_back(
-        &mut self,
-        runner: &Runner,
-        site: String,
-        file: &str,
-        read: Result<RobotsRead, SchedulerError>,
-    ) -> Result<(), WorkError> {
-        self.scouting.remove(&site);
-        let origin = Url::parse(file)
-            .ok()
-            .and_then(|url| kage_scheduler::robots::origin_of(&url));
-        match read {
-            Ok(RobotsRead::Read { .. } | RobotsRead::NotAsked | RobotsRead::Stopped) => {}
-            Ok(RobotsRead::Unreachable { until }) => {
-                if Url::parse(file)
-                    .is_ok_and(|url| self.robots_mode(runner, &url) == RobotsMode::Enforce)
-                {
-                    // Nothing of the origin is asked for until its file can
-                    // be had: the site waits, and the sitemap with it; the
-                    // file is read again then (the planner's review: a 503
-                    // let the sitemap go at once, as nothing was known).
-                    self.held
-                        .insert(site, (until, kage_scheduler::ROBOTS_UNAVAILABLE.to_owned()));
-                    if let Some(origin) = &origin {
-                        self.read_first.remove(origin);
-                    }
-                }
-            }
-            // Nobody but a reader could ask, and a reader does not.
-            Ok(RobotsRead::NoScout) => self.note_sitemap(file, "no_scout", 0),
-            Ok(RobotsRead::Later(deferred)) => {
-                // The site waits for its scout, and the file with it.
-                let reason = deferred.reason.as_str();
-                let until = deferred
-                    .retry_at
-                    .unwrap_or_else(|| later(runner.now(), default_wait(reason)));
-                self.held.insert(site, (until, reason.to_owned()));
-                if let Some(origin) = &origin {
-                    // Read again when the site's turn comes.
-                    self.read_first.remove(origin);
-                }
-            }
-            Err(error) => {
-                tracing::warn!(job = %runner.job.id, file, %error, "a robots.txt could not be read before a sitemap");
-                self.note_sitemap(file, "failed", 0);
-            }
-        }
-        self.persist(runner).await
     }
 
     /// Takes a sitemap that came back.
@@ -2330,12 +1980,6 @@ impl Crawl {
                     (_, Back::Sitemap { site, url, end }) => {
                         self.sitemap_back(runner, site, &url, *end).await?;
                     }
-                    (_, Back::Robots { site, url, read }) => {
-                        self.robots_back(runner, site, &url, read).await?;
-                    }
-                    (_, Back::RobotsFirst { site, url, read }) => {
-                        self.robots_first_back(runner, site, &url, read).await?;
-                    }
                     (
                         _,
                         Back::Page {
@@ -2676,12 +2320,6 @@ impl Runner {
                         Ok(Back::Sitemap { site, url, end }) => {
                             crawl.sitemap_back(self, site, &url, *end).await
                         }
-                        Ok(Back::Robots { site, url, read }) => {
-                            crawl.robots_back(self, site, &url, read).await
-                        }
-                        Ok(Back::RobotsFirst { site, url, read }) => {
-                            crawl.robots_first_back(self, site, &url, read).await
-                        }
                         Err(error) => Err(error.into()),
                     };
                     if let Err(error) = self.kept(written) {
@@ -2764,9 +2402,8 @@ mod tests {
 
     #[test]
     fn an_index_lists_each_file_of_its_site_once_and_the_first_are_read() {
-        let seeds = addresses(&["https://example.org/"]);
         let mut sitemaps = vec![
-            listed("example.org", "https://example.org/robots.txt", "read"),
+            listed("example.org", "https://example.org/sitemap.xml", "index"),
             listed("other.example", "https://other.example/a.xml", WAITING),
             listed("example.org", "https://example.org/index.xml", WAITING),
         ];
@@ -2779,8 +2416,8 @@ mod tests {
             "https://example.org/c.xml",
             "https://example.org/c.xml",
         ]);
-        // The site's robots.txt is one of its files here.
-        let taken = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&urls, 4);
+        // The index that names them is one of the site's files too.
+        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&urls, 4);
         assert_eq!(taken, 3);
         assert_eq!(
             sitemaps[3..],
@@ -2793,37 +2430,7 @@ mod tests {
     }
 
     #[test]
-    fn what_a_robots_txt_names_is_listed_until_the_site_has_enough() {
-        let seeds = addresses(&["https://example.org/"]);
-        let mut sitemaps = vec![listed(
-            "example.org",
-            "https://example.org/robots.txt",
-            WAITING,
-        )];
-        let urls = addresses(&[
-            "https://example.org/a.xml",
-            "https://other.example/b.xml",
-            "https://example.org/a.xml",
-            "https://example.org/b.xml",
-            "https://example.org/c.xml",
-        ]);
-        // Here the robots.txt itself does not count.
-        let named = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&urls, 2);
-        assert_eq!(named, 2);
-        assert_eq!(
-            sitemaps[1..],
-            [
-                listed("example.org", "https://example.org/a.xml", WAITING),
-                listed("example.org", "https://example.org/b.xml", WAITING),
-            ]
-        );
-        let again = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&urls, 2);
-        assert_eq!((again, sitemaps.len()), (0, 3));
-    }
-
-    #[test]
     fn what_a_site_has_beyond_its_limit_is_listed_up_to_an_end() {
-        let seeds = addresses(&["https://example.org/"]);
         let index = |name: &str| -> Vec<Url> {
             (0..NOT_READ_LISTED * 2)
                 .map(|n| Url::parse(&format!("https://example.org/{name}/{n}.xml")).unwrap())
@@ -2831,8 +2438,7 @@ mod tests {
         };
         let mut sitemaps = Vec::new();
         LOOKED_AT.set(0);
-        let taken =
-            SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&index("a"), 10);
+        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("a"), 10);
         let most = NOT_READ_LISTED + 10;
         assert_eq!(sitemaps.len(), most);
         assert_eq!(usize::try_from(taken).unwrap(), most);
@@ -2842,78 +2448,28 @@ mod tests {
             10
         );
 
-        // Whatever the files are called.
-        let mut named = Vec::new();
-        let robots: Vec<Url> = (0..NOT_READ_LISTED * 2)
-            .map(|n| Url::parse(&format!("https://example.org/{n}/robots.txt")).unwrap())
-            .collect();
-        SiteFiles::open(&mut named, "example.org", &seeds).add_index(&robots, 10);
-        assert_eq!(named.len(), most);
-
         // A further index of the site adds nothing, one of another site its
         // own files; each looks at what is listed once.
         LOOKED_AT.set(0);
-        let more = SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_index(&index("b"), 10);
+        let more = SiteFiles::open(&mut sitemaps, "example.org").add_index(&index("b"), 10);
         assert_eq!((more, sitemaps.len(), LOOKED_AT.get()), (0, most, most));
         LOOKED_AT.set(0);
         let other = addresses(&["https://other.example/a.xml"]);
-        let more = SiteFiles::open(&mut sitemaps, "other.example", &seeds).add_index(&other, 10);
+        let more = SiteFiles::open(&mut sitemaps, "other.example").add_index(&other, 10);
         assert_eq!((more, LOOKED_AT.get()), (1, most + 1));
     }
 
     #[test]
-    fn every_file_a_site_names_counts_and_the_crawls_own_do_not() {
-        let own = "https://example.org/robots.txt";
-        let seeds = addresses(&["https://example.org/a", "https://shop.example.org/"]);
-        let mut sitemaps = vec![
-            listed("example.org", own, "read"),
-            listed("example.org", "https://shop.example.org/robots.txt", "read"),
-        ];
-        let named = |sitemaps: &mut Vec<SitemapView>, urls: &[&str]| {
-            SiteFiles::open(sitemaps, "example.org", &seeds).add_named(&addresses(urls), 3)
-        };
-        // Its own address and another site's list nothing.
-        let first = [own, "https://other.example/robots.txt"];
-        assert_eq!(named(&mut sitemaps, &first), 0);
-        let of_a_host = [
-            "https://maps.example.org/robots.txt",
-            "https://example.org/a/robots.txt",
-        ];
-        assert_eq!(named(&mut sitemaps, &of_a_host), 2);
-        let further = [
-            "https://example.org/robots.txt?a",
-            "https://news.example.org/robots.txt",
-        ];
-        assert_eq!(named(&mut sitemaps, &further), 1);
-        assert_eq!(named(&mut sitemaps, &["https://example.org/b.xml"]), 0);
-        assert_eq!(sitemaps.len(), 5);
-
-        // A site has at most as many of the crawl's own.
-        let seeds: Vec<Url> = (0..9)
-            .map(|n| Url::parse(&format!("https://h{n}.example.org/")).unwrap())
-            .collect();
-        let robots: Vec<Url> = seeds
-            .iter()
-            .map(|seed| seed.join("/robots.txt").unwrap())
-            .collect();
-        let mut sitemaps = Vec::new();
-        SiteFiles::open(&mut sitemaps, "example.org", &seeds).add_named(&robots, 3);
-        assert_eq!(sitemaps.len(), 6);
-    }
-
-    #[test]
     fn a_file_no_request_can_be_made_for_is_not_listed() {
-        let seeds = addresses(&["https://example.org/"]);
         let long = |bytes: usize| {
             let start = "https://example.org/";
             Url::parse(&format!("{start}{}", "a".repeat(bytes - start.len()))).unwrap()
         };
         let urls = [long(MAX_URL_BYTES + 1), long(MAX_URL_BYTES)];
         let mut sitemaps = Vec::new();
-        let mut files = SiteFiles::open(&mut sitemaps, "example.org", &seeds);
+        let mut files = SiteFiles::open(&mut sitemaps, "example.org");
         assert_eq!(files.add_index(&urls, 1), 1);
         assert_eq!((files.all, files.not_read), (1, 1));
-        assert_eq!(files.add_named(&urls[..1], 5), 0);
         assert_eq!(sitemaps.len(), 1);
         assert_eq!(sitemaps[0].url.len(), MAX_URL_BYTES);
         assert_eq!(sitemaps[0].state, WAITING);
@@ -2924,7 +2480,7 @@ mod tests {
             "https://example.org/a",
             "https://example.org/b",
         ]));
-        let mut files = SiteFiles::open(&mut sitemaps, "example.org", &seeds);
+        let mut files = SiteFiles::open(&mut sitemaps, "example.org");
         assert_eq!(files.add_index(&urls, 1), 1);
         assert_eq!(
             sitemaps[1..],

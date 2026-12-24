@@ -20,7 +20,7 @@ use crate::state::ApiState;
 pub(crate) struct PolicyPreview {
     /// Every field of the policy as it resolves for the host: `host`,
     /// `matched` (the entry that applies), `inherits`, `min_level`,
-    /// `countries`, `engines`, `pacing`, `pacing_locked`, `robots`, `cache` (as it
+    /// `countries`, `engines`, `pacing`, `pacing_locked`, `cache` (as it
     /// holds under the configuration's `cache.max_ttl`),
     /// `referer_strategy`, `consent` (what a persona answers a consent
     /// dialog), `active_hours`, `min_dwell`, `behavior_locked`,

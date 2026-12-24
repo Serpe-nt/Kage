@@ -71,14 +71,6 @@ pub struct Prepared {
     ranked: Vec<Persona>,
 }
 
-impl Prepared {
-    /// The persona the session is pinned to as things stand: the best of
-    /// those it may be pinned to. `None` when there is none.
-    pub fn first(&self) -> Option<PersonaId> {
-        self.ranked.first().map(|persona| persona.id)
-    }
-}
-
 /// The sessions service.
 #[derive(Debug, Clone)]
 pub struct Sessions {
@@ -159,9 +151,9 @@ impl Sessions {
 
     /// As [`Sessions::open`], for a host: a session that is new records
     /// `domain` (normalized by the caller; [`Session::domain`]), and its
-    /// persona becomes the `robots.txt` scout of the host's site while it is
-    /// open only when the site cannot be read without one and nobody else
-    /// can ask (F264). A session that was open keeps the host it had.
+    /// persona becomes the scout of the host's site while it is open only when
+    /// the site cannot be read without one and nobody else can ask (F264). A
+    /// session that was open keeps the host it had.
     ///
     /// # Errors
     ///

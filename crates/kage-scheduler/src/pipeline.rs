@@ -15,14 +15,12 @@
 //!    The result's headers show the names of the cookies a site set and
 //!    not their values, unless the configuration says otherwise.
 //!
-//! Three things stand around those steps since M11. Before the scheduler
+//! Two things stand around those steps since M11. Before the scheduler
 //! is asked, a fetch that named a cache lifetime is answered from the
-//! response cache when the cache has its page (`cache`, spec §15), and
-//! the site's `robots.txt` is looked at where its policy says so
-//! (`gate`, spec §14): a scout asks for the file, never the persona that
-//! reads. After the last attempt, the document the visit captured is read
-//! once for what the request asked to have extracted and for what a crawl
-//! takes from it (`read`, spec §13, §14).
+//! response cache when the cache has its page (`cache`, spec §15). After the
+//! last attempt, the document the visit captured is read once for what the
+//! request asked to have extracted and for what a crawl takes from it
+//! (`read`, spec §13, §14).
 //!
 //! # Level 0
 //!
@@ -64,10 +62,10 @@
 
 mod cache;
 mod flights;
-mod gate;
 mod landing;
 mod led;
 mod read;
+mod scout;
 mod visit;
 mod wind_down;
 
@@ -81,8 +79,7 @@ use kage_core::classifier::Classification;
 use kage_core::config::{Config, MAX_ATTEMPT_TIMEOUT};
 use kage_core::domain::{
     ArtifactRef, Attempt, CountryCode, Engine, Exit, FetchRecord, Header, Level, Persona,
-    PersonaSummary, Render, RenderMode, RequestRecord, RobotsVerdict, SessionId, Visit,
-    redact_set_cookie,
+    PersonaSummary, Render, RenderMode, RequestRecord, SessionId, Visit, redact_set_cookie,
 };
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, ProxyId, RequestId, ResultId};
 use kage_core::outcome::{Block, Outcome};
@@ -111,9 +108,8 @@ use url::Url;
 
 pub use self::cache::CachePlan;
 use self::flights::{Boarded, Flight, Flights};
-use self::gate::Gate;
-pub use self::gate::{NewScout, Peek, ROBOTS_NO_SCOUT, ROBOTS_UNAVAILABLE, RobotsRead, ScoutNeed};
 pub use self::read::{CrawlReading, ReadLink};
+pub use self::scout::NewScout;
 use self::wind_down::UnderWay;
 pub use self::wind_down::{INTERRUPTED, WoundDown};
 
@@ -128,8 +124,8 @@ use crate::executor::{
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
-use crate::robots::{self, Desk, RobotsSettings, RobotsWish};
 use crate::scheduler::{Grant, PlainGrant, Scheduler};
+use crate::scout::{Desk, ScoutSettings};
 use crate::verdicts::Verdicts;
 
 /// One fetch as a caller asks for it.
@@ -204,17 +200,14 @@ pub struct FetchOrder {
     /// that read a crawl's sitemaps is not the one that reads its pages.
     /// A pinned fetch has its persona whatever this says.
     pub exclude: Vec<PersonaId>,
-    /// What the request says about the site's `robots.txt` (spec §14).
-    pub robots: RobotsWish,
     /// The `deny` patterns of the crawl the fetch is a page of: a redirect
     /// to an address they name is not followed, or its page not kept (F53).
     /// The address asked for is the crawl's to judge.
     pub deny: Option<Arc<DenyRules>>,
     /// The fetch is the site's scout's: it asks for what no reader asks
-    /// for (a `robots.txt`, a sitemap). `pin` names the scout, the
-    /// policy's engines and countries do not bind it (a scout may be a
-    /// persona the policy keeps from reading the site), and `robots.txt`
-    /// is not looked at for it.
+    /// for (a sitemap). `pin` names the scout, and the policy's engines and
+    /// countries do not bind it (a scout may be a persona the policy keeps
+    /// from reading the site).
     pub scout: bool,
     /// What is extracted from the page's document (spec §14); `None` for
     /// nothing.
@@ -262,7 +255,6 @@ impl FetchOrder {
             arrival: None,
             tab: None,
             exclude: Vec::new(),
-            robots: RobotsWish::Policy,
             deny: None,
             scout: false,
             extract: None,
@@ -319,10 +311,6 @@ pub struct FetchReport {
     /// What was extracted from the page's document, when the request
     /// asked for it and the fetch got an HTML document.
     pub extract: Option<serde_json::Value>,
-    /// What the site's `robots.txt` says of the address; `None` for a
-    /// scout's own fetch and for a request that ended before it was
-    /// looked at.
-    pub robots: Option<RobotsVerdict>,
     /// What a crawl reads from the page, when the order asked for it.
     pub page: Option<Page>,
     /// What a crawl takes from the page, when the order asked for what a
@@ -527,10 +515,10 @@ pub const JOB_PATIENCE: Duration = Duration::from_mins(5);
 pub const CANCELLED: &str = "cancelled";
 
 /// The reason a session's request ends with when the session's persona is
-/// the `robots.txt` scout of a site it reaches, which reads none of the
+/// the scout of a site it reaches, which reads none of the
 /// site's pages (spec §14): chosen after the request was accepted, so that
 /// the API could not refuse it (`409 session_persona_conflict`,
-/// `robots.scout`), or a redirect of its level 1 attempt pointed at such
+/// `site.scout`), or a redirect of its level 1 attempt pointed at such
 /// a site (F53). Nothing was asked of the site, unless a redirect led
 /// there: then the request's own address was asked, a `POST` sent, and
 /// the persona stopped at the redirect.
@@ -676,16 +664,14 @@ pub fn at_the_proxy(reason: Option<&str>) -> bool {
 
 /// Why an attempt that ended with `reason` was never made, when it was
 /// not: the persona's context would not take it (QA round three, flows-01,
-/// lock-01), or a redirect led to a site whose `robots.txt` was not known
+/// lock-01), or a redirect pointed at a site whose scout the persona is
 /// (F53).
 fn unmade_by(reason: Option<&str>) -> Option<Unmade> {
     match reason {
         Some(CONTEXT_BUSY) => Some(Unmade::Busy),
         Some(CONTEXT_CONFLICT) => Some(Unmade::Conflict),
         Some(STORE_UNAVAILABLE) => Some(Unmade::Store),
-        // Only an attempt that a redirect's unknown file stopped is stored
-        // with this reason: a request the gate refuses has no attempt.
-        Some(ROBOTS_UNAVAILABLE | REDIRECT_SCOUT) => Some(Unmade::Robots),
+        Some(REDIRECT_SCOUT) => Some(Unmade::Scout),
         _ => None,
     }
 }
@@ -700,10 +686,8 @@ const fn waits(refused: &crate::scheduler::Refused) -> bool {
         Refusal::DomainPaused
         | Refusal::EgressUnsafe
         | Refusal::BandwidthExhausted
-        | Refusal::RobotsUnavailable
         | Refusal::PlainExitUnavailable
         | Refusal::ServerErrors
-        | Refusal::CrawlDelay
         | Refusal::ShuttingDown => true,
         // Nobody can serve it at all, unless the scheduler named the
         // moment somebody can.
@@ -765,7 +749,7 @@ pub struct Pipeline {
     verdicts: Arc<Verdicts>,
     settings: PipelineSettings,
     archive: Option<Arc<dyn Archive>>,
-    robots: Arc<RobotsSettings>,
+    scouts: ScoutSettings,
     desk: Arc<Desk>,
     /// The attempts that are under way, for a server that stops.
     under_way: Arc<UnderWay>,
@@ -953,8 +937,8 @@ pub(crate) fn flow_gotos(order: &FetchOrder) -> Vec<Url> {
 
 /// A later site of a flow (spec §10.5, F101): another host one of its
 /// `goto` steps goes to. The flow meets its policy as a fetch of that
-/// address would: its `robots.txt`, its breaker, its pacing and its
-/// hours, its engines and countries, and its scout reads none of it. A
+/// address would: its breaker, its pacing and its hours, its engines and
+/// countries, and its scout reads none of it. A
 /// wall the flow meets there is booked to it.
 #[derive(Debug, Clone)]
 struct FlowLeg {
@@ -968,8 +952,6 @@ struct FlowLeg {
     site: String,
     /// The site's scout when the flow began.
     scout: Option<PersonaId>,
-    /// The gap its enforced `Crawl-delay` asks for.
-    gap_floor: Option<Duration>,
 }
 
 /// How a request that is still under way stands.
@@ -1006,24 +988,9 @@ struct Course {
     /// The personas whose address a site the request reaches knows as a
     /// plain exit, and the site: they read none of its pages either (F74).
     former_exits: Vec<(String, PersonaId)>,
-    /// The requests for a `robots.txt` that follow this fetch, where the
-    /// file is reported and nothing of it is known: the site's own, and
-    /// that of every site a redirect led to.
-    robots_due: Vec<gate::Call>,
-    /// What the site's `robots.txt` says of the address, once it was
-    /// looked at; of an address a redirect led to when that is what the
-    /// result is to say ([`Pipeline::landing`]).
-    robots: Option<RobotsVerdict>,
     /// The sites a redirect of an attempt led to, or pointed at: the scout
     /// of none of them makes a later attempt, which may be led there too.
     hops: Vec<landing::HopSite>,
-    /// The files asked for because of where its redirects led.
-    hop_files: landing::HopFiles,
-    /// [`Self::robots`] as it was before any redirect: what an attempt
-    /// that was led nowhere reports again.
-    robots_asked: Option<RobotsVerdict>,
-    /// The gap an enforced `Crawl-delay` asks for.
-    gap_floor: Option<Duration>,
     /// The request's hold on its cache key while it is fetched: an
     /// identical one waits until the course ends.
     flight: Option<Flight>,
@@ -1045,8 +1012,8 @@ impl Course {
     /// `kage_scheduler_refusals_total` (F67, the review of #123): once for
     /// a request that is answered or put off without an attempt, in the run
     /// that first meets it. A request with an attempt, one taken up again,
-    /// and a scout's own request (for a site's `robots.txt` or sitemap,
-    /// asked for the caller) are not counted.
+    /// and a scout's own request (for a site's sitemap, asked for the
+    /// caller) are not counted.
     fn count_refusal(&self, reason: &'static str) {
         if self.attempts.is_empty() && !self.resumed && !self.order.scout {
             metrics::refused(reason);
@@ -1116,20 +1083,6 @@ impl Course {
     fn lists(&self, url: &Url) -> bool {
         let deny = self.order.deny.as_ref();
         deny.is_some_and(|deny| deny.names(url))
-    }
-
-    /// Drops what the last attempt read, whose way to it led over `hop`,
-    /// which `gate` bars (F53).
-    fn bar(&mut self, before: &[Url], hop: &Url, gate: &Gate) {
-        let Some((outcome, reason, _)) = gate.ending() else {
-            return;
-        };
-        if matches!(gate, Gate::Unavailable { .. }) {
-            self.robots = Some(robots::unreachable().about(hop));
-        }
-        if let Some(last) = self.last.as_mut() {
-            last.bar((outcome, reason.as_deref()), before, hop);
-        }
     }
 
     /// What the request came to by its last attempt. A request taken up
@@ -1231,18 +1184,18 @@ impl Pipeline {
             verdicts,
             settings,
             archive: None,
-            robots: Arc::new(RobotsSettings::default()),
+            scouts: ScoutSettings::default(),
             desk: Arc::new(Desk::default()),
             under_way: Arc::new(UnderWay::default()),
             flights: Arc::new(Flights::default()),
         }
     }
 
-    /// The same pipeline, keeping `robots.txt` as `settings` say (the
-    /// configuration's `robots` section) in place of the defaults.
+    /// The same pipeline, keeping the sites' scouts as `settings` say in
+    /// place of the defaults.
     #[must_use]
-    pub fn with_robots(mut self, settings: RobotsSettings) -> Self {
-        self.robots = Arc::new(settings);
+    pub const fn with_scouts(mut self, settings: ScoutSettings) -> Self {
+        self.scouts = settings;
         self
     }
 
@@ -1260,11 +1213,11 @@ impl Pipeline {
         &self.settings
     }
 
-    /// Whether a site's reader asks for its files itself
-    /// ([`RobotsSettings::own_scout`]): then nobody is kept from reading a
+    /// Whether a site's reader asks for its sitemaps itself
+    /// ([`ScoutSettings::own_scout`]): then nobody is kept from reading a
     /// site for being its scout.
     pub fn own_scout(&self) -> bool {
-        self.robots.own_scout
+        self.scouts.own_scout
     }
 
     fn backend(&self) -> &Arc<dyn Backend> {
@@ -1401,7 +1354,7 @@ impl Pipeline {
             let policy = policies.domains.resolve(&host);
             let pacing = policy.pacing_for(order.pacing.as_ref(), &policies.pacing)?;
             let site = kage_crawl::site::of_host(&host);
-            let scout = if self.robots.own_scout {
+            let scout = if self.scouts.own_scout {
                 None
             } else {
                 self.site_scout(&site).await?
@@ -1412,7 +1365,6 @@ impl Pipeline {
                 pacing,
                 site,
                 scout,
-                gap_floor: None,
             });
         }
         Ok(legs)
@@ -1449,7 +1401,7 @@ impl Pipeline {
         // pool0-04: a session's persona was the session's, whatever else
         // it was).
         let site = kage_crawl::site::of_host(&domain);
-        let site_scout = if order.scout || self.robots.own_scout {
+        let site_scout = if order.scout || self.scouts.own_scout {
             None
         } else {
             self.site_scout(&site).await?
@@ -1473,11 +1425,7 @@ impl Pipeline {
         // A request that is taken up again was stored when it was accepted.
         let resumed = earlier.is_some();
         if earlier.is_none() {
-            if order.scout {
-                self.backend().save_answered(&request).await?;
-            } else {
-                self.backend().save_request(&request).await?;
-            }
+            self.backend().save_request(&request).await?;
         }
         let earlier = earlier.unwrap_or_default();
 
@@ -1533,12 +1481,7 @@ impl Pipeline {
             wall_ends: None,
             site,
             site_scout,
-            robots_due: Vec::new(),
-            robots: None,
             hops: Vec::new(),
-            hop_files: landing::HopFiles::default(),
-            robots_asked: None,
-            gap_floor: None,
             flight: None,
             cancel: None,
             fence: None,
@@ -1742,7 +1685,6 @@ impl Pipeline {
             artifacts: archived.artifacts.clone(),
             persona: capture.persona,
             block,
-            robots: None,
             cached: false,
             cached_at: None,
             reason: output.reason.clone(),
@@ -1860,7 +1802,7 @@ impl Pipeline {
             }
             // Where its redirects led is judged before its page is handed on
             // or asked for again (F53).
-            course = match Box::pin(self.landing(course, stop.as_ref())).await? {
+            course = match Box::pin(self.landing(course)).await? {
                 Ok(course) => course,
                 Err(ran) => return Ok(ran),
             };
@@ -1878,7 +1820,7 @@ impl Pipeline {
     /// the reason.
     async fn refused(
         &self,
-        mut course: Course,
+        course: Course,
         refused: &crate::scheduler::Refused,
     ) -> Result<Ran, SchedulerError> {
         course.count_refusal(refused.reason.as_str());
@@ -1893,16 +1835,6 @@ impl Pipeline {
             }));
         }
         let (outcome, reason) = if course.attempts.is_empty() {
-            // Nobody may read there for a while: nothing is asked of the
-            // site, and its robots.txt can wait for a fetch that is made
-            // (F285).
-            if refused.reason == Refusal::NoPersona
-                && course
-                    .wall_ends
-                    .is_some_and(|wall| refused.retry_at > Some(wall))
-            {
-                course.robots_due.clear();
-            }
             (
                 Outcome::ProviderError,
                 Some(refused.reason.as_str().to_owned()),
@@ -1973,7 +1905,7 @@ impl Pipeline {
             if course.was_cut() {
                 return Box::pin(self.after_cut(course)).await;
             }
-            course = match Box::pin(self.landing(course, stop.as_ref())).await? {
+            course = match Box::pin(self.landing(course)).await? {
                 Ok(course) => course,
                 Err(ran) => return Ok(ran),
             };
@@ -2046,7 +1978,7 @@ impl Pipeline {
         site: &str,
     ) -> Result<Option<Option<ProxyId>>, SchedulerError> {
         let backend = self.backend();
-        let own_scout = self.robots.own_scout;
+        let own_scout = self.scouts.own_scout;
         if let Some((proxy, usable)) = backend.site_exit(site).await? {
             if !usable {
                 return Ok(Some(None));
@@ -2135,20 +2067,13 @@ impl Pipeline {
     }
 
     /// What stands before the attempts of a request: the response cache,
-    /// which may hold its page, and the site's `robots.txt`, where its
-    /// policy asks. `Err` with how the run ended when it ends here.
+    /// which may hold its page, and where its attempts before this claim
+    /// led. `Err` with how the run ended when it ends here.
     async fn before(
         &self,
         mut course: Course,
         stop: Option<&Stop>,
     ) -> Result<Result<Course, Ran>, SchedulerError> {
-        // A `POST` that stopped at a redirect is not sent again (F53).
-        if let Some((outcome, reason, retry_at)) = self.sent_once(&course).await? {
-            let report = self
-                .conclude(course, outcome, Some(reason.to_owned()), retry_at)
-                .await?;
-            return Ok(Err(Ran::Finished(Box::new(report))));
-        }
         // A page the cache holds is no visit: nothing is asked of anybody;
         // nor is a page an identical fetch under way is about to keep.
         if course.attempts.is_empty() {
@@ -2158,7 +2083,7 @@ impl Pipeline {
                 Boarded::Go => {}
             }
         }
-        // Nobody will ever read it: no scout asks for its file first.
+        // Nobody will ever read it.
         if course.attempts.is_empty() && self.kept_off(&course).await? {
             let refused = crate::scheduler::Refused {
                 reason: Refusal::KnownAsPlainExit,
@@ -2166,63 +2091,10 @@ impl Pipeline {
             };
             return Ok(Err(Box::pin(self.refused(course, &refused)).await?));
         }
-        let mut gate = self.robots_gate(&mut course, stop).await?;
-        if matches!(gate, Gate::Open) {
-            // So is where the attempt before this claim of the request led.
-            gate = self.known_landing(&mut course, stop).await?;
+        match self.known_landing(&mut course).await? {
+            Some(reason) => Ok(Err(self.ended(course, &reason).await?)),
+            None => Ok(Ok(course)),
         }
-        if matches!(gate, Gate::Open) {
-            self.learn_scouts(&mut course).await?;
-            return Ok(Ok(course));
-        }
-        Ok(Err(Box::pin(self.barred(course, gate, true)).await?))
-    }
-
-    /// How a run ends that a gate stopped, before its first attempt or at
-    /// an address a redirect of the last one led to: a job that `may_wait`
-    /// waits until a file can be had; a caller that waits for its page is
-    /// told that it is not fetched.
-    async fn barred(
-        &self,
-        course: Course,
-        gate: Gate,
-        may_wait: bool,
-    ) -> Result<Ran, SchedulerError> {
-        // Counted here alone, and by `count_refusal`'s rule: once for a
-        // request, however many files its way asks for, and not at all where
-        // an attempt was made, as where a redirect led to (F67).
-        match &gate {
-            Gate::Unavailable { .. } => course.count_refusal(Refusal::RobotsUnavailable.as_str()),
-            Gate::Refused(refused) => course.count_refusal(refused.reason.as_str()),
-            _ => {}
-        }
-        let deferred = match &gate {
-            Gate::Unavailable { retry_at, .. } => Some((Refusal::RobotsUnavailable, *retry_at)),
-            // The scout was told what the page would have been told.
-            Gate::Refused(refused) if waits(refused) => Some((refused.reason, refused.retry_at)),
-            _ => None,
-        };
-        if let Some((reason, retry_at)) = deferred
-            && may_wait
-            && course.waits_like_a_job()
-        {
-            return Ok(Ran::Deferred(Deferred {
-                reason,
-                retry_at,
-                alone: false,
-            }));
-        }
-        let Some((outcome, reason, retry_at)) = gate.ending() else {
-            return Box::pin(self.stopped_run(course)).await;
-        };
-        if outcome == Outcome::RobotsDenied {
-            metrics::robots_denied(match &gate {
-                Gate::Unavailable { reason, .. } | Gate::Denied(Some(reason)) => reason,
-                _ => "rule",
-            });
-        }
-        let report = self.conclude(course, outcome, reason, retry_at).await?;
-        Ok(Ran::Finished(Box::new(report)))
     }
 
     /// The pause before the next attempt of a request, when another
@@ -2251,33 +2123,6 @@ impl Pipeline {
             .min(SIDECAR_MAX_BODY_BYTES)
     }
 
-    /// Records on the course the scout of each site it reaches that had
-    /// none when the request began: its gate may have chosen one since.
-    /// What the desk holds of a site's scout is forgotten after a while
-    /// (`RECHECK`), and a file that took longer than that to have (a
-    /// robots.txt of 31 s, QA round three) left the course with only the
-    /// `None` it began with, and the scout free to read the page. The
-    /// store keeps the scout; the desk answers when it still holds it.
-    async fn learn_scouts(&self, course: &mut Course) -> Result<(), SchedulerError> {
-        if course.order.scout || self.robots.own_scout {
-            return Ok(());
-        }
-        if course.site_scout.is_none() {
-            course.site_scout = self.site_scout(&course.site).await?;
-        }
-        for leg in &mut course.legs {
-            if leg.scout.is_none() {
-                leg.scout = self.site_scout(&leg.site).await?;
-            }
-        }
-        for hop in &mut course.hops {
-            if hop.scout.is_none() {
-                hop.scout = self.site_scout(&hop.site).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// The scouts of every site a request reaches, which read none of its
     /// pages: the one known when the request began, or one chosen since;
     /// those of the sites its redirects led to as well (F53). With them
@@ -2301,8 +2146,7 @@ impl Pipeline {
     /// knows the address of a persona that could as a plain exit (F74):
     /// everyone else of the engines and countries it asks for is a site's
     /// scout, set aside by the caller, or, at level 1, of a browser without
-    /// an http profile. Said as what it is, not as a pool without personas,
-    /// and before the site's `robots.txt` is asked for.
+    /// an http profile. Said as what it is, not as a pool without personas.
     async fn kept_off(&self, course: &Course) -> Result<bool, SchedulerError> {
         if course.former_exits.is_empty()
             || course.order.scout
@@ -2338,7 +2182,7 @@ impl Pipeline {
     fn pinned_to_scout(&self, course: &Course) -> bool {
         let order = &course.order;
         !order.scout
-            && !self.robots.own_scout
+            && !self.scouts.own_scout
             && order
                 .pin
                 .is_some_and(|pin| self.scouts_of(course).contains(&pin))
@@ -2363,7 +2207,7 @@ impl Pipeline {
         course: &mut Course,
         mut grant: Grant,
     ) -> Result<Option<Grant>, SchedulerError> {
-        if course.order.scout || self.robots.own_scout {
+        if course.order.scout || self.scouts.own_scout {
             return Ok(Some(grant));
         }
         let persona = grant.dispatch().persona;
@@ -2458,7 +2302,6 @@ impl Pipeline {
                     active_hours: leg.policy.active_hours,
                     breaker_threshold: rules.threshold,
                     breaker_pause: rules.pause,
-                    gap_floor: leg.gap_floor,
                 }
             })
             .collect();
@@ -2485,7 +2328,7 @@ impl Pipeline {
                 // one known when the request began, or one chosen since;
                 // and the scout of every later site of a flow and of every
                 // site a redirect is known to lead to.
-                let scouts: Vec<PersonaId> = if order.scout || self.robots.own_scout {
+                let scouts: Vec<PersonaId> = if order.scout || self.scouts.own_scout {
                     Vec::new()
                 } else {
                     self.scouts_of(course)
@@ -2514,7 +2357,6 @@ impl Pipeline {
             breaker_pause: rules.pause,
             retry_pause: course.retry,
             not_before: None,
-            gap_floor: course.gap_floor,
             // A fetch carried on as a job waits as long as a job's page,
             // and is then told when to come back (F130).
             give_up_at: course.give_up_at.or_else(|| {
@@ -2881,7 +2723,7 @@ impl Pipeline {
     ) -> Result<Option<Network>, SchedulerError> {
         let unopened = output.unopened && unmade.is_none();
         // An attempt stopped at a redirect asked the site all the same.
-        if unopened || unmade.is_some_and(|why| why != Unmade::Robots) {
+        if unopened || (unmade.is_some() && !output.stopped_at_hop()) {
             // Counted as a page when it was dispatched: taken back.
             steps.once(grant.take_back()).await?;
             // That it failed counts when the next visitor is chosen: one
@@ -3103,26 +2945,6 @@ impl Pipeline {
         }
     }
 
-    /// What a request's result says of `robots.txt`: the verdict of the
-    /// address it asked for, and for a flow the verdict of the address it
-    /// ended on, not its first site's (F186).
-    async fn reported_robots(
-        &self,
-        course: &Course,
-    ) -> Result<Option<RobotsVerdict>, SchedulerError> {
-        let ended = course
-            .last
-            .as_ref()
-            .and_then(|last| last.final_url.as_deref())
-            .filter(|_| course.order.flow.is_some())
-            .and_then(|ended| Url::parse(ended).ok())
-            .filter(|ended| *ended != course.order.url);
-        Ok(match &ended {
-            Some(ended) => Some(self.robots_at_end(course, ended).await?),
-            None => course.robots.clone(),
-        })
-    }
-
     /// Stores the result and reports.
     async fn conclude(
         &self,
@@ -3131,7 +2953,6 @@ impl Pipeline {
         reason: Option<String>,
         retry_at: Option<DateTime<Utc>>,
     ) -> Result<FetchReport, SchedulerError> {
-        let robots = self.reported_robots(&course).await?;
         let last = course.last;
         let persona = course.last_persona.as_ref().map(|persona| PersonaSummary {
             id: persona.id,
@@ -3188,7 +3009,6 @@ impl Pipeline {
             artifacts: archived.artifacts.clone(),
             persona: persona.clone(),
             block: block.clone(),
-            robots: robots.clone(),
             cached: false,
             cached_at: None,
             reason: reason.clone(),
@@ -3202,13 +3022,6 @@ impl Pipeline {
         // A page read in part is no page to serve again (F122, F147).
         self.fill_cache(&course.order, &record, reading.thin || reading.cut)
             .await;
-        for call in course.robots_due {
-            let readers = course
-                .attempts
-                .iter()
-                .filter_map(|attempt| attempt.persona_id);
-            self.follow_up(call, readers);
-        }
         let vendor = last
             .as_ref()
             .map_or("", |last| blocked_by(&last.classification));
@@ -3229,7 +3042,6 @@ impl Pipeline {
             block,
             pacing,
             extract: reading.extract,
-            robots,
             page: reading.page,
             reading: reading.crawl,
             cached: None,
@@ -3270,7 +3082,9 @@ fn pick_plain_exit(site: &str, exits: &[ProxyId]) -> Option<ProxyId> {
 mod tests {
     use kage_core::schedule::retry::Unmade;
 
-    use super::{CONTEXT_BUSY, CONTEXT_CONFLICT, FINAL_WALLS, STORE_UNAVAILABLE, unmade_by};
+    use super::{
+        CONTEXT_BUSY, CONTEXT_CONFLICT, FINAL_WALLS, REDIRECT_SCOUT, STORE_UNAVAILABLE, unmade_by,
+    };
 
     /// F374: the walls a flow is not run again for are those the shipped
     /// signatures never retry.
@@ -3299,6 +3113,7 @@ mod tests {
         assert_eq!(unmade_by(Some(CONTEXT_BUSY)), Some(Unmade::Busy));
         assert_eq!(unmade_by(Some(CONTEXT_CONFLICT)), Some(Unmade::Conflict));
         assert_eq!(unmade_by(Some(STORE_UNAVAILABLE)), Some(Unmade::Store));
+        assert_eq!(unmade_by(Some(REDIRECT_SCOUT)), Some(Unmade::Scout));
         assert_eq!(unmade_by(Some("http_client")), None);
         assert_eq!(unmade_by(None), None);
     }

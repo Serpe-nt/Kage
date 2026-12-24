@@ -86,8 +86,8 @@ pub enum HttpError {
         reason: String,
     },
     /// The rules of the request refused a redirect's target
-    /// ([`crate::HopRules`], F53): a `robots.txt` that is enforced, a
-    /// crawl's `deny` pattern. Nothing of the hop was asked for.
+    /// ([`crate::HopRules`], F53): a crawl's `deny` pattern, a site whose
+    /// scout the persona is. Nothing of the hop was asked for.
     #[error("the redirect to {url:?} was not followed: {reason}")]
     HopRefused {
         /// The hop.

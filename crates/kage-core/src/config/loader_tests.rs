@@ -280,7 +280,7 @@ fn values_the_program_cannot_count_with_are_refused() {
         ("KAGE__SESSIONS__MAX_LIFETIME", "sessions.max_lifetime"),
         ("KAGE__JOBS__MAX_AGE", "jobs.max_age"),
         ("KAGE__JOBS__IDEMPOTENCY_TTL", "jobs.idempotency_ttl"),
-        ("KAGE__ROBOTS__TTL", "robots.ttl"),
+        ("KAGE__CACHE__MAX_TTL", "cache.max_ttl"),
         ("KAGE__PROXIES__REPLACE_AFTER", "proxies.replace_after"),
         (
             "KAGE__WEBHOOKS__MAX_RETRY_AFTER",
@@ -384,11 +384,14 @@ fn a_refused_value_names_its_key_and_where_it_came_from() {
     // QA round four, api-03: the message said `"global.robots.ttl" in
     // (alloc::string::String, figment::value::value::Value)` for a variable,
     // and "YAML source string" for the file, naming neither.
-    let from_env = refused(Config::load(None, with(&[("KAGE__ROBOTS__TTL", "3651d")])));
-    assert!(from_env.starts_with("robots.ttl: "), "{from_env}");
+    let from_env = refused(Config::load(
+        None,
+        with(&[("KAGE__CACHE__MAX_TTL", "3651d")]),
+    ));
+    assert!(from_env.starts_with("cache.max_ttl: "), "{from_env}");
     assert!(from_env.contains("at most 3650d"), "{from_env}");
     assert!(
-        from_env.contains("the environment variable KAGE__ROBOTS__TTL"),
+        from_env.contains("the environment variable KAGE__CACHE__MAX_TTL"),
         "{from_env}"
     );
     let typed = refused(Config::load(
@@ -406,9 +409,9 @@ fn a_refused_value_names_its_key_and_where_it_came_from() {
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("kage.yaml");
-    std::fs::write(&file, "robots:\n  ttl: 3651d\n").unwrap();
+    std::fs::write(&file, "cache:\n  max_ttl: 3651d\n").unwrap();
     let from_file = refused(Config::load(Some(&file), with(&[])));
-    assert!(from_file.starts_with("robots.ttl: "), "{from_file}");
+    assert!(from_file.starts_with("cache.max_ttl: "), "{from_file}");
     assert!(
         from_file.contains(&file.display().to_string()),
         "{from_file}"
@@ -416,9 +419,9 @@ fn a_refused_value_names_its_key_and_where_it_came_from() {
     // The environment wins over the file, and is named.
     let both = refused(Config::load(
         Some(&file),
-        with(&[("KAGE__ROBOTS__TTL", "9999d")]),
+        with(&[("KAGE__CACHE__MAX_TTL", "9999d")]),
     ));
-    assert!(both.contains("KAGE__ROBOTS__TTL"), "{both}");
+    assert!(both.contains("KAGE__CACHE__MAX_TTL"), "{both}");
 
     for message in [&from_env, &typed, &member, &from_file, &both] {
         for inside in [

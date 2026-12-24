@@ -188,7 +188,6 @@ impl Pipeline {
             // fetched.
             persona: stored.persona.filter(|_| hit.filled_by == order.api_key),
             block: None,
-            robots: stored.robots,
             cached: true,
             cached_at: Some(hit.entry.cached_at),
             // A page that was read has none but `download`: a file is one
@@ -222,7 +221,6 @@ impl Pipeline {
             block: None,
             pacing,
             extract: record.extract.clone(),
-            robots: record.robots.clone(),
             page: None,
             reading: None,
             visit: record.visit.clone(),
@@ -308,7 +306,6 @@ mod tests {
             artifacts: Vec::new(),
             persona: None,
             block: None,
-            robots: None,
             cached: false,
             cached_at: None,
             reason: None,
@@ -336,7 +333,6 @@ mod tests {
             (Outcome::ProviderError, Some(200)),
             (Outcome::Timeout, None),
             (Outcome::SsrfDenied, Some(200)),
-            (Outcome::RobotsDenied, None),
         ] {
             assert!(
                 !worth_keeping(&record(outcome, status), false),
