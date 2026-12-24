@@ -146,6 +146,5 @@ status other than 200, `visible_text: { max_chars }`, a header (not
 article that quotes the vendor's page (F125), and the classifier's tests
 fail on a shipped rule that is not bounded. Keep a sanitized copy of the page as a fixture in
 `tests/fixtures/blocks/` with no personal data in it; the classifier's
-tests read every fixture there. A rule may not say `escalate`: since 2.0
-nothing moves a request to another level, and a file with the key is
-refused (the last good signatures stay in force).
+tests read every fixture there. A file with a key Kage does not know is
+refused, and the last good signatures stay in force.

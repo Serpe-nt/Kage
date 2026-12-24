@@ -338,27 +338,11 @@ impl Cooldowns {
     }
 }
 
-/// A field of 1.x that a policy file may no longer hold: it is read only
-/// to be refused with a message that says what took its place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Retired;
-
-impl<'de> Deserialize<'de> for Retired {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
-    }
-}
-
 /// One entry of `domains.yaml` as written: the `defaults` block or a domain.
 /// Every field is optional.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DomainRule {
-    /// The render mode of 1.x. Gone in 2.0: the request's level decides the
-    /// path (spec §25); a file that still names it is refused, pointing at
-    /// `min_level`.
-    #[serde(default, skip_serializing)]
-    pub render: Option<Retired>,
     /// The lowest level a request for the site may name (spec §25); a
     /// request below it is refused (`level_below_policy`), never raised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -419,13 +403,6 @@ impl DomainRule {
             field,
             reason: reason.to_owned(),
         };
-        if self.render.is_some() {
-            return Err(invalid(
-                "render",
-                "is gone in 2.0: every request names its level, which decides the path \
-                 (spec §25); set min_level for the lowest level the site accepts",
-            ));
-        }
         if self.countries.as_ref().is_some_and(Vec::is_empty) {
             return Err(invalid(
                 "countries",
@@ -968,7 +945,7 @@ mod tests {
 
     use super::{
         ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, PacingRequest,
-        PacingSource, PolicyError, PolicyMatch, RefererStrategy, Retired, normalize_host,
+        PacingSource, PolicyError, PolicyMatch, RefererStrategy, normalize_host,
     };
     use crate::domain::{Engine, Level};
     use crate::duration::HumanDuration;
@@ -1586,41 +1563,17 @@ defaults:
         );
     }
 
+    /// The level of a request decides its path (spec §25): a rule has no key
+    /// for it, and a key nobody reads is refused with its name.
     #[test]
-    fn the_render_of_1x_is_refused_and_names_what_took_its_place() {
-        for body in [
-            "    render: http\n",
-            "    render: browser\n",
-            "    render: auto\n",
+    fn a_rule_that_names_a_path_is_refused() {
+        for file in [
+            "defaults:\n  render: http\n",
+            "domains:\n  example.org:\n    render: browser\n",
         ] {
-            let error = DomainPolicies::from_yaml(&format!("domains:\n  example.org:\n{body}"))
-                .unwrap_err();
-            let PolicyError::InvalidField { field, reason, .. } = &error else {
-                panic!("{error:?}");
-            };
-            assert_eq!(*field, "render");
-            assert!(reason.contains("min_level"), "{reason}");
-            assert!(reason.contains("level"), "{reason}");
-        }
-        let defaults = DomainPolicies::from_yaml("defaults:\n  render: http\n").unwrap_err();
-        assert!(
-            matches!(&defaults, PolicyError::InvalidField { scope, field: "render", .. } if scope == "defaults"),
-            "{defaults:?}"
-        );
-        // Whatever was written there, even what was never a render mode.
-        assert!(DomainPolicies::from_yaml("defaults:\n  render: { a: 1 }\n").is_err());
-    }
-
-    #[test]
-    fn a_retired_field_reads_its_value_through_and_keeps_nothing_of_it() {
-        // Read through, so that what follows is read as what it is: a
-        // reader that checks for trailing input finds none.
-        for value in [r#""auto""#, r#"{"a":[1,{"b":null}]}"#, "[1,2]", "null"] {
-            assert_eq!(
-                serde_json::from_str::<Retired>(value).ok(),
-                Some(Retired),
-                "{value}"
-            );
+            let error = DomainPolicies::from_yaml(file).unwrap_err();
+            assert!(matches!(error, PolicyError::Parse(_)), "{error:?}");
+            assert!(error.to_string().contains("render"), "{error}");
         }
     }
 
