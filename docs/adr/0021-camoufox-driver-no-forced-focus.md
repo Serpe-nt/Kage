@@ -192,25 +192,27 @@ Eight things followed from the focus being real, all measured:
   in front, and the text goes on after it; menus and lists for no time.
 - **A text goes on from the first key the page was not given.** A key sent
   just before a window is made can be lost too: 7 of 35 sent in the 30 ms
-  before it were, the earliest 27 ms before. A listener in the driver's own
-  world, in each document before the page's scripts, says how many of the
-  keys sent the page was given, by place and never which. Back from a
-  window, the hand types on from there if exactly the last keys are
-  missing; else the step fails, as nobody can tell or a wrong text would
-  come of it: a page that wrote itself anew, one that put its focus
-  elsewhere, changed what was typed or selected it (the field of an address
-  or a number does not say what is selected: it fails too once the page
-  lost the focus), and any accent among the lost keys. Once a window came,
-  the page has to have heard the whole text. A window that was open before
-  and that the page brings back to the front makes no new one: there the
-  step fails as its text ends, if the page has not heard it all and has no
+  before it were, the earliest 27 ms before. How many of the keys sent the
+  page was given is read from the browser's own count of its events, and
+  which from the field with the focus, in the driver's own world; only a
+  number and yes or no leave the page. Back from a window, the hand types
+  on from the first missing key if the field shows the ones before it, in
+  their order and with what the page puts between them; else the step
+  fails, as nobody can tell or a wrong text would come of it. So it does
+  where a key is missing and the field shows none (a page that takes its
+  keys for itself), where the page put its focus elsewhere, changed what
+  was typed or selected it (the field of an address or a number does not
+  say what is selected: it fails too once a window came in the middle of a
+  text), and for any accent among the lost keys. Once a window came, the
+  page has to have heard the whole text. A window that was open before and
+  that the page brings back to the front makes no new one: there the step
+  fails as its text ends, if the page has not heard it all and has no
   focus. Firefox may hold an accent the page never heard of and join it to
-  the next key: typed again, it gave `´é` for `é` in 16 of 24 windows. In
-  168 windows the listener heard exactly what the page did. What the page
-  never tells stays unknown: letters that the new window's own field was
-  given cannot be taken back, and neither a focus that moves within a closed
-  shadow root is noticed nor a window of before that gave the focus back
-  as the text ends.
+  the next key: typed again, it gave `´é` for `é` in 16 of 24 windows. What
+  the page never tells stays unknown: letters that the new window's own
+  field was given cannot be taken back, and neither a focus that moves
+  within a closed shadow root is noticed nor a window of before that gave
+  the focus back as the text ends.
 - **The persona goes back from a dialog of the browser's own.** The dialog
   in which a file or a colour is chosen is a window like any other, and
   takes the focus: a stock Firefox under a window manager tells the page a

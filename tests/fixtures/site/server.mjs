@@ -766,7 +766,8 @@ ${url.searchParams.has('leaves') ? "document.querySelector('#open').addEventList
   // key in it. It reports what is in the field at every input. `does` says what else it does as it
   // is typed in: `swallows` every key on its window before any other listener of its own,
   // `rewrites` itself with `document.open()` at the first letter and puts the field back, `leaves`
-  // for another field as the window opens, `selects` all as its field gets the focus, `anew` writes
+  // for another field as the window opens, `formats` what is typed with a sign after each four,
+  // `empties` its field at a blur, `selects` all as its field gets the focus, `anew` writes
   // itself anew as it is loaded and swallows every key then, `returns` to that window at a `g`;
   // `kind` is the field's type; `frame` has the page of that address in a frame instead.
   '/fills': (_req, res, url) => {
@@ -797,6 +798,9 @@ const listen = () => {
     if (${String(does === 'returns')} && field.value.endsWith('g')) {
       popup?.focus();
     }
+    if (${String(does === 'formats')}) {
+      field.value = field.value.replaceAll('-', '').replace(/(.{4})(?=.)/g, '$1-');
+    }
     if (${String(does === 'rewrites')} && field.value.length === 1) {
       document.open(); document.write('<body></body>'); document.close();
       document.body.append(field); field.focus(); listen();
@@ -808,6 +812,7 @@ for (const told of ['blur', 'focus']) {
   addEventListener(told, () => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'fills', type: 'window', told })));
 }
 ${does === 'selects' ? "field.addEventListener('focus', () => field.select());" : ''}
+${does === 'empties' ? "field.addEventListener('blur', () => { field.value = ''; });" : ''}
 ${
   does === 'anew'
     ? `addEventListener('load', () => {

@@ -24,6 +24,7 @@ import {
   ConsoleLog,
   Downloads,
   GatedInput,
+  KeyCounts,
   PageSession,
   PrintUnavailable,
   ScreenshotUnavailable,
@@ -51,7 +52,6 @@ import type { BrowserContext, Page, Response } from 'playwright-core';
 
 import { keptBody as readKeptBody } from './cache-entry.js';
 import { cookieNameForDriver, cookieNameFromDriver } from './cookie-names.js';
-import { PageKeyEar } from './key-ear.js';
 import { keptTab, type OtherTab } from './other-tabs.js';
 import type { PageProcesses } from './page-processes.js';
 import { letGoOfError, letGoOfMessage, readInPage } from './page-reads.js';
@@ -240,8 +240,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
-  /** Hears which keys the open page was given (F282): {@link EAR_SCRIPT} is in each document. */
-  readonly ear = new PageKeyEar(() => {
+  /** Says which keys the open page was given (F282). */
+  readonly ear = new KeyCounts(() => {
     const own = this.current.mainFrame();
     return [own, ...this.current.frames().filter((frame) => frame !== own)];
   });

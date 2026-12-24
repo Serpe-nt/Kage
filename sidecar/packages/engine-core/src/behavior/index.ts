@@ -1,6 +1,7 @@
 export * from './close-by-hand.js';
 export * from './device.js';
 export * from './human.js';
+export { KeyCounts, type AskedDocument } from './key-counts.js';
 export * from './mouse.js';
 export * from './pace.js';
 export * from './profile.js';

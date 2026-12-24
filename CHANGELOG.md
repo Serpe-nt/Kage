@@ -537,9 +537,11 @@ version's date is the day, in UTC, its tag was made.
 - **A window that opens in the middle of a typed text no longer takes
   letters of it unnoticed in Firefox (F282).** Kage presses no key from
   when the window is made until the page has the keys again, and types on
-  from the first key the page was not given. Where nobody can tell which
-  that is, or an accent was lost, the step fails with `something came in
-  front of the page as the text was typed`; it said `ok` before.
+  from the first key the page was not given. What it was given is read from
+  the browser's own count of its events and from the field. Where nobody
+  can tell which that is, or an accent was lost, the step fails with
+  `something came in front of the page as the text was typed`; it said `ok`
+  before.
 - **Level 1 sends a complete `ClientHello` when it returns to a site.** It
   resumes sessions of TLS 1.3 that are still valid, and no others: a site
   with TLS 1.2, or one whose session has expired, gets the hello of a first

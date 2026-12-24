@@ -35,7 +35,6 @@ import { FirefoxContext } from './context.js';
 import { generateFingerprint, knowsProcessors, upgradeFingerprint } from './fingerprint.js';
 import { DEFAULT_FPGEN_MODEL_DIR } from './fpgen-model.js';
 import type { HostFacts } from './host.js';
-import { EAR_SCRIPT } from './key-ear.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
 import { OfficialGenerator } from './official-generator.js';
 import { onTabOpened, otherTabs } from './other-tabs.js';
@@ -333,8 +332,6 @@ export class FirefoxEngine implements Engine {
       // before any site is asked for (F282).
       const launched = browser.pages();
       const first = async (opened: BrowserContext) => {
-        // Before any page of a site's: it hears which keys a page is given (F282).
-        await opened.addInitScript(EAR_SCRIPT);
         const tab = await opened.newPage();
         for (const blank of launched) {
           await blank.close();
