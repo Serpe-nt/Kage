@@ -3413,26 +3413,97 @@ What the lanes found beside their work (2026-12-23):
 - **F391 (low, fixed after 2.2.0):** the item of a batch or a crawl could end
   although the store failed as its request was ended. The request stayed open
   then, as a flow's did (F383).
-- **F393 (low, seen in a test):** an item whose page was read and whose result
-  is stored, but which could not be written itself, ends as `cancelled` or
-  `expired` when its job is cancelled or runs out before its next claim.
-- **F394 (low, by reading):** the request of a crawl's page that failed is
-  never ended.
+- **F393 (low, fixed after 2.2.0):** an item whose page was read and whose
+  result was stored, but which could not be written itself, ended as
+  `cancelled` or `expired` when its job was cancelled or ran out before its
+  next claim. It ends by its result now.
+- **F394 (low, fixed after 2.2.0):** the request of a crawl's page that
+  failed inside Kage was never ended.
 - **F395 (low, by reading):** where the items of a flow that failed cannot be
   written either, its job is given back, and a flow with no attempt on record
   runs again. It goes with F388.
 - **F396 (low, narrow, by reading):** a page a persona was led to is counted
   twice where the worker that lost the job counts it after the one that took
-  the job over (F386).
-- **F397 (low, by reading):** an item of a job that was given back can say
-  `expired: waiting` without what it waited for.
+  the job over (F386). Not simple: the count is made after the persona was
+  given back and is tied to no attempt, and one that is left out by a guess
+  could drop a real page. It needs a record of what each attempt counted, or
+  the count before the persona is given back.
+- **F397 (low, fixed after 2.2.0):** an item of a job that was given back
+  could say `expired: waiting` without what it waited for.
 - **F398 (low, by reading):** a flow's save that Postgres cut at its limit is
   tried again, up to four times: behind a long lock its persona is held for
-  some 40 minutes (F365).
-- **F399 (low, by reading):** a cookie of Firefox whose name is not written in
-  ASCII is handed to the http path under a wrong name.
-- **F400 (not measured):** a Firefox that ends as it starts may hold its open
-  for 60 s, as Chrome did (F285).
+  some 40 minutes (F365). Giving the save up would have the flow run a second
+  time (F374), so the persona is to be given back after the first try and the
+  others follow.
+- **F399 (low, fixed after 2.2.0):** a cookie of Firefox whose name is not
+  written in ASCII was handed to the http path under a wrong name, and one
+  the http path had renewed went into Firefox beside the old one. A name in
+  Latin-1 stays with the browser.
+- **F400 (closed, no fault):** a Firefox that ends as it starts does not
+  hold its open, as Chrome did (F285): none of 736 ends by a kill and 216 cut
+  after a chosen message of the driver did, the slowest answer after 4.1 s.
+  To be measured again when the driver's pin moves (`playwright-core` 1.62.1).
+- **F404 (low, fixed after 2.2.0):** `GET /v1/jobs/{id}` could list the event
+  of a job's end at a job it showed as not ended: it reads the job first and
+  the deliveries later.
+- **F405 (low):** a page that rewrites itself while its images are waited for
+  before a PDF loses its whole result. It is to be kept without its PDF.
+- **F406 (low, fixed after 2.2.0):** a cancel sent a second time waited for
+  the end of the job to be written, and was answered `500 internal` while a
+  table was locked. A cancel and the reads of a job and of a result are
+  `503 unavailable` when the database cannot answer now.
+- **F407 (low, by reading):** a job's lease is renewed to a time worked out
+  before the write. One that waited for a lock longer than the lease is over
+  as it is written, and the next claim takes the job while its pages are
+  under way.
+- **F408 (low, by reading):** the store's 10 connections are shared by up to
+  24 pages at once, so a lock on one table can take them all. Its cure is a
+  share of the pool for those writes, with the leases' renewals outside it.
+- **F409 (low, measured beside F399):** level 1 reads a `Set-Cookie` written
+  in Latin-1 as text, and sends other bytes back.
+- **F410 (low, measured beside F399):** Chrome lists a cookie without the
+  bytes that are no UTF-8, so level 1 gets another name and value.
+- **F411 (the owner's to decide):** a cookie that was written into a Firefox
+  profile under a wrong name before F399 stays there until it expires. To
+  take it out is something a site can see as well.
+- **F413 (low, measured beside F390):** in Firefox a flow's click on a
+  `mailto:` link opens the browser's own chooser, and the next step fails.
+- **F414 (low, by reading):** the site of an opened tab whose address is too
+  long to be named (F293) is not counted as read (D46).
+- **F415 (low, documents):** the contract's descriptions of `opened_tabs` say
+  "addresses" only, though such a tab is told of in words.
+- **F416 (medium, fixed after 2.2.0):** where the database cut the write of
+  one item, a batch or a crawl stopped at once and dropped its other pages
+  under way, whose sites were asked again when the job went on. They are
+  finished first now.
+- **F417 (accepted):** a crawl whose key was disabled ends a page it had read
+  as `succeeded` without taking its links: nobody reads on for that key.
+- **F418 (low, not small):** an item can be `cancelled` while its result says
+  `expired`, where the cancel came between two claims. It touches four callers,
+  and a crawl needs handling of its own.
+- **F419 (low, fixed after 2.2.0):** a crawl could be shown as `running` with
+  `crawl.ended` set, for the moment between two writes.
+- **F420 (low, fixed after 2.2.0):** the lists of jobs, the artifacts, the
+  sessions and the admin reads answered `500 internal` when the database could
+  not answer now. Every `GET` under `/v1` is `503 unavailable` then (F406).
+- **F421 (low, measured beside F357; the owner's to decide):** Chrome drops the
+  mouse on a new document until its first paint, or for about half a second. A
+  flow's click or `press` on a page that shows nothing yet can fall into that
+  time: it is lost and the step says `ok`.
+- **F422 (low, seen in tests):** Camoufox did not start in 3 of 161 cases of
+  one full run, and in none of three repeats: the machine could start no
+  process for a while. A start that fails before the browser is open does not
+  give back a paused site's trial, nor the persona's page of that day.
+- **F426 (low, measured beside F421):** a click on an element one pixel high
+  can land one pixel below it, and the step says `ok` (16 of 36).
+- **F427 (low, by reading):** a job whose runner panics keeps its lease, so
+  nobody can claim it until a restart.
+- **F428 (low, measured beside F409):** Chrome lists a cookie's `Path` without
+  the bytes that are no UTF-8, so level 1 sends it to more pages than Chrome.
+- **F429 (low, measured beside F409):** for `Set-Cookie: x` Firefox sends `x=`
+  and level 1 `x`; Firefox drops `=x`, which level 1 keeps.
+- **F430 (low, measured beside F409):** Chrome drops a cookie with a tab in its
+  value, and level 1 keeps it.
 
 ---
 
@@ -3594,10 +3665,12 @@ every F number on 2026-12-21 corrected it:
      F77; F332; F370; F374 and the rest of F361; and level 1 takes two
      stored TLS sessions for each connection, as Firefox does behind a proxy
      (ADR 0017; the owner's decision of 2026-12-23).
-   - [Serpe-nt/Kage#154](https://github.com/Serpe-nt/Kage/pull/154): F364; F63 (ADR 0019); F333, F345, F354, F356
+   - [Serpe-nt/Kage#154](https://github.com/Serpe-nt/Kage/pull/154) (merged): F364; F63 (ADR 0019); F333, F345, F354, F356
      and F340's documents; F376 and F285's Chrome that dies as it starts;
      F367, F368, F373 and F377 to F379; F375; F365, F366 and F381; F383 to
      F386 and F391.
+   - [Serpe-nt/Kage#155](https://github.com/Serpe-nt/Kage/pull/155): F393, F394, F397, F404, F406, F416, F419 and
+     F420; F399; the first part of F336; F293 and F389.
 3. **What the field campaign found:**
    - **F89 (done):** the behaviour engine answers a consent dialog by hand
      before its first scroll:
@@ -3629,12 +3702,15 @@ every F number on 2026-12-21 corrected it:
 4. **Wave 2, in work since 2026-12-22, merged after 2.2.0:**
    - The http path: F26 and F32 are done for Firefox; Chrome has no http path
      yet.
-   - What F277 and F278 leave open, F290, F292, F293 and F295.
-   - Files a browser saves: F389 and F390, before the next release.
+   - What F277 and F278 leave open, F290, F292 and F295.
+   - Files a browser saves: F390, before the next release; F413 to F415.
    - Results: F285's `Tab` into the address bar.
-   - Jobs: F393, F394 and F396 to F398; F388 with F395 once it is decided.
-   - What the release review leaves: F315, F334, F336 and F340's paper.
-   - Beside it: F357 with F372 and F382; F399; F400.
+   - Jobs and the store: F396, F398, F407, F408, F418 and F427; F388 with F395
+     once it is decided.
+   - What the release review leaves: F315, F334 and F340's paper, with F405;
+     of F336 a flow whose sidecar's answer broke off (F388).
+   - Beside it: F357 with F372 and F382; F421 and F426; F422; F409 to
+     F411 and F428 to F430.
    - F14's milestone and its ADR.
    - F64, now that consent is in.
    - The Camoufox and Chrome majors, as upstream publishes them.
