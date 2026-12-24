@@ -327,6 +327,22 @@ export function defineParitySuite(subject: ParitySubject): void {
   ): Promise<PageResult> =>
     context.navigate({ url, wait: { until: 'load' }, capture: NO_CAPTURE, ...change }, env);
 
+  /** Loads the page `from` in a tab, and has a visit click its link to `url` there, as a crawl does. */
+  const follow = async (
+    context: EngineContext,
+    from: string,
+    url: string,
+    { behavior, ...change }: Partial<NavigateRequest> = {},
+  ): Promise<PageResult> => {
+    const tab = 'crawl';
+    await go(context, from, { tab });
+    return go(context, url, {
+      ...change,
+      tab,
+      behavior: { ...behavior, entry: { from_url: from, max_backs: 0 } },
+    });
+  };
+
   /** What the engine warned of since the latest context was opened, in order. */
   const warnings: string[] = [];
 
@@ -929,7 +945,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           tab: 'visit',
           wait: { until: 'load', selector: 'body[data-ready]' },
           dwell_ms: 1500,
-          behavior: { seed: SEEDS.first, mode: 'still', entry: { strategy: 'direct' } },
+          behavior: { seed: SEEDS.first, mode: 'still' },
         });
         const took = Date.now() - began;
         expect(visit.error).toBeNull();
@@ -937,13 +953,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(visit.behavior).toEqual({
           seed: SEEDS.first,
           profile_id: motorProfile(persona.seed).id,
-          entry: {
-            strategy: 'direct',
-            outcome: 'arrived',
-            from_url: null,
-            referer: null,
-            backs: null,
-          },
+          entry: null,
           dwell_ms: 1500,
           moves: 0,
           positions: 0,
@@ -1702,7 +1712,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const moved = await go(context, named(`/guard/meta?to=${encodeURIComponent(gone)}`), {
           capture: DOM,
           dwell_ms: 1500,
-          behavior: { seed: SEEDS.first, mode: 'still', entry: { strategy: 'direct' } },
+          behavior: { seed: SEEDS.first, mode: 'still' },
         });
         expect(moved).toMatchObject({ final_url: gone, status: null, dom_html: null, title: null });
         expect(moved.error?.code).toBe('navigation_failed');
@@ -1711,11 +1721,7 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('names every document the tab asked for, and no address a script only wrote (F53)', async () => {
       const to = (how: string, next: string) => `/guard/${how}?to=${encodeURIComponent(next)}`;
-      const still = {
-        seed: SEEDS.first,
-        mode: 'still' as const,
-        entry: { strategy: 'direct' as const },
-      };
+      const still = { seed: SEEDS.first, mode: 'still' as const };
       await withContext('documents', async (context) => {
         // A script, a meta refresh and a redirect send the tab on in turn:
         // the browser asked for each page, and no redirect names the first two.
@@ -1786,17 +1792,12 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
         expect(clicked.final.result).toMatchObject({ final_url: holds, documents: [holds] });
 
-        // An entry by a link: the page the entry starts from is Kage's
-        // choice, and the documents begin with the click.
+        // An entry by a link of the open page: the documents begin with
+        // the click.
         const target = named('/landing');
-        const entered = await go(context, target, {
+        const entered = await follow(context, named(to('link', target)), target, {
           capture: DOM,
-          behavior: {
-            seed: SEEDS.first,
-            scroll_depth: 0,
-            wander: false,
-            entry: { strategy: 'link', from_url: named(to('link', target)) },
-          },
+          behavior: { seed: SEEDS.first, scroll_depth: 0, wander: false },
         });
         expect(entered.behavior?.entry?.outcome, JSON.stringify(entered.behavior?.entry)).toBe(
           'arrived',
@@ -1805,14 +1806,9 @@ export function defineParitySuite(subject: ParitySubject): void {
 
         // No link there leads to the target, which is typed then: the page
         // the entry looked at is none the visit went through either.
-        const typed = await go(context, target, {
+        const typed = await follow(context, holds, target, {
           capture: DOM,
-          behavior: {
-            seed: SEEDS.first,
-            scroll_depth: 0,
-            wander: false,
-            entry: { strategy: 'link', from_url: named('/pushes'), fallback: 'none' },
-          },
+          behavior: { seed: SEEDS.first, scroll_depth: 0, wander: false },
         });
         expect(typed.behavior?.entry?.outcome).toBe('fell_back');
         expect(typed.documents).toEqual([target]);
@@ -1846,7 +1842,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             seed: SEEDS.first,
             scroll_depth: 0,
             wander: false,
-            entry: { strategy: 'link', from_url: wrote, from_open_page: true, max_backs: 1 },
+            entry: { from_url: wrote, max_backs: 1 },
           },
         });
         expect(over.behavior?.entry?.outcome, JSON.stringify(over.behavior?.entry)).toBe('arrived');
@@ -1866,7 +1862,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             seed: SEEDS.first,
             scroll_depth: 0,
             wander: false,
-            entry: { strategy: 'link', from_url: slow, from_open_page: true, max_backs: 1 },
+            entry: { from_url: slow, max_backs: 1 },
           },
         });
         expect(late.error?.code, JSON.stringify(late.error)).toBe('timeout');
@@ -2075,17 +2071,10 @@ export function defineParitySuite(subject: ParitySubject): void {
         }
 
         // Come to by a link, and by a step of a flow, which goes on there.
-        const entered = await go(context, opens(), {
+        const links = named(`/guard/link?to=${encodeURIComponent(opens())}`);
+        const entered = await follow(context, links, opens(), {
           ...patient,
-          behavior: {
-            seed: SEEDS.first,
-            scroll_depth: 0,
-            wander: false,
-            entry: {
-              strategy: 'link',
-              from_url: named(`/guard/link?to=${encodeURIComponent(opens())}`),
-            },
-          },
+          behavior: { seed: SEEDS.first, scroll_depth: 0, wander: false },
         });
         expect(entered.behavior?.entry?.outcome, JSON.stringify(entered.error)).toBe('arrived');
         expect(entered).toMatchObject({ final_url: opens(), status: 200, error: null });
@@ -2457,7 +2446,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         { dwell_ms: 3000 },
         {
           dwell_ms: 3000,
-          behavior: { seed: SEEDS.first, mode: 'still', entry: { strategy: 'direct' } },
+          behavior: { seed: SEEDS.first, mode: 'still' },
         },
         { dwell_ms: 3000, behavior: { seed: SEEDS.first, wander: true } },
       ];
@@ -2515,7 +2504,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const next = await go(context, named('/input/keys?focus=1'), {
           capture: DOM,
           dwell_ms: 8000,
-          behavior: { seed: SEEDS.first, mode: 'still', entry: { strategy: 'direct' } },
+          behavior: { seed: SEEDS.first, mode: 'still' },
         });
         const counted = (id: string) =>
           new RegExp(`<pre id="${id}">(\\d+)</pre>`).exec(next.dom_html ?? '')?.[1] ?? null;
@@ -3276,13 +3265,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           ['/downloading', null],
           ['/downloading?self=300', named('/download?self')],
         ] as const) {
-          const result = await go(context, named(path), {
+          const result = await follow(context, named('/downloading/from'), named(path), {
             capture: all,
             wait: { until: 'load', extra_ms: 500 },
-            behavior: {
-              seed: SEEDS.other,
-              entry: { strategy: 'link', from_url: named('/downloading/from'), fallback: 'stop' },
-            },
+            behavior: { seed: SEEDS.other },
           });
           expect(result, path).toMatchObject({
             final_url: named(path),
@@ -3339,11 +3325,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       await withContext('saving-by-script', async (context) => {
         for (const path of ['/archive.zip?frame', '/archive.zip?blob']) {
           const began = Date.now();
-          const saved = await go(context, named(path), {
-            behavior: {
-              seed: SEEDS.other,
-              entry: { strategy: 'link', from_url: named('/downloading/from'), fallback: 'none' },
-            },
+          const saved = await follow(context, named('/downloading/from'), named(path), {
+            behavior: { seed: SEEDS.other },
           });
           expect(saved, path).toMatchObject({
             error: { code: 'aborted' },
@@ -3358,14 +3341,6 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     describe('a file the browser saves', () => {
       const FILE: CaptureOptions = { ...NO_CAPTURE, raw: true };
-      const byLink = (path: string, change: Partial<NavigateRequest> = {}) => ({
-        capture: FILE,
-        behavior: {
-          seed: SEEDS.other,
-          entry: { strategy: 'link', from_url: named(path), fallback: 'none' },
-        } satisfies BehaviorOptions,
-        ...change,
-      });
       const givenUp = async () =>
         (await (await fetch(`http://127.0.0.1:${site.port}/downloads/given-up`)).json()) as number;
       /** The files the drivers' browsers have on the disk. */
@@ -3432,7 +3407,10 @@ export function defineParitySuite(subject: ParitySubject): void {
             ['/archive.zip?frame', 'file body'],
             ['/archive.zip?blob', null],
           ] as const) {
-            const clicked = await go(context, named(link), byLink('/downloading/from'));
+            const clicked = await follow(context, named('/downloading/from'), named(link), {
+              capture: FILE,
+              behavior: { seed: SEEDS.other },
+            });
             expect(clicked, link).toMatchObject({
               error: { code: 'aborted' },
               missing: [],
@@ -3663,17 +3641,10 @@ export function defineParitySuite(subject: ParitySubject): void {
     it('comes by a click to a page it kept and the site answers `304` for as to that page, and to what a slow redirect leads to (F225, F260)', async () => {
       await withContext('clicked-late', async (context) => {
         const click = (link: string, more: Partial<NavigateRequest> = {}) =>
-          go(context, named(link), {
+          follow(context, named(`/guard/link?to=${encodeURIComponent(link)}`), named(link), {
             capture: { ...DOM, raw: true },
             timeout_ms: 30_000,
-            behavior: {
-              seed: SEEDS.other,
-              entry: {
-                strategy: 'link',
-                from_url: named(`/guard/link?to=${encodeURIComponent(link)}`),
-                fallback: 'none',
-              },
-            },
+            behavior: { seed: SEEDS.other },
             ...more,
           });
         const via = (to: string) => `/guard/redirect?to=${encodeURIComponent(to)}`;
@@ -3711,13 +3682,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           const link = how === 'straight' ? at : `/guard/redirect?to=${encodeURIComponent(at)}`;
           const from = named(`/guard/link?to=${encodeURIComponent(link)}`);
           const began = Date.now();
-          const clicked = await go(context, named(link), {
+          const clicked = await follow(context, from, named(link), {
             capture: DOM,
             timeout_ms: 30_000,
-            behavior: {
-              seed: SEEDS.other,
-              entry: { strategy: 'link', from_url: from, fallback: 'none' },
-            },
+            behavior: { seed: SEEDS.other },
           });
           expect(clicked, how).toMatchObject({
             status: 304,
@@ -3904,12 +3872,12 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('arrives through a link and through a search result, with the referer of the click', async () => {
+    it('arrives through a link of its site and of another, with the referer of the click, and typed without one', async () => {
       await withContext('entry', async (context) => {
         await site.reset();
-        const linked = await go(context, secure('/listing?page=2'), {
+        const linked = await follow(context, secure('/'), secure('/listing?page=2'), {
           capture: DOM,
-          behavior: { seed: SEEDS.other, entry: { strategy: 'link', from_url: secure('/') } },
+          behavior: { seed: SEEDS.other },
         });
         expect(linked.error).toBeNull();
         expect(linked).toMatchObject({ status: 200, final_url: secure('/listing?page=2') });
@@ -3918,10 +3886,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           profile_id: motorProfile(persona.seed).id,
           clicks: 1,
           entry: {
-            strategy: 'link',
             outcome: 'arrived',
             from_url: secure('/'),
             referer: secure('/'),
+            backs: 0,
           },
         });
         expect(linked.dom_html).toContain(`<p id="referer">${secure('/')}</p>`);
@@ -3931,196 +3899,46 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(linked.timing.ttfb_ms ?? Number.NaN).toBeLessThanOrEqual(
           linked.timing.load_ms ?? Number.NaN,
         );
-        measured('a click on a page the entry loaded', { ttfb_ms: linked.timing.ttfb_ms });
+        measured('a click on a link', { ttfb_ms: linked.timing.ttfb_ms });
         const arrived = await lastRequest('/listing?page=2');
         expect(headerOf(arrived, 'referer')).toBe(secure('/'));
         expect(headerOf(arrived, 'sec-fetch-site')).toBe('same-origin');
         expect(headerOf(arrived, 'sec-fetch-user')).toBe('?1');
         expect(headerOf(arrived, 'sec-fetch-mode')).toBe('navigate');
 
-        // A results page on another site; the result that leads to the target's host is clicked.
-        const results = named(
-          `/search?q=fixture&r=${encodeURIComponent('http://elsewhere.kage.test/landing')}&r=${encodeURIComponent(secure('/landing'))}`,
+        // A page of another site: the link to the target, not to its host.
+        const elsewhere = named(
+          `/search?q=fixture&r=${encodeURIComponent(secure('/landing'))}&r=${encodeURIComponent(secure('/landing?across'))}`,
         );
-        const searched = await go(context, secure('/landing?from=search'), {
+        const across = await follow(context, elsewhere, secure('/landing?across'), {
           capture: DOM,
-          behavior: { entry: { strategy: 'search_engine', from_url: results } },
         });
-        expect(searched.behavior?.entry).toMatchObject({
-          strategy: 'search_engine',
-          outcome: 'arrived',
-          from_url: results,
-        });
-        expect(searched).toMatchObject({ status: 200, title: 'Landing' });
-        const viaSearch = await lastRequest('/landing');
+        expect(across.behavior?.entry).toMatchObject({ outcome: 'arrived', from_url: elsewhere });
+        expect(across).toMatchObject({ status: 200, title: 'Landing' });
+        const acrossSites = await lastRequest('/landing?across');
         // Across sites the browser sends the origin only, and says so.
-        expect(headerOf(viaSearch, 'referer')).toBe(named('/'));
-        expect(headerOf(viaSearch, 'sec-fetch-site')).toBe('cross-site');
+        expect(headerOf(acrossSites, 'referer')).toBe(named('/'));
+        expect(headerOf(acrossSites, 'sec-fetch-site')).toBe('cross-site');
+        expect(await askedFor('/landing')).toEqual(['/landing?across']);
 
-        const missing = await go(context, secure('/status/404'), {
-          capture: DOM,
-          behavior: { entry: { strategy: 'link', from_url: secure('/') } },
+        // A page that shows a wall: nothing is clicked on it, nor typed after it.
+        const wall = named('/challenge/stuck');
+        await go(context, wall, { tab: 'walled', challenge_wait_ms: 1000 });
+        const walled = await go(context, secure('/landing?blocked'), {
+          tab: 'walled',
+          behavior: { entry: { from_url: wall, max_backs: 0 } },
         });
-        expect(missing.error).toMatchObject({ code: 'aborted' });
-        expect(missing.behavior?.entry).toMatchObject({ outcome: 'link_not_found', referer: null });
-        expect(missing).toMatchObject({ status: null, dom_html: null });
-
-        const fallback = await go(context, secure('/landing?fallback'), {
-          behavior: {
-            entry: {
-              strategy: 'search_engine',
-              from_url: named('/search?q=nothing'),
-              fallback: 'none',
-            },
-          },
-        });
-        expect(fallback.behavior?.entry).toMatchObject({ outcome: 'fell_back' });
-        expect(fallback).toMatchObject({ status: 200, error: null });
-        expect(headerOf(await lastRequest('/landing?fallback'), 'referer')).toBeNull();
-
-        const blocked = await go(context, secure('/landing?blocked'), {
-          behavior: { entry: { strategy: 'search_engine', from_url: named('/challenge/stuck') } },
-        });
-        expect(blocked.behavior?.entry).toMatchObject({ outcome: 'blocked' });
-        expect(blocked.error).toMatchObject({ code: 'aborted' });
-
-        // `none` and `direct` are one thing on the wire: a typed navigation.
-        const direct = await go(context, secure('/landing?direct'), {
-          behavior: { entry: { strategy: 'direct' } },
-        });
-        expect(direct.behavior?.entry).toMatchObject({ strategy: 'direct', outcome: 'arrived' });
-        expect(headerOf(await lastRequest('/landing?direct'), 'referer')).toBeNull();
-        expect(headerOf(await lastRequest('/landing?direct'), 'sec-fetch-site')).toBe('none');
-      });
-    });
-
-    it('clicks on a page it loaded to start from as on the page that is open: over two lines, not under a cover or for another tab, and no page of a page that answers itself or of a file', async () => {
-      await withContext('entry-odd', async (context) => {
-        const odd = (run: string) => secure(`/leave/odd?run=${run}`);
-        const enter = async (
-          run: string,
-          landing: string,
-          fallback: 'stop' | 'none' = 'stop',
-          seed: string = SEEDS.first,
-        ) => {
-          await site.reset();
-          const began = Date.now();
-          // In the reader's tab, which `left` leaves by a navigation (F96).
-          const result = await go(context, secure(landing), {
-            tab: 'crawl',
-            behavior: { seed, entry: { strategy: 'link', from_url: odd(run), fallback } },
-          });
-          return { result, took: Date.now() - began };
-        };
-        /** Leaves the page, so that it says what it saw. */
-        const left = async (run: string) => {
-          await go(context, secure('/landing?from=elsewhere'), { tab: 'crawl' });
-          return leaveReport(run);
-        };
-
-        // A link that runs over the end of a line is clicked on one of its
-        // lines, not in the rectangle around them, which holds other text;
-        // wherever on it the hand of either seed aims.
-        for (const seed of [SEEDS.first, SEEDS.other]) {
-          const wrapped = await enter('wrapped', '/landing?from=wrapped', 'stop', seed);
-          expect(wrapped.result.error, seed).toBeNull();
-          expect(wrapped.result.behavior?.entry, seed).toMatchObject({
-            outcome: 'arrived',
-            from_url: odd('wrapped'),
-            referer: odd('wrapped'),
-          });
-          expect(pressesOf(await leaveReport('wrapped')), seed).toEqual([
-            ['mousedown', true, 'wrapped'],
-            ['mouseup', true, 'wrapped'],
-            ['click', true, 'wrapped'],
-          ]);
-        }
-
-        // Something lies over the link: the hand goes there and does not click.
-        const covered = await enter('covered', '/landing?from=covered');
-        expect(covered.result.error).toMatchObject({ code: 'aborted' });
-        expect(covered.result.behavior).toMatchObject({
+        expect(walled.behavior).toMatchObject({
           clicks: 0,
-          entry: { outcome: 'link_not_found', referer: null },
+          entry: { outcome: 'blocked', referer: null, backs: null },
         });
-        expect(await askedFor('/landing?from=covered')).toEqual([]);
-        expect(pressesOf(await left('covered'))).toEqual([]);
+        expect(walled).toMatchObject({ error: { code: 'aborted' }, status: null, dom_html: null });
+        expect(await askedFor('/landing?blocked')).toEqual([]);
 
-        // A link that opens another tab is none for this one: no tab is opened.
-        const otherTab = await enter('tab', '/landing?from=tab');
-        expect(otherTab.result.error).toMatchObject({ code: 'aborted' });
-        expect(otherTab.result.behavior).toMatchObject({
-          clicks: 0,
-          moves: 0,
-          entry: { outcome: 'link_not_found' },
-        });
-        expect(await askedFor('/landing?from=tab')).toEqual([]);
-        expect(pressesOf(await left('tab'))).toEqual([]);
-
-        // A page that answers the click itself: no page came of it, and the
-        // wait for one ends soon, not after the quarter minute a document is
-        // given (the request itself is shorter than that). With the fallback
-        // the address is then typed.
-        const soft = await enter('soft', '/landing?from=soft');
-        expect(soft.result.error).toMatchObject({ code: 'aborted' });
-        expect(soft.result.behavior).toMatchObject({
-          clicks: 1,
-          entry: { outcome: 'link_not_found', referer: null },
-        });
-        expect(soft.took).toBeLessThan(15_000);
-        expect(await askedFor('/landing?from=soft')).toEqual([]);
-        expect(pressesOf(await left('soft')).at(-1)).toEqual(['click', true, 'soft']);
-        const softTyped = await enter('soft-typed', '/landing?from=soft', 'none');
-        expect(softTyped.result).toMatchObject({ status: 200, error: null, title: 'Landing' });
-        expect(softTyped.result.behavior?.entry).toMatchObject({ outcome: 'fell_back' });
-        expect(await askedFor('/landing?from=soft')).toEqual(['/landing?from=soft']);
-        measured('a link the page answers itself, on a page the entry loaded', {
-          took_ms: soft.took,
-        });
-
-        // A link the browser answers by saving a file: the result is of no
-        // page, not of the page that was open under the address of the file,
-        // and nothing is typed after it, whatever the fallback says.
-
-        // A link the site answers with no content (204, 205): the answer's
-        // status is the result's, the page was come to by the click, no
-        // file was saved, and the click's wait ends at once (crawl-02: no
-        // status and `download`).
-        for (const status of [204, 205]) {
-          const empty = await enter(`nc${status}`, `/no-content?status=${status}`, 'none');
-          expect(empty.result.error, String(status)).toMatchObject({ code: 'aborted' });
-          expect(empty.result.status, String(status)).toBe(status);
-          // The answer's address, and nothing of the page the tab still
-          // shows: not its address, title or document.
-          expect(empty.result, String(status)).toMatchObject({
-            final_url: secure(`/no-content?status=${status}`),
-            title: null,
-            dom_html: null,
-          });
-          expect(empty.result.behavior, String(status)).toMatchObject({
-            clicks: 1,
-            entry: { outcome: 'arrived', referer: odd(`nc${status}`) },
-          });
-          expect(empty.took, String(status)).toBeLessThan(10_000);
-          expect(await askedFor('/no-content'), String(status)).toEqual([
-            `/no-content?status=${status}`,
-          ]);
-        }
-
-        const file = await enter('file', '/download?from=odd', 'none');
-        expect(file.result.error).toMatchObject({ code: 'aborted' });
-        expect(file.result).toMatchObject({
-          download: { file_name: 'file.bin' },
-          title: null,
-          final_url: secure('/download?from=odd'),
-        });
-        expect(file.result.behavior).toMatchObject({ clicks: 1, entry: null });
-        // The download ends the click at once, whatever the driver reports
-        // of its response; Chrome waited out the budget before (F120).
-        expect(file.took).toBeLessThan(15_000);
-        expect(await askedFor('/download')).toEqual(['/download?from=odd']);
-        expect(headerOf(await lastRequest('/download?from=odd'), 'referer')).toBe(odd('file'));
-        expect(pressesOf(await left('file')).at(-1)).toEqual(['click', true, 'file']);
+        const typed = await go(context, secure('/landing?typed'), { behavior: {} });
+        expect(typed).toMatchObject({ error: null, behavior: { entry: null } });
+        expect(headerOf(await lastRequest('/landing?typed'), 'referer')).toBeNull();
+        expect(headerOf(await lastRequest('/landing?typed'), 'sec-fetch-site')).toBe('none');
       });
     });
 
@@ -4173,7 +3991,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             capture: DOM,
             behavior: {
               seed: SEEDS.other,
-              entry: { strategy: 'link', from_url: leave, from_open_page: true },
+              entry: { from_url: leave, max_backs: 0 },
             },
           });
           expect(next.error, run).toBeNull();
@@ -4183,7 +4001,6 @@ export function defineParitySuite(subject: ParitySubject): void {
             clicks: 1,
             keys: 0,
             entry: {
-              strategy: 'link',
               outcome: 'arrived',
               from_url: leave,
               referer: leave,
@@ -4268,7 +4085,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           capture: DOM,
           behavior: {
             seed: SEEDS.other,
-            entry: { strategy: 'link', from_url: leave, from_open_page: true },
+            entry: { from_url: leave, max_backs: 0 },
           },
         });
         expect(next.error).toBeNull();
@@ -4276,7 +4093,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(next.behavior).toMatchObject({
           clicks: 1,
           keys: 0,
-          entry: { strategy: 'link', outcome: 'arrived', referer: leave, backs: 0 },
+          entry: { outcome: 'arrived', referer: leave, backs: 0 },
         });
         // The wheel went back up, and the press and the click were on the
         // link itself.
@@ -4320,7 +4137,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           capture: DOM,
           behavior: {
             seed: SEEDS.other,
-            entry: { strategy: 'link', from_url: edge, from_open_page: true },
+            entry: { from_url: edge, max_backs: 0 },
           },
         });
         expect(next.error).toBeNull();
@@ -4328,7 +4145,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(next.behavior).toMatchObject({
           clicks: 1,
           keys: 0,
-          entry: { strategy: 'link', outcome: 'arrived', referer: edge, backs: 0 },
+          entry: { outcome: 'arrived', referer: edge, backs: 0 },
         });
         const left = await leaveReport('edge');
         expect(pressesOf(left)).toEqual([
@@ -4346,12 +4163,7 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('goes back in the tab to the page that holds the link and clicks there, at no cost to the site', async () => {
       const articles = secure('/site/articles');
-      const from = (page: string, backs?: number) => ({
-        strategy: 'link' as const,
-        from_url: page,
-        from_open_page: true,
-        ...(backs === undefined ? {} : { max_backs: backs }),
-      });
+      const from = (page: string, backs = 0): Entry => ({ from_url: page, max_backs: backs });
       await withContext('back-click', async (context) => {
         await site.reset();
         // The pages of one crawl share the tab the crawl names (F96).
@@ -4388,7 +4200,6 @@ export function defineParitySuite(subject: ParitySubject): void {
           clicks: 1,
           keys: 2,
           entry: {
-            strategy: 'link',
             outcome: 'arrived',
             from_url: articles,
             referer: articles,
@@ -4454,23 +4265,24 @@ export function defineParitySuite(subject: ParitySubject): void {
           tab,
           behavior: { seed: SEEDS.other, entry: from(articles, 1) },
         });
-        expect(tooFar.error).toMatchObject({ code: 'aborted' });
+        expect(tooFar.error).toBeNull();
         expect(tooFar.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
           moves: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: null },
         });
-        expect(await askedFor('/site/')).toEqual(before);
-        // The tab is where it was: a link of the page that was open is still a link of the open page.
+        expect(await askedFor('/site/')).toEqual([...before, '/site/dup-1']);
+        // The tab went nowhere before the address was typed: the page that
+        // was open is one entry back.
         const still = await go(context, secure('/site/private'), {
           tab,
-          behavior: { seed: SEEDS.first, entry: from(secure('/site/about')) },
+          behavior: { seed: SEEDS.first, entry: from(secure('/site/about'), 1) },
         });
         expect(still.behavior?.entry).toMatchObject({
           outcome: 'arrived',
           referer: secure('/site/about'),
-          backs: 0,
+          backs: 1,
         });
       });
 
@@ -4497,64 +4309,36 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('types the address when the tab does not hold the page, or the page no link, and only when it may', async () => {
+    it('types the address when the tab does not hold the page, or the page no link', async () => {
       const a = secure('/site/a');
       const b = secure('/site/b');
       const notes = secure('/site/a/notes');
-      const from = (page: string, more: Partial<Entry> = {}) => ({
-        strategy: 'link' as const,
-        from_url: page,
-        from_open_page: true,
-        ...more,
-      });
+      const from = (page: string, backs = 0): Entry => ({ from_url: page, max_backs: backs });
       await withContext('open-missing', async (context) => {
         await site.reset();
         // The pages of one crawl share the tab the crawl names (F96).
         const tab = 'crawl';
         expect((await go(context, a, { tab })).error).toBeNull();
 
-        // The tab never showed the listing. Nothing is loaded, nothing
-        // moves, and the result is of no page.
-        const stopped = await go(context, b, {
-          tab,
-          capture: { ...DOM, links: true },
-          behavior: { seed: SEEDS.first, entry: from(secure('/site/articles'), { max_backs: 3 }) },
-        });
-        expect(stopped.error).toMatchObject({ code: 'aborted' });
-        expect(stopped.behavior).toMatchObject({
-          clicks: 0,
-          keys: 0,
-          moves: 0,
-          entry: {
-            strategy: 'link',
-            outcome: 'link_not_found',
-            from_url: secure('/site/articles'),
-            referer: null,
-            backs: null,
-          },
-        });
-        expect(stopped).toMatchObject({
-          status: null,
-          dom_html: null,
-          links: null,
-          links_truncated: false,
-        });
-        expect(await askedFor('/site/')).toEqual(['/site/a']);
-
-        // Told to, it types the address: on the wire a typed navigation like any other.
+        // The tab never showed the listing. Nothing moves, and the address
+        // is typed: on the wire a typed navigation like any other.
         const typed = await go(context, b, {
           tab,
-          behavior: {
-            seed: SEEDS.first,
-            entry: from(secure('/site/articles'), { max_backs: 3, fallback: 'none' }),
-          },
+          behavior: { seed: SEEDS.first, entry: from(secure('/site/articles'), 3) },
         });
         expect(typed).toMatchObject({ status: 200, error: null, final_url: b });
         expect(typed.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'fell_back', referer: null, backs: null },
+          moves: 0,
+          entry: {
+            outcome: 'fell_back',
+            from_url: secure('/site/articles'),
+            referer: null,
+            backs: null,
+          },
         });
+        expect(await askedFor('/site/')).toEqual(['/site/a', '/site/b']);
         const request = await lastRequest('/site/b');
         expect(headerOf(request, 'referer')).toBeNull();
         expect(headerOf(request, 'sec-fetch-site')).toBe('none');
@@ -4562,28 +4346,17 @@ export function defineParitySuite(subject: ParitySubject): void {
 
         // The page that links to the notes is one entry back, and nobody
         // said the persona may go back: it does not.
-        const before = await askedFor('/site/');
         const stayed = await go(context, notes, {
           tab,
           behavior: { seed: SEEDS.first, entry: from(a) },
         });
-        expect(stayed.error).toMatchObject({ code: 'aborted' });
+        expect(stayed.error).toBeNull();
         expect(stayed.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'link_not_found', backs: null },
+          entry: { outcome: 'fell_back', backs: null },
         });
-        expect(await askedFor('/site/')).toEqual(before);
-        // Allowed one entry, it goes: the page was there all along.
-        const went = await go(context, notes, {
-          tab,
-          behavior: { seed: SEEDS.first, entry: from(a, { max_backs: 1 }) },
-        });
-        expect(went.behavior).toMatchObject({
-          clicks: 1,
-          keys: 2,
-          entry: { outcome: 'arrived', referer: a, backs: 1 },
-        });
+        expect(headerOf(await lastRequest('/site/a/notes'), 'referer')).toBeNull();
 
         // The open page is the page named, and holds no link to the target.
         const tall = secure('/site/tall');
@@ -4591,34 +4364,27 @@ export function defineParitySuite(subject: ParitySubject): void {
           tab,
           behavior: { seed: SEEDS.first, entry: from(notes) },
         });
-        expect(linkless.error).toMatchObject({ code: 'aborted' });
+        expect(linkless).toMatchObject({ status: 200, error: null });
         expect(linkless.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: 0 },
+          entry: { outcome: 'fell_back', referer: null, backs: 0 },
         });
-        expect(await askedFor('/site/tall')).toEqual([]);
-        const typedOn = await go(context, tall, {
-          tab,
-          behavior: { seed: SEEDS.first, entry: from(notes, { fallback: 'none' }) },
-        });
-        expect(typedOn).toMatchObject({ status: 200, error: null });
-        expect(typedOn.behavior?.entry).toMatchObject({ outcome: 'fell_back', backs: 0 });
         expect(headerOf(await lastRequest('/site/tall'), 'referer')).toBeNull();
         expect(headerOf(await lastRequest('/site/tall'), 'sec-fetch-site')).toBe('none');
 
-        // A page two entries back that holds no link to the target either:
+        // A page three entries back that holds no link to the target either:
         // the persona goes back to it, finds none, and types.
         const third = secure('/site/c');
         const afterBack = await go(context, third, {
           tab,
-          behavior: { seed: SEEDS.first, entry: from(a, { max_backs: 3, fallback: 'none' }) },
+          behavior: { seed: SEEDS.first, entry: from(a, 3) },
         });
         expect(afterBack).toMatchObject({ status: 200, error: null, title: 'The third article' });
         expect(afterBack.behavior).toMatchObject({
           clicks: 0,
-          keys: 4,
-          entry: { outcome: 'fell_back', referer: null, backs: 2 },
+          keys: 6,
+          entry: { outcome: 'fell_back', referer: null, backs: 3 },
         });
         expect(headerOf(await lastRequest('/site/c'), 'referer')).toBeNull();
         expect(headerOf(await lastRequest('/site/c'), 'sec-fetch-site')).toBe('none');
@@ -4636,11 +4402,7 @@ export function defineParitySuite(subject: ParitySubject): void {
     it('does not click what its reader could not, and calls no page what is none: links under something else, for another tab, answered by the page itself, to a file', async () => {
       await withContext('open-odd', async (context) => {
         const odd = (run: string) => secure(`/leave/odd?run=${run}`);
-        const attempt = async (
-          run: string,
-          landing: string,
-          fallback: 'stop' | 'none' = 'stop',
-        ) => {
+        const attempt = async (run: string, landing: string, seed: string = SEEDS.first) => {
           await site.reset();
           // A bare load: until the entry, the page sees no hand at all. The
           // two are a crawl's, in the tab it names (F96).
@@ -4648,94 +4410,88 @@ export function defineParitySuite(subject: ParitySubject): void {
           const began = Date.now();
           const result = await go(context, secure(landing), {
             tab: 'crawl',
-            behavior: {
-              seed: SEEDS.first,
-              entry: { strategy: 'link', from_url: odd(run), from_open_page: true, fallback },
-            },
+            behavior: { seed, entry: { from_url: odd(run), max_backs: 0 } },
           });
           return { result, took: Date.now() - began };
         };
-        /** Leaves the page, so that it says what it saw. */
-        const left = async (run: string) => {
-          await go(context, secure('/landing?from=elsewhere'), { tab: 'crawl' });
-          return leaveReport(run);
+        /** That the address was typed after all, once. */
+        const typedOnce = async (landing: string) => {
+          expect(await askedFor(landing)).toEqual([landing]);
+          expect(headerOf(await lastRequest(landing), 'referer')).toBeNull();
+          expect(headerOf(await lastRequest(landing), 'sec-fetch-site')).toBe('none');
         };
 
         // A link that runs over the end of a line is clicked on one of its
-        // lines, not in the rectangle around them, which holds other text.
-        const wrapped = await attempt('wrapped', '/landing?from=wrapped');
-        expect(wrapped.result.error).toBeNull();
-        expect(wrapped.result.behavior?.entry).toMatchObject({ outcome: 'arrived', backs: 0 });
-        expect(pressesOf(await leaveReport('wrapped'))).toEqual([
-          ['mousedown', true, 'wrapped'],
-          ['mouseup', true, 'wrapped'],
-          ['click', true, 'wrapped'],
-        ]);
+        // lines, not in the rectangle around them, which holds other text;
+        // wherever on it the hand of either seed aims.
+        for (const seed of [SEEDS.first, SEEDS.other]) {
+          const wrapped = await attempt('wrapped', '/landing?from=wrapped', seed);
+          expect(wrapped.result.error, seed).toBeNull();
+          expect(wrapped.result.behavior?.entry, seed).toMatchObject({
+            outcome: 'arrived',
+            referer: odd('wrapped'),
+            backs: 0,
+          });
+          expect(pressesOf(await leaveReport('wrapped')), seed).toEqual([
+            ['mousedown', true, 'wrapped'],
+            ['mouseup', true, 'wrapped'],
+            ['click', true, 'wrapped'],
+          ]);
+        }
 
         // Something lies over the link. The hand goes there, sees that it
         // would click something else, and does not click.
         const covered = await attempt('covered', '/landing?from=covered');
-        expect(covered.result.error).toMatchObject({ code: 'aborted' });
+        expect(covered.result.error).toBeNull();
         expect(covered.result.behavior).toMatchObject({
           clicks: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: null },
         });
         expect(covered.result.behavior?.moves).toBeGreaterThan(0);
-        expect(await askedFor('/landing?from=covered')).toEqual([]);
-        const underCover = await left('covered');
+        await typedOnce('/landing?from=covered');
+        const underCover = await leaveReport('covered');
         expect(pressesOf(underCover)).toEqual([]);
         expect(underCover.moves).toBeGreaterThan(5);
 
         // A link that opens another tab is none for this one: the hand
         // stays where it is, and no tab is opened.
         const otherTab = await attempt('tab', '/landing?from=tab');
-        expect(otherTab.result.error).toMatchObject({ code: 'aborted' });
+        expect(otherTab.result.error).toBeNull();
         expect(otherTab.result.behavior).toMatchObject({
           clicks: 0,
           moves: 0,
-          entry: { outcome: 'link_not_found' },
+          entry: { outcome: 'fell_back' },
         });
-        expect(await askedFor('/landing?from=tab')).toEqual([]);
-        expect(pressesOf(await left('tab'))).toEqual([]);
+        await typedOnce('/landing?from=tab');
+        expect(pressesOf(await leaveReport('tab'))).toEqual([]);
 
         // A page that answers the click itself, with another address and
         // no document. The click was a click; no page came of it, and the
         // wait for one ends soon, not after the quarter minute a document
-        // is given.
+        // is given. The address is typed then.
         const soft = await attempt('soft', '/landing?from=soft');
-        expect(soft.result.error).toMatchObject({ code: 'aborted' });
+        expect(soft.result).toMatchObject({ status: 200, error: null, title: 'Landing' });
         expect(soft.result.behavior).toMatchObject({
           clicks: 1,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: null },
         });
         expect(soft.took).toBeLessThan(10_000);
-        expect(await askedFor('/landing?from=soft')).toEqual([]);
-        expect(pressesOf(await left('soft')).at(-1)).toEqual(['click', true, 'soft']);
+        await typedOnce('/landing?from=soft');
+        expect(pressesOf(await leaveReport('soft')).at(-1)).toEqual(['click', true, 'soft']);
         measured('a link the page answers itself', { took_ms: soft.took });
-
-        // With the fallback the address is typed: the site is asked for the
-        // document once.
-        const softTyped = await attempt('soft-typed', '/landing?from=soft', 'none');
-        expect(softTyped.result).toMatchObject({ status: 200, error: null, title: 'Landing' });
-        expect(softTyped.result.behavior?.entry).toMatchObject({
-          outcome: 'fell_back',
-          backs: null,
-        });
-        expect(await askedFor('/landing?from=soft')).toEqual(['/landing?from=soft']);
-        expect(headerOf(await lastRequest('/landing?from=soft'), 'sec-fetch-site')).toBe('none');
 
         // A link the browser answers by saving a file. The click was a
         // click and was answered, and the page that was open is still the
         // page: the result is of no page, not of that one under the
         // address of the file (which is what both drivers report). Nothing
-        // is typed after it either, whatever the fallback says.
+        // is typed after it either.
 
         // A link the site answers with no content (204, 205): the answer's
         // status is the result's, the page was come to by the click, no
         // file was saved, and the click's wait ends at once (crawl-02: no
         // status and `download`).
         for (const status of [204, 205]) {
-          const empty = await attempt(`nc${status}`, `/no-content?status=${status}`, 'none');
+          const empty = await attempt(`nc${status}`, `/no-content?status=${status}`);
           expect(empty.result.error, String(status)).toMatchObject({ code: 'aborted' });
           expect(empty.result.status, String(status)).toBe(status);
           // The answer's address, and nothing of the page the tab still
@@ -4747,7 +4503,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(empty.result.behavior, String(status)).toMatchObject({
             clicks: 1,
-            entry: { outcome: 'arrived', backs: 0 },
+            entry: { outcome: 'arrived', referer: odd(`nc${status}`), backs: 0 },
           });
           expect(empty.took, String(status)).toBeLessThan(10_000);
           expect(await askedFor('/no-content'), String(status)).toEqual([
@@ -4760,25 +4516,16 @@ export function defineParitySuite(subject: ParitySubject): void {
         // budget, and the item failed `timeout` (crawl-02).
         await site.reset();
         expect((await go(context, odd('back'), { tab: 'crawl' })).error).toBeNull();
-        const fromOdd = (fallback: 'stop' | 'none') => ({
-          seed: SEEDS.first,
-          entry: {
-            strategy: 'link' as const,
-            from_url: odd('back'),
-            from_open_page: true,
-            max_backs: 3,
-            fallback,
-          },
-        });
+        const fromOdd = { seed: SEEDS.first, entry: { from_url: odd('back'), max_backs: 3 } };
         const away = await go(context, secure('/landing?from=wrapped'), {
           tab: 'crawl',
-          behavior: fromOdd('stop'),
+          behavior: fromOdd,
         });
         expect(away.error).toBeNull();
         const backBegan = Date.now();
         const back = await go(context, secure('/no-content?status=204'), {
           tab: 'crawl',
-          behavior: fromOdd('none'),
+          behavior: fromOdd,
         });
         expect(back.error).toMatchObject({ code: 'aborted' });
         expect(back.status).toBe(204);
@@ -4794,15 +4541,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const viaBegan = Date.now();
         const via = await go(context, secure('/no-content/after-redirect?delay=600'), {
           tab: 'crawl',
-          behavior: {
-            seed: SEEDS.first,
-            entry: {
-              strategy: 'link',
-              from_url: odd('via'),
-              from_open_page: true,
-              fallback: 'none',
-            },
-          },
+          behavior: { seed: SEEDS.first, entry: { from_url: odd('via'), max_backs: 0 } },
         });
         expect(via.error).toMatchObject({ code: 'aborted' });
         expect(via).toMatchObject({
@@ -4821,25 +4560,19 @@ export function defineParitySuite(subject: ParitySubject): void {
         // load of the redirect's target until the budget.
         await site.reset();
         expect((await go(context, odd('viaback'), { tab: 'crawl' })).error).toBeNull();
-        const fromViaBack = (fallback: 'stop' | 'none') => ({
+        const fromViaBack = {
           seed: SEEDS.first,
-          entry: {
-            strategy: 'link' as const,
-            from_url: odd('viaback'),
-            from_open_page: true,
-            max_backs: 3,
-            fallback,
-          },
-        });
+          entry: { from_url: odd('viaback'), max_backs: 3 },
+        };
         const awayAgain = await go(context, secure('/landing?from=wrapped'), {
           tab: 'crawl',
-          behavior: fromViaBack('stop'),
+          behavior: fromViaBack,
         });
         expect(awayAgain.error).toBeNull();
         const viaBackBegan = Date.now();
         const viaBack = await go(context, secure('/no-content/after-redirect?delay=600'), {
           tab: 'crawl',
-          behavior: fromViaBack('none'),
+          behavior: fromViaBack,
         });
         expect(viaBack.error).toMatchObject({ code: 'aborted' });
         expect(viaBack).toMatchObject({
@@ -4853,7 +4586,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
         expect(Date.now() - viaBackBegan).toBeLessThan(15_000);
 
-        const file = await attempt('file', '/download?from=odd', 'none');
+        const file = await attempt('file', '/download?from=odd');
         expect(file.result.error).toMatchObject({ code: 'aborted' });
         expect(file.result).toMatchObject({
           download: { file_name: 'file.bin' },
@@ -4866,7 +4599,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(file.took).toBeLessThan(15_000);
         expect(await askedFor('/download')).toEqual(['/download?from=odd']);
         expect(headerOf(await lastRequest('/download?from=odd'), 'referer')).toBe(odd('file'));
-        expect(pressesOf(await left('file')).at(-1)).toEqual(['click', true, 'file']);
+        // Left, the page says what it saw.
+        await go(context, secure('/landing?from=elsewhere'), { tab: 'crawl' });
+        expect(pressesOf(await leaveReport('file')).at(-1)).toEqual(['click', true, 'file']);
       });
     });
 
@@ -6715,9 +6450,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         await withContext(`pending-plain-${how}`, async (context) => {
           await site.reset();
           // The link to the page opens a tab too, as a pop-under does.
-          const entry = { strategy: 'link' as const, from_url: named(opens(how, '/held')) };
-          const result = await go(context, named('/landing'), {
-            behavior: { seed: SEEDS.first, entry },
+          const result = await follow(context, named(opens(how, '/held')), named('/landing'), {
+            behavior: { seed: SEEDS.first },
           });
           expect(result).toMatchObject({ error: null, final_url: named('/landing') });
           expect([how, await tabsOf(context)]).toEqual([how, [named('/landing')]]);
@@ -6734,13 +6468,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           // A page that counts what reaches it.
           const tall = named('/input/keys');
           const from = named(`${opens(how, '/held')}&next=/input/keys`);
-          const result = await go(context, tall, {
-            capture: { ...NO_CAPTURE, dom: true },
-            behavior: {
-              seed: SEEDS.first,
-              scroll_depth: 0.8,
-              entry: { strategy: 'link', from_url: from },
-            },
+          const result = await follow(context, from, tall, {
+            capture: DOM,
+            behavior: { seed: SEEDS.first, scroll_depth: 0.8 },
           });
           expect(result).toMatchObject({ error: null, final_url: tall });
           expect([how, result.behavior?.entry?.outcome]).toEqual([how, 'arrived']);
@@ -7339,10 +7069,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         const visit = { tab: 'reading', dwell_ms: 600, behavior };
         const chooses = (run: string, on: string) =>
           secure(`/chooses?what=file&run=${run}&on=${encodeURIComponent(on)}`);
-        // The link of a page the visit loads first, and of the one a visit
-        // before it left open; and an answer to a consent dialog that opens
-        // the window itself.
-        for (const how of ['loaded', 'open', 'answer']) {
+        // The link of the page a visit before it left open; and an answer to
+        // a consent dialog that opens the window itself.
+        for (const how of ['open', 'answer']) {
           await withContext(`visit-dialog-${how}`, async (context) => {
             await site.reset();
             const picks = how === 'answer' ? '&picks' : '';
@@ -7355,11 +7084,7 @@ export function defineParitySuite(subject: ParitySubject): void {
               ...visit,
               behavior: {
                 ...behavior,
-                ...(how === 'answer'
-                  ? {}
-                  : {
-                      entry: { strategy: 'link', from_url: from, from_open_page: how === 'open' },
-                    }),
+                ...(how === 'answer' ? {} : { entry: { from_url: from, max_backs: 0 } }),
               },
             });
             const reports = (await site.reports()).filter(
@@ -7409,17 +7134,14 @@ export function defineParitySuite(subject: ParitySubject): void {
               heard[how] = await told();
               return;
             }
-            const by = (from: string, open: boolean) => ({
+            const by = (from: string) => ({
               ...visit,
-              behavior: {
-                ...plain,
-                scroll_depth: 0,
-                entry: { strategy: 'link' as const, from_url: from, from_open_page: open },
-              },
+              behavior: { ...plain, scroll_depth: 0, entry: { from_url: from, max_backs: 0 } },
             });
-            const one = await go(context, second, by(first, false));
+            await go(context, first, { tab: 'reading' });
+            const one = await go(context, second, by(first));
             heard[how] = await told();
-            const two = await go(context, secure('/landing'), by(second, true));
+            const two = await go(context, secure('/landing'), by(second));
             const which = JSON.stringify([one.behavior, two.error, two.behavior]);
             expect(one.behavior?.entry?.outcome, which).toBe('arrived');
             expect(two.behavior?.entry?.outcome, which).toBe('arrived');
@@ -9065,14 +8787,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         // A crawl's pages share the tab the crawl names: its next page is a
         // click on the page it left open. A request that names no tab comes
         // between, and the crawl finds its pages gone: nothing of them is
-        // in the tab any more, and nothing moves.
+        // in the tab any more, nothing moves, and the address is typed.
         const articles = secure('/site/articles');
-        const from = {
-          strategy: 'link' as const,
-          from_url: articles,
-          from_open_page: true,
-          max_backs: 3,
-        };
+        const from = { from_url: articles, max_backs: 3 };
         expect((await go(context, articles, { tab: 'crawl' })).error).toBeNull();
         const clicked = await go(context, secure('/site/a'), {
           tab: 'crawl',
@@ -9089,14 +8806,14 @@ export function defineParitySuite(subject: ParitySubject): void {
           tab: 'crawl',
           behavior: { seed: SEEDS.first, entry: from },
         });
-        expect(lost.error).toMatchObject({ code: 'aborted' });
+        expect(lost.error).toBeNull();
         expect(lost.behavior).toMatchObject({
           clicks: 0,
           keys: 0,
           moves: 0,
-          entry: { outcome: 'link_not_found', referer: null, backs: null },
+          entry: { outcome: 'fell_back', referer: null, backs: null },
         });
-        expect(await askedFor('/site/b')).toEqual([]);
+        expect(headerOf(await lastRequest('/site/b'), 'referer')).toBeNull();
       });
     });
 

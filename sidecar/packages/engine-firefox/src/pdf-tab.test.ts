@@ -443,7 +443,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
   });
 
   /** A page of a crawl come to by a click, which also opened a tab that has not answered. */
-  const clickedPage = async (behavior: object = { entry: { strategy: 'link' } }) => {
+  const clickedPage = async (behavior: object = { entry: {} }) => {
     context.onOpenedTab(() => undefined);
     await run(false, true, 'job');
     Object.assign(context, {
