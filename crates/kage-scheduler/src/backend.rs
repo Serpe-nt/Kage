@@ -19,7 +19,7 @@ use kage_core::domain::{
     Attempt, CoolingReason, DomainBreaker, Exit, FetchRecord, Persona, PersonaDomainState,
     PersonaState, Proxy, ProxyProviderKind, ProxyState, RequestRecord,
 };
-use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
+use kage_core::ids::{ApiKeyId, AttemptId, PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
@@ -90,27 +90,17 @@ pub trait Backend: Send + Sync + fmt::Debug {
         at: DateTime<Utc>,
     ) -> Result<Dispatched, SchedulerError>;
 
-    /// Counts a page of `domain` that a persona was led to and has read,
-    /// as [`Self::dispatched`] counts one it asks for: written of an answer,
-    /// so it waits longer for a locked table (F365).
+    /// Counts a page of `domain` that a persona was led to and has read in an
+    /// attempt, given with the moment it ended: once for each attempt, whoever
+    /// counts it and however late. Looked at and counted in one step, so that
+    /// two workers count it once also when they do at the same moment (F386,
+    /// F396). Written of an answer, so it waits longer for a locked table
+    /// (F365).
     async fn led(
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError>;
-
-    /// Counts a page of `domain` that a persona read at `at` in an attempt
-    /// that began at `since`, unless the domain has seen it since then: the
-    /// page was counted when the attempt was made, or by another worker.
-    /// Looked at and counted in one step, so that two workers that take the
-    /// same attempt up at once count its page once (F386).
-    async fn read_since(
-        &self,
-        persona: PersonaId,
-        domain: &str,
-        since: DateTime<Utc>,
-        at: DateTime<Utc>,
+        attempt: (AttemptId, DateTime<Utc>),
     ) -> Result<(), SchedulerError>;
 
     /// Takes back the request [`Self::dispatched`] counted at `at` for an
@@ -170,6 +160,10 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// a page a flow captured. What is written of an answer waits longer for
     /// a locked table than what comes before one (F365).
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
+
+    /// Since when the flow of a request may have acted, when it may have
+    /// (F388): written by whoever let it, before it did.
+    async fn acted_at(&self, request: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError>;
 
     /// Stores a finished attempt.
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError>;
@@ -491,12 +485,12 @@ impl Backend for StoreBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
+        (attempt, at): (AttemptId, DateTime<Utc>),
     ) -> Result<(), SchedulerError> {
-        let today = self.day_of(persona, at).await?;
+        let day = self.day_of(persona, at).await?;
         self.store
             .persona_domain_state()
-            .settle(persona, domain, |state| state.record_request(at, today))
+            .settle(persona, domain, |state| state.record_led(attempt, at, day))
             .await?;
         Ok(())
     }
@@ -528,25 +522,6 @@ impl Backend for StoreBackend {
             }
         };
         Ok(Dispatched { before, admission })
-    }
-
-    async fn read_since(
-        &self,
-        persona: PersonaId,
-        domain: &str,
-        since: DateTime<Utc>,
-        at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError> {
-        let today = self.day_of(persona, at).await?;
-        self.store
-            .persona_domain_state()
-            .modify(persona, domain, |state| {
-                if state.last_request_at.is_none_or(|last| last < since) {
-                    state.record_request(at, today);
-                }
-            })
-            .await?;
-        Ok(())
     }
 
     async fn record_outcome(
@@ -613,6 +588,10 @@ impl Backend for StoreBackend {
 
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
         Ok(self.store.requests().insert_answered(request).await?)
+    }
+
+    async fn acted_at(&self, request: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+        Ok(self.store.requests().acted_at(request).await?)
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

@@ -2617,25 +2617,25 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     // One whose job was taken over may not let it act.
     let refused = requests.mark_acted(request.id, old, start).await;
     assert!(refused.unwrap_err().is_lease_lost());
-    assert!(!requests.has_acted(request.id).await.unwrap());
+    assert!(requests.acted_at(request.id).await.unwrap().is_none());
     // Nor does the lease of a job speak for a request that is not the job's.
     assert!(!requests.mark_acted(alone.id, new, start).await.unwrap());
     assert!(!requests.mark_acted(request.id, None, start).await.unwrap());
 
     assert!(requests.mark_acted(request.id, new, start).await.unwrap());
-    assert!(requests.has_acted(request.id).await.unwrap());
+    assert!(requests.acted_at(request.id).await.unwrap().is_some());
     // Marked before: a second run is not let act.
     assert!(!requests.mark_acted(request.id, new, start).await.unwrap());
 
     let refused = requests.unmark_acted(request.id, old, start).await;
     assert!(refused.unwrap_err().is_lease_lost());
-    assert!(requests.has_acted(request.id).await.unwrap());
+    assert!(requests.acted_at(request.id).await.unwrap().is_some());
     // The mark of another run stays.
     let other = start + Duration::milliseconds(1);
     requests.unmark_acted(request.id, new, other).await.unwrap();
-    assert!(requests.has_acted(request.id).await.unwrap());
+    assert!(requests.acted_at(request.id).await.unwrap().is_some());
     requests.unmark_acted(request.id, new, start).await.unwrap();
-    assert!(!requests.has_acted(request.id).await.unwrap());
+    assert!(requests.acted_at(request.id).await.unwrap().is_none());
     assert!(requests.mark_acted(request.id, new, start).await.unwrap());
 
     // The request of no job needs no lease; one that has ended acts no more.
@@ -2644,7 +2644,7 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     requests.finish(alone.id, Outcome::Ok, start).await.unwrap();
     assert!(!requests.mark_acted(alone.id, None, start).await.unwrap());
     // One nobody knows of has not acted.
-    assert!(!requests.has_acted(RequestId::new()).await.unwrap());
+    assert!(requests.acted_at(RequestId::new()).await.unwrap().is_none());
 }
 
 /// Review of #113's third round: a job created under its lease (a fetch

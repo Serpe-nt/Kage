@@ -246,19 +246,18 @@ impl RequestRepo<'_> {
         }
     }
 
-    /// Whether the flow of a request was let act ([`Self::mark_acted`]).
+    /// Since when the flow of a request may have acted
+    /// ([`Self::mark_acted`]); `None` for one that has not.
     ///
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn has_acted(&self, id: RequestId) -> Result<bool, StoreError> {
-        let acted = sqlx::query_scalar!(
-            r#"SELECT acted_at IS NOT NULL AS "acted!" FROM requests WHERE id = $1"#,
-            id.as_uuid(),
-        )
-        .fetch_optional(self.pool)
-        .await?;
-        Ok(acted.unwrap_or(false))
+    pub async fn acted_at(&self, id: RequestId) -> Result<Option<DateTime<Utc>>, StoreError> {
+        let acted =
+            sqlx::query_scalar!("SELECT acted_at FROM requests WHERE id = $1", id.as_uuid(),)
+                .fetch_optional(self.pool)
+                .await?;
+        Ok(acted.flatten())
     }
 
     /// Makes a request that was accepted by itself part of a job: a
