@@ -113,8 +113,8 @@ fn shared_level(levels: impl Iterator<Item = Level>) -> &'static str {
 }
 
 /// The level of one item of a job as a metric's label: the item's own,
-/// else the job's (a flow's steps, a crawl's defaults); `none` for an
-/// item of 1.x.
+/// else the job's (a flow's steps, a crawl's defaults); `none` where
+/// neither can be read.
 pub(crate) fn item_level(job: &Job, input: &Value) -> &'static str {
     input
         .get("level")

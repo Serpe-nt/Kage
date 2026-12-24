@@ -5202,7 +5202,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The level the request was made at (spec §25); null for a result\nstored before 2.0.",
+            "description": "The level the request was made at (spec §25); null for an item of a\njob that ended before its request was stored.",
             "example": 3,
             "maximum": 3,
             "minimum": 0

@@ -223,8 +223,8 @@ async fn work_without_a_bound_is_not_cut() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO requests (id, url, method, domain, render, spec, created_at, finished_at) \
-         VALUES (gen_random_uuid(), 'https://a.example/', 'GET', 'a.example', 'http', '{}', \
+        "INSERT INTO requests (id, url, method, domain, level, spec, created_at, finished_at) \
+         VALUES (gen_random_uuid(), 'https://a.example/', 'GET', 'a.example', 1, '{}', \
          now() - interval '1 day', now())",
     )
     .execute(store.pool())
