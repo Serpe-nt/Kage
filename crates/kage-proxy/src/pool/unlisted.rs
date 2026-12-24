@@ -164,8 +164,8 @@ impl Pool {
     /// gateways tell them apart by the password, so one whose password alone
     /// differs is it only where no other proxy or item has that user name.
     /// `live` are the configured provider's proxies. `None` where the item
-    /// has a row already: a pool that has the proxy twice from before stays
-    /// so, since nothing is retired without the operator.
+    /// has a row already: a pool that has the proxy twice stays so, since
+    /// nothing is retired without the operator.
     ///
     /// Also `None` where the entry would turn a plain exit into a persona's
     /// proxy or the reverse, which is another use of the address, and where

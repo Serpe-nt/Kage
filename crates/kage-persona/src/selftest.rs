@@ -932,13 +932,6 @@ mod tests {
         for verdict in [Verdict::Passed, Verdict::Failed, Verdict::Inconclusive] {
             assert_eq!(Verdict::of(&run(&persona, verdict)), verdict);
         }
-        // A run from before verdicts were stored is judged by its flag.
-        let mut old = run(&persona, Verdict::Failed);
-        old.findings = json!([]);
-        assert_eq!(Verdict::of(&old), Verdict::Failed);
-        old.passed = true;
-        assert_eq!(Verdict::of(&old), Verdict::Passed);
-
         assert_ne!(
             alert_key(persona.id, Render::Http),
             alert_key(persona.id, Render::Browser)

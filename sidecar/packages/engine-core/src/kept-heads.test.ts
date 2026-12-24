@@ -117,7 +117,7 @@ describe('the heads of the pages a persona’s browser keeps (F178)', () => {
     }
     // Nor is one read from a file.
     const file = (headers: readonly object[]) =>
-      JSON.stringify({ version: 1, heads: [{ url: page, status: 200, at: 0, headers }] });
+      JSON.stringify({ version: 2, heads: [{ url: page, status: 200, at: 0, headers }] });
     expect(KeptHeads.parse(file(large)).size).toBe(1);
     expect(KeptHeads.parse(file([...large, ...more])).size).toBe(0);
   });
@@ -149,60 +149,6 @@ describe('the heads of the pages a persona’s browser keeps (F178)', () => {
     expect(
       heads.shown(page, [], 2)?.headers.find((line) => line.name === 'Content-Type')?.value,
     ).toBe('text/html; charset=utf-8');
-  });
-
-  it('reads a value a file of an older sidecar joined with a line feed as its lines (browser-01)', () => {
-    const heads = KeptHeads.parse(
-      JSON.stringify({
-        version: 1,
-        heads: [
-          {
-            url: page,
-            status: 401,
-            at: 0,
-            headers: [
-              { name: 'ETag', value: '"a"' },
-              { name: 'WWW-Authenticate', value: 'Negotiate\nNTLM' },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(heads.shown(page, [], 0)?.headers).toEqual([
-      { name: 'ETag', value: '"a"' },
-      { name: 'WWW-Authenticate', value: 'Negotiate' },
-      { name: 'WWW-Authenticate', value: 'NTLM' },
-    ]);
-  });
-
-  it('does not trust the type in a file of before version 2, which may be a 304’s (F231)', () => {
-    const heads = new KeptHeads();
-    heads.note(page, 200, full, 0);
-    const written = heads.serialize(0);
-    const types = (text: string) =>
-      KeptHeads.parse(text)
-        .shown(page, [], 0)
-        ?.headers.filter((line) => line.name.toLowerCase() === 'content-type');
-    expect(types(written)).toEqual([full[0]]);
-    const file = JSON.parse(written) as Record<string, unknown>;
-    for (const version of [1, undefined]) {
-      const old = JSON.stringify({ ...file, version });
-      expect(types(old)).toEqual([]);
-      // The rest of the head is the page's.
-      expect(KeptHeads.parse(old).shown(page, [], 0)).toMatchObject({
-        status: 200,
-        headers: [
-          { name: 'ETag', value: '"v1"' },
-          { name: 'Cache-Control', value: 'no-cache' },
-          {},
-          {},
-        ],
-      });
-      // Answered whole again, its type is known again, in the file too.
-      const again = KeptHeads.parse(old);
-      again.note(page, 200, full, 1);
-      expect(types(again.serialize(1))).toEqual([full[0]]);
-    }
   });
 
   it('keeps no state the page set and nothing of one connection', () => {
@@ -268,12 +214,24 @@ describe('the heads of the pages a persona’s browser keeps (F178)', () => {
     );
     // What is too old is not written.
     expect(KeptHeads.parse(heads.serialize(KEPT_HEADS_AGE_MS + 15)).size).toBe(1);
-    for (const text of [null, '', 'not json', '{}', '{"heads":3}', '{"heads":[{"url":1}]}']) {
+    const written = JSON.parse(heads.serialize(30)) as Record<string, unknown>;
+    for (const text of [
+      null,
+      '',
+      'not json',
+      'null',
+      '{}',
+      '{"version":2,"heads":3}',
+      '{"version":2,"heads":[{"url":1}]}',
+      // What another version wrote.
+      JSON.stringify({ ...written, version: 1 }),
+      JSON.stringify({ ...written, version: undefined }),
+    ]) {
       expect(KeptHeads.parse(text).size, String(text)).toBe(0);
     }
     expect(
       KeptHeads.parse(
-        '{"heads":[{"url":"u","status":200,"at":1,"headers":[{"name":"ETag","value":"x"}]},{"url":"v","status":200,"at":1,"headers":[1]}]}',
+        '{"version":2,"heads":[{"url":"u","status":200,"at":1,"headers":[{"name":"ETag","value":"x"}]},{"url":"v","status":200,"at":1,"headers":[1]}]}',
       ).size,
     ).toBe(1);
   });
