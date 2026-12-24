@@ -1796,7 +1796,7 @@ describe('the tab a request runs in (F96)', () => {
   const session = () => {
     const { driver, driven, tabs } = scriptedDriver();
     const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
-    return { session: new PageSession(parts), driven, tabs };
+    return { session: new PageSession(parts), driver, driven, tabs };
   };
   const navigate = (on: PageSession, url: string, change: Partial<NavigateRequest> = {}) =>
     on.navigate({ url, wait: { until: 'load' }, capture, ...change }, env);
@@ -2883,6 +2883,60 @@ describe('the tab a request runs in (F96)', () => {
     );
     expect(result.xhr_dropped).toBe(3);
     expect(all.map(({ reads }) => reads)).toEqual([1, 1, 0, 0, 0]);
+  });
+
+  it('has a driver that bounds what it unpacks read the bodies, and shows what it left out as none', async () => {
+    const { session: on, tabs, driver } = session();
+    const [cut, left] = ['/api/cut', '/api/left'].map((address) =>
+      dataOf(site(address), () => Buffer.from('unused')),
+    ) as [ReturnType<typeof dataOf>, ReturnType<typeof dataOf>];
+    const asked: [string, number][] = [];
+    const wants: boolean[] = [];
+    let rawOver: AbortSignal | undefined;
+    driver.wantBodies = (wanted) => {
+      wants.push(wanted);
+    };
+    driver.boundedBody = (response, limit, signal) => {
+      asked.push([new URL(response.url()).pathname, limit]);
+      if (response.url() === left.asked.url()) {
+        return Promise.resolve(null);
+      }
+      rawOver ??= signal;
+      return Promise.resolve({ body: Buffer.from('0123456789'), size: 5000 });
+    };
+    setTimeout(() => {
+      for (const data of [cut, left]) {
+        tabs.reports('request', data.asked);
+        tabs.reports('response', data.answered);
+      }
+    }, 50);
+    const options = { ...capture, raw: true, xhr: { ...JSON_DATA, max_bytes: 4 } };
+    const result = await navigate(on, site('/a'), {
+      wait: { until: 'load', extra_ms: 200 },
+      capture: options,
+      max_body_bytes: 6,
+    });
+    expect(result.error).toBeNull();
+    // The whole has more than was read of it, and says so.
+    expect(result.raw_body).toMatchObject({ bytes: 5000, truncated: true, data: '012345' });
+    expect(result.xhr.map(({ status, body }) => [status, body])).toEqual([
+      [200, { bytes: 5000, truncated: true, encoding: 'utf8', data: '0123' }],
+      [200, null],
+    ]);
+    expect(asked).toEqual([
+      ['/api/cut', 4],
+      ['/api/left', 4],
+      ['/a', 6],
+    ]);
+    expect([cut.reads, left.reads]).toEqual([0, 0]);
+    expect(rawOver?.aborted).toBe(true);
+    expect(wants).toContain(true);
+    // A page alone has nothing listed for it, and one left out is not there.
+    driver.boundedBody = () => Promise.resolve(null);
+    wants.length = 0;
+    const alone = await navigate(on, site('/b'), { capture: { ...capture, raw: true } });
+    expect(alone).toMatchObject({ error: null, raw_body: null });
+    expect(new Set(wants)).toEqual(new Set([false]));
   });
 
   it('keeps the bodies of what a page asked, whichever pages the tab showed between', async () => {
