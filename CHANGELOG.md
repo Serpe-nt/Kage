@@ -224,6 +224,10 @@ version's date is the day, in UTC, its tag was made.
   claim ends both. When the database refuses it for what it is, or the flow
   ran and failed, the flow is not tried again for it: it ends without its
   request, and the log says so as an error.
+- **A flow whose key was disabled counts no page twice when its request
+  cannot be ended (F384).** The request was then ended as if it were the page
+  of the flow's first step, and a site that another step names was counted
+  once more for the persona.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a
