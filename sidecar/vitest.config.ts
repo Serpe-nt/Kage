@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 const source = (relative: string) =>
   fileURLToPath(new URL(`./packages/${relative}`, import.meta.url));
 
-/** The test file of an engine's parity suite: the two take nine tenths of the whole suite's time. */
+/** The test file of an engine's parity suite: the two take eight tenths of the whole suite's time. */
 const PARITY = (engine: string) => `packages/engine-${engine}/src/parity.integration.test.ts`;
 
 /**
@@ -17,6 +17,9 @@ const PARITY = (engine: string) => `packages/engine-${engine}/src/parity.integra
  * matrix to this number.
  */
 const PARITY_PARTS = 2;
+
+/** Whose print a PDF is, on the real Camoufox: longer than all the other files of `rest` together. */
+const PRINT = 'packages/engine-firefox/src/print.integration.test.ts';
 
 /** Whether this run is one part of the suite (`just test-node-part`), whose coverage is merged later. */
 const isPart = process.env['KAGE_TEST_PART'] !== undefined;
@@ -43,12 +46,13 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          // Every test file but the two below: a new one is here by itself.
+          // Every test file but the three below: a new one is here by itself.
           name: 'rest',
           include: ['packages/*/src/**/*.test.ts'],
-          exclude: ['**/node_modules/**', PARITY('chromium'), PARITY('firefox')],
+          exclude: ['**/node_modules/**', PARITY('chromium'), PARITY('firefox'), PRINT],
         },
       },
+      { extends: true, test: { name: 'print', include: [PRINT] } },
       ...['firefox', 'chromium'].flatMap((engine) =>
         Array.from({ length: PARITY_PARTS }, (_, index) => ({
           extends: true as const,

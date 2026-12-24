@@ -56,6 +56,32 @@ function misplacedScripts(workflow, scripts) {
   );
 }
 
+/**
+ * The projects of the sidecar's vitest configuration that no job runs, or
+ * more than one, and the parts jobs run that are no project. It reads the
+ * names as the configuration writes them: a literal `name`, and the parity
+ * suites' by their number.
+ */
+function misplacedParts(workflow, config) {
+  const count = Number(/^const PARITY_PARTS = (\d+);$/m.exec(config)[1]);
+  const projects = [
+    ...[...config.matchAll(/\bname: '([^']+)'/g)].map(([, name]) => name),
+    ...['chromium', 'firefox'].flatMap((engine) =>
+      Array.from({ length: count }, (_, index) => `parity-${engine}-${index + 1}`),
+    ),
+  ];
+  const parts = Object.values(workflow.jobs).flatMap((job) =>
+    (job.steps ?? []).flatMap(({ run }) => {
+      const part = /^just test-node-part (.+)$/m.exec(run ?? '')?.[1];
+      if (part === undefined) return [];
+      return part === '${{ matrix.part }}' ? job.strategy.matrix.part : [part];
+    }),
+  );
+  return [...new Set([...projects, ...parts])].filter(
+    (name) => !projects.includes(name) || parts.filter((part) => part === name).length !== 1,
+  );
+}
+
 /** Every place that says `continue-on-error`, whatever its value: an expression counts too. */
 function passedOver(path, value, at = []) {
   if (value === null || typeof value !== 'object') return [];
@@ -233,10 +259,18 @@ test("the second generator's model stays in the build that fetched it (ADR 0019)
   assert.doesNotMatch(tracked, /fingerprint-network|values\.(dat|json)|model-release/);
 });
 
-test('every part of the parity suites has a job', () => {
-  const parts = Number(/^const PARITY_PARTS = (\d+);$/m.exec(read('sidecar/vitest.config.ts'))[1]);
-  const projects = ['chromium', 'firefox'].flatMap((engine) =>
-    Array.from({ length: parts }, (_, index) => `parity-${engine}-${index + 1}`),
-  );
-  assert.deepEqual(ci.jobs['node-parity'].strategy.matrix.part.toSorted(), projects);
+test("every part of the sidecar's suite is run by one job", () => {
+  const config = read('sidecar/vitest.config.ts');
+  assert.deepEqual(misplacedParts(ci, config), []);
+
+  const without = structuredClone(ci);
+  without.jobs['node-parity'].strategy.matrix.part.pop();
+  assert.deepEqual(misplacedParts(without, config), ['print']);
+  const twice = structuredClone(ci);
+  twice.jobs['node-parity'].strategy.matrix.part.push('rest');
+  assert.deepEqual(misplacedParts(twice, config), ['rest']);
+  const more = config.replace("name: 'print'", "name: 'print' } }, { test: { name: 'extra'");
+  assert.deepEqual(misplacedParts(ci, more), ['extra']);
+  const split = config.replace('PARITY_PARTS = 2', 'PARITY_PARTS = 3');
+  assert.deepEqual(misplacedParts(ci, split), ['parity-chromium-3', 'parity-firefox-3']);
 });
