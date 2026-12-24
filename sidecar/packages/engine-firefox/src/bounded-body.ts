@@ -43,7 +43,7 @@ export const TURN_HOLD_MS = 30_000;
 /** How much larger than sent an answer of `gzip` or `deflate` can be. */
 const DEFLATE_RATIO = 1032;
 
-/** The most bytes of an answer as sent that Firefox's driver keeps; it has no body of a larger one. */
+/** The most bytes of an answer as sent that Firefox's driver keeps; it has no body of a longer one (F334). */
 const DRIVER_KEEPS = 10 * 1024 * 1024;
 
 /** How long all of it may take once the answer ended: no request waits longer for a body. */
@@ -211,8 +211,9 @@ export interface BoundedBodiesParts {
  * Reads the bodies of a browser's answers with bounded memory. Firefox's
  * driver unpacks an answer whole, inside the browser, before anything can cut
  * it, so it is asked only for one whose size unpacked is known to be small.
- * A larger one is read from the browser's own cache, from the disk, unpacked
- * as a stream up to the limit. One that is neither is left out.
+ * A larger one, and one longer as sent than the driver keeps, is read from
+ * the browser's own cache, from the disk, unpacked as a stream up to the
+ * limit. One that is neither is left out.
  *
  * The size is what the browser tells the page of its answers, which are the
  * page's and its server's to make: a small one never speaks for a large one.
@@ -371,13 +372,14 @@ export class BoundedBodies {
       }
       return body === null ? null : { body, size: body.byteLength };
     };
+    const has = packed === null || packed <= DRIVER_KEEPS;
     if (
-      named.length === 0 ||
-      (packed !== null && packed > DRIVER_KEEPS) ||
       // A page the browser kept, or a redirect: the driver refuses.
       (response.status() >= 300 && response.status() < 400) ||
-      // One this knows nothing of (a dictionary's): the browser undid it, or its driver cannot.
-      (codings === null && named.length === 1)
+      (has &&
+        (named.length === 0 ||
+          // One this knows nothing of (a dictionary's): the browser undid it, or its driver cannot.
+          (codings === null && named.length === 1)))
     ) {
       return ask(Math.min(packed ?? DRIVER_KEEPS, DRIVER_KEEPS));
     }
@@ -385,7 +387,7 @@ export class BoundedBodies {
     const sent = packed === null || packed === 0 || response.fromServiceWorker() ? null : packed;
     // The driver undoes several codings one by one, each whole: what the
     // last one gives says nothing of those before it.
-    const single = codings?.length === 1 ? codings[0] : undefined;
+    const single = has && codings?.length === 1 ? codings[0] : undefined;
     if (sent !== null && single !== undefined && /^(gzip|deflate)$/.test(single)) {
       if (sent * DEFLATE_RATIO <= this.limits.whole) {
         return ask(sent * DEFLATE_RATIO);
@@ -393,9 +395,12 @@ export class BoundedBodies {
     }
     let size: number | null = null;
     if (sent !== null && codings !== null && frame !== null && document !== null) {
-      const sizing = isDocument
-        ? this.documentSize(frame, response, sent, signal)
-        : this.answerSize(frame, document, request, sent, signal);
+      const sizing =
+        named.length === 0
+          ? Promise.resolve(sent)
+          : isDocument
+            ? this.documentSize(frame, response, sent, signal)
+            : this.answerSize(frame, document, request, sent, signal);
       const finding = this.entryOf(response, frame, sent, signal);
       size = await Promise.race([
         sizing,

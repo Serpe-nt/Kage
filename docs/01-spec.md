@@ -4235,7 +4235,9 @@ As built (the OpenAPI document is the contract):
   (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05: since 2.0.4 such a
   Firefox result said `200` and had no `raw_body` and no artifact).
 - A body takes little memory whatever its size unpacked, in both engines.
-  Chrome's driver keeps none that is too large. Firefox's unpacks a body
+  Chrome's driver keeps none that is too large (a page's above some 16 MB
+  unpacked, a script's answer above some 20 MB), and it is left out.
+  Firefox's keeps none of more than 10 MiB as sent (F334), and unpacks one
   whole, at some thirty times its size in memory, so the Firefox engine
   asks it only for one whose unpacked size is known: up to 8 MB always, up
   to 16 MB where the browser's HTTP cache does not hold it, and 16 MB at
@@ -4246,8 +4248,8 @@ As built (the OpenAPI document is the contract):
   answer to a `POST`, one with `Cache-Control: no-store`, one it did not
   take) is left out, and so is one whose turn does not come in time:
   `raw_body` is null and has no artifact, a script's answer has
-  `bytes: null` and no body, and the sidecar's log has a warning. The page
-  itself is not affected.
+  `bytes: null` and no body, and with Firefox the sidecar's log has a
+  warning. The page itself is not affected.
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.

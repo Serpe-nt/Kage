@@ -139,6 +139,8 @@ describe('the bodies of a browser’s answers', () => {
         send('text/html', pages.get(size) ?? '', 'gzip');
       } else if (url.pathname === '/log') {
         send(json, logs.get(size) ?? '', 'gzip');
+      } else if (url.pathname.startsWith('/plain')) {
+        send(url.pathname === '/plain' ? json : 'text/html', Buffer.alloc(size * MB, LINE));
       } else if (url.pathname === '/data') {
         const coding = url.searchParams.get('coding') ?? 'gzip';
         if (request.headers['x-held'] === undefined) {
@@ -348,6 +350,20 @@ describe('the bodies of a browser’s answers', () => {
       expect(warned).toEqual([]);
       expect(asked.filter((place) => place.startsWith('/log'))).toEqual([]);
       expect(rise()).toBeLessThan(1000 * MB);
+    });
+  });
+
+  it('longer as sent than the driver keeps have their beginning where the browser keeps them (F334)', async () => {
+    await browser(async (go) => {
+      const { raw_body: raw } = await go('/plain.html?mb=20&cache=max-age%3D600', { raw: true });
+      expect(raw).toMatchObject({ truncated: true, bytes: 20 * MB });
+      expect(raw?.data).toHaveLength(10 * MB);
+      page = scripted("await (await fetch('/plain?mb=20&cache=max-age%3D600')).arrayBuffer()");
+      const { xhr } = await go('/app', { xhr: XHR });
+      expect(xhr.map(({ body }) => [body?.bytes, body?.data.length])).toEqual([[20 * MB, 5 * MB]]);
+      expect(warned).toEqual([]);
+      expect((await go('/plain.html?mb=20', { raw: true })).raw_body).toBeNull();
+      expect(warned).toEqual([{ packed_bytes: 20 * MB, bytes: 20 * MB }]);
     });
   });
 
