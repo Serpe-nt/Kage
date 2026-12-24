@@ -16,8 +16,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use kage_core::domain::{
-    Attempt, CoolingReason, Exit, FetchRecord, Persona, PersonaState, Proxy, ProxyProviderKind,
-    ProxyState, RequestRecord,
+    Attempt, CoolingReason, DomainBreaker, Exit, FetchRecord, Persona, PersonaDomainState,
+    PersonaState, Proxy, ProxyProviderKind, ProxyState, RequestRecord,
 };
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
@@ -516,23 +516,23 @@ impl Backend for StoreBackend {
         at: DateTime<Utc>,
     ) -> Result<Dispatched, SchedulerError> {
         let today = self.day_of(persona, at).await?;
-        let before = self
-            .store
-            .persona_domain_state()
-            .modify(persona, domain, |state| {
-                let before = state.last_request_at;
-                state.record_request(at, today);
-                before
-            })
-            .await?;
-        let admission = match trial {
-            Some(rules) => Some(
-                self.store
-                    .domain_breakers()
-                    .modify(domain, at, |breaker| breaker.take_trial(at, &rules))
-                    .await?,
-            ),
-            None => None,
+        let states = self.store.persona_domain_state();
+        let count = |state: &mut PersonaDomainState| {
+            let before = state.last_request_at;
+            state.record_request(at, today);
+            before
+        };
+        let (before, admission) = match trial {
+            None => (states.modify(persona, domain, count).await?, None),
+            // The page and the trial are one write: a request whose trial
+            // could not be asked for does not leave, and is no page (F460).
+            Some(rules) => {
+                let take = |breaker: &mut DomainBreaker| breaker.take_trial(at, &rules);
+                let (before, admission) = states
+                    .modify_with_breaker(persona, domain, at, count, take)
+                    .await?;
+                (before, Some(admission))
+            }
         };
         Ok(Dispatched { before, admission })
     }
