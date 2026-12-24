@@ -276,12 +276,8 @@ struct ChainCookies {
 
 impl CookieStore for ChainCookies {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, _uri: &Uri) {
-        let now = Utc::now();
-        for header in cookie_headers {
-            let _ = self
-                .jar
-                .store(&self.url, &String::from_utf8_lossy(header.as_bytes()), now);
-        }
+        self.jar
+            .store_headers(&self.url, cookie_headers, None, Utc::now());
     }
 
     fn cookies(&self, _uri: &Uri, _version: http::Version) -> Cookies {

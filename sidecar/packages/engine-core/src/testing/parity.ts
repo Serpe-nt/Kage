@@ -1282,6 +1282,40 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // Of bytes in a value that are no UTF-8 Firefox makes U+FFFD. Chrome keeps
+    // and sends them, and lists the cookie without them.
+    it('hands over the other cookies of a host with one written in Latin-1 (F410)', async () => {
+      await withContext('state-latin', async (context) => {
+        await go(context, named('/latin-cookies'));
+        const keeps = subject.name === 'chromium';
+        /** What the site gets, a character for each byte. */
+        const sent = async () => {
+          await go(context, named('/cookies'));
+          const last = (await site.requests()).filter(({ path }) => path === '/cookies').at(-1);
+          return last?.headers.find(([name]) => name.toLowerCase() === 'cookie')?.[1]?.split('; ');
+        };
+        const value = keeps ? 'value=\u00f6v' : 'value=\u00ef\u00bf\u00bdv';
+        expect(await sent()).toEqual([value, 'n\u00f6x=1', 'plain=1']);
+
+        const { cookies } = await context.exportState({ origin: named('') });
+        const moved = cookies.map((cookie) => `${cookie.name}=${cookie.value}`);
+        expect(moved).toContain('plain=1');
+        if (keeps) {
+          expect(moved).toHaveLength(1);
+          // Kage knows nothing of the browser's `value`, which stands.
+          const [cookie = never()] = cookies;
+          const own = { ...cookie, name: 'value', value: 'older' };
+          expect(await context.importState({ origin: named(''), cookies: [own] })).toEqual({
+            imported: 0,
+            rejected: [{ name: 'value', domain: own.domain, reason: 'refused_by_browser' }],
+          });
+          expect(await sent()).toContain(value);
+        } else {
+          expect(moved).toContain('value=\ufffdv');
+        }
+      });
+    });
+
     // Firefox makes U+FFFD of half a character pair as it stores the cookie;
     // Chrome keeps it, and JSON cannot carry it to Kage.
     it('hands over the other cookies of a host with one that holds half a character pair (F373)', async () => {

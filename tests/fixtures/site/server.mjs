@@ -1053,6 +1053,12 @@ ${
       ],
     }),
   '/cookies': (req, res) => json(res, { cookie: req.headers.cookie ?? '' }),
+  // Cookies a site writes in Latin-1, in the value and in the name (F410).
+  '/latin-cookies': (_req, res) =>
+    html(res, page('Latin', '<h1>Latin</h1>'), {
+      // Node writes a character of a header as one byte.
+      'set-cookie': ['value=\u00f6v', 'n\u00f6x=1', 'plain=1'].map((pair) => `${pair}; Path=/`),
+    }),
   // A script that writes half a character pair into a cookie's value and
   // into another's name (F373).
   '/half-cookies.html': (_req, res) =>

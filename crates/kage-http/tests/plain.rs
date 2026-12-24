@@ -1066,3 +1066,43 @@ async fn a_certificate_the_client_refuses_is_the_sites_answer_and_a_trust_anchor
         .unwrap_err();
     assert!(down.is_proxy_failure(), "{down:?}");
 }
+
+/// A site can write a cookie in Latin-1. Chrome sends its bytes back as they
+/// are and Firefox those of a name; of those of a value Firefox makes U+FFFD.
+/// Level 0 and level 1 send such a cookie only where they send the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cookie_that_is_no_text_is_sent_only_as_the_browser_sends_it() {
+    let world = World::start().await;
+    let set: [&[u8]; 4] = [b"value=\xf6v", b"n\xf6x=1", b"\xf6", b"plain=1"];
+    let mut sets = redirect(302, "/next");
+    for cookie in set {
+        let cookie = http::HeaderValue::from_bytes(cookie).unwrap();
+        sets = sets.append_header("set-cookie", cookie);
+    }
+    page(&world.site, "/set", sets).await;
+    page(&world.site, "/next", ResponseTemplate::new(200)).await;
+
+    let from = "http://site.kage.test/set";
+    let persona = async |profile: &str| {
+        let spec = common::spec(profile, kage_core::domain::ClaimedOs::Linux);
+        let client = world.factory().client(&spec, &world.proxy.endpoint()).await;
+        let page = kage_http::FetchSpec::get(url(from), STRICT);
+        client.unwrap().fetch(&page).await.unwrap().status
+    };
+    let plain = world.client().fetch(&get(from)).await.unwrap();
+    let seen = [
+        plain.status,
+        persona("chrome_149").await,
+        persona("firefox_156").await,
+    ];
+    assert_eq!(seen, [200, 200, 200]);
+
+    let requests = received(&world.site).await;
+    let cookies: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/next")
+        .map(|request| request.headers["cookie"].as_bytes())
+        .collect();
+    let firefox: &[u8] = b"value=\xef\xbf\xbdv; plain=1";
+    assert_eq!(cookies, [b"plain=1", b"plain=1", firefox]);
+}

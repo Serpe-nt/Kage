@@ -592,6 +592,21 @@ site's own. Nor can Kage tell a cookie the site set again with the same
 value and expiry from one it left alone: a change of level 1 then still goes
 in.
 
+A site's header can also write bytes that are no UTF-8, a word in Latin-1 say.
+Chrome keeps and sends them as they are; Firefox does so in a name, and in a
+value makes U+FFFD of them. Kage's jar and the contract hold text, and so do
+the values of both drivers, so the http path goes without a cookie it could
+not send as the browser does, and the log counts it: for a Chrome persona and
+at level 0 one with such bytes in its name or value, for a Firefox persona one
+with them in its name (its value has U+FFFD at level 1 too). An older cookie
+that a response replaced with such a one is gone at level 1, and the browser
+is given that as a deletion: a site is better sent no cookie than a wrong one
+(F409). Chrome lists such a cookie without those bytes. The size it gives
+still counts them, so an export leaves the cookie out like one with half a
+pair (F410). It does not count the path: a cookie whose `Path` holds such
+bytes is listed with a shorter one and handed over with that, so level 1
+sends it to more pages than Chrome does (F428, a limit that stays).
+
 Each persona has its own http jar (table `http_cookies`, keyed by proxy and
 persona, §9), and beside it what it remembers of the assets it fetched
 (`http_assets`, §9), which dies with it as the jar does. The jar dies with the persona and with the proxy: a replacement

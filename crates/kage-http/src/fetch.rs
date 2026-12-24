@@ -1225,7 +1225,8 @@ impl HttpClient {
             names: &names.join(","),
             past_the_cache: headers::goes_past_the_cache(kind, caller),
         })?;
-        let cookies = HopCookies::new(Arc::clone(&self.jar), url.clone(), outgoing.cookies())
+        let cookies = self
+            .hop_cookies(url, outgoing.cookies())
             .with_credentials(false);
         let mut request = wreq::Request::new(Method::OPTIONS, uri_of(url)?);
         *request.headers_mut() = headers;
@@ -1290,16 +1291,18 @@ impl HttpClient {
     pub(crate) fn carried(&self, outgoing: &Outgoing<'_>) -> Result<HeaderMap, HttpError> {
         let (mut headers, _) = self.headers_of(outgoing)?;
         if outgoing.credentials {
-            let jar = HopCookies::new(
-                Arc::clone(&self.jar),
-                outgoing.url.clone(),
-                outgoing.cookies(),
-            );
-            if let Some(cookies) = jar.joined() {
+            let cookies = self.hop_cookies(outgoing.url, outgoing.cookies());
+            if let Some(cookies) = cookies.joined() {
                 headers.insert(COOKIE, cookies);
             }
         }
         Ok(headers)
+    }
+
+    /// The jar as a request to `url` sees it.
+    fn hop_cookies(&self, url: &Url, context: CookieContext) -> HopCookies {
+        let jar = Arc::clone(&self.jar);
+        HopCookies::new(jar, url.clone(), context, self.identity.family())
     }
 
     /// Sends one request with the headers and cookies the client's browser
@@ -1322,8 +1325,7 @@ impl HttpClient {
         if let Some(body) = body {
             *request.body_mut() = Some(wreq::Body::from(body));
         }
-        let cookies = HopCookies::new(Arc::clone(&self.jar), url.clone(), cookies)
-            .with_credentials(credentials);
+        let cookies = self.hop_cookies(url, cookies).with_credentials(credentials);
         self.transmit(url, request, order, (cookies, follows), (started, deadline))
             .await
     }

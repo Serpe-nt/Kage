@@ -46,6 +46,7 @@ import {
 import type { BrowserContext, CDPSession, Page } from 'patchright';
 
 import { DocumentRequests } from './document-requests.js';
+import { listedCookie } from './listed-cookie.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
 
@@ -591,7 +592,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
 
   async cookies(): Promise<BrowserCookie[]> {
     const { cookies } = await this.parts.browserSession.send('Storage.getCookies');
-    return cookies;
+    return cookies.map(listedCookie);
   }
 
   async setCookie(cookie: Cookie): Promise<boolean> {
