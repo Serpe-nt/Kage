@@ -2,7 +2,12 @@ import type { z } from 'zod';
 
 import { CONTRACT_VERSION, ErrorResponseSchema, type ErrorCode } from './common.js';
 import { OpenContextRequestSchema, OpenContextResponseSchema } from './contexts.js';
-import { FlowEventSchema, FlowRequestSchema } from './flow.js';
+import {
+  FlowEventSchema,
+  FlowRequestSchema,
+  PermitFlowRequestSchema,
+  PermitFlowResponseSchema,
+} from './flow.js';
 import { HealthResponseSchema } from './health.js';
 import { NavigateRequestSchema, PageResultSchema } from './navigate.js';
 import {
@@ -28,6 +33,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   context_limit: 409,
   context_conflict: 409,
   context_busy: 409,
+  permit_unknown: 404,
   cross_os_claim_disabled: 422,
   browser_major_mismatch: 409,
   browser_launch_failed: 502,
@@ -157,7 +163,8 @@ export const ENDPOINTS = {
     operation: 'flow',
     method: 'POST',
     path: `${prefix}/contexts/{id}/flow`,
-    summary: 'Run a scripted flow; answers with one NDJSON line per step and a final line.',
+    summary:
+      'Run a scripted flow; answers with one NDJSON line per step, one before it first acts, and a final line.',
     request: FlowRequestSchema,
     response: {
       status: 200,
@@ -166,6 +173,16 @@ export const ENDPOINTS = {
       description: 'One `FlowEvent` per line.',
     },
     errors: ['context_not_found', 'context_busy', 'not_implemented'],
+  },
+  permitFlow: {
+    operation: 'permit_flow',
+    method: 'POST',
+    path: `${prefix}/contexts/{id}/flow/permit`,
+    summary:
+      'Let the flow that runs on the context act; answered while the flow runs, and the same each time.',
+    request: PermitFlowRequestSchema,
+    response: json(200, PermitFlowResponseSchema, 'Whether the flow was let act.'),
+    errors: ['context_not_found', 'permit_unknown'],
   },
   exportState: {
     operation: 'export_state',
