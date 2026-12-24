@@ -226,7 +226,7 @@ impl RequestProgress {
     ///
     /// An attempt stopped at a redirect ([`Unmade::Scout`]) was made, and
     /// its site asked: it spends no retry all the same, up to the same
-    /// bound, past which the request ends. `persona` is `None` at level 0.
+    /// bound, past which it counts like any other. `persona` is `None` at level 0.
     pub fn record_unmade(&mut self, persona: Option<PersonaId>, why: Unmade) -> Ruling {
         if self.unmade >= MAX_UNMADE {
             return self.record(persona, AttemptVerdict::plain(Outcome::ProviderError));
