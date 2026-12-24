@@ -47,7 +47,8 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use kage_core::domain::{
-    AuditOutcome, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, Scope, SessionId,
+    AuditOutcome, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, Scope,
+    SessionId, WebhookEvent,
 };
 use kage_core::ids::{JobId, JobItemId};
 use kage_core::policy::{PacingRequest, PolicySet};
@@ -183,6 +184,8 @@ async fn owned_job(state: &ApiState, caller: &Caller, id: &str) -> ApiResult<Job
 }
 
 /// The job as its key sees it, with the newest deliveries of its webhook.
+/// They are read after it: what tells of its end is left out when the job
+/// had not ended as it was read (F404).
 async fn view_of(state: &ApiState, job: &Job) -> ApiResult<JobView> {
     let mut deliveries = Vec::new();
     if job.webhook_url.is_some() {
@@ -191,7 +194,8 @@ async fn view_of(state: &ApiState, job: &Job) -> ApiResult<JobView> {
             .list_for_job(job.id, SHOWN_DELIVERIES)
             .await
             .map_err(|error| ApiError::internal(&error))?;
-        for delivery in listed {
+        let told = |event| event == WebhookEvent::JobProgress || job.finished_at.is_some();
+        for delivery in listed.into_iter().filter(|one| told(one.event)) {
             let attempts = hooks
                 .attempts(delivery.id)
                 .await
