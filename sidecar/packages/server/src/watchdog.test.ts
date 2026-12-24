@@ -99,7 +99,8 @@ describe('the watchdog of the event loop (F103)', () => {
     await new Promise((resolve) => setTimeout(resolve, 2400));
     child.kill('SIGCONT');
     expect(await ended, stderr).toEqual({ code: 0, signal: null });
-    expect(Date.now() - began).toBeGreaterThanOrEqual(2800);
+    // 2,800 ms by two timers, each of which may be over a little early (F481).
+    expect(Date.now() - began).toBeGreaterThan(2700);
   });
 
   it('counts only time in which it looked itself', () => {
