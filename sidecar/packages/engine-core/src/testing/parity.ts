@@ -1675,7 +1675,7 @@ export function defineParitySuite(subject: ParitySubject): void {
 
         // An app is no site: the tab stays, and Chrome alone announces a
         // document there. The page has loaded by then: sent there before,
-        // it never has a `load`, in either browser.
+        // it never has a `load`, in either browser (F290).
         for (const app of ['zoommtg://join.example/join?confno=1', 'mailto:someone@shop.example']) {
           const opens = named(`/leaves?to=${encodeURIComponent(app)}`);
           const stayed = await go(context, opens, {
@@ -1785,6 +1785,90 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
         expect(late.error?.code, JSON.stringify(late.error)).toBe('timeout');
         expect(late.documents).toEqual([slow]);
+      });
+    });
+
+    it('takes a page that opened an app’s link before its load for loaded, which no browser ever says (F290)', async () => {
+      const app = 'zoommtg://join.example/join?confno=1';
+      const opens = (more = '', to = app) =>
+        named(`/opens-app?to=${encodeURIComponent(to)}${more}`);
+      const patient = { capture: DOM, timeout_ms: 20_000 };
+      await withContext('app-links', async (context) => {
+        // The image that held the load back came too, in both browsers.
+        for (const to of [app, 'tel:+4930123', 'mailto:someone@shop.example']) {
+          const opened = await go(context, opens('', to), patient);
+          expect(opened, to).toMatchObject({
+            final_url: opens('', to),
+            status: 200,
+            error: null,
+            documents: [opens('', to)],
+          });
+          expect(opened.dom_html, to).toContain('all came');
+          expect(opened.timing.load_ms, to).toBeNull();
+        }
+
+        // Before the page is parsed: Chrome stops there and then, and never
+        // says that it was parsed; Firefox reads all of it.
+        for (const until of ['load', 'domcontentloaded'] as const) {
+          const cut = await go(context, opens('&at-once'), { ...patient, wait: { until } });
+          expect(cut, until).toMatchObject({ status: 200, error: null });
+        }
+
+        // The page goes on to a web page, as one does where no app opened:
+        // that one is the result.
+        const on = await go(
+          context,
+          opens(`&next=${encodeURIComponent(named('/landing'))}`),
+          patient,
+        );
+        expect(on).toMatchObject({ final_url: named('/landing'), status: 200, error: null });
+        expect(on.timing.load_ms).not.toBeNull();
+
+        // A frame's link takes the page nothing, and a page that is only
+        // slow is waited for: both have their `load`. So has one that asked
+        // for nothing for a while first: the driver goes on calling it idle.
+        // And so has one whose service worker holds an image back, of which
+        // Firefox's driver tells nothing until the worker answers.
+        for (const slow of [
+          opens('&frame&late=5000'),
+          named('/opens-app?late=5000'),
+          named('/opens-app?late=5000&busy=900'),
+          secure('/opens-app?worker=5000'),
+        ]) {
+          const waited = await go(context, slow, patient);
+          expect(waited, slow).toMatchObject({ status: 200, error: null });
+          expect(waited.dom_html, slow).toContain('all came');
+          expect(waited.timing.load_ms, slow).toBeGreaterThan(4500);
+        }
+
+        // Come to by a link, and by a step of a flow, which goes on there.
+        const entered = await go(context, opens(), {
+          ...patient,
+          behavior: {
+            seed: SEEDS.first,
+            scroll_depth: 0,
+            wander: false,
+            entry: {
+              strategy: 'link',
+              from_url: named(`/guard/link?to=${encodeURIComponent(opens())}`),
+            },
+          },
+        });
+        expect(entered.behavior?.entry?.outcome, JSON.stringify(entered.error)).toBe('arrived');
+        expect(entered).toMatchObject({ final_url: opens(), status: 200, error: null });
+        const walked = await flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: opens(), timeout_ms: 15_000 },
+            { action: 'wait_for', url: '**/opens-app?**', timeout_ms: 10_000 },
+            { action: 'goto', url: named('/landing'), timeout_ms: 15_000 },
+          ],
+        });
+        expect(
+          walked.steps.map((step) => step.ok),
+          JSON.stringify(walked.steps),
+        ).toEqual([true, true, true]);
+        expect(walked.final.result.final_url).toBe(named('/landing'));
       });
     });
 

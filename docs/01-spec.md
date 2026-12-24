@@ -1868,6 +1868,23 @@ is unknown, so it is nobody's block; over `https` the status the browser saw
 is the site's verdict (§8.3, F189): a block for a `403` or `429`, `ok` with
 its status for any other `4xx` (QA round three, browser-02).
 
+A page that opens an app's link (`tel:`, `zoommtg:`) before its own `load`
+does not fire one after it, driven or not (F290). Chrome stops reading the
+page, drops the scripts it still waits for and calls it `complete` at once,
+though images it asked for still come; Firefox loads all of it and leaves the
+page `interactive`. The engine takes such a page for loaded once it has been
+so for 3 s: in Chrome after the browser announced the link, in Firefox, whose
+driver tells nothing of it, while nothing the page asked for is on its way.
+Its `load_ms` is `null`, and in Chrome an image that takes longer may be
+missing. Where the page goes on to a web page within these 3 s, as one does
+where no app opened, that page is waited for and is the result; one that goes
+on later is itself the result. A page that is only slow is waited for as
+before: what it waits for is on its way. Still ended at `timeout_ms` are a
+Firefox page that keeps asking for something, so that no 3 s pass without a
+request open, one there that a service worker serves (its driver tells of what
+the worker holds back only once that has answered), a page that went to the app
+by a redirect, and the page an entry by `link` or `search_engine` starts from.
+
 Captures must not change what the page experiences. Bodies come from
 network events, never from request interception; the DOM is read in an
 isolated world. A capture a page can notice is opt-in per request, off by

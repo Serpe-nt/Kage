@@ -702,6 +702,75 @@ setInterval(() => {
   // it loaded (F261).
   '/leaves': (_req, res, url) =>
     html(res, page('Leaves', `<h1>Here for a moment</h1><script>addEventListener('load', () => setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, ${Number(url.searchParams.get('ms') ?? '300')}));</script>`)),
+  // A page that opens an app's link (`to`) before its own `load`, which an
+  // image holds back for `late` ms (F290): `after` ms into the load, or with
+  // `at-once` before the page is parsed; with `frame` a frame of it does.
+  // With `next` it goes on there 1.5 s later, as one does where no app
+  // opened; with no `to` it is only slow, with `busy` after a script that
+  // kept it from asking for the image for so many ms, and with `worker` its
+  // service worker holds the image back for so many. It says when the image
+  // is over.
+  '/opens-app': (_req, res, url) => {
+    const asked = (name) => url.searchParams.get(name);
+    const to = asked('to');
+    const goes = (where) => `location.href = ${JSON.stringify(where)};`;
+    const opens =
+      to === null
+        ? ''
+        : url.searchParams.has('frame')
+          ? `<iframe title="app" src="/opens-app?at-once&to=${encodeURIComponent(to)}"></iframe>`
+          : `<script>${url.searchParams.has('at-once') ? goes(to) : `setTimeout(() => { ${goes(to)} }, ${Number(asked('after') ?? '200')});`}</script>`;
+    const next = asked('next');
+    const busy = asked('busy');
+    const worker = asked('worker');
+    if (worker !== null) {
+      // The first image holds the `load` back until the worker serves the page.
+      html(
+        res,
+        page(
+          'Opens an app',
+          `<h1>Served by its worker</h1><p id="late">not yet</p><img id="first" alt="" src="/slow?ms=60000"><script>
+navigator.serviceWorker.addEventListener('controllerchange', () => {
+  const held = new Image();
+  held.onerror = () => { document.getElementById('late').textContent = 'all came'; };
+  held.src = '/opens-app/held?ms=${Number(worker)}';
+  document.body.append(held);
+  document.getElementById('first').removeAttribute('src');
+});
+navigator.serviceWorker.register('/opens-app-worker.js', { scope: '/opens-app' });
+</script>`,
+        ),
+      );
+      return;
+    }
+    const image = `<img alt="" src="/slow?ms=${Number(asked('late') ?? '1000')}" onerror="document.getElementById('late').textContent = 'all came'">`;
+    html(
+      res,
+      page(
+        'Opens an app',
+        `<h1>Opens an app</h1><p id="late">not yet</p>${next === null ? '' : `<script>setTimeout(() => { ${goes(next)} }, 1500);</script>`}${opens}${
+          busy === null
+            ? image
+            : `<div id="then"></div><script>addEventListener('DOMContentLoaded', () => { const end = Date.now() + ${Number(busy)}; while (Date.now() < end); document.getElementById('then').innerHTML = ${JSON.stringify(image)}; });</script>`
+        }`,
+      ),
+    );
+  },
+  // The worker of `/opens-app?worker=`.
+  '/opens-app-worker.js': (_req, res) =>
+    send(
+      res,
+      200,
+      'text/javascript',
+      `addEventListener('install', () => skipWaiting());
+addEventListener('activate', (event) => event.waitUntil(clients.claim()));
+addEventListener('fetch', (event) => {
+  const { pathname, searchParams } = new URL(event.request.url);
+  if (pathname === '/opens-app/held') {
+    event.respondWith(new Promise((resolve) => setTimeout(() => resolve(new Response('no image')), Number(searchParams.get('ms')))));
+  }
+});`,
+    ),
   // A page whose button opens a tab of its own on `to`, `after` milliseconds
   // after the press (F280): by a script (`window`, or `noopener`), by a link
   // with `target=_blank` (`link`), or from inside a frame (`frame`).

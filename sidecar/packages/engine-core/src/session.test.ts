@@ -202,6 +202,8 @@ interface Tabs {
   open(url: string): void;
   /** Whether a read waits for the document the tab waits for, as Chrome's does; Firefox's does not. */
   readsWait: boolean;
+  /** Whether the driver tells nothing of an app’s link, as Firefox’s does not (F290). */
+  untold: boolean;
   /** Whether the page has no element at all: the driver's wait for one runs out its time (F273). */
   bare: boolean;
   /** How long an element the driver waits for takes to appear, in ms. */
@@ -388,6 +390,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     focused: true,
     frontable: true,
     readsWait: true,
+    untold: false,
     bare: false,
     appears: 0,
     evaluated: 0,
@@ -1011,6 +1014,67 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           }, 20);
           return new Promise(() => undefined);
         }
+        const opensApp = sent('opensapp');
+        if (opensApp !== null) {
+          // The page opens an app's link before its `load`, which never
+          // comes (F290): `told`, as Chrome announces it, or not; `frame`, a
+          // frame's; `via`, by a redirect. With `busy` an image of the page
+          // stays on its way, though the driver called the network idle.
+          complete = opensApp !== 'untold';
+          loads = new Promise(() => undefined);
+          emit('requestfinished', response.request());
+          emit('domcontentloaded');
+          if (url.includes('busy')) {
+            emit('request', {
+              ...answer(site('/late.png')).request(),
+              resourceType: () => 'image',
+              isNavigationRequest: () => false,
+            });
+          }
+          if (opensApp === 'via') {
+            const hop = answer(site('/launch'), 302, 'zoommtg://join');
+            emit('request', hop.request());
+            emit('response', hop);
+            emit('requestfinished', hop.request());
+            const last = answer('zoommtg://join', 200, undefined, hop.request()).request();
+            emit('request', last);
+            emit('requestfailed', last);
+          } else if (opensApp !== 'untold') {
+            const link = answer('zoommtg://join').request();
+            const asked = opensApp === 'frame' ? { ...link, frame: () => ({}) as never } : link;
+            emit('request', asked);
+            emit('requestfailed', asked);
+          }
+          const next = sent('next');
+          return new Promise((resolve, reject) => {
+            setTimeout(() => {
+              reject(new Error(`Timeout ${String(options.timeout)}ms exceeded.`));
+            }, options.timeout);
+            if (next !== null) {
+              setTimeout(() => {
+                const there = answer(next);
+                const comes = () => {
+                  emit('response', there);
+                  if (url.includes('stalls')) {
+                    // Its body does not come: the tab shows the page before.
+                    return;
+                  }
+                  if (url.includes('breaks')) {
+                    // Nor will it: the page before broke it off, and stays.
+                    emit('requestfailed', there.request());
+                    return;
+                  }
+                  address = next;
+                  moved();
+                  complete = true;
+                  resolve(there);
+                };
+                emit('request', there.request());
+                setTimeout(comes, url.includes('slowly') ? 3000 : 0);
+              }, 1500);
+            }
+          });
+        }
         const downloading = sent('downloading');
         if (downloading !== null) {
           tabs.asks(site('/api/own'))();
@@ -1331,15 +1395,17 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           return reading({ from, born: 1 } as never);
         }
         return reading(
-          (expression === 'document.readyState'
-            ? complete
-              ? 'complete'
-              : 'interactive'
-            : expression === READ_DOCUMENT_URI
-              ? lookedAt(documentUri ?? address)
-              : expression === 'document.hasFocus()'
-                ? tabs.focused
-                : '') as never,
+          (expression.includes('serviceWorker') && address.includes('served')
+            ? 'served'
+            : expression.endsWith('document.readyState')
+              ? complete
+                ? 'complete'
+                : 'interactive'
+              : expression === READ_DOCUMENT_URI
+                ? lookedAt(documentUri ?? address)
+                : expression === 'document.hasFocus()'
+                  ? tabs.focused
+                  : '') as never,
         );
       },
       click: (selector: string) => {
@@ -1400,6 +1466,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     get browserEnded() {
       return tabs.ended;
+    },
+    get appLinksUntold() {
+      return tabs.untold;
     },
     classifyError: (thrown) => {
       const message = String(thrown);
@@ -2927,6 +2996,57 @@ describe('the tab a request runs in (F96)', () => {
       24_000_000,
     ]);
   });
+
+  it('takes a page for loaded that opened an app’s link before its load, told of or not (F290)', async () => {
+    for (const how of ['told', 'untold']) {
+      const { session: on, tabs } = session();
+      tabs.untold = how === 'untold';
+      const page = site(`/a?opensapp=${how}`);
+      const began = Date.now();
+      const opened = await navigate(on, page, { timeout_ms: 20_000 });
+      expect(opened, how).toMatchObject({ final_url: page, status: 200, error: null });
+      expect(opened.timing.load_ms, how).toBeNull();
+      expect(Date.now() - began, how).toBeGreaterThanOrEqual(3000);
+      const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 20_000 }]);
+      expect(run.steps[0], how).toMatchObject({ ok: true });
+    }
+  }, 30_000);
+
+  it('waits for where such a page goes on to a moment later (F290)', async () => {
+    for (const how of ['told', 'untold', 'told&slowly', 'untold&slowly']) {
+      const { session: on, tabs } = session();
+      tabs.untold = how.startsWith('untold');
+      const next = site('/next');
+      const went = await navigate(on, site(`/a?opensapp=${how}&next=${encodeURIComponent(next)}`), {
+        timeout_ms: 20_000,
+      });
+      expect(went, how).toMatchObject({ final_url: next, status: 200, error: null });
+    }
+  }, 30_000);
+
+  it('waits on for a page that is only slow, or whose frame opened the app (F290)', async () => {
+    for (const [how, untold] of [
+      // Something is on its way still.
+      ['untold&busy', true],
+      // Or may be, held back by the page's service worker.
+      ['untold&served', true],
+      // The page it goes on to was answered, and the tab does not show it yet.
+      [`untold&stalls&next=${encodeURIComponent(site('/next'))}`, true],
+      [`told&stalls&next=${encodeURIComponent(site('/next'))}`, false],
+      // Or never will.
+      [`untold&breaks&next=${encodeURIComponent(site('/next'))}`, true],
+      // Its last answer brought no page.
+      ['via', false],
+      // Nothing was announced, where a link would be.
+      ['untold', false],
+      ['frame', false],
+    ] as const) {
+      const { session: on, tabs } = session();
+      tabs.untold = untold;
+      const slow = await navigate(on, site(`/a?opensapp=${how}`), { timeout_ms: 6000 });
+      expect(slow.error?.code, how).toBe('timeout');
+    }
+  }, 60_000);
 
   it('waits for the page that sent the tab to a file as asked (the second review of #119)', async () => {
     const { session: on } = session();

@@ -297,6 +297,14 @@ export interface SessionDriver {
    */
   readonly readsWaitForCommit?: boolean;
   /**
+   * Whether the browser neither tells of an app's link a page opens
+   * (`tel:`, `zoommtg:`) nor stops loading the page for it (Firefox): the
+   * page then never gets further than `interactive` (F290). An engine
+   * without it (Chrome) announces the link as a document that failed, and
+   * its page is `complete` at once.
+   */
+  readonly appLinksUntold?: boolean;
+  /**
    * The context's tabs besides the open one, in the order the browser
    * reported them: tabs a page opened (F184). A tab the browser has not
    * reported yet (a driver may wait for its first document) is not among
@@ -1269,6 +1277,10 @@ interface DocumentState {
   before: ShownBefore | null;
   /** The address of the file the page sent the tab to last and stayed, the file being saved. */
   savedAt: string | null;
+  /** Whether the page sent the tab to what is no web address, as far as the driver tells (F290). */
+  openedApp: boolean;
+  /** Since when the page loads no further though it had no `load`; `null` while it may ({@link PageSession.loadsNoFurther}). */
+  restsSince: number | null;
   /**
    * How many documents the tab had asked for when it was last known to show
    * the page of {@link response}; `null` until the browser shows it. While
@@ -1411,6 +1423,8 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   fileId: null,
   before: null,
   savedAt: null,
+  openedApp: false,
+  restsSince: null,
   settled: null,
   proxyChallenged: false,
   sentTo: null,
@@ -1463,6 +1477,19 @@ export const READ_ADDRESS = `location.href.slice(0, ${ADDRESS_LIMIT})`;
  * whether the browser shows its own error page in its place (F189).
  */
 const ERROR_PAGE_LOOK_MS = 100;
+
+/**
+ * How long a page that opened an app's link before its `load` has to stay
+ * as it is to count as loaded (F290). Such a page often goes on to a web
+ * page a moment later, where no app opened, and that one is waited for.
+ */
+const APP_LINK_HOLD_MS = 3000;
+
+/**
+ * How far a page has loaded, or that a service worker serves it: Firefox's
+ * driver tells of what such a worker holds back only once it answered.
+ */
+const STATE_UNLESS_SERVED = `navigator.serviceWorker?.controller ? 'served' : document.readyState`;
 
 /**
  * How long what the driver tells of an answer only once its whole body is
@@ -1960,6 +1987,8 @@ export class PageSession {
   private readonly askedEver = new WeakSet<DriverRequest>();
   /** The state of the page a flow or a click left last, for a file that page turns out to have sent the tab to. */
   private left: DocumentState | null = null;
+  /** The requests of the page the tab shows that are neither answered to the end nor failed (F290). */
+  private readonly onTheWay = new Set<DriverRequest>();
   /** The page a load came to that sent the tab to a file and stayed, if any since the load began. */
   private stayed: DocumentState | null = null;
   /** The address of a file the browser began to save before the driver named its answer. */
@@ -2677,6 +2706,7 @@ export class PageSession {
         if (!live()) {
           return;
         }
+        this.onTheWay.add(asked);
         const kind = asked.resourceType();
         if (kind === 'script') {
           if (this.document.scriptUrls.size < SCRIPTS_LIMIT) {
@@ -2784,6 +2814,7 @@ export class PageSession {
         if (live()) {
           this.received(failed);
           if (this.asksDocument(failed)) {
+            this.document.openedApp ||= !/^https?:/i.test(failed.url());
             if (this.leaving?.chain === this.beganWith(failed)) {
               // Its page comes no more, where the tab does not show it yet.
               this.leaving.answered = false;
@@ -3009,6 +3040,7 @@ export class PageSession {
    * never comes, broken off by a stop, a file or another navigation (F261).
    */
   private received(asked: DriverRequest): void {
+    this.onTheWay.delete(asked);
     if (this.unshown?.request === asked) {
       this.unshown = null;
     }
@@ -3641,6 +3673,7 @@ export class PageSession {
       this.documentsAsked = 0;
       this.leaving = null;
       this.failedLoads = [];
+      this.onTheWay.clear();
     }
     // The request's own use of the tab: work of a request before it that
     // still runs (a step its flow gave up on) keeps its own, and reads and
@@ -3933,6 +3966,13 @@ export class PageSession {
     if (brings) {
       this.document.held = true;
       this.document.shownBy = response;
+      this.document.openedApp = false;
+      this.document.restsSince = null;
+      const reads = this.onTheWay.has(asked);
+      this.onTheWay.clear();
+      if (reads) {
+        this.onTheWay.add(asked);
+      }
     }
     if (this.savedEarly === withoutFragment(response.url())) {
       this.savedEarly = null;
@@ -4151,6 +4191,9 @@ export class PageSession {
           // for a load that turns into a download.
           throw new Error('page.goto: Download is starting');
         }
+        if (!settled() && (await this.loadsNoFurther(page, options.waitUntil))) {
+          return this.document.response;
+        }
         // The driver's open tab, not `this.page`: for work of a request that
         // is over, that is its own tab, replaced or not.
         if (settled() || page !== this.parts.driver.page || !this.mayShowErrorPage()) {
@@ -4200,6 +4243,50 @@ export class PageSession {
       over = true;
       driven.catch(() => undefined);
     }
+  }
+
+  /**
+   * Whether the page has loaded as far as it ever will without the `load`
+   * that is waited for: it opened an app's link before it, and no browser
+   * fires one after that, driven or not (F290). Chrome stops reading the
+   * page, drops the scripts it still waits for and calls it `complete` at
+   * once; images it asked for still come. Firefox loads all of it and
+   * leaves the page `interactive`: there it is a page that says so while
+   * nothing it asked for is on its way, where one that is only slow waits
+   * for something. The driver's own word for an idle network does not
+   * do: it stands, once given, whatever the page asks for after it. A page
+   * a service worker serves there is waited for: what the worker holds back
+   * is not told of.
+   *
+   * Either has to last {@link APP_LINK_HOLD_MS}, on the page of the latest
+   * answer, which the browser said it shows: none while the tab waits for
+   * another one, and none where that answer brought no page (a redirect to
+   * an app, a `204`, one that was broken off). Asked over and over; no read
+   * counts as one that went unanswered.
+   */
+  private async loadsNoFurther(page: DriverPage, asked: LoadState): Promise<boolean> {
+    const state = this.document;
+    const may = (): boolean =>
+      (asked === 'load' || asked === 'domcontentloaded') &&
+      this.stale() === null &&
+      page === this.parts.driver.page &&
+      state === this.document &&
+      state.settled !== null &&
+      this.awaited() === null &&
+      (state.openedApp || (this.parts.driver.appLinksUntold === true && this.onTheWay.size === 0));
+    let rests = may();
+    if (rests) {
+      const { openedApp } = state;
+      const looked = page.evaluate<string>(openedApp ? 'document.readyState' : STATE_UNLESS_SERVED);
+      const said = await Promise.race([looked, sleep(ERROR_PAGE_LOOK_MS * 5)]).catch(() => null);
+      rests = may() && said === (openedApp ? 'complete' : 'interactive');
+    }
+    if (!rests) {
+      state.restsSince = null;
+      return false;
+    }
+    state.restsSince ??= Date.now();
+    return Date.now() - state.restsSince >= APP_LINK_HOLD_MS;
   }
 
   /**
@@ -4500,6 +4587,9 @@ export class PageSession {
       }
       if (Date.now() >= deadline) {
         return false;
+      }
+      if (await this.loadsNoFurther(this.page, 'load')) {
+        return true;
       }
       await sleep(40);
     }
@@ -5035,9 +5125,13 @@ export class PageSession {
       const empty = () => noContentStatus(this.document.response) !== null;
       // The page that came may send the tab to a file itself, and stay.
       const stays = () => this.stayed !== null && this.stayed === this.document;
+      const { page } = this;
+      let rested = false;
+      const rests = (): boolean => rested;
       const file = (async () => {
-        while (!ended() && !saving() && !empty() && !stays()) {
+        while (!ended() && !saving() && !empty() && !stays() && !rests()) {
           await sleep(40);
+          rested = await this.loadsNoFurther(page, state);
         }
       })();
       await Promise.race([load, file]);
@@ -5046,6 +5140,10 @@ export class PageSession {
         return false;
       }
       if (empty()) {
+        load.catch(() => undefined);
+        return true;
+      }
+      if (rests()) {
         load.catch(() => undefined);
         return true;
       }
