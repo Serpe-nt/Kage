@@ -3163,7 +3163,25 @@ export function defineParitySuite(subject: ParitySubject): void {
         await kept('/landing');
         expect((await kept('/download?pauses=1500&kept')).raw_body?.data).toBe('a'.repeat(2000));
       });
-    }, 120_000);
+      // Nor does another thing the browser shows over a page: the choice of
+      // an app for a mail address, there before the file or while it pauses.
+      for (const ms of [100, 2000]) {
+        await withContext('persona-download-chooser', async (context) => {
+          const visit = (path: string, extra_ms = 0) =>
+            go(context, named(path), {
+              tab: 'crawl',
+              capture: { ...NO_CAPTURE, raw: true },
+              wait: { until: 'load', extra_ms },
+              timeout_ms: 20_000,
+            });
+          const to = encodeURIComponent('mailto:someone@shop.example');
+          await visit(`/leaves?ms=${ms}&to=${to}`, ms < 1000 ? 1000 : 0);
+          const paused = await visit(`/download?pauses=5000&chooser=${ms}`);
+          expect(paused.error, String(ms)).toMatchObject({ code: 'aborted' });
+          expect(paused.raw_body?.data, String(ms)).toBe('a'.repeat(2000));
+        });
+      }
+    }, 150_000);
 
     it('holds a file of a tab the page opened to the limits too, whoever reports it (F225)', async () => {
       await withContext('popup-file', async (context) => {

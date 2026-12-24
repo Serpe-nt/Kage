@@ -53,6 +53,7 @@ export const OPCODE = {
   queryPointer: 38,
   setInputFocus: 42,
   getInputFocus: 43,
+  getImage: 73,
   queryExtension: 98,
   changeKeyboardMapping: 100,
   getKeyboardMapping: 101,
@@ -421,6 +422,22 @@ export class X11Connection {
       width: geometry.readUInt16LE(16),
       height: geometry.readUInt16LE(18),
     };
+  }
+
+  /**
+   * The pixels of the top `rows` of a window over its whole width, four
+   * bytes each: the colour's three, in an order of the display's, then one
+   * that says nothing.
+   */
+  async topOf(window: number, rows: number): Promise<Buffer> {
+    const { width, height } = await this.windowState(window);
+    const body = Buffer.alloc(16);
+    body.writeUInt32LE(window, 0);
+    body.writeUInt16LE(width, 8);
+    body.writeUInt16LE(Math.min(rows, height), 10);
+    body.writeUInt32LE(0xffffffff, 12);
+    // Format 2 is ZPixmap: pixel by pixel.
+    return (await this.request(OPCODE.getImage, 2, body)).subarray(32);
   }
 
   /**

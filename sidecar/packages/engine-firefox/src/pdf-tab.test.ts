@@ -45,6 +45,9 @@ class FakeWindows {
   /** Whether the open tab's window has the keys. */
   has = true;
   keys = () => Promise.resolve(this.has);
+  /** Whether the open tab's window is greyed out as a whole. */
+  grey = true;
+  greyed = () => Promise.resolve(this.grey);
   ended = 0;
   end = () => {
     this.ended += 1;
@@ -781,6 +784,7 @@ describe('the tabs of a Firefox browser and the PDFs of its requests (F262)', ()
       { alone: true },
       { has: false },
       { watched: false },
+      { grey: false },
     ];
     for (const other of others) {
       const was = Object.fromEntries(
