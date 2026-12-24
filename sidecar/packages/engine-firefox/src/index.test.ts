@@ -56,6 +56,7 @@ import {
   profileMajor,
   profilePaths,
   readArchiveEntry,
+  shownTouch,
   shownWindow,
   upgradeFingerprint,
   validateConfig,
@@ -877,10 +878,12 @@ describe('launchPlan', () => {
       for (const key of Object.keys(plan.config)) {
         expect(host.removedProperties.has(key), key).toBe(false);
       }
-      // What stays is what was generated, but for the window's place and size.
+      // What stays is what was generated, but for the window's place and size
+      // and the count of a touch screen.
+      const kept = shownTouch(os, config);
       for (const [key, value] of Object.entries(plan.config)) {
         if (key in config && !WINDOW_KEYS.includes(key)) {
-          expect(value, key).toEqual(config[key]);
+          expect(value, key).toEqual(kept[key]);
         }
       }
     }
@@ -958,6 +961,42 @@ describe('launchPlan', () => {
       'window.screenX': 0,
       'window.screenY': 0,
     });
+  });
+
+  it('gives a Windows persona the touch screen a Windows machine has, or none (F62)', () => {
+    const drawn = new Set<unknown>();
+    for (let n = 0; n < 200; n += 1) {
+      const document = generate('windows', seedOf(n));
+      const points = generatedOf(document).config['navigator.maxTouchPoints'];
+      const { config } = launchPlan(document, request(document), host, '/p/page.pdf');
+      expect(config['navigator.maxTouchPoints'], String(n)).toBe(points === 0 ? 0 : 10);
+      // The document, a stored persona's too, keeps what was drawn.
+      expect(generatedOf(document).config['navigator.maxTouchPoints']).toBe(points);
+      drawn.add(points);
+    }
+    // The sample holds counts the rule changes, or it would prove nothing.
+    expect(drawn).toContain(0);
+    expect([...drawn].some((points) => points === 1 || points === 2)).toBe(true);
+
+    const count = 'navigator.maxTouchPoints';
+    expect(shownTouch('windows', { [count]: 10 })).toEqual({ [count]: 10 });
+    expect(shownTouch('macos', { [count]: 0 })).toEqual({ [count]: 0 });
+    expect(shownTouch('windows', {})).toEqual({});
+  });
+
+  it('leaves the touch points of the second generator as it wrote them (F62, ADR 0019)', () => {
+    const document = generate('windows');
+    const generated = generatedOf(document);
+    const second: FingerprintDocument = {
+      ...document,
+      generated: {
+        ...generated,
+        draw: 0,
+        config: { ...generated.config, 'navigator.maxTouchPoints': 5 },
+      },
+    };
+    const { config } = launchPlan(second, request(second), host, '/p/page.pdf');
+    expect(config['navigator.maxTouchPoints']).toBe(5);
   });
 
   it('starts the browser in the interface language a person of the persona’s country installs', () => {
