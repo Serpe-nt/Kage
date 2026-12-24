@@ -364,8 +364,6 @@ export class FirefoxEngine implements Engine {
         hardware_concurrency: document.native.hardware_concurrency,
         // Pixels are Mesa's; the strings a page reads are the fingerprint's.
         gl: 'llvmpipe',
-        inject: 'none',
-        script_sha256: null,
       };
       const tabsOf = browser;
       const context: EngineContext = new FirefoxContext({

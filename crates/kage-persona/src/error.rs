@@ -1,7 +1,7 @@
 //! Why a persona operation failed.
 
 use kage_browser::BrowserError;
-use kage_core::domain::{ClaimedOs, Engine, ProxyState};
+use kage_core::domain::{Engine, ProxyState};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_http::HttpError;
 use kage_http::selftest::SelftestError;
@@ -55,16 +55,6 @@ pub enum PersonaError {
     /// The configured mix yields no engine and system.
     #[error("personas.mix yields no engine: {0}")]
     Mix(String),
-    /// A chromium persona may only claim the system its Chrome runs on.
-    #[error(
-        "a {engine} persona may not claim {os}: engines.chromium.allow_cross_os_claims is false"
-    )]
-    CrossOsClaim {
-        /// The engine.
-        engine: Engine,
-        /// The system that was to be claimed.
-        os: ClaimedOs,
-    },
     /// The sidecar generated something else than it was asked for.
     #[error("the {engine} sidecar generated another persona than was asked for: {reason}")]
     Generation {

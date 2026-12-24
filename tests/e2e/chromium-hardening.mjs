@@ -220,7 +220,6 @@ try {
     applied: {
       screen: opened.applied.screen,
       gl: opened.applied.gl,
-      inject: opened.applied.inject,
       hardware_concurrency: opened.applied.hardware_concurrency,
     },
     renderers: renderers.map((renderer) => ({

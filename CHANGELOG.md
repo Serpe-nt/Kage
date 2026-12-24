@@ -80,6 +80,15 @@ version's date is the day, in UTC, its tag was made.
   persona's `kept-heads.json` that 2.2.0 or an older version wrote is empty
   to this version, so a revalidated page may be reported with its `304`
   until the site answers it whole again.
+- **A Chromium persona claims Linux, and nothing else.**
+  `engines.chromium.allow_cross_os_claims` and the sidecar's
+  `SIDECAR_ALLOW_CROSS_OS_CLAIMS` are gone: a configuration that still names
+  the first is refused, so take the line out. `personas.mix` may name
+  chromium on linux only, whatever the weight. With the switch goes the
+  script Kage put into the pages of such a persona, which its own workers
+  contradicted (ADR 0009). In the sidecar's contract `inject`,
+  `script_sha256` and the error `cross_os_claim_disabled` are gone; another
+  claim is `invalid_request`.
 
 ### Added
 

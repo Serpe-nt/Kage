@@ -406,7 +406,7 @@ fn verify_move(
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use kage_browser::contract::{self, EngineName, InjectMode, PersonaSummary};
+    use kage_browser::contract::{self, EngineName, PersonaSummary};
     use kage_core::domain::{ClaimedOs, Engine};
 
     use super::{copied_at, verify_move};
@@ -421,7 +421,6 @@ mod tests {
             engine: EngineName::Firefox,
             generator: "camoufox-js@0.12.1".to_owned(),
             hardware_concurrency: u64::from(persona.hardware_concurrency),
-            inject: InjectMode::None,
             languages: persona.languages.clone(),
             platform: "Win32".to_owned(),
             screen: contract_screen(persona.screen),

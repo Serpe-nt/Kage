@@ -8,8 +8,8 @@ is the practice.
 ## What a persona is made of
 
 A chromium persona is a real Chrome stable, headful on its own X display,
-with a persistent profile and an authenticated proxy. Nothing is spoofed by
-default (`inject: none`): what a page reads is what the browser really is,
+with a persistent profile and an authenticated proxy. Nothing is spoofed:
+what a page reads is what the browser really is,
 the same in the window, in every iframe and in every worker.
 
 | What a page can read | Where it comes from |
@@ -118,7 +118,6 @@ Set in `deploy/.env` (`deploy/.env.example` lists them) or on the container.
 | `KAGE_SIDECAR_STALL_MS` | `SIDECAR_STALL_MS` | 30000 | How long the sidecar may stop answering (its event loop, or an operation that outlasted its bound and does not end) before it ends itself, so that compose starts it again (F103; see "A page that stops the engine"). 0 never; else 2000 to 3600000. |
 | `KAGE_SIDECAR_GL` | `SIDECAR_GL` | `llvmpipe` | `llvmpipe`, `swiftshader`, `none` or `host`. |
 | `KAGE_SIDECAR_AUDIO` | `SIDECAR_AUDIO` | `pulse` in the images, `none` elsewhere | The sidecar runs a sound server for its browsers; without one a browser lists no media device. |
-| `KAGE_SIDECAR_ALLOW_CROSS_OS_CLAIMS` | `SIDECAR_ALLOW_CROSS_OS_CLAIMS` | false | See "Claiming another system". |
 | `KAGE_SIDECAR_SELFTEST_PROBE_URL`, `…_ECHO_URL` | `SIDECAR_SELFTEST_PROBE_URL`, `…_ECHO_URL` | unset | The self-test's own pages when a request names none. |
 
 On the kage side: `sidecar.chromium_url`, `sidecar.connect_timeout`,
@@ -198,43 +197,11 @@ browser-chromium` with both files (QA round three, ops-01).
 
 ## Claiming another system
 
-Off by default, and for a reason (ADR 0009): a Chrome on Linux that claims
-Windows says Windows in the window and Linux in every worker of the same
-page, and no method changes that. With
-`KAGE_SIDECAR_ALLOW_CROSS_OS_CLAIMS=true` (and
-`engines.chromium.allow_cross_os_claims: true` in kage) the sidecar accepts
-such a persona and applies it with `inject: window`: a `User-Agent` and
-Client Hints override plus one script per document, the same bytes on
-every open. Its integration test (`engine.integration.test.ts`, "fails for
-a Windows claim: its workers still say Linux") pins what that achieves and
-what it does not. Leave it off unless the target is known not to look.
-Such a persona types as the Linux it runs on: a letter its layout makes
-with a dead key arrives as `Process` and `Dead` key events, where Chrome on
-Windows sends `Dead` and then the letter (see the tells above).
-
-A tab a page opens (a `target=_blank` link) gets no override either
-(F203, documented, not fixed; the test "lets a tab a page of an injected
-persona opens ask as the browser really is" measures it): its first
-request leaves before the driver reports the tab, and so before the
-engine can prepare it as it prepares its own tabs. Two ways round it were
-tried for 2.0.4 and are closed with the pinned driver. Attaching first:
-the engine's own browser-level debugger session can hold every new tab at
-its start (`Target.setAutoAttach` with `waitForDebuggerOnStart`; Chrome
-starts no navigation of the tab until every session that holds it lets it
-go, and no request left), but the override must then be sent to the held
-tab, and Chrome allows only flat sessions for a browser-level auto-attach
-("Only flatten protocol is supported"), which patchright's `CDPSession`
-cannot send through; a non-flat `Target.attachToTarget` session is
-refused for `Target.sendMessageToTarget` ("No session with given id").
-The driver's `userAgent` option would do it and is ruled out (ADR 0009).
-Closing it before it asks: a held tab closed (at once, seconds later, or
-only with the context) leaves the driver's own preparation of it rejected
-and unhandled, because patchright-core 1.63.0's `CRPage` constructor
-calls `this._networkManager.setRequestInterception(true)` without awaiting
-it (`lib/coreBundle.js:39370`) and the held tab's renderer never answers;
-an unhandled rejection ends the sidecar process. (A page's own
-`window.open()` and `close()` does not trip it.) A `pnpm patch` of the
-driver, or a fix upstream, would make the second way possible.
+A Chromium persona is the Linux it runs on, and there is no switch for
+anything else (ADR 0009): a Chrome on Linux that claims Windows says Windows
+in the window and Linux in every worker of the same page, and no method
+changes that. The sidecar refuses such a claim with `invalid_request`, and
+`kage config check` a `personas.mix` that names one.
 
 ### A tab whose site has not answered
 

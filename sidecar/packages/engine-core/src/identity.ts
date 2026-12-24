@@ -123,11 +123,6 @@ export const OS_FONTS: Readonly<Record<ClaimedOs, readonly string[]>> = {
   ],
 };
 
-/** The client-hint platform of an operating system, as browsers write it. */
-export function hintPlatformOf(os: ClaimedOs): string {
-  return OS_MARKS[os].hint;
-}
-
 /** The browser major a `User-Agent` names (`Chrome/155` or `Firefox/152`). */
 export function browserMajorOfUserAgent(userAgent: string): number | null {
   const match = /(?:Chrome|Firefox)\/(\d+)\./.exec(userAgent);
