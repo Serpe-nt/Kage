@@ -929,6 +929,10 @@ version's date is the day, in UTC, its tag was made.
   level 1 of a Chrome persona now go without it, and the log counts how many
   there were. Firefox makes U+FFFD of a value itself: the level 1 of a Firefox
   persona still sends that, and leaves a cookie out only for its name.
+- **A cookie whose `Path` holds bytes that are no UTF-8 is not handed to
+  level 1 (F428).** Chrome sends such a cookie to no page, but lists it with a
+  shorter path, and the http path of a Chrome persona would have sent it
+  there.
 - **A cookie without a name is sent at level 1 as the persona's browser sends
   it (F429).** After `Set-Cookie: x` Firefox sends `x=`, and it takes no
   cookie from `=x`; level 1 sent `x` for both. Chrome sends `x` for both and
