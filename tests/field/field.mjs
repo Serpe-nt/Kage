@@ -278,7 +278,7 @@ async function preflight(round, site, now = new Date(), { pass = 1 } = {}) {
       // A refusal of the day before may cool it still, and Kage keeps it
       // off the one host that showed it only.
       const cools = coolingFor(persona, site, {
-        spared: [...round.warmup_hosts, ...warmedAt(site.persona), ...round.sites.filter((one) => one.index !== site.index).flatMap((one) => [one.domain, ...sentTo(one)])],
+        spared: [...round.warmup_hosts, ...warmedAt(site.persona), ...round.sites.filter((one) => one.control && one.index !== site.index).flatMap((one) => [one.domain, ...sentTo(one)])],
         sentTo: sentTo(site),
       });
       if (cools) problems.push(`the site refused its persona, which cools for ${cools.host} until ${cools.until.toISOString()}`);
