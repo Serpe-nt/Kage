@@ -113,7 +113,9 @@ essential unless the site's policy says to accept.
    The persona may go on to another dialog in view: it presses a refusal
    there, or opens the settings there unless the first dialog with an
    acceptance in view, or the first with a settings button beside one, has
-   a refusal.
+   a refusal. This is the owner's decision of 2026-12-23 ("Yes, answer the
+   other": the other box is usually the real cookie dialog, so more of
+   those get a refusal; once in a while it is not about cookies either).
 5. **Where the answer is kept.** By the site, in the persona's own
    profile: the cookie or local storage entry the platform writes on the
    click lives in the persistent browser profile like every other cookie,
