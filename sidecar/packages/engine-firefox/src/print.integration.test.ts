@@ -80,7 +80,11 @@ const printImage = (after: string) =>
 const RECEIPT =
   '<p>receipt<style>@media print { p { background-image: url(http://print.localhost/image?held) } }</style>';
 
-/** A page that prints itself with nine pages, tells the server so, and is held up for 3 s as it does; `?leave` sends its tab on first. */
+/**
+ * A page that prints itself with nine pages, tells the server so, and is held
+ * up for 3 s as it does; `?leave` sends its tab on first, to a page that comes
+ * once the print began.
+ */
 const HELD = JSON.stringify(
   page(
     9,
@@ -88,7 +92,7 @@ const HELD = JSON.stringify(
     `const leaves = location.search.includes('leave');
      addEventListener('beforeprint', () => { if (own) navigator.sendBeacon('/began'); });
      for (let i = 0; i < 6; i += 1) addEventListener('beforeprint', () => { if (own) stall(500); });
-     setTimeout(() => { if (leaves) location.href = '/asked'; call(); }, 1500);`,
+     setTimeout(() => { if (leaves) location.href = '/asked?began'; call(); }, 1500);`,
   ),
 ).replaceAll('</', '<\\/');
 
@@ -344,6 +348,8 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   const sent = new Map<string, string | undefined>();
   /** A page said that its own print begins. */
   const told = new EventEmitter();
+  /** Whether one did since `/held` was asked for last. */
+  let printBegan = false;
   /** The requests for `/withheld` that wait for their answer. */
   let withheld: ServerResponse[] = [];
   /** Whether each is answered as it comes, while the engine closes its tab. */
@@ -383,7 +389,11 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       const body = PAGES[url.pathname];
       sent.set(url.pathname, request.headers.cookie);
       asked.push(url.pathname + (url.pathname === '/told-of' ? url.search : ''));
+      if (url.pathname === '/held') {
+        printBegan = false;
+      }
       if (url.pathname === '/began') {
+        printBegan = true;
         told.emit('began');
       }
       if (url.pathname === '/withheld') {
@@ -430,6 +440,11 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
             }
           : {}),
       });
+      if (url.searchParams.has('began') && !printBegan) {
+        // The page that asks for it would else be gone before its print begins, now and then.
+        told.once('began', () => response.end(body));
+        return;
+      }
       // Slow: the page before it is there for a while yet.
       setTimeout(() => response.end(body ?? ''), url.searchParams.has('slow') ? 600 : 0);
     });
