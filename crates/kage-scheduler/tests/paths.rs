@@ -2805,3 +2805,138 @@ async fn an_attempt_whose_browser_did_not_open_is_none_of_the_sites() {
     assert_eq!(facts.states[&persona].requests_today, 1);
     lab.shut_down().await;
 }
+
+/// F439: the same at level 1, where the persona's cookies cannot be read or
+/// its proxy cannot be used: no client was made, so the site was asked
+/// nothing. A client that was made and got no answer counts as before.
+#[tokio::test]
+async fn an_attempt_whose_client_was_not_made_is_none_of_the_sites() {
+    let mut lab = Lab::start(3, 149, FAST).await;
+    serve(&lab, "/start", page("The shop")).await;
+    // The first jar cannot be read, and the next read of the persona's own
+    // proxy finds none when `gone` says so.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE jars_asked;
+         ALTER TABLE http_cookies RENAME TO http_cookies_kept;
+         CREATE FUNCTION jars() RETURNS SETOF http_cookies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('jars_asked') = 1 THEN
+                 RAISE EXCEPTION 'not this one' USING ERRCODE = '22000';
+             END IF;
+             RETURN QUERY SELECT * FROM http_cookies_kept;
+         END $$;
+         CREATE VIEW http_cookies AS SELECT * FROM jars();
+         CREATE SEQUENCE asked;
+         CREATE TABLE gone (at bigint);
+         ALTER TABLE proxies RENAME TO proxies_kept;
+         CREATE FUNCTION proxies_read() RETURNS SETOF proxies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             IF current_query() LIKE '%FROM proxies WHERE id = $1'
+                AND nextval('asked') IN (SELECT at FROM gone) THEN
+                 RETURN;
+             END IF;
+             RETURN QUERY SELECT * FROM proxies_kept;
+         END $$;
+         CREATE VIEW proxies AS SELECT * FROM proxies_read();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+    // The personas' pages of the site and when each last asked it.
+    let read = async |lab: &Lab| {
+        let facts = lab.backend.facts(SITE).await.unwrap();
+        let mut read: Vec<_> = facts
+            .states
+            .values()
+            .filter(|state| state.requests_today > 0 || state.last_request_at.is_some())
+            .map(|state| {
+                (
+                    state.persona_id,
+                    state.requests_today,
+                    state.last_request_at,
+                )
+            })
+            .collect();
+        read.sort();
+        (read, facts.breaker)
+    };
+
+    // The trial goes back, and another persona makes it, at level 1 still.
+    lab.half_open(SITE).await;
+    let report = lab.pipeline.fetch(http("/start")).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let made: Vec<_> = report
+        .attempts
+        .iter()
+        .map(|attempt| (attempt.render, attempt.reason.as_deref()))
+        .collect();
+    let failed = Some("http_client");
+    assert_eq!(made, [(Render::Http, failed), (Render::Http, None)]);
+    let reader = report.attempts[1].persona_id.unwrap();
+    assert_ne!(report.attempts[0].persona_id, Some(reader));
+    let (before, breaker) = read(&lab).await;
+    assert_eq!(breaker.unwrap().state, BreakerState::Closed);
+    assert_eq!(before.len(), 1);
+    assert_eq!((before[0].0, before[0].1), (reader, 1));
+
+    // With no retry left the site is as it was, but for the pause.
+    lab.half_open(SITE).await;
+    sqlx::raw_sql("INSERT INTO gone SELECT nextval('asked') + 1")
+        .execute(lab.db.store.pool())
+        .await
+        .unwrap();
+    let once = |path: &str| FetchOrder {
+        max_retries: Some(0),
+        ..http(path)
+    };
+    let report = lab.pipeline.fetch(once("/start")).await.unwrap();
+    assert_eq!(report.reason.as_deref(), Some("proxy_not_usable"));
+    assert_eq!(report.attempts.len(), 1);
+    let (after, breaker) = read(&lab).await;
+    assert_eq!(after, before);
+    let breaker = breaker.unwrap();
+    assert_eq!(breaker.state, BreakerState::Open);
+    assert_eq!(breaker.trial_started_at, None);
+    assert_eq!(lab.site.received_requests().await.unwrap().len(), 1);
+
+    // The client is made, and its proxy opens no way to the site.
+    let nowhere = "nowhere.kage.test";
+    let once_at = |host: &str| FetchOrder {
+        level: Level::Emulated,
+        max_retries: Some(0),
+        ..FetchOrder::get(format!("https://{host}/a").parse().unwrap(), Priority::Sync)
+    };
+    let report = lab.pipeline.fetch(once_at(nowhere)).await.unwrap();
+    assert_eq!(
+        report.outcome,
+        Outcome::ProviderError,
+        "{:?}",
+        report.reason
+    );
+    let persona = report.attempts[0].persona_id.unwrap();
+    let facts = lab.backend.facts(nowhere).await.unwrap();
+    assert_eq!(facts.states[&persona].requests_today, 1);
+
+    // The persona loses its http path between its choice and its attempt.
+    let lost = "lost.kage.test";
+    sqlx::raw_sql(
+        "CREATE FUNCTION lose() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             UPDATE personas SET wreq_profile = NULL WHERE id = NEW.persona_id;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER lose AFTER INSERT ON persona_domain_state FOR EACH ROW
+             WHEN (NEW.domain = 'lost.kage.test') EXECUTE FUNCTION lose();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+    lab.half_open(lost).await;
+    let report = lab.pipeline.fetch(once_at(lost)).await.unwrap();
+    assert_eq!(report.reason.as_deref(), Some("no_http_path"));
+    let persona = report.attempts[0].persona_id.unwrap();
+    let facts = lab.backend.facts(lost).await.unwrap();
+    assert_eq!(facts.states[&persona].requests_today, 0);
+    assert_eq!(facts.breaker.unwrap().trial_started_at, None);
+    lab.shut_down().await;
+}

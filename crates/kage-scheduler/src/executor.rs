@@ -835,8 +835,9 @@ pub struct AttemptOutput {
     /// left under at the forwarder: the exits a level 0 redirect to another
     /// site left by (F166). Never returned.
     pub asked_by: Vec<Caller>,
-    /// Whether the attempt ended before its browser was open: it failed,
-    /// and asked no site for anything (F422). Never returned.
+    /// Whether the attempt ended before its browser was open, or on the http
+    /// path before its client was made: it failed, and asked no site for
+    /// anything (F422, F439). Never returned.
     pub unopened: bool,
 }
 
@@ -2603,8 +2604,8 @@ impl PathExecutor {
         if retryable { output } else { output.finally() }
     }
 
-    /// [`Self::unavailable`] for a browser that was not opened: no site was
-    /// asked for anything (F422).
+    /// [`Self::unavailable`] for a browser that was not opened or a client
+    /// that was not made: no site was asked for anything (F422, F439).
     fn unopened(error: &PersonaError) -> AttemptOutput {
         AttemptOutput {
             unopened: true,
@@ -2637,19 +2638,22 @@ impl PathExecutor {
         let Ok(spec) = http_spec(persona) else {
             // The planner only sends a persona with an http path; one that
             // lost it meanwhile is another persona's turn.
-            return AttemptOutput::failed(
-                Outcome::ProviderError,
-                "no_http_path",
-                Courtesy::NotTheSite,
-            );
+            return AttemptOutput {
+                unopened: true,
+                ..AttemptOutput::failed(
+                    Outcome::ProviderError,
+                    "no_http_path",
+                    Courtesy::NotTheSite,
+                )
+            };
         };
         let (proxy, endpoint) = match self.manager.egress(persona, Via::Http).await {
             Ok(route) => route,
-            Err(error) => return Self::unavailable(&error),
+            Err(error) => return Self::unopened(&error),
         };
         let client = match self.manager.http().client(&spec, &endpoint).await {
             Ok(client) => client,
-            Err(error) => return Self::unavailable(&PersonaError::Http(error)),
+            Err(error) => return Self::unopened(&PersonaError::Http(error)),
         };
         let mut headers = job.headers.clone();
         let has_referer = headers

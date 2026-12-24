@@ -791,6 +791,10 @@ version's date is the day, in UTC, its tag was made.
 - **A click on an element one or two pixels high or wide lands on it (F426).**
   It could land on the pixel beside it: the step said `ok`, and the page heard
   a click on something else. A click on any larger element lands where it did.
+- **Nor does an attempt at level 1 whose client was not made (F439).** Where
+  the persona's proxy cannot be used, it has lost its http path or its
+  cookies cannot be read, the site is asked nothing at level 1 either, and
+  the attempt was booked as if it had been. It gives back the same now.
 
 ## [2.2.0] - 2026-12-23
 
