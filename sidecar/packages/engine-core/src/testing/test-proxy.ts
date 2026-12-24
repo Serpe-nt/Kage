@@ -106,7 +106,8 @@ export async function startTestProxy(routes: TestProxyRoutes): Promise<TestProxy
       (answer) => {
         response.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
         // Its head goes on before any of its body came, as at Kage's forwarder.
-        response.flushHeaders();
+        // `flushHeaders()` would write each byte above 0x7f of it as two (F399).
+        response.write(Buffer.alloc(0));
         answer.on('error', () => undefined);
         answer.on('close', () => {
           if (!answer.complete) {
