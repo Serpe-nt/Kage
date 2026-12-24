@@ -590,10 +590,15 @@ pub(crate) struct FetchResult {
     /// no other persona could make it), `cors_refused` (the site does not let
     /// the page's script send its request, or follow its redirect, to another
     /// origin, or a redirect leads a page on `https` to plain `http`),
-    /// `tab_closed` (a flow whose tab closed before it was done, as a page can
-    /// in Firefox: not tried again), `flow_interrupted` (a flow cut off under
-    /// it once it had acted on a page: not tried again, so that nothing is
-    /// sent twice), `browser_ended` (the same before it had),
+    /// `tab_closed` (a flow whose tab closed before it was done, as a page
+    /// can in Firefox: not tried again), `browser_ended` (the browser ended
+    /// under a flow), `flow_acted` (a flow that had clicked, typed, pressed
+    /// a key or selected was stopped, by what `outcome` says: it is never
+    /// run again by itself, so that nothing is sent twice; whether to send
+    /// the job again is the caller's to say), `flow_not_permitted` (Kage
+    /// could not write down in time that a flow was about to act: it sent
+    /// nothing), `backup_restored` (the operator ended the open flows of a
+    /// restored backup: whether this one had acted is not known),
     /// `answer_too_large` (what the browser captured of the page, or of all
     /// the steps of a flow, is more than the 128 MiB Kage reads of it: nothing
     /// of it is kept, and it is not tried again. The site was asked, and what

@@ -27,6 +27,17 @@ version's date is the day, in UTC, its tag was made.
   `capture_notes` and its behavior's `consent`; `opened_tabs` of a flow's
   step; `attempts` of a self-test's page; the settings lists of `consent`;
   and `generator` of a persona to generate, which Firefox needs by name.
+- **A flow that has clicked or typed is never run again by itself (F388).**
+  After a wall, a timeout or a lost server, a flow was run again from its
+  first step, and a form it had sent was sent twice. One that has clicked,
+  typed, pressed a key or selected now ends with what stopped it, and the
+  result's `reason` is `flow_acted` beside the outcome: whether it runs again
+  is yours to say. Kage writes down that a flow acts before its first click
+  (`requests.acted_at`, migration 0033), so this holds for one whose server
+  died as well. Flows that only open, scroll and read pages are repeated as
+  before (D63, ADR 0026).
+- **The reason `flow_interrupted` is gone (F388).** An attempt whose browser
+  ended says `browser_ended`, whether its flow had acted or not.
 - **Kage reads no `robots.txt` any more (D64).** No person's browser asks for
   the file, so the request marked the address that made it. Everything about
   it is gone, and each name is refused like any unknown one: `robots` in a
@@ -56,6 +67,12 @@ version's date is the day, in UTC, its tag was made.
   a pattern matches, and takes none that redirects to such an address.
 - **A sitemap's name is checked like a page's (F490)** under
   `security.resolve_on_host`: just before the crawl asks for it.
+- **`kage job end-flows [--dry-run] [--json]` (F388).** For a restored
+  backup, before the server starts: it ends every open flow that can click or
+  type, with the reason `backup_restored`, and says which. The backup does not
+  know what they did after it was taken.
+- **The reason `flow_not_permitted` (F388).** An attempt whose flow did not
+  click because Kage could not write that down in 10 s. It is tried again.
 - **A page's script can ask another origin at level 1 (F32).** A `fetch` or
   `xhr` that a browser would preflight is preceded by that preflight, as a
   Firefox persona's browser sends it, and takes the headers a script may
