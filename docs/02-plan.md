@@ -3586,12 +3586,15 @@ What the lanes found beside their work (2026-12-23):
 - **F444 (tests only, fixed after 2.2.0):** the `node` job of the pull requests
   reached its limit on a slow runner. The print suite, half of it, is a part of
   its own.
-- **F445 (medium, decided on 2026-12-24, to be built):** the PDF of a page
-  can be that of a frame that wrote itself anew and printed itself, where the
-  page's own print waits for an image and the frame's file lands first (spec
-  §10.4, "The limits"). In 2.2.0 and earlier too. The owner allowed one more
-  statement in the pinned Firefox (ADR 0021): Kage's own print gets a file name
-  of its own.
+- **F445 (medium, fixed for 3.0.0):** the PDF of a page could be that of a
+  frame that wrote itself anew and printed itself, where the page's own print
+  waited for an image and the frame's file landed first. In 2.2.0 and earlier
+  too. The pinned browser gives a print of its own shortcut, which only Kage
+  presses, a file of another name (the owner's word of 2026-12-24, ADR 0021).
+  What only told one print from another is gone with it: the listener in
+  every document, the end of the processes before, and the refusals of F262,
+  F345, F346 and F405. What is left: one print at a time, and the open
+  document says that it was printed (spec §10.5).
 - **F446 (documents, fixed after 2.2.0):** what an upgrade from 2.2 and the way
   back need, found by a rehearsal with work under way.
 - **F447 (low, fixed after 2.2.0):** a persona's cookies had one order in its

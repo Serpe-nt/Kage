@@ -38,7 +38,6 @@ import type { HostFacts } from './host.js';
 import { cpuListOf, launchPlan } from './launch-plan.js';
 import { OfficialGenerator } from './official-generator.js';
 import { onTabOpened, otherTabs } from './other-tabs.js';
-import { PageProcesses } from './page-processes.js';
 import { PRINTED_FILE, dropPrintDir, makePrintDir, printDirName } from './print-dir.js';
 import { keepBeforeUpgrade } from './upgrade.js';
 
@@ -310,9 +309,7 @@ export class FirefoxEngine implements Engine {
           XDG_CONFIG_HOME: path.join(paths.home, '.config'),
           XDG_CACHE_HOME: path.join(paths.home, '.cache'),
           // Firefox makes a print's file here as the print begins, and
-          // renames it into the same directory when it is complete: which
-          // tells whose it is (`PrintWatch`, F262). Every process of this
-          // browser has it, and no other (`PageProcesses`).
+          // renames it into the same directory when it is complete.
           TMPDIR: printDir,
           DISPLAY: display.name,
           FONTCONFIG_PATH: paths.fontconfig,
@@ -379,7 +376,6 @@ export class FirefoxEngine implements Engine {
         windows,
         printDir,
         paper: plan.paper,
-        processes: new PageProcesses(printDir),
         otherTabs: (page) => otherTabs(tabsOf, page),
         onTabOpened: (listener) => onTabOpened(tabsOf, listener),
         selftestPages: this.options.selftestPages,

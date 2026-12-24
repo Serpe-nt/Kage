@@ -608,11 +608,20 @@ version's date is the day, in UTC, its tag was made.
 - **A page whose print loads an image of its own gets its PDF from Firefox
   (F345).** Where that image took some hundred milliseconds the visit
   failed. The PDF now waits for it, up to 16 s; where the image never comes
-  the page is kept without its PDF, and `capture_notes` says why. So is one
-  that wrote itself anew, itself or in a frame, as some advertisements do
-  (F405); that visit failed. It still fails, as before, where a page before
-  it in the same tab did so, a tab opened and went, or a document does not
-  answer.
+  the page is kept without its PDF, and `capture_notes` says why.
+- **A PDF from Firefox is the page's own, or there is none (F445).** Where
+  the page's print waited for an image, the file of a frame that had
+  written itself anew and printed itself could be handed over as the
+  page's. The pinned browser now gives a print of its shortcut, which only
+  Kage presses, a file of its own name, which no page can learn or write
+  into. So most of what had to be refused, because a file could have been
+  another's, now comes with its PDF: a page or a frame that writes itself
+  anew (F405), that prints itself just after the keys or has a frame do so,
+  a flow whose page opened a window of its own size, and a crawl's page
+  after one that did not answer. No tab is closed and no process ended for
+  a PDF any more, so that a site's service worker lives as long as in any
+  Firefox. A page that keeps `Ctrl+P` for itself has no PDF, whatever it
+  prints.
 - **A former provider's proxy is no longer the new provider's business
   (F343).** After a change of `proxies.provider` the new provider was asked
   to replace addresses it does not have, and a replacement the former one
@@ -852,10 +861,8 @@ version's date is the day, in UTC, its tag was made.
 - **A site named by an IPv6 address has readers (F283).** The choice of its
   scout, and of its plain exit, took a persona that had read the site.
 - **A Firefox PDF holds the page it was asked for, also after another tab
-  was open (F346).** While a tab that was open before may still have a print
-  of its own to finish, the PDF is refused and the browser is replaced for
-  the next request. In 2.2.0 and earlier such a print could be taken for the
-  page's own.
+  was open (F346).** In 2.2.0 and earlier a print that such a tab had still
+  to finish could be taken for the page's own.
 - **A one-word refusal is pressed only where the dialog says what it
   refuses (F332).** In a dialog of no known platform, the persona presses a
   "Decline" only where the text of the dialog says "cookie" and something in
