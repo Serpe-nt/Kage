@@ -110,11 +110,10 @@ export interface InputDevice {
 
 /**
  * What came of the keys a page was to hear. `heard`: exactly the first
- * `count` of them, each at its place; `moved` says whether the element they
- * went to has the focus no more, or had not at one of them, `changed` whether
- * what is in it, or selected in it, is another than as the page lost the
- * focus, or may be: the next letter would go wrong. `gone`: their document is
- * there no more.
+ * `count` of them; `moved` says whether the element they went to has the
+ * focus no more, `changed` whether what is in it, or selected in it, is
+ * another than what the keys made of it, or may be: the next letter would go
+ * wrong. `gone`: their document is there no more.
  * `list`: they went to a `select`, whose open list takes keys no page hears
  * of. `unknown`: nobody can tell, or others came between.
  */

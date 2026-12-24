@@ -7077,7 +7077,15 @@ export function defineParitySuite(subject: ParitySubject): void {
             named(`/fills?frame=${encodeURIComponent(secure('/fills?after=250'))}`),
             'whole',
           ],
-          ['a page that writes itself anew', at('does=rewrites'), 'fails'],
+          // Written anew, its document and the field are the same: the text can go on.
+          ['a page that writes itself anew', at('does=rewrites'), 'either'],
+          [
+            'a page that puts signs between the letters',
+            at('does=formats'),
+            'whole',
+            'zebraoneandtwo',
+          ],
+          ['a page that empties its field at a blur', at('does=empties'), 'either'],
           ['a page that goes to another field', at('does=leaves'), 'fails'],
           // Firefox may hold an accent the page did not hear of, and join it to the next key. Now
           // and then the window takes none of them: the text is whole then.
@@ -7092,8 +7100,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             'either',
             'zebra.one@site.test',
           ],
-          // It hears nothing here, and the page was given every key.
-          ['a page written anew that swallows keys', at('does=anew'), 'fails'],
+          ['a page written anew that swallows keys', at('does=anew'), 'either'],
         ] as const) {
           // Told so late, a key can be lost and the next one given: nobody can tell then, and the
           // step fails, rightly. A text that can be whole is typed once more, twice at most.
@@ -7160,7 +7167,9 @@ export function defineParitySuite(subject: ParitySubject): void {
             const values = (await site.reports())
               .filter((report) => report['type'] === 'value')
               .sort(asTold);
-            const { value, other } = values.at(-1) ?? {};
+            const { value: shown, other } = values.at(-1) ?? {};
+            // Without what the page put between the letters.
+            const value = String(shown).replaceAll('-', '');
             measured('a text typed as a window took keys of it', {
               what,
               value,
@@ -7170,7 +7179,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             // Letters of the text in their order, none twice, some lost with their accents or
             // without; and none in another field.
             const bare = (typed: string) => typed.normalize('NFD').replace(/[\u0300-\u036f´]/g, '');
-            let more = Array.from(bare(String(value)));
+            let more = Array.from(bare(value));
             for (const letter of bare(text)) {
               more = more.slice(more[0] === letter ? 1 : 0);
             }
@@ -7178,7 +7187,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             if (onceMore(step?.error)) {
               // A letter in the middle is missing. A key that gives none can be the lost one from
               // the first `€` on, which the field does not show.
-              expect(text.slice(0, 6).startsWith(String(value)), String(value)).toBe(false);
+              expect(text.slice(0, 6).startsWith(value), value).toBe(false);
               return;
             }
             if (ends === 'whole' || (ends === 'either' && step?.error === null)) {
