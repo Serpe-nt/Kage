@@ -422,8 +422,8 @@ export interface SessionDriver {
   protocolOf(response: DriverResponse): Promise<string | null>;
   /** The log of the context: an operation reports the entries added while it ran. */
   readonly console: ConsoleLog;
-  /** Every cookie of the browser. */
-  cookies(): Promise<BrowserCookie[]>;
+  /** The browser's cookies: every one that may go to `origin`, others too. */
+  cookies(origin: string): Promise<BrowserCookie[]>;
   /**
    * Stores a cookie; false when the browser refused it. With `ended`, its
    * deletion, right after that, so that the browser takes it for a new one.
@@ -7440,7 +7440,7 @@ export class PageSession {
   // --- state ------------------------------------------------------------
 
   async exportState(request: ExportStateRequest): Promise<ExportStateResponse> {
-    const held = await this.parts.driver.cookies();
+    const held = await this.parts.driver.cookies(request.origin);
     const { cookies, leftOut } = exportedCookies(held, request.origin, new Date());
     if (leftOut > 0) {
       // Never which: a cookie's name is the site's, its value a secret.
@@ -7468,7 +7468,7 @@ export class PageSession {
     const rejected: RejectedCookie[] = [];
     const deleted: Cookie[] = [];
     let imported = 0;
-    const unseen = unseenKeys(await this.parts.driver.cookies());
+    const unseen = unseenKeys(await this.parts.driver.cookies(request.origin));
     // The deletion a cookie to be set anew stands right behind.
     let ended: Cookie | null = null;
     for (const [index, cookie] of request.cookies.entries()) {
@@ -7506,7 +7506,7 @@ export class PageSession {
     }
     if (deleted.length > 0) {
       const left = new Set(
-        (await this.parts.driver.cookies()).map(toContractCookie).map(cookieKey),
+        (await this.parts.driver.cookies(request.origin)).map(toContractCookie).map(cookieKey),
       );
       for (const cookie of deleted) {
         if (left.has(cookieKey(cookie))) {

@@ -1182,6 +1182,11 @@ ${
       // Node writes a character of a header as one byte.
       'set-cookie': ['value=\u00f6v', 'n\u00f6x=1', 'plain=1'].map((pair) => `${pair}; Path=/`),
     }),
+  // Two cookies for `/cookies`, one of them with a byte more that is no UTF-8.
+  '/latin-paths': (_req, res) =>
+    html(res, page('Latin paths', '<h1>Latin paths</h1>'), {
+      'set-cookie': ['whole=1; Path=/cookies', 'cut=1; Path=/cookies\u00f6'],
+    }),
   // The cookies its query names, one `set` each, in that order. With `asks`
   // the page then asks the site for one thing after another.
   '/ordered-cookies': (req, res) => {
