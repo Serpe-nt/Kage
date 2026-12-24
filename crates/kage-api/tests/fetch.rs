@@ -330,7 +330,7 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
                 "url": url,
                 "level": 3,
                 "include": ["dom", "headers", "xhr", "console", "screenshot"],
-                "behavior": { "scroll_depth": 0, "dwell_ms": 3000, "referer_strategy": "none" },
+                "behavior": { "scroll_depth": 0, "dwell_ms": 3000 },
                 "wait": { "until": "network_idle", "selector": "main", "extra_ms": 250 },
                 "screenshot": { "full_page": true, "format": "webp" },
                 "xhr": { "content_types": ["application/json"], "max_bytes": 100_000 },
@@ -387,7 +387,6 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
     assert_eq!(behavior["applied"], "request");
     assert_eq!(behavior["request_ignored"], false);
     assert_eq!(behavior["scroll_depth"], 0.0);
-    assert_eq!(behavior["referer_strategy"], "none");
     assert!(behavior.get("seed").is_none());
     // A page that is not scrolled has no end of its scrolling; it has a
     // patience all the same, which no request sets.
@@ -406,7 +405,7 @@ async fn a_page_is_fetched_in_a_browser_with_what_was_asked_for() {
     assert_eq!(asked["behavior"]["scroll_depth"], Value::Null, "{asked}");
     assert_eq!(asked["behavior"]["dwell"], "fixed", "{asked}");
     assert_eq!(asked["behavior"]["wander"], true, "{asked}");
-    assert_eq!(asked["behavior"]["entry"]["strategy"], "none", "{asked}");
+    assert_eq!(asked["behavior"].get("entry"), None, "{asked}");
     let dwell = asked["dwell_ms"].as_u64().unwrap();
     assert!((500..=60_000).contains(&dwell), "{dwell}");
     assert_eq!(asked["wait"]["until"], "network_idle");

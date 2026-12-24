@@ -36,7 +36,7 @@ use kage_browser::contract::{
 use kage_core::config::MAX_ATTEMPT_TIMEOUT;
 use kage_core::domain::{CountryCode, Engine, Level, SessionId};
 use kage_core::pacing::{PacingProfile, PacingProfiles};
-use kage_core::policy::{MAX_RETRIES, PacingRequest, RefererStrategy};
+use kage_core::policy::{MAX_RETRIES, PacingRequest};
 use kage_core::schedule::queue::Priority;
 use kage_core::ssrf::SsrfDenial;
 use kage_core::urlnorm::normal_url;
@@ -309,39 +309,6 @@ pub(crate) struct WaitField {
     pub(crate) extra_ms: u64,
 }
 
-/// How a page is arrived at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RefererStrategyField {
-    /// A typed address or a bookmark.
-    Direct,
-    /// The same on the wire as `direct`.
-    None,
-    /// A click on a search result; a typed address while no search
-    /// template is configured.
-    SearchEngine,
-}
-
-impl From<RefererStrategyField> for RefererStrategy {
-    fn from(strategy: RefererStrategyField) -> Self {
-        match strategy {
-            RefererStrategyField::Direct => Self::Direct,
-            RefererStrategyField::None => Self::None,
-            RefererStrategyField::SearchEngine => Self::SearchEngine,
-        }
-    }
-}
-
-impl From<RefererStrategy> for RefererStrategyField {
-    fn from(strategy: RefererStrategy) -> Self {
-        match strategy {
-            RefererStrategy::Direct => Self::Direct,
-            RefererStrategy::None => Self::None,
-            RefererStrategy::SearchEngine => Self::SearchEngine,
-        }
-    }
-}
-
 /// What the persona does on a browser page, where the request wants less
 /// than the domain policy's default. What is left out is the policy's.
 /// Ignored, and reported as ignored, when the policy sets
@@ -370,9 +337,6 @@ pub(crate) struct BehaviorField {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(maximum = 60000, example = 3000)]
     pub(crate) dwell_ms: Option<u64>,
-    /// How the page is arrived at. Default: the policy's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) referer_strategy: Option<RefererStrategyField>,
 }
 
 /// An image format.
@@ -1100,7 +1064,6 @@ fn behavior_of(request: &FetchRequest) -> ApiResult<Option<BehaviorWish>> {
     let wish = BehaviorWish {
         scroll_depth: behavior.scroll_depth,
         dwell: behavior.dwell_ms.map(Duration::from_millis),
-        referer_strategy: behavior.referer_strategy.map(Into::into),
     };
     Ok((!wish.is_empty()).then_some(wish))
 }
@@ -1425,7 +1388,7 @@ mod tests {
     use kage_browser::contract::{ScreenshotFormat, WaitUntil};
     use kage_core::domain::{Engine, Level};
     use kage_core::pacing::PacingProfiles;
-    use kage_core::policy::{PacingRequest, RefererStrategy};
+    use kage_core::policy::PacingRequest;
     use kage_core::ssrf::{DeniedRange, SsrfDenial};
     use kage_http::RequestKind;
     use serde_json::{Value, json};
@@ -1626,6 +1589,7 @@ fast:
         for body in [
             json!({ "url": "https://example.org/", "locale": "de-DE" }),
             json!({ "url": "https://example.org/", "behavior": { "wander": false } }),
+            json!({ "url": "https://example.org/", "behavior": { "referer_strategy": "direct" } }),
             json!({ "url": "https://example.org/", "render": "direct" }),
             // The path of 1.x is gone: the level names it.
             json!({ "url": "https://example.org/", "level": 3, "render": "browser" }),
@@ -2059,12 +2023,11 @@ fast:
         let url = "https://example.org/";
         let brisk = planned_ok(json!({
             "url": url,
-            "behavior": { "scroll_depth": 0.3, "dwell_ms": 3000, "referer_strategy": "none" },
+            "behavior": { "scroll_depth": 0.3, "dwell_ms": 3000 },
         }));
         let wish = brisk.order.behavior.unwrap();
         assert_eq!(wish.scroll_depth, Some(0.3));
         assert_eq!(wish.dwell, Some(Duration::from_secs(3)));
-        assert_eq!(wish.referer_strategy, Some(RefererStrategy::None));
         // An empty object asks for nothing.
         assert!(
             planned_ok(json!({ "url": url, "behavior": {} }))

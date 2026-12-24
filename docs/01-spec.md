@@ -1948,8 +1948,8 @@ on later is itself the result. A page that is only slow is waited for as
 before: what it waits for is on its way. Still ended at `timeout_ms` are a
 Firefox page that keeps asking for something, so that no 3 s pass without a
 request open, one there that a service worker serves (its driver tells of what
-the worker holds back only once that has answered), a page that went to the app
-by a redirect, and the page an entry by `link` or `search_engine` starts from.
+the worker holds back only once that has answered) and a page that went to the
+app by a redirect.
 
 Captures must not change what the page experiences. Bodies come from
 network events, never from request interception; the DOM is read in an
@@ -2613,38 +2613,28 @@ of a stream and keep the profile and its id (the review of #115 did, with
   them in both engines (before #105 Chrome named them `"\u0000"`, held
   1 to 51 ms, Camoufox 4 to 44 ms); since F229 every letter was held 67
   ms or more and came 61 to 180 ms after the key before it.
-- Entry: the first navigation in a context for a new origin SHOULD arrive
-  with a plausible `Referer` strategy from policy: `direct`, `search_engine`
-  (visit the engine results page first, then click), or `none`. `none`
-  and `direct` are equal on the wire: a typed navigation without a
-  `Referer`. `link` loads a page to start from and clicks its link to the
-  target; `search_engine` clicks the first result that leads to the
-  target's host on a results URL that Kage builds from a policy template.
-  No template can be configured yet: a policy or a request that names
-  `search_engine` gets a typed visit, and `behavior.referer_strategy`
-  says `direct`, what applied (F143).
-  A `Referer` is never forged: it is what the browser sends for the click.
-  Without a link or result the outcome says so and nothing else is loaded,
-  unless the request asks for the fallback to a typed navigation. No
-  search template is enabled by default. With `entry.from_open_page` the
-  page to start from is one the persona has been reading and nothing is
-  loaded for it: its link is clicked on the page that is open, or after
-  the persona went back to it with the keyboard, at most `max_backs`
-  entries of its tab (the browser's own way back: no request when the
-  browser kept the page); the report says how many (`backs`). A tab that
-  does not hold the page, or a page without the link, and `fallback`
-  decides; the report then says how many entries it had gone back only where
-  it stood on the page and the page held no such link (since 1.11.0): not
+- Entry: a page is reached in one of two ways. Its address is typed: no
+  `Referer`, `Sec-Fetch-Site: none`. Or, with an `entry`, the link to it
+  is clicked on a page the persona has been reading (`entry.from_url`):
+  on the page that is open, or after the persona went back to it with the
+  keyboard, at most `max_backs` entries of its tab (the browser's own way
+  back: no request when the browser kept the page); the report says how
+  many (`backs`). Nothing is loaded to start from. A `Referer` is never
+  forged: it is what the browser sends for the click. A tab that does not
+  hold the page, or a page without the link, and the address is typed
+  (`fell_back`); the report then says how many entries it had gone back
+  only where it stood on the page and the page held no such link: not
   where its hand did not come to rest on the link and it did not click, for
-  the page may have answered the hand with entries of its own. This is how
-  a crawl reaches its next page (§13, F28).
-  Every entry clicks as a reader does, on a page it loaded or on the page
-  that is open (F48): only a link a reader can see (as `capture.links`
-  says it) that leads on in this tab (no `download` attribute, no other
-  window), aimed at the largest of its boxes (a link over two lines is
-  clicked on one of them), and not clicked when the pointer comes to rest
-  on something that lies over it. The times of the result count from the
-  click. A click the browser answers by saving a file is no page: the
+  the page may have answered the hand with entries of its own. A page that
+  shows an error or a wall is left alone, and nothing is typed after it
+  (`blocked`). This is how a crawl reaches its next page (§13, F28); every
+  other visit is typed.
+  A link is clicked as a reader does (F48): only one a reader can see (as
+  `capture.links` says it) that leads on in this tab (no `download`
+  attribute, no other window), aimed at the largest of its boxes (a link
+  over two lines is clicked on one of them), and not clicked when the
+  pointer comes to rest on something that lies over it. The times of the
+  result count from the click. A click the browser answers by saving a file is no page: the
   sidecar ends the click the moment the browser begins to save it (the
   driver's `download` event; in Chromium also the main frame's answer
   with `Content-Disposition: attachment`, which Chrome holds for the
@@ -2701,8 +2691,7 @@ of a stream and keep the profile and its id (the review of #115 did, with
 
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
-  1.5 s after the click, the outcome is `link_not_found`, and with
-  `fallback: none` the address is typed. On such a site every page costs
+  1.5 s after the click, and the address is typed. On such a site every page costs
   a click and a typed load; this is known and not solved in 1.0. Not
   seen as hidden: a link clipped by an ancestor's `overflow`; not found
   at all: links inside shadow roots.
@@ -4300,11 +4289,8 @@ who follows the redirect:
   Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site.
   A script can do so within its document's origin only, so an address
   shown of another origin is judged whether or not a document names
-  it. With an entry by `link` or `search_engine` that loads the page it
-  starts from, that page is Kage's own choice and not on the way: the
-  documents begin with the click, or with the address typed where no
-  link led there. With an entry from a page the tab holds, what the
-  browser asked for on the way back to it is on the way (§13).
+  it. With an entry, what the browser asked for on the way back to the
+  page that holds the link is on the way (§13).
   Where a sidecar names no documents, or not all of them, the address
   the page showed is judged as one asked for, beside the redirects and
   the documents it does name: the cautious choice. It names not all
@@ -4711,7 +4697,7 @@ A key has at most `sessions.max_open_per_key` sessions open (§16.2).
   "persona": { "countries": ["DE", "AT"], "engines": ["chromium"] },
   "pacing": { "profile": "human" },
   "wait": { "until": "network_idle", "selector": null, "extra_ms": 0 },
-  "behavior": { "scroll_depth": 0.8, "dwell_ms": null, "referer_strategy": "direct" },
+  "behavior": { "scroll_depth": 0.8, "dwell_ms": null },
   "screenshot": { "full_page": true, "format": "webp", "quality": 80 },
   "pdf": null,
   "timeout_ms": 60000,
@@ -4792,8 +4778,8 @@ by default `dom` and `headers` at level 2 and 3, `raw` and `headers` at
 What only the http path can send is refused in a browser instead of
 being dropped: a `method` other than `GET` (`GET`, `HEAD`, `POST` exist),
 a `body` and caller `headers` need level 0 or 1 (`level_needs_http`); a
-browser visit is a plain navigation. Arriving from a page in a browser
-is `behavior.referer_strategy`, not a header.
+browser visit is a plain navigation, its address typed. Only a crawl
+arrives from a page in a browser, by a click on its link (§13).
 
 `request_kind` (`navigation`, `fetch`, `xhr`; default `navigation`, never
 guessed from the URL) says what kind of request the http path sends
@@ -4817,9 +4803,8 @@ page, at level 3: `scroll_depth` from 0 (no scrolling) to 1, honoured as
 given; `dwell_ms`, the median of a log-normal the attempt's seed draws
 from (p95 at twice the median), never below the domain policy's
 `min_dwell` (2 s unless set) and at most 60 000, and the persona's own
-dwell when it is left out, above the same floor (§10.4);
-`referer_strategy`. A
-policy with `behavior_locked` ignores all three, and the result says so.
+dwell when it is left out, above the same floor (§10.4). A
+policy with `behavior_locked` ignores both, and the result says so.
 At level 3 the pointer always wanders; a page nobody touches is level 2. How long the persona
 goes on scrolling a page is no field either: it is the patience Kage
 draws for every page (§10.4), and the result says what it was. `timeout_ms`
@@ -4958,7 +4943,7 @@ As built (the OpenAPI document is the contract):
 - `pacing` (`applied`, `request_ignored`, `waited_ms`) and `behavior`
   (`applied`: `policy` or `request`, `request_ignored`, `scroll_depth`,
   `scroll_reached`, `scroll_ended_by`: `depth`, `patience` or `page`,
-  `patience_ms`, `dwell_ms`, `referer_strategy`, `moves`, `notches`, and
+  `patience_ms`, `dwell_ms`, `moves`, `notches`, and
   `consent` where the persona was asked to answer a consent dialog: its
   `outcome` (`not_seen`, `answered`, `no_control`, `not_on_control`,
   `still_shown`), `platform` (`text` for the fallback by visible text,
@@ -5730,7 +5715,6 @@ domains:
     pacing: human
     pacing_locked: false
     cache: { shared: false, max_ttl: 6h, ttl: 10m }
-    referer_strategy: search_engine
     consent: reject
     min_dwell: 2s
     behavior_locked: false

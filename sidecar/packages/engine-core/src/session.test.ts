@@ -709,16 +709,6 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         if (url.includes('fail')) {
           return Promise.reject(new Error('net::ERR_NAME_NOT_RESOLVED'));
         }
-        if (url.includes('ffdead')) {
-          // Firefox shows its own page for it, under the address.
-          const asked = answer(url).request();
-          emit('request', asked);
-          tabs.failure = 'NS_ERROR_CONNECTION_REFUSED';
-          emit('requestfailed', asked);
-          address = url;
-          documentUri = `about:neterror?e=connectionFailure&u=${encodeURIComponent(url)}&c=UTF-8`;
-          return Promise.reject(new Error('page.goto: NS_ERROR_CONNECTION_REFUSED'));
-        }
         if (url.includes('brokenoff')) {
           emit('request', answer(url).request());
           stuck = url.includes('stuck');
@@ -2784,13 +2774,7 @@ describe('the tab a request runs in (F96)', () => {
     const empty = await navigate(on, site('/nocontent'), {
       behavior: {
         seed: PERSONA_SEED,
-        entry: {
-          strategy: 'link',
-          from_url: site('/elsewhere'),
-          from_open_page: true,
-          max_backs: 1,
-          fallback: 'none',
-        },
+        entry: { from_url: site('/elsewhere'), max_backs: 1 },
       },
     });
     expect(empty.error?.code).toBe('aborted');
@@ -4519,7 +4503,7 @@ describe('a still visit', () => {
     const { session: on, driven } = session();
     const { result, took } = await navigate(on, {
       dwell_ms: 300,
-      behavior: { seed: REQUEST_SEED, mode: 'still', entry: { strategy: 'direct' } },
+      behavior: { seed: REQUEST_SEED, mode: 'still' },
     });
     expect(driven).toEqual({ loaded: [target], input: [], opened: 0 });
     expect(result).toMatchObject({ status: 200, final_url: target, error: null });
@@ -4528,7 +4512,7 @@ describe('a still visit', () => {
       seed: REQUEST_SEED,
       // The persona's own hand, though it never moved: the same for every request of it.
       profile_id: motorProfile(PERSONA_SEED).id,
-      entry: { strategy: 'direct', outcome: 'arrived', from_url: null, referer: null, backs: null },
+      entry: null,
       dwell_ms: 300,
       ...nothing,
     });
@@ -4536,16 +4520,15 @@ describe('a still visit', () => {
     expect(took).toBeGreaterThanOrEqual(295);
   });
 
-  it('draws a seed when the request names none, and reports no entry when it named none', async () => {
+  it('draws a seed when the request names none', async () => {
     const { session: on, driven } = session();
     const { result } = await navigate(on, { behavior: { mode: 'still' } });
     expect(driven.opened).toBe(0);
     expect(driven.input).toEqual([]);
     expect(result.behavior?.seed).toMatch(/^[0-9a-f]{64}$/);
     expect(result.behavior).toMatchObject({ entry: null, dwell_ms: 0, ...nothing });
-    const again = await navigate(on, { behavior: { mode: 'still', entry: { strategy: 'none' } } });
+    const again = await navigate(on, { behavior: { mode: 'still' } });
     expect(again.result.behavior?.seed).not.toBe(result.behavior?.seed);
-    expect(again.result.behavior?.entry).toMatchObject({ strategy: 'none', outcome: 'arrived' });
     expect(again.result.behavior?.profile_id).toBe(result.behavior?.profile_id);
     expect(driven.opened).toBe(0);
   });
@@ -4594,18 +4577,8 @@ describe('a still visit', () => {
     ],
     [
       'a click on a link',
-      { entry: { strategy: 'link', from_url: 'https://www.example.org/' } },
-      'behavior.entry.strategy: a still visit arrives by a typed navigation: direct or none',
-    ],
-    [
-      'a click on a search result',
-      { entry: { strategy: 'search_engine', from_url: 'https://search.example.org/?q=x' } },
-      'behavior.entry.strategy: a still visit arrives by a typed navigation: direct or none',
-    ],
-    [
-      'a click on the open page',
-      { entry: { strategy: 'direct', from_open_page: true } },
-      'behavior.entry.from_open_page: a still visit clicks nothing on the open page',
+      { entry: { from_url: 'https://www.example.org/', max_backs: 0 } },
+      'behavior.entry: a still visit arrives by a typed navigation: it clicks no link',
     ],
   ])('refuses %s before it loads anything', async (_label, behavior, message) => {
     const { session: on, driven } = session();
@@ -6272,23 +6245,6 @@ describe('a page that stops answering (F103)', () => {
     expect(ran[0]?.error ?? '').toMatch(/^navigation_failed: the browser could not load /);
   });
 
-  it('names no page an entry was to start from as the page of its request (F300)', async () => {
-    const { session: on, tabs } = session(5000);
-    tabs.readsWait = false;
-    const result = await on.navigate(
-      {
-        url: site('/target'),
-        wait: { until: 'load' },
-        timeout_ms: 5000,
-        capture,
-        behavior: { seed: REQUEST_SEED, entry: { strategy: 'link', from_url: site('/ffdead') } },
-      },
-      env,
-    );
-    expect(result.behavior?.entry?.outcome).toBe('blocked');
-    expect(result).toMatchObject({ final_url: site('/target'), error: { code: 'aborted' } });
-  });
-
   it('stops Chrome’s own page for a failure however late it comes (F261, F300)', async () => {
     const { session: on, tabs } = session(5000);
     tabs.failure = 'net::ERR_CONNECTION_REFUSED';
@@ -7314,25 +7270,6 @@ describe('the load a request leaves behind in its tab (F261)', () => {
     expect(tabs.stops).toEqual([false]);
   }, 20_000);
 
-  it('is stopped so where it is the page a navigation was to start from', async () => {
-    const { on, tabs } = session(2000);
-    const result = await on.navigate(
-      {
-        url: site('/b'),
-        wait: { until: 'load' },
-        capture,
-        timeout_ms: 50,
-        behavior: {
-          seed: PERSONA_SEED,
-          entry: { strategy: 'link', from_url: site('/unanswered') },
-        },
-      },
-      env,
-    );
-    expect(result.error).not.toBeNull();
-    expect(tabs.stops).toEqual([false]);
-  });
-
   // Firefox's tab answers its reads meanwhile, so its request is over while
   // what the page began is still young: for 2 s here, which no stall of the
   // machine uses up before the request, a few milliseconds' work, is over.
@@ -7793,7 +7730,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
         if (expression === READ_ADDRESS) {
           return Promise.resolve(page.url());
         }
-        if (expression.includes('first(exactly)')) {
+        if (expression.includes('const here = (anchor)')) {
           return Promise.resolve({ x: 600, y: 300, width: 120, height: 40 });
         }
         if (expression.includes('elementFromPoint')) {
@@ -7837,6 +7774,12 @@ describe('a visit whose page does more than close its consent dialog on the answ
         },
         env,
       );
+    /** Has the tab `one` hold the page whose link a visit clicks. */
+    const holds = () =>
+      session.navigate(
+        { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
+        env,
+      );
     /** The browser shows an empty tab in front, and tells of it. */
     const opens = () => {
       tabs.focused = false;
@@ -7848,7 +7791,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       return done.slice(from + 1).filter((entry) => entry.what === what);
     };
     const pressedAt = () => done.find((entry) => entry.what === 'press')?.at ?? Number.NaN;
-    return { driver, tabs, done, file, note, on, session, visit, opens, after, pressedAt };
+    return { driver, tabs, done, file, note, on, session, holds, visit, opens, after, pressedAt };
   };
   const answered = { error: null, behavior: { consent: { outcome: 'answered' } } };
 
@@ -7961,7 +7904,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
 
   /** A visit whose hand only rests on the page. */
   const bare = { seed, scroll_depth: 0, dwell: 'fixed', wander: false } as const;
-  const byLink: Entry = { strategy: 'link', from_url: site('/from'), from_open_page: false };
+  const byLink: Entry = { from_url: site('/from'), max_backs: 0 };
   /** Has the element a visit waits for come with so many milliseconds left of its time. */
   const leaves = (driver: SessionDriver, ms: number) => {
     Object.assign(driver.page, {
@@ -7970,34 +7913,24 @@ describe('a visit whose page does more than close its consent dialog on the answ
   };
 
   it('closes the browser’s file window that the click on a link opened, on the page it leads to (F443)', async () => {
-    for (const from_open_page of [false, true]) {
-      const { driver, tabs, done, file, note, session, visit } = rig(() => {
-        file.open = true;
-        tabs.goes(site('/a'));
-      });
-      Object.assign(driver.page, { waitForSelector: () => note('element') });
-      if (from_open_page) {
-        await session.navigate(
-          { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
-          env,
-        );
-      }
-      const result = await visit(
-        { tab: 'one', wait: { until: 'load', selector: 'p' } },
-        { strategy: 'link', from_url: site('/from'), from_open_page },
-      );
-      expect(result).toMatchObject({ error: null, final_url: site('/a') });
-      expect(result.behavior?.entry?.outcome).toBe('arrived');
-      const kinds = done.map((entry) => entry.what);
-      const next = kinds.slice(kinds.indexOf('press') + 1);
-      // The wait for an element needs no hand, and keeps its time.
-      expect(next.slice(0, 2), String(from_open_page)).toEqual(['element', 'Escape']);
-      expect(kinds.filter((what) => what.startsWith('Escape'))).toEqual(['Escape']);
-      expect(next).toContain('wheel down');
-      const at = (what: string) => done.find((entry) => entry.what === what)?.at ?? Number.NaN;
-      expect(at('Escape') - at('press')).toBeGreaterThan(300);
-      expect(file.open).toBe(false);
-    }
+    const { driver, tabs, done, file, note, holds, visit } = rig(() => {
+      file.open = true;
+      tabs.goes(site('/a'));
+    });
+    Object.assign(driver.page, { waitForSelector: () => note('element') });
+    await holds();
+    const result = await visit({ tab: 'one', wait: { until: 'load', selector: 'p' } }, byLink);
+    expect(result).toMatchObject({ error: null, final_url: site('/a') });
+    expect(result.behavior?.entry?.outcome).toBe('arrived');
+    const kinds = done.map((entry) => entry.what);
+    const next = kinds.slice(kinds.indexOf('press') + 1);
+    // The wait for an element needs no hand, and keeps its time.
+    expect(next.slice(0, 2)).toEqual(['element', 'Escape']);
+    expect(kinds.filter((what) => what.startsWith('Escape'))).toEqual(['Escape']);
+    expect(next).toContain('wheel down');
+    const at = (what: string) => done.find((entry) => entry.what === what)?.at ?? Number.NaN;
+    expect(at('Escape') - at('press')).toBeGreaterThan(300);
+    expect(file.open).toBe(false);
   }, 40_000);
 
   it('answers a consent dialog and turns the wheel only once a file window over the page is closed (F443)', async () => {
@@ -8040,8 +7973,10 @@ describe('a visit whose page does more than close its consent dialog on the answ
       short.file.open = true;
       short.tabs.goes(site('/a'));
     });
+    await short.holds();
     leaves(short.driver, 200);
     await short.visit({
+      tab: 'one',
       timeout_ms: 6000,
       wait: { until: 'load', selector: 'p' },
       behavior: { ...bare, entry: byLink },
@@ -8062,7 +7997,8 @@ describe('a visit whose page does more than close its consent dialog on the answ
     };
     // The wheel is not turned and nothing is clicked on the page.
     const rests = opened();
-    await rests.visit({ dwell_ms: 5000, behavior: { ...bare, entry: byLink } });
+    await rests.holds();
+    await rests.visit({ tab: 'one', dwell_ms: 5000, behavior: { ...bare, entry: byLink } });
     const at = (what: string) => rests.done.find((entry) => entry.what === what)?.at ?? Number.NaN;
     expect(at('Escape') - at('press')).toBeLessThan(5000);
     const meanwhile = rig(() => undefined);
@@ -8074,8 +8010,12 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect([rests.file.open, meanwhile.file.open]).toEqual([false, false]);
     // The page came as the request's own time was all but over.
     const late = opened();
+    await late.holds();
     leaves(late.driver, 200);
-    await late.visit({ timeout_ms: 6000, wait: { until: 'load', selector: 'p' } }, byLink);
+    await late.visit(
+      { tab: 'one', timeout_ms: 6000, wait: { until: 'load', selector: 'p' } },
+      byLink,
+    );
     expect(late.file.open).toBe(false);
     expect(late.after('Escape', 'wheel down').length).toBeGreaterThan(0);
   }, 60_000);
@@ -8252,22 +8192,18 @@ describe('a visit whose page does more than close its consent dialog on the answ
   }, 120_000);
 
   it('closes a file window an entry with no page left open before the next click on that page (F443)', async () => {
-    const { tabs, done, file, session, visit } = rig(() => {
+    const { tabs, done, file, holds, visit } = rig(() => {
       file.open = true;
       tabs.reports('download', { url: () => site('/file.zip') });
     });
-    await session.navigate(
-      { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
-      env,
-    );
-    const again = { strategy: 'link', from_url: site('/from'), from_open_page: true } as const;
+    await holds();
     // The click is answered with a file: no page comes, and nothing is waited for.
-    expect((await visit({ tab: 'one' }, again)).error?.code).toBe('aborted');
+    expect((await visit({ tab: 'one' }, byLink)).error?.code).toBe('aborted');
     expect(done.map((entry) => entry.what)).not.toContain('Escape');
     expect(file.open).toBe(true);
     // The next click on that page finds it closed.
     done.length = 0;
-    await visit({ tab: 'one' }, again);
+    await visit({ tab: 'one' }, byLink);
     const kinds = done
       .map((entry) => entry.what)
       .filter((what) => !['move', 'close'].includes(what));

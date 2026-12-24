@@ -544,19 +544,15 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   `AudioContext` made after a driver's click stays suspended, where one
   made after a real click runs.
 
-Entry strategies (`behavior.entry`): `none` and `direct` are a typed
-navigation, with no `Referer`. `link` loads `from_url` as a typed
-navigation, finds the link to the target and clicks it. `search_engine`
-does the same on a results page and clicks the first result that leads to
-the target's host. The `Referer` is whatever the browser sends for the
-click; none is ever forged. No link or result: the outcome says so and
-nothing else is loaded, unless the request asked for `fallback: "none"`. A
-wall on the page to start from is `blocked`; nothing is typed into it. No
-search template is enabled by default: a search visit is made from the
-persona's address, costs about 0.5 to 2 MB, leaves address and query in
-the search engine's log, and Google answers automated-looking visits with
-its own wall. Which engine to use is a policy decision for field
-validation (M13).
+Entry (`behavior.entry`): without one a navigation is typed, with no
+`Referer`. With one, the persona clicks the link to the target on
+`from_url`, a page its tab holds: the open one, or one at most `max_backs`
+entries before it, which it goes back to with the keyboard first. The
+`Referer` is whatever the browser sends for the click; none is ever
+forged. The tab does not hold the page, or the page no link a reader could
+click: the address is typed (`fell_back`). An error or a wall on the page
+that holds the link is `blocked`; nothing is clicked on it and nothing
+typed after it.
 
 ## The self-test on Firefox
 
@@ -1161,7 +1157,7 @@ with the document's codes:
 | `POST /v1/personas/upgrade` | The same persona for the browser the engine runs: a document of an older major moved (its browser version and `User-Agent`, nothing of the device), the same bytes for the same request; one of a newer major refused with `browser_major_mismatch`. |
 | `POST /v1/contexts` | One browser per persona on its own X display, the persisted fingerprint applied, language, time zone and position from the request (`geoip` off), the proxy with credentials, loopback through the proxy, WebRTC confined, a persistent profile. Idempotent per persona; `context_conflict`, `context_limit`. |
 | `DELETE /v1/contexts/{id}` | Close and flush the profile. |
-| `POST /v1/contexts/{id}/navigate` | The page result of spec §10.2 with every capture, the `behavior` options and the entry strategies. |
+| `POST /v1/contexts/{id}/navigate` | The page result of spec §10.2 with every capture, the `behavior` options and the entry by a link. |
 | `POST /v1/contexts/{id}/flow` | The v1 actions of spec §10.5 as NDJSON: one `step` line per finished step, then one `final` line. Before its first `click`, `type`, `press` or `select` sends any input, one `acts` line with a permit; no input until the permit came. |
 | `POST /v1/contexts/{id}/flow/permit` | Lets that flow go on, while its context is busy with it; `taken: true` once it was let, however often it is asked; `false` for one that gave up, which sends nothing; `permit_unknown` where the last flow that asked had another. |
 | `POST /v1/contexts/{id}/state/export`, `…/import` | Cookies as rows of `http_cookies`, storage of the page's origin. An imported cookie whose expiry is past deletes the browser's. |

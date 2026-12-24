@@ -266,8 +266,12 @@ export async function captureEcho(
       const overHttp1 = JSON.parse(plain.raw_body.data) as Observation;
       // A navigation that follows a link: the capture page has one, and the
       // behavior engine clicks it. What the echo answers is what it saw.
+      const tab = 'capture';
+      const from = `${origin}/browser`;
+      await navigate(from, { tab, wait: { until: 'load', selector: DONE } });
       const followed = await navigate(`${origin}/followed`, {
-        behavior: { seed: SEED, entry: { strategy: 'link', from_url: `${origin}/browser` } },
+        tab,
+        behavior: { seed: SEED, entry: { from_url: from, max_backs: 0 } },
       });
       if (followed.error !== null || followed.raw_body === null) {
         throw new Error(

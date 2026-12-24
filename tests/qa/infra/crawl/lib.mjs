@@ -18,7 +18,6 @@ export async function fetch1(req, token) {
     attempts: (j.attempts ?? []).map((a) => [a.engine, a.outcome, a.reason, a.status]),
     dom: j.dom_html ? j.dom_html.length : 0,
     raw: j.raw_body ? j.raw_body.bytes ?? j.raw_body.data?.length : 0,
-    referer: j.behavior?.referer_strategy,
     full: j,
   };
 }

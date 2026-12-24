@@ -171,7 +171,7 @@ for engine in chromium firefox; do
     # `dwell_ms` is what `min_dwell` bounds); 1000 failed on GitHub for a
     # draw of 932 ms.
     check "human behavior, from the attempt's seed" "${report}" \
-        "d.behavior !== null && d.behavior.seed === d.attempts[0].seed && d.behavior.dwell_ms >= 600 && d.behavior.entry.strategy === 'direct' && d.behavior.positions > 0"
+        "d.behavior !== null && d.behavior.seed === d.attempts[0].seed && d.behavior.dwell_ms >= 600 && d.behavior.entry === null && d.behavior.positions > 0"
     check "the policy's pacing applied" "${report}" "d.pacing.applied === 'human' && d.pacing.request_ignored === false"
     check "bytes were relayed and counted" "${report}" "d.relayed_bytes.down > d.document_bytes && d.relayed_bytes.up > 0"
     # The site saw a browser: the document, its script, and what the
@@ -293,7 +293,7 @@ got "http://fixture:8088/__kage/reset" > /dev/null
 fetch_json "http://fixture.kage.test:8088/" --level 2 --timeout 30s
 [ "${fetch_status}" -eq 0 ] || fail "kage fetch --level 2 failed: ${report}"
 check "level 2: a still visit in a browser" "${report}" \
-    "d.outcome === 'ok' && d.attempts.length === 1 && d.attempts[0].render === 'browser' && d.behavior !== null && d.behavior.positions === 0 && d.behavior.moves === 0 && d.behavior.notches === 0 && d.behavior.dwell_ms >= 2000 && d.behavior.entry.strategy === 'direct'"
+    "d.outcome === 'ok' && d.attempts.length === 1 && d.attempts[0].render === 'browser' && d.behavior !== null && d.behavior.positions === 0 && d.behavior.moves === 0 && d.behavior.notches === 0 && d.behavior.dwell_ms >= 2000 && d.behavior.entry === null"
 seen="$(got "http://fixture:8088/__kage/requests")"
 # The page's script asks for its items: a browser ran the page (its script
 # file itself may come from the browser's cache by now).

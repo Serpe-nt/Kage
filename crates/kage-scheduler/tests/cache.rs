@@ -20,7 +20,6 @@ use common::{DEFAULT_DOMAINS, World, blocked, document, file, page_with};
 use kage_core::domain::{DomainBreaker, Level, SessionId, Visit};
 use kage_core::ids::{ApiKeyId, RequestId};
 use kage_core::outcome::Outcome;
-use kage_core::policy::RefererStrategy;
 use kage_core::schedule::queue::Priority;
 use kage_extract::Options;
 use kage_scheduler::{BehaviorApplied, CachePlan, FetchOrder, JobFetch};
@@ -448,7 +447,6 @@ async fn a_result_keeps_what_its_visit_was_like_and_an_answer_from_the_cache_sho
                 scroll_depth: Some(0.4),
                 dwell: Some(Duration::from_millis(2500)),
                 patience: Some(Duration::from_secs(30)),
-                referer_strategy: RefererStrategy::Direct,
                 seed: job.seed,
             });
             output
@@ -481,7 +479,6 @@ async fn a_result_keeps_what_its_visit_was_like_and_an_answer_from_the_cache_sho
     assert_eq!(behavior.scroll_ended_by.as_deref(), Some("depth"));
     assert_eq!(behavior.patience_ms, Some(30_000));
     assert_eq!(behavior.dwell_ms, Some(6840));
-    assert_eq!(behavior.referer_strategy, RefererStrategy::Direct);
     assert_eq!((behavior.moves, behavior.notches), (Some(3), Some(9)));
     // And the consent dialog it refused there (F89), kept with the rest.
     let consent = behavior.consent.clone().unwrap();

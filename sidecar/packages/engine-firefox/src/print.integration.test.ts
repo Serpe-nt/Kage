@@ -590,11 +590,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
             ? {
                 behavior: {
                   seed: 'cd'.repeat(32),
-                  entry: {
-                    strategy: 'link' as const,
-                    from_url: `http://print.localhost/${linkOf}`,
-                    from_open_page: true,
-                  },
+                  entry: { from_url: `http://print.localhost/${linkOf}`, max_backs: 0 },
                 },
               }
             : {}),
