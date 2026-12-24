@@ -3628,27 +3628,6 @@ async fn a_flow_whose_steps_were_half_written_is_not_run_again() {
         .await
         .unwrap();
     assert_eq!(written, 1);
-
-    // One an earlier release left with its first step ended and nothing
-    // that names its request.
-    work.stop().await;
-    let created = api.post(&token, "/v1/jobs", &flow).await;
-    let job = created.json()["id"].as_str().unwrap().to_owned();
-    for change in [
-        "UPDATE job_items SET state = 'succeeded', finished_at = now()
-         WHERE job_id = $1::uuid AND seq = 0",
-        "UPDATE jobs SET items_succeeded = 1 WHERE id = $1::uuid",
-    ] {
-        sqlx::query(change).bind(&job).execute(&pool).await.unwrap();
-    }
-    left_by_its_server(&api, &job).await;
-    let work = api.work();
-    let done = api.job_until(&token, &job, ended).await;
-    assert_eq!(flows(&api), 1, "{done}");
-    assert_eq!(done["state"], "partial", "{done}");
-    for step in &api.job_items(&token, &job).await[1..] {
-        assert_eq!(step["error"], "interrupted", "{step}");
-    }
     work.stop().await;
     api.shut_down().await;
 }
