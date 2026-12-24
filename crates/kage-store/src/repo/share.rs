@@ -79,6 +79,22 @@ impl Places {
             _permits: permits,
         })
     }
+
+    /// A connection for a write that has its place. What needs none (a new
+    /// request's row, a new job) may hold the rest of the pool behind another
+    /// lock, each for as long as an ordinary statement may run: this waits for
+    /// a turn among them, at the end of the pool's line again each time it was
+    /// not served, so at worst until the lock is gone. Where the pool is not
+    /// full it is the database that cannot be reached, and the write fails.
+    async fn connection(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
+        loop {
+            match self.pool.begin().await {
+                Err(sqlx::Error::PoolTimedOut)
+                    if self.pool.size() >= self.pool.options().get_max_connections() => {}
+                begun => return Ok(begun?),
+            }
+        }
+    }
 }
 
 /// The writes after a site's answer that wait for a place. A stretch in which
@@ -158,7 +174,8 @@ type Held = (Transaction<'static, Postgres>, Option<Place>);
 /// A transaction and its place among the writes of its kind. One that is
 /// dropped before its end is rolled back, and keeps its place until the
 /// database is done with it: a statement whose caller went away holds the
-/// connection until Postgres ends it.
+/// connection until Postgres ends it. Only one given up in its commit lets
+/// the place go before the answer to that.
 ///
 /// Nothing may begin another while it holds one: with every place taken so,
 /// each would wait for the others.
@@ -226,7 +243,8 @@ pub(crate) async fn begin_record(places: &Places) -> Result<Write, StoreError> {
 
 /// As [`begin_record`], for a write that others wait for meanwhile: what an
 /// attempt says of its persona and its site, whose persona is held until then,
-/// a site's scout and `robots.txt`, whose choice and request are held, and the
+/// a site's scout and `robots.txt`, whose choice and request are held (though
+/// the attempt that asked for the file is a record like any), and the
 /// job a fetch is carried on as, whose caller waits for its answer. Any place
 /// will do, so that a lock on a table of the records leaves some.
 pub(crate) async fn begin_booking(places: &Places) -> Result<Write, StoreError> {
@@ -246,7 +264,7 @@ async fn begin_after_ask(places: &Places, lines: &[&Arc<Semaphore>]) -> Result<W
             }
         }
     };
-    let mut write = Write::holding(places.pool.begin().await?, Some(place));
+    let mut write = Write::holding(places.connection().await?, Some(place));
     sqlx::query(
         "SELECT set_config('statement_timeout',
                            CASE WHEN own = interval '0' OR own > $1::text::interval

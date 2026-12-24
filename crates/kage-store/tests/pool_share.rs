@@ -318,13 +318,39 @@ async fn a_write_that_was_given_up_keeps_its_place() {
     until_waiting(&mut watcher, SHARE).await;
     given_up.shutdown().await;
     let writes = write(&store, 10);
-    for _ in 0..25 {
-        assert_eq!(waiting(&mut watcher).await, SHARE);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // Each of them has asked for its place now, and with one for the last
+    // connections: this read would find none.
+    tokio::task::yield_now().await;
+    store.proxies().list_live(None).await.unwrap();
+    assert_eq!(waiting(&mut watcher).await, SHARE);
     release(holder).await;
     let ends = writes.join_all().await;
     assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+}
+
+/// New requests take no place, and behind a lock on their table they hold every
+/// connection for longer than one is waited for. What was read of a site is
+/// written all the same, once they are done.
+#[tokio::test]
+async fn a_write_with_a_place_waits_for_its_connection() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let key = seed_key(&db.store).await;
+    let holder = locked(&db, "requests").await;
+    let mut requests = JoinSet::new();
+    for _ in 0..POOL {
+        let (store, request) = (store.clone(), common::request(Some(key.id)));
+        requests.spawn(async move { store.requests().insert(&request).await });
+    }
+    until_waiting(&mut watcher, i64::from(POOL)).await;
+
+    let writes = write(&store, 3);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    release(holder).await;
+    let ends = writes.join_all().await;
+    assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+    assert!(requests.join_all().await.iter().all(Result::is_ok));
 }
 
 /// A write that waits for a place has no limit of its own, but a store that
