@@ -1839,6 +1839,63 @@ describe('the keyboard focus of a display', () => {
     }
   });
 
+  it('knows a window that is greyed out as a whole from a bright one and from a dark one (F389)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const connection = await X11Connection.connect(started.display.name);
+    const { log } = warnedLog();
+    /** A window of one colour, below the root or in another. */
+    const filled = (parent: number, width: number, height: number, colour: number) => {
+      const id = connection.newResourceId();
+      const body = Buffer.alloc(32);
+      body.writeUInt32LE(id, 0);
+      body.writeUInt32LE(parent, 4);
+      body.writeUInt16LE(width, 12);
+      body.writeUInt16LE(height, 14);
+      body.writeUInt16LE(1, 18);
+      // CWBackPixel (0x2).
+      body.writeUInt32LE(0x2, 24);
+      body.writeUInt32LE(colour, 28);
+      connection.send(OPCODE.createWindow, 0, body);
+      const map = Buffer.alloc(4);
+      map.writeUInt32LE(id, 0);
+      connection.send(8, 0, map);
+      return id;
+    };
+    try {
+      const { root } = connection.setup;
+      const looks = async (window: number) => {
+        await connection.sync();
+        const windows = new WindowFocus(started.display.name, log, window);
+        // Nothing is said of a display that is not watched.
+        expect(await windows.greyed()).toBe(false);
+        await windows.watch();
+        const greyed = await windows.greyed();
+        windows.end();
+        return greyed;
+      };
+      // The colours of Firefox's bar of tabs, as it is and under a message.
+      expect(await looks(filled(root, 640, 480, 0xf4f5f6))).toBe(false);
+      expect(await looks(filled(root, 640, 480, 0x7a7a7b))).toBe(true);
+      // Dark, with something written on it, as it is and under a message.
+      for (const [bar, text, greyed] of [
+        [0x1c1b22, 0xfbfbfe, false],
+        [0x0e0d11, 0x7d7d7f, true],
+      ] as const) {
+        const dark = filled(root, 640, 480, bar);
+        filled(dark, 20, 10, text);
+        expect(await looks(dark)).toBe(greyed);
+      }
+      // Nothing drawn yet, a window lower than the bar, and one that went.
+      expect(await looks(filled(root, 640, 480, 0))).toBe(false);
+      expect(await looks(filled(root, 640, 8, 0x7a7a7b))).toBe(true);
+      expect(await looks(connection.newResourceId())).toBe(false);
+    } finally {
+      connection.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
   it('says once that it cannot watch, or watches no more, and fails nothing (F282)', async () => {
     const nowhere = warnedLog();
     await new WindowFocus(':4321', nowhere.log).watch(100);

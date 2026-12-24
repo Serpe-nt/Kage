@@ -208,6 +208,7 @@ export interface FirefoxContextParts {
     | 'adopt'
     | 'activate'
     | 'watched'
+    | 'greyed'
     | 'beside'
     | 'withheld'
     | 'comings'
@@ -681,11 +682,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   /**
-   * Whether something in the open tab's own window has the keys in place of
-   * its page, such as the message Firefox shows where a file it saves broke
-   * off (F389): the window has the focus and the page has none. A tab in
-   * front of it is another such thing. The question is asked in the driver's own world, which the
-   * page cannot see. `false` where the page does not answer.
+   * Whether a message of the browser's own, such as the one Firefox shows
+   * where a file it saves broke off (F389), has the keys in place of the
+   * page: the window has the focus, the page has none, and the window is
+   * greyed out as a whole. The page is asked in the driver's own world,
+   * which it cannot see. `false` where it does not answer.
    */
   private async covered(): Promise<boolean> {
     const { windows } = this.parts;
@@ -697,13 +698,18 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       return false;
     }
     const asked = tab.evaluate<boolean>('document.hasFocus()').catch(() => true);
-    return (await endsWithin(asked, SETTLE_LIMIT_MS)) && !(await asked) && tab === this.current;
+    return (
+      (await endsWithin(asked, SETTLE_LIMIT_MS)) &&
+      !(await asked) &&
+      (await windows.greyed()) &&
+      tab === this.current
+    );
   }
 
   /**
    * The open tab where the message of a file that broke off is in its window
    * (F389). `null` while a tab or a window a page opened is there too, one
-   * the driver has not reported included: that may be what has the keys.
+   * the driver has not reported included: the message may be of a file of its.
    */
   private async messageIn(): Promise<Page | null> {
     const tab = this.current;

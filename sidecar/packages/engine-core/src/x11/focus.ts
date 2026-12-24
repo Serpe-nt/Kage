@@ -27,6 +27,15 @@ const COMING_MS = 2000;
 /** How long the display is asked who has the focus: it answers within a few milliseconds. */
 const FOCUS_ASK_MS = 500;
 
+/** The rows at the top of the browser's window that hold its tabs. */
+const TAB_ROWS = 32;
+
+/**
+ * How bright anything there may be while the window is greyed out: white is
+ * 255, and 127 under a message (measured, F389).
+ */
+const GREYED_MOST = 160;
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -457,6 +466,27 @@ export class WindowFocus {
       () => false,
     );
     return (await Promise.race([none, sleep(FOCUS_ASK_MS).then(() => false)])) && this.held;
+  }
+
+  /**
+   * Whether the browser greyed out the whole of the open tab's window, as it
+   * does under a message of its own that is of no page (F389). What a page
+   * brings up, such as the choice of an app for a `mailto:` link, greys out
+   * the page alone. The tabs have something bright else: what is behind
+   * them, or what is written on them where that is dark. `false` where the
+   * display does not say, or shows nothing there.
+   */
+  async greyed(): Promise<boolean> {
+    const connection = this.watching;
+    if (connection === null || this.window === null) {
+      return false;
+    }
+    const top = await Promise.race([
+      connection.topOf(this.window, TAB_ROWS).catch(() => null),
+      sleep(FOCUS_ASK_MS).then(() => null),
+    ]);
+    const most = top?.reduce((so, value, at) => (at % 4 === 3 ? so : Math.max(so, value)), 0) ?? 0;
+    return most > 0 && most < GREYED_MOST;
   }
 
   private async changed(
