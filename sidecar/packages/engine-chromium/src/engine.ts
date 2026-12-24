@@ -28,6 +28,7 @@ import {
 } from '@kage/engine-core';
 import { chromium, type BrowserContext, type Page } from 'patchright';
 
+import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
@@ -171,9 +172,12 @@ export class ChromiumEngine implements Engine {
 
     let displayNumber: number | null = null;
     let display: VirtualDisplay | null = null;
+    let launch: Promise<BrowserContext> | null = null;
     let browser: BrowserContext | null = null;
     let gone: (() => Promise<unknown>) | null = null;
     const downloadDir = await makeDownloadDir();
+    // Until the browser is ready, everything asked of it ends with its process (F285).
+    const started = new BrowserProcess(`--user-data-dir=${path.resolve(paths.userData)}`);
     const release = async () => {
       await gone?.();
       await display?.stop();
@@ -189,7 +193,7 @@ export class ChromiumEngine implements Engine {
       // Before the browser's first tab, which the driver prepares as it opens (F280).
       handleDriverPromiseEarly();
       checkBodies(driverClasses().Response);
-      browser = await chromium.launchPersistentContext(paths.userData, {
+      launch = chromium.launchPersistentContext(paths.userData, {
         // The real Chrome of the image (the driver's `chrome` channel),
         // started through a wrapper that only sets the CPU affinity mask.
         executablePath: CHROME_WRAPPER,
@@ -220,6 +224,7 @@ export class ChromiumEngine implements Engine {
           ...plan.env,
         },
       });
+      browser = await started.orEnd(launch);
       gone = boundMessages(
         browser,
         request.persona_id,
@@ -230,18 +235,18 @@ export class ChromiumEngine implements Engine {
       if (owner === null) {
         throw new Error('the driver gave no browser for the persistent context');
       }
-      const browserSession = await owner.newBrowserCDPSession();
+      const browserSession = await started.orEnd(owner.newBrowserCDPSession());
       endWithBrowser(browserSession, browser);
-      const targets = await TabTargets.of(browserSession);
-      const version = await browserSession.send('Browser.getVersion');
+      const targets = await started.orEnd(TabTargets.of(browserSession));
+      const version = await started.orEnd(browserSession.send('Browser.getVersion'));
       // The tab the browser began with, made the persona's before its first
       // navigation; the fresh tab of a later request is made the same way
       // (F96).
       const persistent = browser;
       const makeTab = (page: Page) => prepareTab(persistent, page, injection);
-      const first = browser.pages()[0] ?? (await browser.newPage());
+      const first = browser.pages()[0] ?? (await started.orEnd(browser.newPage()));
       endCrashedFrames(first);
-      const tab = await makeTab(first);
+      const tab = await started.orEnd(makeTab(first));
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: injection === null ? version.userAgent : injection.userAgentOverride.userAgent,
@@ -284,6 +289,10 @@ export class ChromiumEngine implements Engine {
       );
       return context;
     } catch (error) {
+      if (browser === null) {
+        // Given up before the driver was done: a browser it starts after all is nobody's.
+        launch?.then((late) => late.close()).catch(() => undefined);
+      }
       await browser?.close().catch(() => undefined);
       await rm(downloadDir, { recursive: true, force: true }).catch(() => undefined);
       await release();
@@ -296,6 +305,8 @@ export class ChromiumEngine implements Engine {
       throw new EngineError('browser_launch_failed', `Chrome did not start: ${reason}`, {
         cause: error,
       });
+    } finally {
+      started.release();
     }
   }
 
