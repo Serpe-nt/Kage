@@ -187,7 +187,7 @@ export interface EngineModule {
 
 /**
  * An engine that launches no browser: health works, everything else answers
- * `not_implemented`. The Firefox package uses it until M5.
+ * `not_implemented`. For tests of what stands around an engine.
  */
 export function createStubEngine(name: EngineName): Engine {
   const refuse = (): Promise<never> =>
