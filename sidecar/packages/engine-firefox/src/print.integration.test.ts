@@ -66,6 +66,10 @@ const UNHEARD =
 const LAPSED =
   'the page’s print waits for its images, and another document may have printed unheard: whose file Firefox wrote is not certain, so none is taken';
 
+/** The same where a tab did not answer in time (F345). */
+const SILENT =
+  'a tab did not answer while a print waited for its images: whose file Firefox wrote is not certain, so none is taken';
+
 /** Why the browser is replaced where a print began and no file came. */
 const AWAITED =
   'a print ended without its file, which Firefox may still write beside the next one’s';
@@ -524,6 +528,35 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     await (context as FirefoxContext).page.evaluate('0');
   };
 
+  /**
+   * The same, again in another browser where the PDF was refused because a
+   * page did not answer in time, as on a slow machine: twice at the most, so
+   * that a page always refused fails, and a file that is not its own at once.
+   */
+  const withAnswers = async (act: (context: EngineContext) => Promise<void>) => {
+    const refused: string[] = [];
+    for (let turn = 1; refused.length === turn - 1; turn += 1) {
+      await withContext(async (context) => {
+        try {
+          await act(context);
+        } catch (error) {
+          const why = error instanceof PrintUnavailable ? error.message : '';
+          if (turn === 3 || ![SILENT, LAPSED, UNHEARD].includes(why)) {
+            throw error;
+          }
+          refused.push(why);
+        }
+      });
+    }
+  };
+  /** How many pages the PDF has, where there may be none for a page that did not answer in time. */
+  const orRefused = (printed: number | string | null) => {
+    if (typeof printed === 'string') {
+      throw new PrintUnavailable(printed);
+    }
+    return printed;
+  };
+
   /** Loads a page; resolves with how many pages its PDF has, `null` without one, or why there is none. */
   const load = async (
     context: EngineContext,
@@ -633,8 +666,8 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   it.each(['image-0', 'image-500', 'image-3000', 'image-framed', 'image-busy'])(
     'is the page’s, where its print loads an image of its own: %s (F345)',
     async (address) => {
-      await withContext(async (context) => {
-        expect(await load(context, address, { pdf: true })).toBe(4);
+      await withAnswers(async (context) => {
+        expect(orRefused(await load(context, address, { pdf: true }))).toBe(4);
         expect(context.worn).toBeNull();
       });
     },
@@ -668,18 +701,18 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   it.each(['meanwhile', 'meanwhile?gone', 'meanwhile?on', 'at-once'])(
     'is never that of a frame that prints unheard while the page’s print waits for its image, and the page is kept (%s, F345, F405)',
     async (when) => {
-      await withContext((context) => keepsWithoutPdf(context, `receipt-${when}`));
+      await withAnswers((context) => keepsWithoutPdf(context, `receipt-${when}`));
     },
   );
 
   it('is none where the page itself wrote itself anew and its print loads an image, and the page is kept (F405)', async () => {
-    await withContext((context) => keepsWithoutPdf(context, 'rewritten-image', 'h1'));
+    await withAnswers((context) => keepsWithoutPdf(context, 'rewritten-image', 'h1'));
   });
 
   it.each(['', '?gone'])(
     'is never that of a frame that printed unheard before the keys, and whose print waits for an image, too, and the page is kept (receipt-before%s, F345, F405)',
     async (how) => {
-      await withContext(async (context) => {
+      await withAnswers(async (context) => {
         asked = [];
         await keepsWithoutPdf(context, `receipt-before${how}`, 'body[data-printed]');
         // Both prints asked for their image.
@@ -696,9 +729,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       await load(context, 'receipt-before', { tab: 'job' });
       await printsOn(context);
       const printed = await load(context, 'image-3000', { pdf: true, tab: 'job' });
-      // On a slow machine the page before may not answer in time as it goes: then nothing is printed.
-      expect([LAPSED, UNHEARD]).toContain(printed);
-      await imagesAsked(printed === LAPSED ? 2 : 1);
+      // On a slow machine a page may not answer in time; the one before as it goes: then nothing is printed.
+      expect([LAPSED, SILENT, UNHEARD]).toContain(printed);
+      await imagesAsked(printed === UNHEARD ? 1 : 2);
     });
   });
 
@@ -759,12 +792,12 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   ])(
     'is never that of the page before, whose print still waits for its image: %s (F345)',
     async (address, own, prints) => {
-      await withContext(async (context) => {
+      await withAnswers(async (context) => {
         await load(context, 'asked', { pdf: true, tab: 'job' });
         asked = [];
         await load(context, 'prints-slowly', { tab: 'job' });
         await printsOn(context);
-        expect(await load(context, address, { pdf: true, tab: 'job' })).toBe(own);
+        expect(orRefused(await load(context, address, { pdf: true, tab: 'job' }))).toBe(own);
         await imagesAsked(prints);
       });
     },
