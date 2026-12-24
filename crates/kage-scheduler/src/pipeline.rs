@@ -2740,8 +2740,8 @@ impl Pipeline {
             None => Ok(()),
         };
         // A browser that did not open, a client that was not made, or one
-        // whose proxy refused the login, failed and spends a retry; its sites
-        // were asked nothing all the same (F422, F439, F450). Another persona
+        // kept out by its proxy, failed and spends a retry; its sites were
+        // asked nothing all the same (F422, F439, F450, F459). Another persona
         // makes the next attempt, so the visits this turn was to begin are
         // none and their seats are free; a session's persona makes it itself,
         // and keeps its seats, unless its proxy failed (F108).

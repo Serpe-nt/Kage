@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::lab::{FAST, HIDDEN, Lab, SITE, article, cookie};
+use common::lab::{FAST, HIDDEN, Lab, OnFlow, SITE, article, cookie};
 use common::proxy::{PROXY_PASS, PROXY_USER, TestProxy, basic};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::DEFAULT_PLAIN_USER_AGENT;
@@ -32,7 +32,7 @@ use kage_proxy::machine::{ExitObservation, ProbeReport};
 use kage_scheduler::pipeline::JobFetch;
 use kage_scheduler::pipeline::attempt_seed;
 use kage_scheduler::{
-    Arrival, Backend, Bandwidth, FetchOrder, FetchReport, Ledger, Reached, StoreLedger,
+    Arrival, Backend, Bandwidth, FetchOrder, FetchReport, FlowPlan, Ledger, Reached, StoreLedger,
 };
 use serde_json::json;
 use sqlx::{Connection, PgConnection};
@@ -2957,6 +2957,240 @@ async fn an_attempt_whose_browser_did_not_open_is_none_of_the_sites() {
     let facts = lab.backend.facts("open.kage.test").await.unwrap();
     let persona = report.attempts[0].persona_id.unwrap();
     assert_eq!(facts.states[&persona].requests_today, 1);
+    lab.shut_down().await;
+}
+
+/// What a persona's browser asks the forwarder for while its page is loaded,
+/// one request after the other, as the sidecar's hook of the next page or
+/// flow. Each is answered, or its connection closed, before the next one.
+fn browser_asks(lab: &Lab, persona: PersonaId, heads: Vec<String>) -> OnFlow {
+    let handed = lab
+        .forwarder
+        .egress()
+        .endpoint_for(persona, ProxyId::new(), Via::Browser);
+    let credential = basic(handed.username.expose(), handed.password.expose());
+    let forwarder = lab.forwarder.local_addr();
+    // Runs on the mock sidecar's own thread, never on the forwarder's.
+    OnFlow(Box::new(move || {
+        use std::io::{Read, Write};
+        for head in heads {
+            let mut stream = std::net::TcpStream::connect(forwarder).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let host = head.split(' ').nth(1).unwrap();
+            let head = format!(
+                "{head} HTTP/1.1\r\nHost: {host}\r\nProxy-Authorization: {credential}\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+        }
+    }))
+}
+
+/// F459: the same where the browser was open and the page's own tunnel was
+/// kept from its site: the proxy refused the login, or could not be connected
+/// to. Where the browser got anything else as far as the proxy, or the proxy
+/// did not answer, the site may have been asked, and nothing goes back.
+#[tokio::test]
+async fn an_attempt_whose_browser_was_kept_out_is_none_of_the_sites() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let persona = lab.personas[0].id;
+    let failed = |url: &str| {
+        json!({
+            "url": url, "final_url": url, "status": null, "dom_html": null,
+            "error": {
+                "code": "proxy_failed",
+                "message": "net::ERR_TUNNEL_CONNECTION_FAILED",
+                "net_error": "ERR_TUNNEL_CONNECTION_FAILED",
+            },
+        })
+    };
+    let order = |url: &str, flow| FetchOrder {
+        level: Level::Human,
+        max_retries: Some(0),
+        flow,
+        ..FetchOrder::get(url.parse().unwrap(), Priority::Sync)
+    };
+    let connect = |host: &str| format!("CONNECT {host}:443");
+    // Whether the site's trial is kept, and the persona's pages there.
+    let booked = async |lab: &Lab, persona, host: &str| {
+        let facts = lab.backend.facts(host).await.unwrap();
+        let state = facts.states.get(&persona);
+        let trial = facts.breaker.unwrap().trial_started_at.is_some();
+        (trial, state.map_or(0, |state| state.requests_today))
+    };
+    let (back, kept) = ((false, 0), (true, 1));
+
+    lab.proxies[0].refuse_login(true);
+    for (host, asks, expected) in [
+        ("login", vec![connect("login.kage.test")], back),
+        // Asked twice, as a browser does with a credential refused.
+        ("twice", vec![connect("twice.kage.test"); 2], back),
+        // Something else went out besides, whose `407` may be a site's.
+        (
+            "beside",
+            vec![
+                connect("beside.kage.test"),
+                "GET http://www.beside.kage.test/".to_owned(),
+            ],
+            kept,
+        ),
+        // Only a third party's tunnel was refused.
+        ("third", vec![connect("cdn.kage.test")], kept),
+    ] {
+        let host = format!("{host}.kage.test");
+        let url = format!("https://{host}/a");
+        lab.half_open(&host).await;
+        let hook = browser_asks(&lab, persona, asks);
+        lab.chromium.with(|sidecar| {
+            sidecar.next_pages.push_back(failed(&url));
+            sidecar.on_flow = Some(hook);
+        });
+        let report = lab.pipeline.fetch(order(&url, None)).await.unwrap();
+        assert_eq!(report.reason.as_deref(), Some("proxy_failed"), "{host}");
+        assert_eq!(booked(&lab, persona, &host).await, expected, "{host}");
+    }
+
+    // A flow books every site it goes to: none was asked for anything when
+    // its first page was kept out, and the first was when a later one is. (A
+    // later site's trial goes back whenever the flow fails.)
+    for (index, sites, expected) in [
+        (0, ["one.kage.test", "two.kage.test"], [back, back]),
+        (1, ["three.kage.test", "four.kage.test"], [kept, (false, 1)]),
+    ] {
+        let [first, second] = sites.map(|site| format!("https://{site}/a"));
+        let steps = json!([
+            { "action": "goto", "url": first },
+            { "action": "goto", "url": second },
+        ]);
+        let plan = FlowPlan {
+            actions: serde_json::from_value(steps).unwrap(),
+            typos: false,
+        };
+        for site in sites {
+            lab.half_open(site).await;
+        }
+        let hook = browser_asks(&lab, persona, vec![connect(sites[index])]);
+        lab.chromium.with(|sidecar| {
+            sidecar.next_flows.push_back(json!({
+                "fail": {
+                    "index": index,
+                    "error": "proxy_failed: net::ERR_TUNNEL_CONNECTION_FAILED",
+                },
+                "final": failed(&format!("https://{}/a", sites[index])),
+            }));
+            sidecar.on_flow = Some(hook);
+        });
+        let order = order(&first, Some(plan));
+        let report = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(report.reason.as_deref(), Some("proxy_failed"), "{index}");
+        for (site, expected) in sites.into_iter().zip(expected) {
+            assert_eq!(booked(&lab, persona, site).await, expected, "{site}");
+        }
+    }
+    lab.shut_down().await;
+
+    // A proxy that takes the connection and says nothing, and one that is not
+    // there.
+    let (nobody, _held) = nobody_listens();
+    for (host, expected) in [("silent.kage.test", kept), ("gone.kage.test", back)] {
+        let mut lab = Lab::start(1, 149, FAST).await;
+        let persona = lab.personas[0].id;
+        if expected == back {
+            leave_by(&lab, 0, nobody).await;
+        }
+        lab.proxies[0].set_up(false);
+        let url = format!("https://{host}/a");
+        lab.half_open(host).await;
+        let hook = browser_asks(&lab, persona, vec![connect(host)]);
+        lab.chromium.with(|sidecar| {
+            sidecar.next_pages.push_back(failed(&url));
+            sidecar.on_flow = Some(hook);
+        });
+        let report = lab.pipeline.fetch(order(&url, None)).await.unwrap();
+        assert_eq!(report.reason.as_deref(), Some("proxy_failed"), "{host}");
+        assert_eq!(booked(&lab, persona, host).await, expected, "{host}");
+        lab.shut_down().await;
+    }
+}
+
+/// A port of this host where no connection is taken, as long as the socket is
+/// held.
+fn nobody_listens() -> (std::net::SocketAddr, tokio::net::TcpSocket) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    (socket.local_addr().unwrap(), socket)
+}
+
+/// Moves the proxy of a persona of the lab to `at`, for whoever looks it up
+/// from now on.
+async fn leave_by(lab: &Lab, persona: usize, at: std::net::SocketAddr) {
+    sqlx::query("UPDATE proxies SET host = $1, port = $2 WHERE id = $3")
+        .bind(at.ip().to_string())
+        .bind(i32::from(at.port()))
+        .bind(lab.personas[persona].proxy_id.as_uuid())
+        .execute(lab.store().pool())
+        .await
+        .unwrap();
+}
+
+/// F459 at level 1: the client was made, and its proxy could not be connected
+/// to, or may no longer be used by the time the forwarder looks it up.
+#[tokio::test]
+async fn an_attempt_whose_client_was_kept_out_is_none_of_the_sites() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let fetch = async |lab: &Lab, host: &str| {
+        lab.half_open(host).await;
+        let order = FetchOrder {
+            level: Level::Emulated,
+            max_retries: Some(0),
+            ..FetchOrder::get(format!("https://{host}/a").parse().unwrap(), Priority::Sync)
+        };
+        let report = lab.pipeline.fetch(order).await.unwrap();
+        assert_eq!(report.reason.as_deref(), Some("proxy_failed"), "{host}");
+        let persona = report.attempts[0].persona_id.unwrap();
+        let facts = lab.backend.facts(host).await.unwrap();
+        let state = facts.states.get(&persona);
+        let trial = facts.breaker.unwrap().trial_started_at;
+        assert_eq!(trial, None, "{host}");
+        assert_eq!(state.map_or(0, |state| state.requests_today), 0, "{host}");
+        assert_eq!(state.and_then(|state| state.last_request_at), None);
+        persona
+    };
+
+    let (nobody, _held) = nobody_listens();
+    for persona in 0..2 {
+        leave_by(&lab, persona, nobody).await;
+    }
+    let first = fetch(&lab, "gone.kage.test").await;
+
+    // The other persona's proxy is back where it was, and taken out of use
+    // when its jar is read, which is as its client is made. The forwarder has
+    // not looked that one up yet.
+    let other = lab.personas.iter().position(|known| known.id != first);
+    let other = other.unwrap();
+    leave_by(&lab, other, lab.proxies[other].addr).await;
+    sqlx::query("UPDATE personas SET wreq_profile = NULL WHERE id = $1")
+        .bind(first.as_uuid())
+        .execute(lab.store().pool())
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE http_cookies RENAME TO http_cookies_kept;
+         CREATE FUNCTION jars() RETURNS SETOF http_cookies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             UPDATE proxies SET state = 'backoff', backoff_until = now() + interval '1 h';
+             RETURN QUERY SELECT * FROM http_cookies_kept;
+         END $$;
+         CREATE VIEW http_cookies AS SELECT * FROM jars();",
+    )
+    .execute(lab.store().pool())
+    .await
+    .unwrap();
+    assert_ne!(fetch(&lab, "unusable.kage.test").await, first);
+    assert!(lab.proxies.iter().all(|proxy| proxy.seen().is_empty()));
     lab.shut_down().await;
 }
 

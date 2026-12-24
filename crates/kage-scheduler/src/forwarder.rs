@@ -376,8 +376,8 @@ fn same(expected: &str, password: &str) -> bool {
 }
 
 /// Which client of a caller presents its credential.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Client {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Client {
     /// A persona's browser, in a sidecar: what this process opened, or a
     /// context another process left open (F241).
     Browser,
@@ -732,9 +732,77 @@ struct MeterState {
     /// a `5xx`: its exit could not reach the target (QA round four's
     /// guard-03).
     unreached: HashMap<Unrelayed, Instant>,
-    /// When each caller's proxy last refused the provider's credential for a
-    /// tunnel to each target: nothing went to the target (F450).
-    login_refused: HashMap<Unrelayed, Instant>,
+    /// When a tunnel of each client to each target last failed before its
+    /// proxy could ask the target for anything (F450, F459).
+    kept_out: HashMap<(Client, Unrelayed), Instant>,
+    /// What each persona's browser asked its proxy for, to whatever target
+    /// (F459). One entry per persona, never pruned, as for [`Owned`].
+    browsers: HashMap<PersonaId, Asking>,
+}
+
+/// The connections of one browser ([`Meter::browser_asks`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Asking {
+    /// How many are open now, those still on their way to the proxy
+    /// included.
+    open: usize,
+    /// When one last closed on which something may have been passed on.
+    last: Option<Instant>,
+}
+
+impl Asking {
+    /// Whether anything may have been passed on at `since` or later, or may
+    /// be yet.
+    fn since(self, since: Instant) -> bool {
+        self.open > 0 || self.last.is_some_and(|at| at >= since)
+    }
+}
+
+/// A connection of a persona's browser, until it closes
+/// ([`Meter::browser_asks`]).
+#[derive(Debug)]
+struct BrowserAsks<'a> {
+    meter: &'a Meter,
+    persona: PersonaId,
+    /// Whether anything of it may have gone on to a target.
+    passed_on: bool,
+}
+
+impl Drop for BrowserAsks<'_> {
+    fn drop(&mut self) {
+        if let Some(asking) = self.meter.state().browsers.get_mut(&self.persona) {
+            asking.open = asking.open.saturating_sub(1);
+            if self.passed_on {
+                asking.last = Some(Instant::now());
+            }
+        }
+    }
+}
+
+/// Who asks the forwarder for a connection.
+#[derive(Debug)]
+struct Asker<'a> {
+    caller: Caller,
+    client: Client,
+    /// A browser's connection, held as open.
+    asks: Option<BrowserAsks<'a>>,
+}
+
+impl Asker<'_> {
+    /// Something goes out from here on, which may reach a target.
+    fn passes_on(&mut self) {
+        if let Some(asks) = &mut self.asks {
+            asks.passed_on = true;
+        }
+    }
+
+    /// The proxy said that it passed nothing on: the connection is over, as
+    /// if it was never asked for.
+    fn asked_in_vain(&mut self) {
+        if let Some(mut asks) = self.asks.take() {
+            asks.passed_on = false;
+        }
+    }
 }
 
 /// The tunnels of one caller to one target ([`Meter::open_tunnel`]).
@@ -931,33 +999,61 @@ impl Meter {
         })
     }
 
-    /// Notes that a caller's proxy refused the provider's credential for its
-    /// tunnel to `host`:`port` (`407`), besides what
-    /// [`Meter::note_unrelayed`] notes of it: no tunnel was opened, so
-    /// nothing went to the target. Of another failure of the proxy that is
-    /// not certain, and a plain request's `407` may be the site's own (F450).
-    pub fn note_login_refused(&self, caller: Caller, host: &str, port: u16) {
+    /// Notes that a client's tunnel to `host`:`port` failed where its proxy
+    /// certainly asked the target for nothing, besides what
+    /// [`Meter::note_unrelayed`] notes of it: the proxy refused the
+    /// provider's credential (`407`, F450), could not be connected to, or may
+    /// not be used (F459). Of a proxy that was asked and did not answer that
+    /// is not certain, and a plain request's `407` may be the site's own.
+    pub(crate) fn note_kept_out(&self, (caller, client): (Caller, Client), host: &str, port: u16) {
         let now = Instant::now();
         let mut state = self.state();
         state
-            .login_refused
+            .kept_out
             .retain(|_, at| now.duration_since(*at) < UNRELAYED_KEPT);
-        state
-            .login_refused
-            .insert((caller, host.to_ascii_lowercase(), port), now);
+        let target = (caller, host.to_ascii_lowercase(), port);
+        state.kept_out.insert((client, target), now);
     }
 
-    /// Whether the proxy of `caller` refused the provider's credential for a
-    /// tunnel to `host`:`port` at `since` or later, and no tunnel of the
-    /// caller to it was open since then: the target was asked for nothing
-    /// (F450).
-    pub fn kept_out_since(&self, caller: Caller, host: &str, port: u16, since: Instant) -> bool {
-        let refused = self
-            .state()
-            .login_refused
-            .get(&(caller, host.to_ascii_lowercase(), port))
-            .is_some_and(|at| *at >= since);
-        refused && !self.relayed_since(caller, [(host, port)], since)
+    /// Whether a tunnel of a client to `host`:`port` was kept from it at
+    /// `since` or later ([`Meter::note_kept_out`]), and none of its caller to
+    /// it was open since then: the target was asked for nothing (F450). Of a
+    /// browser, moreover, no other connection to whatever host may have
+    /// passed anything on since then, or be under way: it decides by itself
+    /// which it opens and what it sends on which (F459).
+    pub(crate) fn kept_out_since(
+        &self,
+        (caller, client): (Caller, Client),
+        (host, port): (&str, u16),
+        since: Instant,
+    ) -> bool {
+        let state = self.state();
+        let target = (caller, host.to_ascii_lowercase(), port);
+        let relayed = state
+            .relayed
+            .get(&target)
+            .is_some_and(|relayed| relayed.open > 0 || relayed.last >= since);
+        let elsewhere = client == Client::Browser
+            && caller
+                .persona()
+                .and_then(|persona| state.browsers.get(&persona))
+                .is_some_and(|asking| asking.since(since));
+        let kept_out = state.kept_out.get(&(client, target));
+        kept_out.is_some_and(|at| *at >= since) && !relayed && !elsewhere
+    }
+
+    /// Holds a connection of a persona's browser as open until the guard is
+    /// dropped; `None` for any other client.
+    fn browser_asks(&self, (caller, client): (Caller, Client)) -> Option<BrowserAsks<'_>> {
+        let (Caller::Persona(persona), Client::Browser) = (caller, client) else {
+            return None;
+        };
+        self.state().browsers.entry(persona).or_default().open += 1;
+        Some(BrowserAsks {
+            meter: self,
+            persona,
+            passed_on: false,
+        })
     }
 
     /// Notes that the forwarder refused a credential that names `caller`
@@ -1921,6 +2017,13 @@ impl Forwarder {
             self.log_not_owned(persona, &host, port);
             return refuse(client, tunnel, Refused::NotOwned).await;
         }
+        // Held from here on: a connection that is still on its way to the
+        // proxy may yet ask a site for something (F459).
+        let mut by = Asker {
+            caller,
+            client: from,
+            asks: self.meter.browser_asks((caller, from)),
+        };
         if let Err(reason) = self.check_target(&url, &host, port) {
             self.denials.record(caller, &host, &reason);
             return refuse(client, tunnel, Refused::Target(reason)).await;
@@ -1933,7 +2036,7 @@ impl Forwarder {
             Ok(upstream) => upstream,
             Err(refusal) => {
                 if refusal == RouteRefusal::ProxyNotUsable {
-                    self.meter.note_unrelayed(caller, &host, port);
+                    self.note_unasked(by, tunnel, (&host, port));
                 }
                 return refuse(client, tunnel, Refused::Route(refusal)).await;
             }
@@ -1947,8 +2050,9 @@ impl Forwarder {
         let upstream = match upstream {
             Upstream::Proxy(upstream) => upstream,
             Upstream::Direct => {
+                by.passes_on();
                 return self
-                    .direct(client, head, buffer, caller, &payer, (&host, port))
+                    .direct(client, head, buffer, by, &payer, (&host, port))
                     .await;
             }
         };
@@ -1969,7 +2073,7 @@ impl Forwarder {
             Ok(_) if self.is_closing() => return refuse(client, tunnel, Refused::Closing).await,
             Ok(server) => server,
             Err(reason) => {
-                self.meter.note_unrelayed(caller, &host, port);
+                self.note_unasked(by, tunnel, (&host, port));
                 return refuse(client, tunnel, Refused::Upstream(reason)).await;
             }
         };
@@ -1984,24 +2088,28 @@ impl Forwarder {
                     &head.rewritten(&relayed, &upstream),
                     buffer,
                     &payer,
-                    (caller, &host, port),
+                    (by, &host, port),
                 )
                 .await;
             self.note_tunnel(&tunnelled, caller, (&host, port), upstream.id);
             tunnelled
         } else {
-            self.plain(
-                client,
-                server,
-                head,
-                buffer,
-                caller,
-                &payer,
-                Some(&upstream),
-            )
-            .await;
+            self.plain(client, server, head, buffer, by, &payer, Some(&upstream))
+                .await;
             Ok(())
         }
+    }
+
+    /// Notes a connection whose proxy was asked for nothing, as it may not
+    /// be used or could not be connected to: its failure (F108), and where a
+    /// tunnel was wanted certainly nothing of the target's (F459). Its
+    /// connection is over with that, before the client hears of it.
+    fn note_unasked(&self, by: Asker<'_>, tunnel: bool, (host, port): (&str, u16)) {
+        self.meter.note_unrelayed(by.caller, host, port);
+        if tunnel {
+            self.meter.note_kept_out((by.caller, by.client), host, port);
+        }
+        drop(by);
     }
 
     /// Notes how a tunnel through a proxy ended, for the executor: the
@@ -2048,10 +2156,11 @@ impl Forwarder {
         client: &mut TcpStream,
         head: Head,
         buffer: Vec<u8>,
-        caller: Caller,
+        by: Asker<'_>,
         payer: &Payer,
         (host, port): (&str, u16),
     ) -> Result<(), Refused> {
+        let caller = by.caller;
         let tunnel = head.is_connect();
         let private = self.settings.private_names.contains(host);
         let addresses = match self.addresses(host, port, private).await {
@@ -2097,7 +2206,7 @@ impl Forwarder {
         let _ = server.set_nodelay(true);
         tracing::trace!(?caller, %host, port, tunnel, "relaying with no upstream");
         if !tunnel {
-            self.plain(client, server, head, buffer, caller, payer, None)
+            self.plain(client, server, head, buffer, by, payer, None)
                 .await;
             return Ok(());
         }
@@ -2306,8 +2415,9 @@ impl Forwarder {
         request: &[u8],
         early: Vec<u8>,
         payer: &Payer,
-        (caller, host, port): (Caller, &str, u16),
+        (mut by, host, port): (Asker<'_>, &str, u16),
     ) -> Result<(), Refused> {
+        let caller = by.caller;
         let failed = |error: std::io::Error| Refused::Upstream(error.to_string());
         let gone = |error: std::io::Error| Refused::Unreached(error.to_string());
         // The forwarder stopped while the proxy was being connected to:
@@ -2315,6 +2425,7 @@ impl Forwarder {
         if self.is_closing() {
             return refuse(client, true, Refused::Closing).await;
         }
+        by.passes_on();
         server.write_all(request).await.map_err(failed)?;
         self.meter.add_for(payer, request.len() as u64, 0);
 
@@ -2330,7 +2441,8 @@ impl Forwarder {
         if status == 407 {
             // Before the client hears of it, whose attempt then ends and is
             // looked up here.
-            self.meter.note_login_refused(caller, host, port);
+            self.meter.note_kept_out((caller, by.client), host, port);
+            by.asked_in_vain();
         }
         // The proxy's own answer goes to the client as it came: a refusal
         // of the proxy is a failed tunnel to the browser.
@@ -2365,10 +2477,11 @@ impl Forwarder {
         mut server: TcpStream,
         first: Head,
         mut buffer: Vec<u8>,
-        caller: Caller,
+        mut by: Asker<'_>,
         payer: &Payer,
         upstream: Option<&ProxyEndpoint>,
     ) {
+        let caller = by.caller;
         // With no upstream the connection reaches one target, and only
         // requests for that target may follow on it.
         let opened_for = target_of(&first).map(|asked| (asked.host, asked.port));
@@ -2381,6 +2494,7 @@ impl Forwarder {
                 .and_then(|(username, password)| self.tokens.verify_client(&username, &password))
         };
         let first_client = client_of(&first).filter(|(first, _)| *first == caller);
+        by.passes_on();
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let active = Activity::new();
         let idle = self.settings.idle_timeout;
