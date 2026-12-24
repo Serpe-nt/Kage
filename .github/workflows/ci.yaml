@@ -91,7 +91,8 @@ jobs:
   node:
     name: node
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 26 to 28 minutes on 2026-12-24, and 30 on a slow runner.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,7 +134,8 @@ jobs:
   node-parity:
     name: node ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Firefox's first part takes 31 to 34 minutes.
+    timeout-minutes: 50
     strategy:
       # One engine's failure says nothing about the other's.
       fail-fast: false
