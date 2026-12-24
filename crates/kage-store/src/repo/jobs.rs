@@ -690,9 +690,13 @@ impl JobRepo<'_> {
     /// lock on `jobs` their leases run out while their renewals wait, and a
     /// claim that waited there too may be let through first (F407).
     ///
+    /// A job whose row does not parse is left out, and the log names it. It is
+    /// left alone until `lease_until`, and its count of lost workers begins
+    /// anew (F466).
+    ///
     /// # Errors
     ///
-    /// Fails when the query fails or a row does not parse.
+    /// Fails when the query fails.
     pub async fn claim(
         &self,
         worker: Uuid,
@@ -702,9 +706,10 @@ impl JobRepo<'_> {
         held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
         let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
-        sqlx::query_as!(
-            JobRow,
-            "WITH fallen AS (
+        loop {
+            let rows = sqlx::query_as!(
+                JobRow,
+                "WITH fallen AS (
                  SELECT id, created_at, lost_leases + (worker IS NOT NULL)::integer AS lost
                  FROM jobs
                  WHERE state IN ('queued', 'running', 'paused')
@@ -744,22 +749,60 @@ impl JobRepo<'_> {
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at,
                        lost_leases",
-            worker,
-            now,
-            lease_until,
-            page_limit(limit),
-            &held,
-            to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
-        )
-        .fetch_all(self.pool)
-        .await?
-        .into_iter()
-        .map(Job::try_from)
-        .collect::<Result<Vec<Job>, StoreError>>()
-        .map(|mut jobs| {
-            jobs.sort_by_key(|job| (job.created_at, job.id));
-            jobs
-        })
+                worker,
+                now,
+                lease_until,
+                page_limit(limit),
+                &held,
+                to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
+            )
+            .fetch_all(self.pool)
+            .await?;
+            let met = rows.len();
+            let jobs = self.claimed(worker, rows).await;
+            // None but such as cannot be read: they are out of the way under
+            // the new lease, and are not to stand before the others at each
+            // claim (F466).
+            if met == 0 || !jobs.is_empty() || lease_until <= now {
+                return Ok(jobs);
+            }
+        }
+    }
+
+    /// The jobs the claim `worker` took, oldest first. One whose row does not
+    /// parse is nobody's to work, and does not fail the claim: the others are
+    /// claimed already, and would stand still for a lease and count a lost
+    /// worker each (F466). It loses the token and keeps the lease, so that it
+    /// is claimed again only once that ran out, and counts nothing then. What it
+    /// counted goes too: an earlier version counted such claims, and it would
+    /// have the others wait for it as a job on its last chance.
+    async fn claimed(&self, worker: Uuid, rows: Vec<JobRow>) -> Vec<Job> {
+        let mut jobs = Vec::with_capacity(rows.len());
+        let mut unread = Vec::new();
+        for row in rows {
+            let id = JobId::from_uuid(row.id);
+            match Job::try_from(row) {
+                Ok(job) => jobs.push(job),
+                Err(error) => {
+                    tracing::error!(job = %id, %error, "a job cannot be read; it is left alone until its lease is over");
+                    unread.push(id.as_uuid());
+                }
+            }
+        }
+        if !unread.is_empty() {
+            let given_back = sqlx::query!(
+                "UPDATE jobs SET worker = NULL, lost_leases = 0 WHERE id = ANY($1) AND worker = $2",
+                &unread,
+                worker,
+            )
+            .execute(self.pool)
+            .await;
+            if let Err(error) = given_back {
+                tracing::warn!(%error, "jobs that cannot be read will count a lost worker");
+            }
+        }
+        jobs.sort_by_key(|job| (job.created_at, job.id));
+        jobs
     }
 
     /// The job on its last chance for whose sake [`Self::claim`] leaves jobs
@@ -819,11 +862,12 @@ impl JobRepo<'_> {
     /// fetched any more, and they end at once (F109, F321). One whose last
     /// run failed inside (`release` with `error`) is left until its time: no
     /// limit would hold back a run that fails each time. A queued job becomes
-    /// `running`. None of `held` is claimed, as by [`Self::claim`].
+    /// `running`. None of `held` is claimed, and one whose row does not parse is
+    /// left out, as by [`Self::claim`].
     ///
     /// # Errors
     ///
-    /// Fails when the query fails or a row does not parse.
+    /// Fails when the query fails.
     pub async fn claim_over(
         &self,
         worker: Uuid,
@@ -833,9 +877,10 @@ impl JobRepo<'_> {
         held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
         let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
-        sqlx::query_as!(
-            JobRow,
-            "UPDATE jobs
+        loop {
+            let rows = sqlx::query_as!(
+                JobRow,
+                "UPDATE jobs
              SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
                  lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
@@ -855,21 +900,23 @@ impl JobRepo<'_> {
                        items_succeeded, items_failed, items_cancelled, cancel_requested, error,
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at,
                        lost_leases",
-            worker,
-            now,
-            lease_until,
-            page_limit(limit),
-            &held,
-        )
-        .fetch_all(self.pool)
-        .await?
-        .into_iter()
-        .map(Job::try_from)
-        .collect::<Result<Vec<Job>, StoreError>>()
-        .map(|mut jobs| {
-            jobs.sort_by_key(|job| (job.created_at, job.id));
-            jobs
-        })
+                worker,
+                now,
+                lease_until,
+                page_limit(limit),
+                &held,
+            )
+            .fetch_all(self.pool)
+            .await?;
+            let met = rows.len();
+            let jobs = self.claimed(worker, rows).await;
+            // None but such as cannot be read: they are out of the way under
+            // the new lease, and are not to stand before the others at each
+            // claim (F466).
+            if met == 0 || !jobs.is_empty() || lease_until <= now {
+                return Ok(jobs);
+            }
+        }
     }
 
     /// Renews a worker's lease on a job. `None` when the job is no longer

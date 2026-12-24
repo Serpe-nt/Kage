@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET worker = NULL, lost_leases = 0 WHERE id = ANY($1) AND worker = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9ad149273f3dd35c1a13a33c7e655cc849ea061b56a313e7ba61ab27332e423"
+}

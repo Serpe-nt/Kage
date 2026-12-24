@@ -904,6 +904,12 @@ still names the job that ended. Leave out the pages the old one has
 (`GET /v1/jobs/{id}/items`), and look at what a flow may have done on the site
 before it runs a second time.
 
+A job this version cannot read (a later version wrote it, or its row was
+changed by hand) is left alone, and the other jobs go on. The log has an error,
+`a job cannot be read`, with its id (`job`) and the column, once every
+`jobs.lease` until the row is repaired; until then the job neither runs nor
+ends (F466).
+
 `POST /v1/jobs/{id}/cancel` ends it earlier: what waits is cancelled at
 once, the page that is being fetched is finished, and nothing more is
 begun. That holds for a job that is queued behind `jobs.max_running` or
