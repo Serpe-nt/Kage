@@ -318,6 +318,16 @@ impl WorkError {
     }
 }
 
+/// What the next claim of a job does with a request this one leaves open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// It ends it: the job is cancelled or past its deadline, or its key is
+    /// disabled, and stays so.
+    Ends,
+    /// It may ask the request's site again.
+    Asks,
+}
+
 /// How one unit of a job ended.
 #[derive(Debug)]
 enum ItemEnd {
@@ -1281,6 +1291,46 @@ impl Work {
     }
 }
 
+impl Work {
+    /// What it comes to that a request nobody will attempt any more could
+    /// not be ended. An error that may be gone at the next claim leaves the
+    /// request to it, when all that claim does is end the job (F383). For any
+    /// other the job goes on without: a statement the database refuses for
+    /// what it is would be refused every time, and a request whose run failed
+    /// may have been seen by its site, which is not asked again for this.
+    /// Whoever asks for its result is told what its item says.
+    ///
+    /// # Errors
+    ///
+    /// The error itself, when the job is to be given back, or is another
+    /// claim's.
+    fn not_ended(
+        &self,
+        request: RequestId,
+        error: SchedulerError,
+        next: Next,
+    ) -> Result<(), SchedulerError> {
+        // Another claim holds the job: the request is its to end, and
+        // nothing more of the job is this runner's to write (QA round four
+        // F249, review of #113).
+        if error.is_lease_lost() {
+            tracing::info!(job = %self.job, %request, "a request of a job that another claim holds is left to it");
+            return Err(error);
+        }
+        // Its result was written meanwhile, by a worker that lost the job.
+        if error.is_record_conflict() {
+            tracing::info!(job = %self.job, %request, "a request was ended by another worker of its job");
+            return Ok(());
+        }
+        let passes = error.is_store_unreachable() || matches!(error, SchedulerError::ShuttingDown);
+        if passes && next == Next::Ends {
+            return Err(error);
+        }
+        tracing::error!(job = %self.job, %request, %error, "a request could not be ended; its job goes on without");
+        Ok(())
+    }
+}
+
 /// Raises a runner's signal; a signal never goes down.
 fn raise(signal: &watch::Sender<Signal>, to: Signal) {
     signal.send_if_modified(|current| {
@@ -1690,7 +1740,7 @@ impl Runner {
             // Its items are steps, and tell nothing of the request (F323).
             let open = self.store().job_items().open(self.job.id).await?;
             let request = open.iter().find_map(|item| item.request_id);
-            self.end_flow_request(request, reason).await?;
+            self.end_flow_request(request, reason, Next::Ends).await?;
         }
         self.end_queued(JobItemState::Failed, reason, &HashMap::new())
             .await?;
@@ -2334,7 +2384,8 @@ impl Runner {
                 }
                 ItemEnd::Failed { error, outcome } => {
                     // Its request, when it was written, ends with it (F361).
-                    self.end_flow_request(Some(request), &error).await?;
+                    self.end_flow_request(Some(request), &error, Next::Asks)
+                        .await?;
                     let ends: Vec<JobItem> = open
                         .into_iter()
                         .map(|item| {
@@ -2386,7 +2437,7 @@ impl Runner {
             Ending::Cancelled => (JobItemState::Cancelled, "cancelled"),
             Ending::Expired => (JobItemState::Failed, expired.as_str()),
         };
-        self.end_flow_request(request, reason).await?;
+        self.end_flow_request(request, reason, Next::Ends).await?;
         let ends: Vec<JobItem> = open
             .into_iter()
             .map(|item| self.over(item, state, None, Some(reason.to_owned())))
@@ -2401,21 +2452,37 @@ impl Runner {
     /// is stored of them when it cannot be planned any more (F361), so that
     /// the sites they name, counted when its attempts began, are told from
     /// those it was led to (F317, F323).
+    ///
+    /// # Errors
+    ///
+    /// As [`Work::not_ended`]: the job is not ended then, since nobody would
+    /// end the request after it, and its next claim tries again (F383).
     async fn end_flow_request(
         &self,
         request: Option<RequestId>,
         reason: &str,
+        next: Next,
     ) -> Result<(), WorkError> {
         let Some(request) = request else {
             return Ok(());
         };
-        let Ok(Some(record)) = self.store().requests().get(request).await else {
+        if let Err(error) = self.flow_request_ends(request, reason).await {
+            self.work.not_ended(request, error, next)?;
+        }
+        Ok(())
+    }
+
+    /// Does what [`Self::end_flow_request`] says.
+    async fn flow_request_ends(
+        &self,
+        request: RequestId,
+        reason: &str,
+    ) -> Result<(), SchedulerError> {
+        let Some(record) = self.store().requests().get(request).await? else {
             return Ok(());
         };
-        if !matches!(
-            self.store().results().get_by_request(request).await,
-            Ok(None)
-        ) {
+        let result = self.store().results().get_by_request(request).await?;
+        if result.is_some() {
             return Ok(());
         }
         let Ok(JobRequest::Flow(flow)) = stored_request(&self.job.spec) else {
@@ -2435,12 +2502,7 @@ impl Runner {
         let Some(order) = order else {
             return Ok(());
         };
-        let earlier = self
-            .store()
-            .attempts()
-            .list_for_request(request)
-            .await
-            .unwrap_or_default();
+        let earlier = self.store().attempts().list_for_request(request).await?;
         let order = FetchOrder {
             priority: Priority::Job,
             api_key: Some(self.work.key.id),
@@ -2448,22 +2510,12 @@ impl Runner {
             spec: self.job.spec.clone(),
             ..order
         };
-        // A lost lease ends the runner's writes here (review of #113); any
-        // other failure leaves the request as it is, and says so.
-        match self
-            .work
+        self.work
             .engine
             .pipeline
             .abandon(request, order, earlier, reason, self.lease())
-            .await
-        {
-            Ok(_) => Ok(()),
-            Err(error) if error.is_lease_lost() => Err(error.into()),
-            Err(error) => {
-                tracing::warn!(job = %self.job.id, %request, %error, "a request could not be ended");
-                Ok(())
-            }
-        }
+            .await?;
+        Ok(())
     }
 
     /// Writes the items of a flow that is over: its steps as they ran,

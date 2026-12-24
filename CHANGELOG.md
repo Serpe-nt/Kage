@@ -215,6 +215,15 @@ version's date is the day, in UTC, its tag was made.
   the event cannot be stored the job has not ended, and its next claims try
   again to end and report it. A flow that failed as a whole keeps the error it
   failed for when its end has to be tried again.
+- **A flow's request does not stay open for good when the store fails as it
+  is ended (F383).** A flow that was cancelled, expired or could not be run
+  ended without its request when that request could not be read or ended:
+  whoever asked for its result was told `running` for ever, and of a read
+  that failed nothing was logged. While the database cannot do it, a job that
+  is over (cancelled, expired, its key disabled) is not ended, and its next
+  claim ends both. When the database refuses it for what it is, or the flow
+  ran and failed, the flow is not tried again for it: it ends without its
+  request, and the log says so as an error.
 - **A database that stops answering no longer holds level 1 up without end
   (F359).** The wait for a connection was bounded
   (`database.connect_timeout`), a statement already sent was not: a

@@ -3729,56 +3729,221 @@ async fn a_flow_of_a_disabled_key_counts_no_page_twice() {
     api.shut_down().await;
 }
 
+/// Has the site's one persona read a page: it reads no other for a minute.
+async fn persona_has_read(api: &Api, token: &str) {
+    pages(api, "/visit", page("A page")).await;
+    let first = json!({
+        "type": "batch",
+        "urls": [Api::url("/visit/1")],
+        "defaults": { "level": 1, "pacing": one_seat(60_000) },
+    });
+    let first = api.post(token, "/v1/jobs", &first).await.json();
+    api.job_until(token, first["id"].as_str().unwrap(), ended)
+        .await;
+}
+
+/// A flow that waits in the scheduler for that persona
+/// ([`persona_has_read`]); its request is written.
+async fn flow_that_waits(api: &Api, token: &str) -> String {
+    let flow = json!({
+        "type": "flow", "level": 3, "pacing": one_seat(60_000),
+        "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+    });
+    let flow = api.post(token, "/v1/jobs", &flow).await.json();
+    let job = flow["id"].as_str().unwrap().to_owned();
+    for _ in 0..600 {
+        if !requests_of(api, &job).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(first_claims(api, &job).await, 1);
+    job
+}
+
+/// The requests of a job, each with the reason of its result, if any.
+async fn requests_of(api: &Api, job: &str) -> Vec<(String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT request.id::text, result.reason FROM requests request
+         LEFT JOIN results result ON result.request_id = request.id
+         WHERE request.job_id = $1::uuid",
+    )
+    .bind(job)
+    .fetch_all(api.lab.store().pool())
+    .await
+    .unwrap()
+}
+
+/// A database that cannot run the statement now (a serialization failure).
+const NOT_NOW: &str = "40001";
+/// A database that refuses the statement for what it is.
+const NEVER: &str = "P0001";
+
+/// Has the database refuse the next row of `table`, once, with that
+/// SQLSTATE.
+async fn refuse_one(api: &Api, table: &str, code: &str) {
+    for statement in [
+        format!("CREATE SEQUENCE refused_{table}"),
+        format!(
+            "CREATE FUNCTION refuse_{table}() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN
+                 IF nextval('refused_{table}') = 1 THEN
+                     RAISE EXCEPTION 'refused' USING ERRCODE = '{code}';
+                 END IF;
+                 RETURN NEW;
+             END $$"
+        ),
+        format!(
+            "CREATE TRIGGER refuse_one BEFORE INSERT ON {table}
+             FOR EACH ROW EXECUTE FUNCTION refuse_{table}()"
+        ),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+    }
+}
+
+/// How many rows of `table` were tried since [`refuse_one`], the refused one
+/// among them; the count starts again.
+async fn tried(api: &Api, table: &str) -> i64 {
+    let pool = api.lab.store().pool();
+    let count = format!("SELECT nextval('refused_{table}') - 1");
+    sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 /// Review of F317: a flow that a worker began and another one ends without
 /// running it has its request ended like a batch's and a crawl's, which is
 /// where what its attempts were led to is written down.
 #[tokio::test]
 async fn a_flow_that_is_cancelled_after_a_restart_has_its_request_ended() {
     let mut api = Api::start_with(1, 149, FAST, quick).await;
-    pages(&api, "/visit", page("A page")).await;
     let token = api.key(&[Scope::Jobs]).await;
-    let pacing = one_seat(60_000);
     let work = api.work();
-    let first = json!({
-        "type": "batch",
-        "urls": [Api::url("/visit/1")],
-        "defaults": { "level": 1, "pacing": pacing },
-    });
-    let first = api.post(&token, "/v1/jobs", &first).await.json();
-    api.job_until(&token, first["id"].as_str().unwrap(), ended)
-        .await;
-
-    let flow = json!({
-        "type": "flow", "level": 3, "pacing": pacing,
-        "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
-    });
-    let flow = api.post(&token, "/v1/jobs", &flow).await.json();
-    let job = flow["id"].as_str().unwrap();
-    // It waits for the persona when its worker goes away.
-    for _ in 0..600 {
-        if first_claims(&api, job).await == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
     work.stop().await;
-    assert_eq!(first_claims(&api, job).await, 1);
     let cancel = format!("/v1/jobs/{job}/cancel");
     let cancelled = api.post(&token, &cancel, &json!({})).await;
     assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
     let work = api.work();
-    let done = api.job_until(&token, job, ended).await;
+    let done = api.job_until(&token, &job, ended).await;
     assert_eq!(done["state"], "cancelled", "{done}");
-    let reasons: Vec<Option<String>> = sqlx::query_scalar(
-        "SELECT result.reason FROM results result
-         JOIN requests request ON request.id = result.request_id
-         WHERE request.job_id = $1::uuid",
+    let requests = requests_of(&api, &job).await;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].1.as_deref(), Some("cancelled"));
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Asks for the next claim of a job that was given back as `error`.
+async fn claimed_again(api: &Api, job: &str) {
+    let changed = sqlx::query(
+        "UPDATE jobs SET paused_until = now() - interval '1 second'
+         WHERE id = $1::uuid AND state = 'paused'",
     )
     .bind(job)
-    .fetch_all(api.lab.store().pool())
+    .execute(api.lab.store().pool())
     .await
     .unwrap();
-    assert_eq!(reasons, [Some("cancelled".to_owned())], "{done}");
+    assert_eq!(changed.rows_affected(), 1);
+}
+
+/// Whether a job has ended or was given back because something failed.
+fn ended_or_given_back(job: &Value) -> bool {
+    ended(job) || job["paused"]["reason"] == "error"
+}
+
+/// F383: the request of a flow that is over cannot be ended now. The job is
+/// not ended either, as nobody would end the request after it; the next
+/// claim ends both.
+#[tokio::test]
+async fn a_flow_whose_request_could_not_be_ended_is_tried_again() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
+    work.stop().await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+    let work = api.work();
+    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    claimed_again(&api, &job).await;
+    let done = api.job_until(&token, &job, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    let requests = requests_of(&api, &job).await;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].1.as_deref(), Some("cancelled"));
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F383: a request the database refuses to end for what it is would be
+/// refused at every claim. The flow ends without it, and whoever asks for
+/// the result is told what ended the flow.
+#[tokio::test]
+async fn a_flow_whose_request_can_never_be_ended_ends_without_it() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let work = api.work();
+    persona_has_read(&api, &token).await;
+    let job = flow_that_waits(&api, &token).await;
+    work.stop().await;
+    refuse_one(&api, "results", NEVER).await;
+    let cancel = format!("/v1/jobs/{job}/cancel");
+    let cancelled = api.post(&token, &cancel, &json!({})).await;
+    assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(tried(&api, "results").await, 1);
+    let requests = requests_of(&api, &job).await;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].1, None);
+    let result = api
+        .get(&token, &format!("/v1/results/{}", requests[0].0))
+        .await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json());
+    assert_eq!(result.json()["outcome"], "provider_error");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F383, review: a flow ran and nothing says so, as its attempt was refused
+/// by the database. That its request cannot be ended now is no reason to give
+/// the job back: the next claim would run the flow again.
+#[tokio::test]
+async fn a_flow_that_ran_is_not_run_again_to_end_its_request() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    refuse_one(&api, "attempts", NEVER).await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [{ "action": "goto", "url": Api::url("/start") }],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+
+    let work = api.work();
+    let done = api.job_until(&token, &job, ended_or_given_back).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["error"], "internal", "{done}");
+    assert_eq!(tried(&api, "attempts").await, 1);
+    assert_eq!(tried(&api, "results").await, 1);
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 1);
     work.stop().await;
     api.shut_down().await;
 }
