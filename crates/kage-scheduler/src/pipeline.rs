@@ -2737,13 +2737,25 @@ impl Pipeline {
             Some(_) => self.backend().save_attempt(&attempt).await,
             None => Ok(()),
         };
+        // A browser that did not open failed, and spends a retry; its sites
+        // were asked nothing all the same (F422). Another persona makes the
+        // next attempt, so the visits this turn was to begin are none and
+        // their seats are free; a session's persona makes it itself, and
+        // keeps its seats.
+        let gives_way = output.unopened && unmade.is_none() && course.order.pin.is_none();
+        if gives_way {
+            for leg in dispatch.legs.iter().filter(|leg| leg.starts_visit) {
+                grant.leaves(&leg.domain);
+            }
+        }
         // What another site answered says nothing of the domain's health,
         // and the persona's visit of the domain was not turned away: it
         // says what it says of the site that showed it (F162).
         let completion = Completion {
             courtesy: output.courtesy,
-            // Its visit is over when it was turned away for good.
-            blocked: ruling.penalty.is_some(),
+            // Its visit is over when it was turned away for good, and never
+            // began when its browser did not open.
+            blocked: ruling.penalty.is_some() || (gives_way && dispatch.starts_visit),
             // Or when its proxy failed: the site had no say (F108).
             proxy_failed: at_the_proxy(output.reason.as_deref()),
         };
@@ -2853,10 +2865,20 @@ impl Pipeline {
         (output, unmade, ruling): (&AttemptOutput, Option<Unmade>, &Ruling),
         shown_by: Option<&str>,
     ) -> Result<Option<Network>, SchedulerError> {
+        let unopened = output.unopened && unmade.is_none();
         // An attempt stopped at a redirect asked the site all the same.
-        if unmade.is_some_and(|why| why != Unmade::Robots) {
+        if unopened || unmade.is_some_and(|why| why != Unmade::Robots) {
             // Counted as a page when it was dispatched: taken back.
             steps.once(grant.take_back()).await?;
+            // That it failed counts when the next visitor is chosen: one
+            // whose browser never starts is not the site's favourite (F422).
+            if unopened {
+                let who = (persona.id, &persona.seed);
+                let (site, outcome) = (&course.domain, output.outcome());
+                steps
+                    .once(self.verdicts.settle_persona(who, site, outcome, None))
+                    .await?;
+            }
         } else {
             let dispatch = grant.dispatch();
             let end = (output.outcome(), ruling);

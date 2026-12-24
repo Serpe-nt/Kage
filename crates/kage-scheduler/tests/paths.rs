@@ -2730,3 +2730,78 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     );
     lab.shut_down().await;
 }
+
+/// F422: whatever keeps a persona's browser from opening (its proxy cannot
+/// be used, the sidecar is full, the browser does not start), the site was
+/// asked nothing: the trial of a paused site goes back, so that the next
+/// request is the trial at once, and no persona read a page there. A
+/// browser that failed once it was open is a page as before.
+#[tokio::test]
+async fn an_attempt_whose_browser_did_not_open_is_none_of_the_sites() {
+    let mut lab = Lab::start(3, 149, FAST).await;
+    // The next read of the persona's own proxy finds none when `gone` says so.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked;
+         CREATE TABLE gone (at bigint);
+         ALTER TABLE proxies RENAME TO proxies_kept;
+         CREATE FUNCTION proxies_read() RETURNS SETOF proxies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             IF current_query() LIKE '%FROM proxies WHERE id = $1'
+                AND nextval('asked') IN (SELECT at FROM gone) THEN
+                 RETURN;
+             END IF;
+             RETURN QUERY SELECT * FROM proxies_kept;
+         END $$;
+         CREATE VIEW proxies AS SELECT * FROM proxies_read();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+    let once = |host: &str| FetchOrder {
+        max_retries: Some(0),
+        ..FetchOrder::get(format!("http://{host}/a").parse().unwrap(), Priority::Sync)
+    };
+
+    for (host, reason) in [
+        ("full.kage.test", "context_limit"),
+        ("start.kage.test", "sidecar_error"),
+        ("proxy.kage.test", "proxy_not_usable"),
+    ] {
+        lab.half_open(host).await;
+        match reason {
+            "context_limit" => lab.chromium.with(|sidecar| sidecar.capacity = 0),
+            "sidecar_error" => lab.chromium.with(|sidecar| sidecar.not_starting = 1),
+            _ => {
+                sqlx::raw_sql("INSERT INTO gone SELECT nextval('asked') + 1")
+                    .execute(lab.db.store.pool())
+                    .await
+                    .unwrap();
+            }
+        }
+        let report = lab.pipeline.fetch(once(host)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::ProviderError, "{host}");
+        assert_eq!(report.reason.as_deref(), Some(reason));
+        assert_eq!(report.attempts.len(), 1, "{host}");
+        let facts = lab.backend.facts(host).await.unwrap();
+        assert_eq!(facts.breaker.unwrap().trial_started_at, None, "{host}");
+        let failed = report.attempts[0].persona_id.unwrap();
+        let state = facts.states.get(&failed);
+        assert_eq!(state.map_or(0, |state| state.requests_today), 0, "{host}");
+        assert_eq!(state.and_then(|state| state.last_request_at), None);
+
+        lab.chromium.with(|sidecar| sidecar.capacity = 3);
+        let report = lab.pipeline.fetch(once(host)).await.unwrap();
+        assert_eq!(report.outcome, Outcome::Ok, "{host}: {:?}", report.reason);
+        let facts = lab.backend.facts(host).await.unwrap();
+        assert_eq!(facts.breaker.unwrap().state, BreakerState::Closed, "{host}");
+    }
+
+    // The browser is open, and its sidecar fails while the page is asked for.
+    lab.chromium.with(|sidecar| sidecar.failing = true);
+    let report = lab.pipeline.fetch(once("open.kage.test")).await.unwrap();
+    assert_eq!(report.reason.as_deref(), Some("sidecar_error"));
+    let facts = lab.backend.facts("open.kage.test").await.unwrap();
+    let persona = report.attempts[0].persona_id.unwrap();
+    assert_eq!(facts.states[&persona].requests_today, 1);
+    lab.shut_down().await;
+}

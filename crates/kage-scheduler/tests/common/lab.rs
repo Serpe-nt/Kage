@@ -31,6 +31,7 @@ use kage_core::domain::{Engine, GeoRecord, Persona, Proxy, ProxyProviderKind};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::ProxyId;
 use kage_core::policy::PolicyStore;
+use kage_core::schedule::breaker::BreakerRules;
 use kage_core::secret::Secret;
 use kage_core::seed::Seed;
 use kage_http::{ClientFactory, HopResolver, HttpSettings, StoreCookies};
@@ -278,6 +279,8 @@ pub struct SidecarState {
     /// How many opens are still to be refused `context_busy`: the browser
     /// the persona had before is closing (spec §10.6, F266).
     pub closing: usize,
+    /// How many opens are still to fail: the browser does not start.
+    pub not_starting: usize,
     /// While set, every operation on a context fails `internal`: a
     /// sidecar that cannot say what its contexts run. They are counted in
     /// `failed`.
@@ -735,6 +738,10 @@ impl Respond for SidecarResponder {
                 state.closing -= 1;
                 return refusal(409, "context_busy", "the browser before has not closed yet");
             }
+            if state.not_starting > 0 {
+                state.not_starting -= 1;
+                return refusal(502, "browser_launch_failed", "the browser did not start");
+            }
             return Self::open(&mut state, body);
         }
         let Some(rest) = path.strip_prefix("/v1/contexts/") else {
@@ -851,6 +858,7 @@ impl MockSidecar {
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),
             closing: 0,
+            not_starting: 0,
             failing: false,
             failed: Vec::new(),
             stalled: false,
@@ -1180,6 +1188,22 @@ impl Lab {
     /// The directory of the policies in force.
     pub fn policy_dir(&self) -> &std::path::Path {
         self.policy_dir.path()
+    }
+
+    /// Opens the breaker of `domain` an hour ago with a pause of half an
+    /// hour: it is half open now, and the next request for it is its trial.
+    pub async fn half_open(&self, domain: &str) {
+        let rules = BreakerRules {
+            threshold: 1,
+            pause: Duration::from_mins(30),
+            max_pause: Duration::from_hours(6),
+            trial_timeout: Duration::from_mins(10),
+        };
+        let opened = Utc::now() - chrono::Duration::hours(1);
+        self.backend
+            .breaker_block(domain, &rules, opened)
+            .await
+            .unwrap();
     }
 
     pub fn now(&self) -> DateTime<Utc> {

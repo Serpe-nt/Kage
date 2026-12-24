@@ -268,6 +268,18 @@ pub fn server_error(status: u16) -> AttemptOutput {
     output
 }
 
+/// An attempt that failed before its browser was open.
+pub fn unopened() -> AttemptOutput {
+    AttemptOutput {
+        unopened: true,
+        ..AttemptOutput::failed(
+            Outcome::ProviderError,
+            "sidecar_error",
+            Courtesy::NotTheSite,
+        )
+    }
+}
+
 /// An attempt that ran out of time.
 pub fn timed_out() -> AttemptOutput {
     AttemptOutput::failed(Outcome::Timeout, "timeout", Courtesy::ServerError)
@@ -300,6 +312,7 @@ fn answered(outcome: Outcome, block: Option<Block>, status: u16) -> AttemptOutpu
         cookies_to_http: None,
         asked: Vec::new(),
         asked_by: Vec::new(),
+        unopened: false,
         behavior: None,
         flow: None,
         reached: None,

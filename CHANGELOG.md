@@ -722,6 +722,17 @@ version's date is the day, in UTC, its tag was made.
   renewed went into Firefox beside the old one. Its name is now the same on
   both sides. One a site wrote in Latin-1 stays with the browser, and the log
   counts it.
+- **A browser that did not open no longer counts against the site it was for
+  (F422).** At levels 2 and 3 an attempt can fail before its browser is open:
+  the browser does not start, the sidecar is full or away, the persona's
+  proxy cannot be used. It asked the site nothing, and was booked as if it
+  had. As the trial of a paused site it was not given back: the request was
+  not tried again, and the site stayed `domain_paused` for up to
+  `scheduler.breaker_trial_timeout` (10 min) more. It was also a page of the
+  persona's day on the site, moved the time it last asked there, and a visit
+  it was to begin held one of the site's seats. The trial, the page and the
+  time go back now, and the seat is free unless a session holds it. Such an
+  attempt is still a failure, and spends a retry as before.
 
 ## [2.2.0] - 2026-12-23
 
