@@ -542,6 +542,16 @@ version's date is the day, in UTC, its tag was made.
   can tell which that is, or an accent was lost, the step fails with
   `something came in front of the page as the text was typed`; it said `ok`
   before.
+- **A tab or a window that opens in the middle of a typed text no longer
+  takes a letter of it unnoticed in Chrome (F357, F372).** About one such text
+  in ten lost a letter, or kept the sign of an accent alone (`a´bcd`), and the
+  step said `ok`. Kage now types on from the lost key if the page did not hear
+  it. **Otherwise the step fails** with `something came in front of the page
+  as the text was typed` and the reason. In Chrome it always does so for a
+  field in a frame of another site when something opened during the text, and
+  nearly always for a letter whose own `keydown` opened a window (spec §10.5).
+  A text during which nothing opened never fails for it. Its end may take up
+  to 0.25 s longer: in such a frame, or where `Enter` leads to a slow page.
 - **Level 1 sends a complete `ClientHello` when it returns to a site.** It
   resumes sessions of TLS 1.3 that are still valid, and no others: a site
   with TLS 1.2, or one whose session has expired, gets the hello of a first

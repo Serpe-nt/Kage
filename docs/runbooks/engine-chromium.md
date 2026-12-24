@@ -268,6 +268,19 @@ of `Target.getTargets` does not tell. A tab that opens afterwards is told
 of by its event. Chrome opens one tab a script asks for with one press, and
 none without a press.
 
+Chrome can lose a key it is given as it opens a tab or a window, up to some 80
+ms before it tells of it (F357: 124 of 599 texts, most of them aimed at that
+moment). engine-core's `key-counts.ts` notes as a text begins how many
+`keydown` and `keypress` events the browser has counted for the document.
+After something came in front, and at the end, `key-ear.ts` compares them with
+the keys sent. A `keydown` short is a key the page never heard, and the hand
+types on from it if the field shows the ones before it. Every `keydown` there
+and a `keypress` short is a letter that was lost after its key, or that the
+page refused: the step fails. Now and then the letter comes without its
+`keydown`: it counts as given where the field shows it. A step that fails with
+`something came in front of the page as the text was typed` says which of
+these it was, and never a letter (spec §10.5).
+
 The engine also gives a promise of the driver's that nobody waits for a
 handler (`driver-promise.ts`: `setRequestInterception(true)`, which
 patchright-core 1.63.0's `CRPage` constructor calls). It is done before

@@ -9,14 +9,14 @@ export interface AskedDocument {
 }
 
 /** The name in that world. */
-const NAME = 'kageKeys';
+export const NAME = 'kageKeys';
 
 /**
  * Where the keys go: the element with the focus, inside open shadow roots and
  * the frames this document may look into, and the window it is in. `below`
  * where that is a frame it may not look into.
  */
-const PLACE = `(() => {
+export const PLACE = `(() => {
   let win = window;
   let at = document.activeElement;
   for (;;) {
@@ -40,7 +40,7 @@ const PLACE = `(() => {
  * `to` hold what is selected, `null` where the element does not say (an
  * address's and a number's field). `null` for one that is no field.
  */
-const STATE = `((win, at) => {
+export const STATE = `((win, at) => {
   const plain = (text) => text.replaceAll('\\u00a0', ' ');
   if (['input', 'textarea'].includes(at?.localName)) {
     return { text: plain(at.value), from: at.selectionStart, to: at.selectionEnd };
@@ -61,17 +61,26 @@ const STATE = `((win, at) => {
   return { text, from, to: from + range.toString().length };
 })`;
 
+/** Whether a sign in the field is the letter of a key, with the accent before it where one was. */
+export const SHOWS = `(({ key, accent }, sign) => {
+  if (!accent || key === null) {
+    return key === sign;
+  }
+  const parts = Array.from(sign.normalize('NFD'));
+  return key === ' ' ? /[\\^\`\\u00b4\\u00a8~]/.test(sign) : parts.length > 1 && parts[0] === key;
+})`;
+
 /**
  * Notes where the keys go from now on, and how many the browser has counted
  * there so far. `field`: this document has the element; `list` for a
  * `select`, whose open list takes keys that no page hears of; `below` where
- * they go to a frame that has to be asked itself; `none` where it has not the
- * focus.
+ * they go to a frame that has to be asked itself; `none` for a frame that has
+ * not the focus.
  */
-const beginOf = (turn: string) => `((turn) => {
+const beginOf = (turn: string, frame: boolean) => `((turn, frame) => {
   const { win, at, below } = ${PLACE}();
   const counts = win.performance.eventCounts;
-  if (below || counts === undefined || !win.document.hasFocus()) {
+  if (below || counts === undefined || (frame && !win.document.hasFocus())) {
     delete window.${NAME};
     return below ? 'below' : 'none';
   }
@@ -82,13 +91,14 @@ const beginOf = (turn: string) => `((turn) => {
     field: at,
     was: ${STATE}(win, at),
     downs: counts.get('keydown'),
+    presses: counts.get('keypress'),
     inputs: counts.get('input'),
   };
   return at?.localName === 'select' ? 'list' : 'field';
-})(${JSON.stringify(turn)})`;
+})(${JSON.stringify(turn)}, ${JSON.stringify(frame)})`;
 
 /**
- * What came of the keys sent. The numbers say how many the page was given,
+ * What came of the keys sent, where a browser loses a key as a whole. The numbers say how many the page was given,
  * and what is in the field which: with some missing, the ones before them
  * have to be there. Only a number and yes or no leave the page: a text can be
  * a secret.
@@ -141,13 +151,7 @@ const heardOf = (turn: string, keys: readonly (string | null)[]) => `((turn, key
       accent = false;
     }
   }
-  const shows = ({ key, accent }, sign) => {
-    if (!accent || key === null) {
-      return key === sign;
-    }
-    const parts = Array.from(sign.normalize('NFD'));
-    return key === ' ' ? /[\\^\`\\u00b4\\u00a8~]/.test(sign) : parts.length > 1 && parts[0] === key;
-  };
+  const shows = ${SHOWS};
 
   // What is in the field in the place of what was selected as the text began.
   const from = was.from ?? was.text.length;
@@ -181,6 +185,12 @@ const heardOf = (turn: string, keys: readonly (string | null)[]) => `((turn, key
   return { ...heard, changed: !follows || !(whole || (holds && signs.length === inputs)) };
 })(${JSON.stringify(turn)}, ${JSON.stringify(keys)})`;
 
+/**
+ * What says, in the document that has the field, what came of the keys sent
+ * in a turn: a {@link HeardKeys}. `sure` as in {@link Hearing.heard}.
+ */
+export type KeyJudge = (turn: string, keys: readonly (string | null)[], sure: number) => string;
+
 /** Forgets what was noted for this typing. */
 const endOf = (turn: string) => `((turn) => {
   if (window.${NAME}?.turn === turn) {
@@ -211,34 +221,49 @@ async function inTime<T>(asked: Promise<T>): Promise<T | undefined> {
 export class KeyCounts implements KeyEar {
   private turns = 0;
 
-  /** @param documents the documents of the open page, its own first. */
-  constructor(private readonly documents: () => readonly AskedDocument[]) {}
+  readonly toldWithinMs?: number;
+  private readonly judge: KeyJudge;
+
+  /**
+   * @param documents the documents of the open page, its own first; without its frames, nobody can
+   *   tell of a field in one that its page may not look into.
+   * @param browser how it loses keys, if not as a whole, and {@link KeyEar.toldWithinMs}.
+   */
+  constructor(
+    private readonly documents: () => readonly AskedDocument[],
+    browser: { readonly judge?: KeyJudge; readonly toldWithinMs?: number } = {},
+  ) {
+    this.judge = browser.judge ?? heardOf;
+    if (browser.toldWithinMs !== undefined) {
+      this.toldWithinMs = browser.toldWithinMs;
+    }
+  }
 
   async begin(): Promise<Hearing> {
     this.turns += 1;
     const turn = String(this.turns);
     const asked: AskedDocument[] = [];
-    const begin = async (document: AskedDocument) => {
+    const begin = async (document: AskedDocument, frame: boolean) => {
       asked.push(document);
-      return { document, at: await inTime(document.evaluate<string>(beginOf(turn))) };
+      return { document, at: await inTime(document.evaluate<string>(beginOf(turn, frame))) };
     };
     const [own, ...frames] = this.documents();
-    let found = own === undefined ? [] : [await begin(own)];
+    let found = own === undefined ? [] : [await begin(own, false)];
     if (found[0]?.at === 'below') {
-      found = await Promise.all(frames.map(begin));
+      found = await Promise.all(frames.map((frame) => begin(frame, true)));
     }
     const at = found.filter((one) => one.at === 'field' || one.at === 'list');
     // The focus is in one document: with two that say so, or none, nobody can tell.
     const one = at.length === 1 ? at[0] : undefined;
     return {
-      heard: async (keys) => {
+      heard: async (keys, sure = 0) => {
         if (one === undefined) {
           return { is: 'unknown' };
         }
         if (one.at === 'list') {
           return { is: 'list' };
         }
-        const said = one.document.evaluate<HeardKeys>(heardOf(turn, keys));
+        const said = one.document.evaluate<HeardKeys>(this.judge(turn, keys, sure));
         return (await inTime(said)) ?? { is: 'unknown' };
       },
       end: () => {

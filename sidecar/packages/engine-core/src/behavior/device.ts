@@ -113,7 +113,9 @@ export interface InputDevice {
  * `count` of them; `moved` says whether the element they went to has the
  * focus no more, `changed` whether what is in it, or selected in it, is
  * another than what the keys made of it, or may be: the next letter would go
- * wrong. `gone`: their document is there no more.
+ * wrong. `doubt` says that the page heard a key whose letter may not have
+ * gone in all the same: typed again, the page would hear that key twice
+ * (F357). `gone`: their document is there no more.
  * `list`: they went to a `select`, whose open list takes keys no page hears
  * of. `unknown`: nobody can tell, or others came between.
  */
@@ -123,6 +125,7 @@ export type HeardKeys =
       readonly count: number;
       readonly moved: boolean;
       readonly changed: boolean;
+      readonly doubt?: boolean;
     }
   | { readonly is: 'gone' | 'list' | 'unknown' };
 
@@ -134,6 +137,13 @@ export type HeardKeys =
 export interface KeyEar {
   /** Hears the keys from now on, for the element that has the focus, and those of no typing before. */
   begin(): Promise<Hearing>;
+  /**
+   * Within how many milliseconds of a key the browser has told of whatever
+   * could have taken it. A text during which nothing came waits for the
+   * page's answer no longer than that after its last key; absent where the
+   * browser may tell later.
+   */
+  readonly toldWithinMs?: number;
 }
 
 /** The keys of one typing, as {@link KeyEar} hears them. */
@@ -141,8 +151,10 @@ export interface Hearing {
   /**
    * @param keys all that were sent since, in order, as `KeyboardEvent.key` has them (the letter
    *   after an accent is the letter alone); `null` for any that gives a character.
+   * @param sure how many of the first went out so long before anything came in front that they
+   *   surely reached the page with their letters; none unless said.
    */
-  heard(keys: readonly (string | null)[]): Promise<HeardKeys>;
+  heard(keys: readonly (string | null)[], sure?: number): Promise<HeardKeys>;
   /** Hears no more, and forgets what it heard. Waits for nothing. */
   end(): void;
 }

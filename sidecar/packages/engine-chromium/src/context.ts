@@ -25,6 +25,7 @@ import type {
 import {
   ConsoleLog,
   Downloads,
+  KeyCounts,
   PageSession,
   X11Input,
   addressKey,
@@ -46,6 +47,7 @@ import {
 import type { BrowserContext, CDPSession, Page } from 'patchright';
 
 import { DocumentRequests } from './document-requests.js';
+import { judgeOf, TOLD_WITHIN_MS } from './key-ear.js';
 import { listedCookie } from './listed-cookie.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
@@ -218,6 +220,14 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
+  /** Which keys the open page was given (F357). */
+  readonly ear = new KeyCounts(
+    () => [{ evaluate: (expression) => this.tab.reader.evaluate(expression) }],
+    {
+      judge: judgeOf,
+      toldWithinMs: TOLD_WITHIN_MS,
+    },
+  );
   private readonly protocols = new Map<string, string>();
   private readonly pageSession: PageSession;
   /** The open tab; replaced by {@link ChromiumContext.freshPage}. */
@@ -233,6 +243,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   private wornBy: string | null = null;
   /** Whether {@link ChromiumContext.freshPage} is opening a tab: its report is no page's (F184). */
   private opening = false;
+  /** When Chrome told of each tab and window a page opened, those that are gone included (F357). */
+  private readonly came: number[] = [];
 
   /** The files the browser saves (F225). */
   readonly downloads: Downloads;
@@ -250,6 +262,12 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     this.applied = parts.applied;
     this.tab = parts.tab;
     this.driverPage = this.adopt(parts.tab);
+    // Before the session's own: what that does as it hears of one finds it counted.
+    parts.targets.onOpened(() => {
+      if (!this.opening) {
+        this.came.push(performance.now());
+      }
+    });
     this.pageSession = new PageSession({
       driver: this,
       personaSeed: parts.personaSeed,
@@ -438,6 +456,18 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** Activates the open tab in its window, as a click on the tab does (F184). */
   async front(): Promise<void> {
     await this.tab.page.bringToFront();
+  }
+
+  /**
+   * How many tabs and windows a page opened so far. Chrome loses a key it is
+   * given as it opens one, and tells of it up to some 80 ms later (F357).
+   */
+  comings(): number {
+    return this.came.length;
+  }
+
+  cameAt(nth: number): number | undefined {
+    return this.came[nth];
   }
 
   onOpenedTab(listener: (pending: boolean) => void): void {

@@ -833,6 +833,11 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     const before = told.length;
     await context.closeOtherTabs();
     expect([told.length, told.includes('next')]).toEqual([before, false]);
+    // What a page opens is counted as it comes (F357); the fresh tab was none of it.
+    expect([context.comings(), context.cameAt(0)]).toEqual([0, undefined]);
+    opens('later');
+    expect([context.comings(), context.cameAt(1)]).toEqual([1, undefined]);
+    expect(Number(context.cameAt(0))).toBeLessThanOrEqual(performance.now());
   }, 30_000);
 
   it('are closed by the driver where the browser process did not tell of them, and replace the browser where they stay', async () => {

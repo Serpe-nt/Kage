@@ -34,7 +34,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it as everyIt, vi } from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
-import type { KeyEar } from '../behavior/device.js';
+import type { InputDevice, KeyEar } from '../behavior/device.js';
 import { HUMAN_BOUNDS, motorProfile, type MotorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
 import { truncateText } from '../capture.js';
@@ -6939,42 +6939,160 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    /** Types a text into the field of a page of `/opens`, and says what came of it. */
+    const typesInto = async (context: EngineContext, page: string, text: string) => {
+      await site.reset();
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          capture: NO_CAPTURE,
+          timeout_ms: 60_000,
+          behavior: { seed: SEEDS.first },
+          actions: [
+            { action: 'goto', url: named(page) },
+            { action: 'type', selector: '#q', text },
+          ],
+        },
+        env,
+        (event) => events.push(event),
+      );
+      const typed = async () =>
+        (await site.reports())
+          .filter((report) => report['who'] === 'opener' && report['type'] === 'keydown')
+          .sort(asTold)
+          .map((report) => String(report['key']));
+      const steps = events.filter((event) => event.type === 'step');
+      const error = steps.at(-1)?.error ?? null;
+      // The last reports may still be on their way as the flow ends.
+      await vi
+        .waitFor(async () => {
+          expect((await typed()).length).toBeGreaterThanOrEqual(error === null ? text.length : 1);
+        }, 3000)
+        .catch(() => undefined);
+      const { page: shown } = context as unknown as {
+        page: { evaluate(script: string): Promise<string> };
+      };
+      const field = await shown.evaluate("document.querySelector('#q').value");
+      return { steps: steps.length, error, keys: await typed(), field };
+    };
+    const inFront = 'something came in front of the page as the text was typed';
+
     it('types every key though the first one opens a tab or a window (F280, F282)', async () => {
+      const text = 'hello there';
       for (const [how, to] of [
         ['noopener', '/held'],
         ['sized', '/held'],
         ['sized', '/landing'],
       ] as const) {
         await withContext(`empty-key-${how}`, async (context) => {
-          await site.reset();
-          const page = named(`${opens(how, to)}&on=key`);
-          await flowOf(context, [
-            { action: 'goto', url: page },
-            { action: 'type', selector: '#q', text: 'hello there' },
+          const run = await typesInto(context, `${opens(how, to)}&on=key`, text);
+          // Chrome itself mostly takes the letter of a key whose own `keydown` opens a window:
+          // the page heard the key, so it is not pressed again, and the step says so (F357).
+          if (subject.name === 'chromium' && how !== 'noopener' && run.error !== null) {
+            expect([how, to, run]).toEqual([
+              how,
+              to,
+              {
+                steps: 2,
+                error: expect.stringContaining(inFront) as string,
+                keys: ['h'],
+                field: '',
+              },
+            ]);
+            return;
+          }
+          expect([how, to, run]).toEqual([
+            how,
+            to,
+            { steps: 2, error: null, keys: Array.from(text), field: text },
           ]);
-          const typed = async () =>
-            (await site.reports())
-              .filter((report) => report['type'] === 'keydown')
-              .sort(asTold)
-              .map((report) => report['key'])
-              .join('');
-          // The last reports may still be on their way as the flow ends.
-          await vi
-            .waitFor(async () => {
-              expect(await typed()).toHaveLength('hello there'.length);
-            }, 3000)
-            .catch(() => undefined);
-          const { page: shown } = context as unknown as {
-            page: { evaluate(script: string): Promise<unknown> };
-          };
-          const field = await shown.evaluate("document.querySelector('#q').value");
-          expect([how, to, await typed()]).toEqual([how, to, 'hello there']);
-          // Chrome itself takes the letter of a key whose own `keydown` opens a window.
-          const whole = subject.name === 'firefox' || how === 'noopener';
-          expect([how, to, field]).toEqual([how, to, whole ? 'hello there' : expect.any(String)]);
         });
       }
     });
+
+    it.runIf(subject.name === 'chromium')(
+      'types a text whole, each key once, or fails, as a tab or a window opens in its middle (F357, F372)',
+      async () => {
+        await withContext('opens-midway', async (context) => {
+          const { pageSession } = context as unknown as {
+            pageSession: { profile: MotorProfile; input: { device: InputDevice } };
+          };
+          const quick = motorProfile(SEEDS.first);
+          const interval = HUMAN_BOUNDS.keyIntervalMedian[0];
+          pageSession.profile = {
+            ...quick,
+            typing: { ...quick.typing, interval, hold: HUMAN_BOUNDS.keyHold[0] },
+          };
+          const ends = { whole: 0, fails: 0 };
+          for (let nth = 0; nth < 12; nth += 1) {
+            const accent = nth % 4 === 3;
+            const text = accent ? 'a\u00e9bcd' : 'abcdefgh';
+            const after = Math.round((1 + (nth % 3)) * interval - ((nth * 11) % 40));
+            const how = nth % 2 === 0 ? 'noopener' : 'sized';
+            const run = await typesInto(context, `${opens(how, '/landing', after)}&on=key`, text);
+            measured('a text typed as a tab or a window opens', { how, after, text, ...run });
+            const letters = run.keys.filter((key) => key !== 'Process');
+            expect([after, new Set(letters).size]).toEqual([after, letters.length]);
+            if (run.error === null) {
+              expect([how, after, run.field]).toEqual([how, after, text]);
+              ends.whole += 1;
+              continue;
+            }
+            // An ordinary field leaves it in doubt only for an accent, or where the page heard a
+            // key whose letter was lost (one loss in a hundred).
+            const why = accent ? inFront : `${inFront}: the page heard a key`;
+            expect([how, after, run.error]).toEqual([how, after, expect.stringContaining(why)]);
+            ends.fails += 1;
+          }
+          expect(ends.whole).toBeGreaterThan(ends.fails);
+          // A key that is surely lost: it goes nowhere, and the page opens something just then.
+          const own = context as unknown as {
+            page: { evaluate(script: string): Promise<unknown> };
+          };
+          for (const features of ['noopener', 'width=500,height=400']) {
+            const pressed: string[] = [];
+            const { device } = pageSession.input;
+            const send = device.keyDown.bind(device);
+            const spy = vi.spyOn(device, 'keyDown').mockImplementation(async (key, covered) => {
+              pressed.push(key);
+              if (key !== 'c' || pressed.indexOf('c') !== pressed.length - 1) {
+                await send(key, covered);
+                return;
+              }
+              await own.page.evaluate(`void window.open('/landing', '_blank', '${features}')`);
+            });
+            const run = await typesInto(context, opens('noopener', '/landing'), 'abcdefgh');
+            spy.mockRestore();
+            const letters = Array.from('abcdefgh');
+            expect([features, run]).toEqual([
+              features,
+              { steps: 2, error: null, keys: letters, field: 'abcdefgh' },
+            ]);
+            expect(pressed.filter((key) => key === 'c')).toHaveLength(2);
+          }
+          // Nothing opens: no page fails a text for what it does with its keys.
+          for (const does of ['swallows', 'takes']) {
+            const events: FlowEvent[] = [];
+            await context.flow(
+              {
+                capture: NO_CAPTURE,
+                timeout_ms: 60_000,
+                behavior: { seed: SEEDS.first },
+                actions: [
+                  { action: 'goto', url: named(`/fills?after=600000&does=${does}`) },
+                  { action: 'type', selector: '#q', text: 'ab' },
+                  { action: 'type', selector: '#q', text: 'c' },
+                ],
+              },
+              env,
+              (event) => events.push(event),
+            );
+            const steps = events.filter((event) => event.type === 'step');
+            expect([does, steps.map((step) => step.error)]).toEqual([does, [null, null, null]]);
+          }
+        });
+      },
+    );
 
     it.runIf(subject.name === 'firefox')(
       'types no key into a window its driver tells of late (F282)',
