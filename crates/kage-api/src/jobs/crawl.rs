@@ -116,13 +116,22 @@ pub(crate) struct CrawlJob {
     /// asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) same_site_only: Option<bool>,
-    /// Whether the sitemaps of the seeds' sites are read first and the
-    /// pages they name become places to start from; false unless said. A
+    /// Whether the `/sitemap.xml` of every seed's origin is read first and
+    /// the pages it names become places to start from; false unless said. A
     /// reader does not ask for `/sitemap.xml`: a site that watches for the
     /// request sees it. It is therefore made by another persona than the
     /// one that reads the site (a scout), and never when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) use_sitemaps: Option<bool>,
+    /// Sitemaps to read first, wherever a seed's site keeps them, as those
+    /// of `use_sitemaps` are and before them; that one need not be set.
+    /// Each is of the site of a seed (its registrable domain), at most
+    /// `crawl.max_sitemaps` (10) of one site, and is refused as a seed is:
+    /// an address the guard denies or one that `deny` matches. A redirect
+    /// of one is held against the guard, not against `deny`: it is no page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(example = json!(["https://example.org/maps/news.xml"]))]
+    pub(crate) sitemaps: Vec<String>,
     /// What every page is fetched with: any field of a fetch request but
     /// `url`, `session_id`, `method`, `body` and `request_kind`. Its
     /// `level` is required (`level_required`). At level 0 the links are
@@ -174,8 +183,10 @@ pub(crate) struct CrawlRules {
     pub(crate) limits: Limits,
     /// How an address becomes the key the crawl knows a page by.
     pub(crate) normalize: NormalizeOptions,
-    /// Whether sitemaps are read.
+    /// Whether the `/sitemap.xml` of every seed is read.
     pub(crate) use_sitemaps: bool,
+    /// The sitemaps the crawl names.
+    pub(crate) sitemaps: Vec<Url>,
     /// How many personas read one site at a time.
     pub(crate) visitors: u32,
 }
@@ -233,6 +244,28 @@ pub(crate) fn page_request(
     Value::Object(request)
 }
 
+/// The addresses a field of a crawl names.
+///
+/// # Errors
+///
+/// The first that is no address, named by its place.
+fn addresses(field: &str, listed: &[String]) -> ApiResult<Vec<Url>> {
+    listed
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let url = Url::parse(text).map_err(|error| {
+                ApiError::new(ErrorCode::InvalidUrl, format!("{field}[{index}]: {error}"))
+                    .with("field", field)
+                    .with("item", u64::try_from(index).unwrap_or(u64::MAX))
+            })?;
+            // The host in its normal form (F104), as the address is asked
+            // for; a host with an empty label is the guard's to refuse.
+            Ok(normal_url(&url).unwrap_or(url))
+        })
+        .collect()
+}
+
 /// What a crawl is run with under the configuration in force.
 ///
 /// # Errors
@@ -277,17 +310,8 @@ pub(crate) fn rules(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<CrawlRule
     if visitors == 0 {
         return Err(ApiError::field("visitors", "at least 1"));
     }
-    let mut seeds = Vec::with_capacity(crawl.seeds.len());
-    for (index, seed) in crawl.seeds.iter().enumerate() {
-        let url = Url::parse(seed).map_err(|error| {
-            ApiError::new(ErrorCode::InvalidUrl, format!("seeds[{index}]: {error}"))
-                .with("field", "seeds")
-                .with("item", u64::try_from(index).unwrap_or(u64::MAX))
-        })?;
-        // The host in its normal form (F104), as the seed's page is asked
-        // for; a host with an empty label is the guard's to refuse.
-        seeds.push(normal_url(&url).unwrap_or(url));
-    }
+    let seeds = addresses("seeds", &crawl.seeds)?;
+    let sitemaps = addresses("sitemaps", &crawl.sitemaps)?;
     let scope = Scope::new(
         &ScopeRequest {
             allow: crawl.allow.clone(),
@@ -312,6 +336,7 @@ pub(crate) fn rules(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<CrawlRule
         },
         normalize,
         use_sitemaps: crawl.use_sitemaps.unwrap_or(false),
+        sitemaps,
         visitors: if crawl.session_id.is_some() {
             1
         } else {
@@ -334,7 +359,10 @@ pub(crate) async fn plan_crawl(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResul
         }
     }
     check_level(crawl)?;
-    plan_seeds(crawl, checks).await
+    let rules = rules(crawl, checks)?;
+    let planned = plan_seeds(crawl, &rules, checks).await?;
+    check_sitemaps(crawl, &rules, checks).await?;
+    Ok(planned)
 }
 
 /// What a crawl's defaults say about its level (spec §25): one is named,
@@ -393,29 +421,89 @@ pub(crate) fn asked_pages(crawl: &CrawlJob, config: &Config) -> u32 {
         .unwrap_or_else(|| config.crawl.default_max_pages.min(config.jobs.max_items))
 }
 
-/// Checks a crawl and turns its seeds into orders.
-async fn plan_seeds(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<PlannedCrawl> {
-    let rules = rules(crawl, checks)?;
-    let at = |error: ApiError, index: usize| {
-        let item = u64::try_from(index).unwrap_or(u64::MAX);
-        let seed = crawl.seeds[index].as_str();
-        // A seed that carries a user or a password is named by its place
-        // only, and refused in words of Kage's own: the refusal's own
-        // message may say a part of it (a seed without its scheme reads its
-        // user as the scheme). A problem document is what clients, gateways
-        // and their logs keep (F133, QA round four api-06, the planner's
-        // decision).
-        if carries_credentials(seed) {
-            ApiError::new(
-                error.code(),
-                "the seed carries credentials (a user or a password), and Kage sends none: \
-                 it is not repeated",
-            )
-            .with("field", "url")
-            .with("item", item)
-        } else {
-            error.with("item", item).with("seed", seed)
+/// The refusal of the address in a place of `seeds` or `sitemaps`, `what`
+/// being `seed` or `sitemap`.
+///
+/// One that carries a user or a password is named by its place only, and
+/// refused in words of Kage's own: the refusal's own message may say a part
+/// of it (a seed without its scheme reads its user as the scheme). A problem
+/// document is what clients, gateways and their logs keep (F133, QA round
+/// four api-06, the planner's decision).
+fn refused_at(error: ApiError, what: &str, address: &str, index: usize) -> ApiError {
+    let item = u64::try_from(index).unwrap_or(u64::MAX);
+    if carries_credentials(address) {
+        ApiError::new(
+            error.code(),
+            format!(
+                "the {what} carries credentials (a user or a password), and Kage sends none: \
+                 it is not repeated"
+            ),
+        )
+        .with("field", "url")
+        .with("item", item)
+    } else {
+        error.with("item", item).with(what, address)
+    }
+}
+
+/// Checks the sitemaps a crawl names, each as the address the scout will
+/// ask for: with the checks of a seed, and of the site of one, as only the
+/// pages of such a site wait for what a sitemap names.
+async fn check_sitemaps(crawl: &CrawlJob, rules: &CrawlRules, checks: Checks<'_>) -> ApiResult<()> {
+    let most = usize::try_from(checks.config.crawl.max_sitemaps).unwrap_or(usize::MAX);
+    let mut of_site: BTreeMap<String, usize> = rules
+        .seeds
+        .iter()
+        .filter_map(site::of)
+        .map(|site| (site, 0))
+        .collect();
+    let level = crawl
+        .defaults
+        .as_ref()
+        .and_then(|defaults| defaults.get("level"));
+    for (index, sitemap) in rules.sitemaps.iter().enumerate() {
+        let at = |error: ApiError| {
+            refused_at(error, "sitemap", &crawl.sitemaps[index], index).with("field", "sitemaps")
+        };
+        let input = json!({ "url": sitemap.as_str(), "level": level });
+        let request: FetchRequest = crate::extract::typed_value(input).map_err(at)?;
+        plan(&request, &checks.policies.pacing).map_err(at)?;
+        guard(sitemap, checks.config.security.ssrf(), checks.resolver)
+            .await
+            .map_err(|denial| at(url_refused(&denial)))?;
+        let key = normalize(sitemap, &rules.normalize);
+        if rules.scope.judge_seed(&key).is_err() {
+            return Err(at(ApiError::field(
+                "sitemaps",
+                "a pattern of deny matches this sitemap",
+            )));
         }
+        let Some(named) = site::of(sitemap).and_then(|site| of_site.get_mut(&site)) else {
+            return Err(at(ApiError::field(
+                "sitemaps",
+                "a sitemap is of the site of a seed: name a seed there too",
+            )));
+        };
+        *named += 1;
+        if *named > most {
+            return Err(at(ApiError::field(
+                "sitemaps",
+                format!("a crawl reads at most {most} sitemaps of one site (crawl.max_sitemaps)"),
+            ))
+            .with("maximum", u64::try_from(most).unwrap_or(u64::MAX)));
+        }
+    }
+    Ok(())
+}
+
+/// Turns the seeds of a crawl into orders.
+async fn plan_seeds(
+    crawl: &CrawlJob,
+    rules: &CrawlRules,
+    checks: Checks<'_>,
+) -> ApiResult<PlannedCrawl> {
+    let at = |error: ApiError, index: usize| {
+        refused_at(error, "seed", crawl.seeds[index].as_str(), index)
     };
     let mut planned = Vec::with_capacity(rules.seeds.len());
     for (index, seed) in rules.seeds.iter().enumerate() {
@@ -655,7 +743,8 @@ pub(crate) struct CrawlView {
     pub(crate) max_depth: u32,
     /// How the pages were reached.
     pub(crate) reached: ReachedCounts,
-    /// The sitemaps of a crawl with `use_sitemaps`.
+    /// The sitemaps of a crawl that reads them (`use_sitemaps`,
+    /// `sitemaps`).
     pub(crate) sitemaps: Vec<SitemapView>,
     /// Why the crawl stopped reading: `completed` (nothing inside its
     /// scope is left), `max_pages`, `cancelled` or `expired`; null until the
@@ -915,6 +1004,7 @@ mod tests {
         );
         assert_eq!(run.limits.max_entries, 50_000);
         assert!(!run.use_sitemaps);
+        assert!(run.sitemaps.is_empty());
         assert_eq!(run.visitors, 1);
         assert_eq!(plan_crawl(&asked, checks).await.unwrap().seeds.len(), 2);
 
@@ -1019,6 +1109,63 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(said(&error, "seed"), "ftp://example.org/x");
+    }
+
+    /// A sitemap the crawl names passes what a seed passes, and is of the
+    /// site of one.
+    #[tokio::test]
+    async fn a_sitemap_a_crawl_names_is_checked_as_a_seed_is() {
+        let with = |sitemaps: Value| {
+            planned(json!({
+                "seeds": ["https://example.org/", "http://shop.example/"],
+                "sitemaps": sitemaps, "deny": ["/private/"],
+            }))
+        };
+        assert_eq!(
+            with(json!([
+                "https://maps.example.org/news.xml",
+                "http://shop.example/a.xml"
+            ]))
+            .await
+            .unwrap(),
+            2
+        );
+        for (address, code) in [
+            ("no address", ErrorCode::InvalidUrl),
+            ("ftp://example.org/a.xml", ErrorCode::InvalidUrl),
+            ("http://127.0.0.1/a.xml", ErrorCode::SsrfDenied),
+            (
+                "https://example.org/private/a.xml",
+                ErrorCode::ValidationFailed,
+            ),
+            (
+                "https://elsewhere.example/a.xml",
+                ErrorCode::ValidationFailed,
+            ),
+        ] {
+            let error = with(json!(["https://example.org/a.xml", address]))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code, "{address}");
+            assert_eq!(field(&error), "sitemaps", "{address}");
+            assert_eq!(said(&error, "item"), "1", "{address}");
+        }
+        let error = with(json!(["https://qa4:s3cret-pw@example.org/a.xml"]))
+            .await
+            .unwrap_err();
+        let document = serde_json::to_string(&error.problem()).unwrap();
+        assert!(!document.contains("s3cret-pw"), "{document}");
+        assert!(!document.contains("qa4"), "{document}");
+        // As many of one site as are read, and no more.
+        let many = |count: usize| -> Vec<String> {
+            (0..count)
+                .map(|n| format!("https://example.org/{n}.xml"))
+                .collect()
+        };
+        assert!(with(json!(many(10))).await.is_ok());
+        let error = with(json!(many(11))).await.unwrap_err();
+        assert_eq!(said(&error, "maximum"), "10");
+        assert_eq!(field(&error), "sitemaps");
     }
 
     #[tokio::test]

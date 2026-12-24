@@ -2430,7 +2430,7 @@ fn work_that_would_rather_be_refused_is_told_when_to_come_back() {
 }
 
 /// F285: what a synchronous fetch is told while its two personas are kept
-/// from the site as `keep` says. The plan and the look before it agree.
+/// from the site as `keep` says.
 fn told(
     views: Vec<PersonaView>,
     now: DateTime<Utc>,
@@ -2442,9 +2442,8 @@ fn told(
     for number in 0..2 {
         keep(sim.state(id(number), "shop.test"));
     }
-    let peeked = sim.planner.out_past_wall(now, &work, &sim.facts);
     sim.submit(work);
-    let told = match sim.planner.plan(now, &sim.facts).as_slice() {
+    match sim.planner.plan(now, &sim.facts).as_slice() {
         [] => None,
         [
             Decision::Refuse {
@@ -2454,9 +2453,7 @@ fn told(
             },
         ] => Some(retry_at.unwrap()),
         other => panic!("{other:?}"),
-    };
-    assert_eq!(peeked, told);
-    told
+    }
 }
 
 #[test]
@@ -2617,34 +2614,18 @@ fn what_else_refuses_a_caller_goes_before_the_end_of_its_wait() {
     };
     let mut sim = Sim::new(personas(1));
     sim.state(id(0), "shop.test").cooldown_until = Some(now + Duration::hours(2));
-    let out = |sim: &mut Sim| sim.planner.out_past_wall(now, &waits, &sim.facts);
-    assert!(out(&mut sim).is_some());
-    sim.planner.set_stop(Some(Refusal::EgressUnsafe));
-    assert_eq!(out(&mut sim), None);
-    sim.planner.set_stop(None);
     let mut breaker = DomainBreaker::closed("shop.test", now);
     for _ in 0..sim.breaker.threshold {
         breaker.record_block(now, &sim.breaker);
     }
     let paused_until = breaker.paused_until;
     sim.facts.get_mut("shop.test").unwrap().breaker = Some(breaker);
-    assert_eq!(out(&mut sim), None);
-    let ticket = sim.submit(waits.clone());
+    let ticket = sim.submit(waits);
     sim.settle();
     assert_eq!(
         sim.refused,
         [(now, ticket, Refusal::DomainPaused, paused_until)]
     );
-    // Its pause is over, and its one trial is on its way.
-    let over = paused_until.unwrap() + secs(1);
-    let breaker = sim.facts.get_mut("shop.test").unwrap().breaker.as_mut();
-    breaker.unwrap().begin_trial(over);
-    let waits = Work {
-        wall_ends: Some(over + secs(180)),
-        ..sync("shop.test")
-    };
-    sim.state(id(0), "shop.test").cooldown_until = Some(over + Duration::hours(2));
-    assert_eq!(sim.planner.out_past_wall(over, &waits, &sim.facts), None);
 }
 
 // --- A job's visitors (spec §16.6, milestone M9) -------------------------

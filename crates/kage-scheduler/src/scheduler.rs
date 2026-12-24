@@ -349,41 +349,6 @@ impl Scheduler {
         self.inner().planner.server_error_pause(domain, now)
     }
 
-    /// When the first persona may make the attempt, when its caller stops
-    /// waiting ([`Work::wall_ends`]) before any of them is let back to its
-    /// sites: what [`Self::acquire`] would refuse it with, for whoever has
-    /// something to ask of the site first.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the backend fails.
-    pub async fn out_past_wall(
-        &self,
-        work: &Work,
-    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
-        if work.plain || work.wall_ends.is_none() {
-            return Ok(None);
-        }
-        let (domains, returned) = {
-            let inner = self.inner();
-            (inner.planner.domains_of(work), inner.returned)
-        };
-        let mut facts = HashMap::new();
-        for domain in domains {
-            let known = self.backend.facts(&domain).await?;
-            facts.insert(domain, known);
-        }
-        let personas = self.backend.personas().await?;
-        let now = self.clock.now();
-        let mut inner = self.inner();
-        // What was read may count a turn that came back: the plan decides.
-        if inner.returned != returned || !inner.unused.is_empty() {
-            return Ok(None);
-        }
-        inner.planner.set_personas(personas);
-        Ok(inner.planner.out_past_wall(now, work, &facts))
-    }
-
     /// Waits for a persona and its slot for one attempt.
     ///
     /// Dropping the future takes the work out of the queue.

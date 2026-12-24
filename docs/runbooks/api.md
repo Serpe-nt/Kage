@@ -401,8 +401,8 @@ which addresses you ask for.
 
 One persona of the pool may be a site's *scout*: it reads none of the
 site's pages, and makes the requests no reader makes. It asks for the
-sitemaps of a crawl that wants them (`use_sitemaps`), and its proxy is
-the address the site's level 0 traffic leaves by where the pool has no
+sitemaps of a crawl that wants them (`use_sitemaps`, `sitemaps`), and its
+proxy is the address the site's level 0 traffic leaves by where the pool has no
 plain exit of its own ([levels-and-egress.md](levels-and-egress.md)). One
 address per site is marked so, and it is no reader's.
 
@@ -966,6 +966,7 @@ scope besides `jobs`.
 | `max_pages` | 100 | Pages asked of the sites, a failed one included; at most `jobs.max_items`. |
 | `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. |
 | `use_sitemaps` | false | See below: a sitemap request is a tell. |
+| `sitemaps` | none | Sitemaps to read first, with or without `use_sitemaps`: addresses on the sites of the seeds, at most `crawl.max_sitemaps` (10) of one site. Refused as a seed is (`ssrf_denied`, `invalid_url`, a match of `deny`), with its place as `item`. A redirect of one is held against the guard, not against `deny`: it is no page. |
 | `defaults` | | What every page is fetched with: `level` (required), `include`, `pacing`, `behavior`, `persona`, … Not `url`, `session_id`, `method`, `body`, `request_kind`. At level 0 every page is typed, its links are read from the markup of an HTML page (a JSON, XML or plain-text answer gives none, at any level, typed or not: an answer of no type is HTML only when it begins as HTML does), and sitemaps are asked for by the plain client from the site's plain exit. |
 | `visitors` | 1 | Personas that read one site at a time; at most the `domain_concurrency` of the pacing in force, refused beyond, and refused at level 0. |
 | `session_id` | | An open session: its persona reads every page. |
@@ -1083,9 +1084,10 @@ linked from nowhere, not as a habit.
   At most `crawl.max_sitemaps` (10) files per site; up to 1000 further
   ones are listed as `not_read`. One whose address is longer than 8192
   bytes is not listed.
-- `/sitemap.xml` is the one place Kage looks, and what an index there
-  names. A site that keeps its sitemap elsewhere is read as one without:
-  name pages of it as `seeds`.
+- `/sitemap.xml` is the one place Kage looks by itself, and what an index
+  there names. Where a site keeps its sitemap elsewhere, name the file in
+  `sitemaps`; the same scout reads it, before `/sitemap.xml`, and it counts
+  toward `crawl.max_sitemaps`.
 - A scout the site turned away is not waited for: the files it could not
   ask for are `no_scout`, and the crawl reads on.
 
