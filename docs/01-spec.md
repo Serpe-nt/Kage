@@ -3695,7 +3695,11 @@ minute, on a machine with other work: never more than 20 starts within
 60 s at Kage, up to 22 arrivals at the site, each 0.04 to 2.7 s after its
 start). The start is the moment of the grant; an attempt's `started_at` is
 written some milliseconds later, after two calls to the store, and is no
-measure of the cap (F84). Global caps:
+measure of the cap (F84). A limit: a turn that is given back, as it was
+refused when it was booked, dropped before its attempt began (§14, F283) or
+asked the site nothing (§10.1), keeps its start in the planner's memory. It
+counts toward `domain_rpm` for its minute, and the persona's next page there
+waits the gap drawn after it, though nothing was asked (F462). Global caps:
 `scheduler.max_browser_sessions` (default 6), `scheduler.max_http_inflight`
 (default 20). The scheduler is a priority queue (sync requests and an
 operator's self-test, then jobs, then the manager's own warm-up and
@@ -4235,11 +4239,11 @@ never fetch what the file disallows, keep to its `Crawl-delay`).
   site's scout is looked at again when the turn is granted, before
   anything is sent (the turn is then given back whole: the persona's page
   of the day, when it last asked, the breakers' trials, and the seat on
-  every site of a flow; F283; so is a turn whose caller left before its
-  attempt began): a session's request is then refused as one whose
-  persona was the scout from the start (a job's item ends with the error
-  `session_persona_conflict`), and any other goes to another persona
-  with no attempt spent.
+  every site of a flow, though not its place in the pacing, §11; F283; so
+  is a turn whose caller left before its attempt began): a session's
+  request is then refused as one whose persona was the scout from the
+  start (a job's item ends with the error `session_persona_conflict`), and
+  any other goes to another persona with no attempt spent.
   Elsewhere `ignore` and `report` take nobody from a session: no session
   chooses a scout there, and no fetch at level 1, 2 or 3 needs one. So a
   request at one of them that asks for `enforce` itself at a site that
