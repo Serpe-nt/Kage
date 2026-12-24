@@ -2590,23 +2590,6 @@ impl Runner {
                 let request = open.iter().find_map(|item| item.request_id);
                 return self.end_flow(ending, open, request).await;
             }
-            // Some of its steps ended and what is left names no request: a
-            // worker of 2.2.0 or earlier, which ended them one by one, went
-            // away in the middle. The flow was over; which request it was
-            // is not known any more, and it is not run again (F374).
-            let ran = u32::try_from(open.len()).is_ok_and(|open| open < self.job.items_total);
-            if ran && open.iter().all(|item| item.request_id.is_none()) {
-                let left: Vec<JobItem> = open
-                    .into_iter()
-                    .map(|item| {
-                        let why = INTERRUPTED.to_owned();
-                        self.over(item, JobItemState::Failed, None, Some(why))
-                    })
-                    .collect();
-                self.finish_items(&left, None).await?;
-                self.finalize(None).await?;
-                return Ok(());
-            }
             // Not before what it was told to wait for is over.
             let now = self.now();
             if let Some(until) = first.not_before.filter(|until| *until > now) {
