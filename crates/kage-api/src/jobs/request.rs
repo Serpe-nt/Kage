@@ -434,6 +434,23 @@ pub(crate) enum FlowStepField {
 }
 
 impl FlowStepField {
+    /// Whether the step acts: it does what a visit of a page does not do by
+    /// itself (ADR 0026). The sidecar asks before the first of them.
+    const fn acts(&self) -> bool {
+        match self {
+            Self::Click(_) | Self::Type(_) | Self::Press(_) | Self::Select(_) => true,
+            Self::Goto(_)
+            | Self::Back(_)
+            | Self::Scroll(_)
+            | Self::Hover(_)
+            | Self::WaitFor(_)
+            | Self::Extract(_)
+            | Self::Screenshot(_)
+            | Self::Pdf(_)
+            | Self::Assert(_) => false,
+        }
+    }
+
     const fn timeout_ms(&self) -> Option<u64> {
         match self {
             Self::Goto(step) => step.timeout_ms,
@@ -1501,6 +1518,13 @@ pub(crate) async fn plan_flow(flow: &FlowJob, checks: Checks<'_>) -> ApiResult<P
         keeps,
         site,
     })
+}
+
+impl FlowJob {
+    /// Whether a step of the flow acts.
+    pub(crate) fn acts(&self) -> bool {
+        self.actions.iter().any(FlowStepField::acts)
+    }
 }
 
 /// What the ending of a flow's request needs of a flow that cannot be planned
