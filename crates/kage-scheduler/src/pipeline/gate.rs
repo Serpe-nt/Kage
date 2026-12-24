@@ -336,7 +336,8 @@ impl Pipeline {
         Ok(scout)
     }
 
-    /// What is kept of an origin's file, however old.
+    /// What is kept of an origin's file, however old. `None` also for one that
+    /// cannot be read (F471).
     async fn robots_known(&self, origin: &str) -> Result<Option<Arc<Known>>, SchedulerError> {
         if let Some(known) = self.desk.known(origin) {
             return Ok(Some(known));
@@ -346,14 +347,7 @@ impl Pipeline {
             return Ok(None);
         };
         // The row as it was read before is not read again.
-        let known = self
-            .desk
-            .held(origin)
-            .filter(|held| {
-                held.fetched_at == entry.fetched_at && held.expires_at == entry.expires_at
-            })
-            .unwrap_or_else(|| Arc::new(Known::of(&entry)));
-        Ok(Some(self.desk.keep(origin, known, self.now())))
+        Ok(self.desk.take(&entry, self.now(), Known::of))
     }
 
     /// What is kept of an origin's file and still stands.

@@ -5402,7 +5402,9 @@ server down each time would otherwise be asked for until the job's deadline.
 One whose fetch panics takes down nothing: its item ends `failed` with
 `internal`, as a synchronous fetch does (api-08), and the job goes on; so it
 does when the fetch of a crawl's sitemap panics, and a `robots.txt` whose
-reading panics counts as unreachable for `robots.error_ttl` (F456). A panic in
+reading panics counts as unreachable for `robots.error_ttl` (F456). One that an
+earlier version stored and whose reading panics is taken for none, and is asked
+for again (F471). A panic in
 what the runner does with a page that was read ends the runner, and counts.
 Whether it was the job's doing nobody can tell, so a server killed five times
 during one long page counts as well, and so does a give-back the database was
