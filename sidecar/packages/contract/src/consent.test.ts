@@ -11,6 +11,7 @@ import {
   MAX_CONSENT_LOOK_MS,
   MAX_CONSENT_PLATFORMS,
   MAX_CONSENT_SELECTORS,
+  MAX_CONSENT_SITES,
   NavigateRequestSchema,
 } from './index.js';
 
@@ -35,6 +36,10 @@ describe('the answer to a consent dialog (F89)', () => {
   it('takes the recognisers of a policy and the answer it asks for', () => {
     const options = {
       answer: 'reject',
+      sites: [
+        { domain: 'shop.example', answer: 'accept' },
+        { domain: '[2001:db8::1]', answer: 'leave' },
+      ],
       platforms: [platform, { ...platform, id: 'usercentrics', shadow_host: '#usercentrics-root' }],
       text: {
         container: ['cookie'],
@@ -49,7 +54,7 @@ describe('the answer to a consent dialog (F89)', () => {
     expect(ConsentOptionsSchema.parse(options)).toEqual(options);
     // Only the look has a default; what a platform or the text lacks is said to be empty.
     expect(ConsentOptionsSchema.safeParse(without(options, 'look_ms')).success).toBe(true);
-    for (const field of ['answer', 'platforms', 'text']) {
+    for (const field of ['answer', 'sites', 'platforms', 'text']) {
       expect(ConsentOptionsSchema.safeParse(without(options, field)).success, field).toBe(false);
     }
     for (const field of Object.keys(platform)) {
@@ -97,10 +102,24 @@ describe('the answer to a consent dialog (F89)', () => {
       ).toBe(false);
     }
     const options = (change: Record<string, unknown>) =>
-      ConsentOptionsSchema.safeParse({ answer: 'reject', platforms: [], text: null, ...change })
-        .success;
+      ConsentOptionsSchema.safeParse({
+        answer: 'reject',
+        sites: [],
+        platforms: [],
+        text: null,
+        ...change,
+      }).success;
     expect(options({})).toBe(true);
-    expect(options({ answer: 'leave' })).toBe(false);
+    // Where nothing is answered, one site may still be, and the other way round.
+    expect(options({ answer: 'leave' })).toBe(true);
+    expect(options({ answer: 'maybe' })).toBe(false);
+    const site = { domain: 'shop.example', answer: 'leave' };
+    expect(options({ sites: [site] })).toBe(true);
+    expect(options({ sites: [{ ...site, domain: '' }] })).toBe(false);
+    expect(options({ sites: [{ ...site, answer: 'maybe' }] })).toBe(false);
+    expect(options({ sites: Array.from({ length: MAX_CONSENT_SITES + 1 }, () => site) })).toBe(
+      false,
+    );
     expect(options({ look_ms: MAX_CONSENT_LOOK_MS + 1 })).toBe(false);
     expect(options({ look_ms: -1 })).toBe(false);
     expect(

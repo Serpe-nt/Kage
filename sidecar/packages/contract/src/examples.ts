@@ -376,6 +376,8 @@ export const EXAMPLES: Readonly<Record<string, readonly unknown[]>> = {
         // A consent dialog: the recognisers of policies/consent-dialogs.yaml.
         consent: {
           answer: 'reject',
+          // The site that shows the dialog says what is answered there.
+          sites: [{ domain: 'shop.example', answer: 'accept' }],
           platforms: [
             {
               id: 'onetrust',
