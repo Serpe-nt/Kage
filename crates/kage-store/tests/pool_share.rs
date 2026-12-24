@@ -5,10 +5,12 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use common::{TestDb, hold, now, seed_key};
 use kage_core::config::DatabaseConfig;
+use kage_core::domain::JobItemState;
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{JobId, PersonaId};
 use kage_core::secret::Secret;
@@ -21,6 +23,9 @@ use tokio::task::JoinSet;
 /// it.
 const POOL: u32 = 10;
 const SHARE: i64 = 7;
+
+/// How long a renewal waits for a lock.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// A store as the server has it, which waits a second for a connection.
 async fn server_store(db: &TestDb, connections: u32) -> Store {
@@ -74,7 +79,7 @@ async fn until_waiting(watcher: &mut PgConnection, count: i64) {
     panic!("never {count} at once");
 }
 
-/// A job this server works.
+/// A job this server works, whose lease ran out meanwhile.
 async fn worked(db: &TestDb) -> Lease {
     let key = seed_key(&db.store).await;
     let job = JobId::new();
@@ -87,7 +92,7 @@ async fn worked(db: &TestDb) -> Lease {
     .execute(db.store.pool())
     .await
     .unwrap();
-    hold(&db.store, job, now()).await
+    hold(&db.store, job, now() - chrono::Duration::hours(2)).await
 }
 
 /// So many writes that follow a site's answer, all at once.
@@ -117,13 +122,74 @@ async fn a_lock_on_one_table_leaves_connections_for_the_rest() {
     let writes = write(&store, 24);
     until_waiting(&mut watcher, SHARE).await;
     let until = now() + chrono::Duration::minutes(1);
-    assert!(store.jobs().renew(lease, until).await.unwrap().is_some());
+    assert!(
+        store
+            .jobs()
+            .renew(lease, until, PATIENCE)
+            .await
+            .unwrap()
+            .is_some()
+    );
     // Longer than a connection is waited for.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(waiting(&mut watcher).await, SHARE);
     release(holder).await;
     let ends = writes.join_all().await;
     assert!(ends.iter().all(Result::is_ok), "{ends:?}");
+}
+
+/// Every write of a job holds the job's row, and its renewal waits for that. As
+/// many jobs as there are connections, their items locked: the renewals are
+/// told of it soon, one after the other, and whatever else needs a connection
+/// finds one. The leases ran out: the writes under them are taken all the same.
+#[tokio::test]
+async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
+    let db = TestDb::migrated().await;
+    let store = server_store(&db, POOL).await;
+    let mut watcher = PgConnection::connect(&db.url).await.unwrap();
+    let mut leases = Vec::new();
+    for _ in 0..POOL {
+        leases.push(worked(&db).await);
+    }
+    let holder = locked(&db, "job_items").await;
+    let mut writes = JoinSet::new();
+    for lease in leases.clone() {
+        let store = store.clone();
+        writes.spawn(async move {
+            let (state, own) = (JobItemState::Cancelled, HashMap::new());
+            let items = store.job_items();
+            items.end_queued(lease, state, None, &own, now()).await
+        });
+    }
+    until_waiting(&mut watcher, SHARE).await;
+
+    let until = now() + chrono::Duration::minutes(1);
+    let mut renewals = JoinSet::new();
+    for lease in leases.clone() {
+        let store = store.clone();
+        renewals.spawn(async move { store.jobs().renew(lease, until, PATIENCE).await });
+    }
+    until_waiting(&mut watcher, SHARE + 1).await;
+    let mut cut = 0;
+    while let Some(renewed) = renewals.join_next().await {
+        assert!(waiting(&mut watcher).await <= SHARE + 1);
+        assert_eq!(store.proxies().list_live(None).await.unwrap(), []);
+        // The jobs whose write has no place yet are renewed at once.
+        if let Err(error) = renewed.unwrap() {
+            assert!(error.is_connection(), "{error}");
+            cut += 1;
+        }
+    }
+    assert_eq!(cut, SHARE);
+
+    release(holder).await;
+    for end in writes.join_all().await {
+        end.unwrap();
+    }
+    for lease in leases {
+        let renewed = store.jobs().renew(lease, until, PATIENCE).await.unwrap();
+        assert!(renewed.is_some());
+    }
 }
 
 /// A write whose caller went away holds its connection until Postgres ends

@@ -8,6 +8,7 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use std::time::Duration;
 
 use scopeguard::ScopeGuard;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -33,6 +34,7 @@ fn share(connections: u32) -> usize {
 pub(crate) struct Places {
     pool: PgPool,
     after_ask: Arc<Semaphore>,
+    renewals: Arc<Semaphore>,
 }
 
 impl Places {
@@ -42,6 +44,7 @@ impl Places {
         Self {
             pool: pool.clone(),
             after_ask: Arc::new(Semaphore::new(share(connections))),
+            renewals: Arc::new(Semaphore::new(1)),
         }
     }
 
@@ -55,6 +58,10 @@ impl Places {
             _permit: permit.map_err(|_| sqlx::Error::PoolClosed)?,
         })
     }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A place, taken until this is dropped.
@@ -134,21 +141,6 @@ fn give_up((transaction, place): Held) {
 pub(crate) async fn begin_after_ask(places: &Places) -> Result<Write, StoreError> {
     let place = places.take(&places.after_ask).await?;
     let mut write = Write::holding(places.pool.begin().await?, Some(place));
-    wait_long(&mut write).await?;
-    Ok(write)
-}
-
-/// Begins the renewal of a job's lease. It waits as long for a lock, but for
-/// no place: the other writes may hold all of them for longer than a lease.
-pub(crate) async fn begin_renewal(places: &Places) -> Result<Write, StoreError> {
-    let mut write = Write::placeless(places.pool.begin().await?);
-    wait_long(&mut write).await?;
-    Ok(write)
-}
-
-/// Gives the statements of a transaction the limit of what follows a site's
-/// answer, unless the operator's is longer.
-async fn wait_long(connection: &mut PgConnection) -> Result<(), StoreError> {
     sqlx::query(
         "SELECT set_config('statement_timeout',
                            CASE WHEN own = interval '0' OR own > $1::text::interval
@@ -157,9 +149,33 @@ async fn wait_long(connection: &mut PgConnection) -> Result<(), StoreError> {
          FROM (SELECT current_setting('statement_timeout')::interval AS own) AS limits",
     )
     .bind(AFTER_ASK)
-    .execute(connection)
+    .execute(&mut *write)
     .await?;
-    Ok(())
+    Ok(write)
+}
+
+/// Begins the renewal of a job's lease. The job's own writes hold its row
+/// while they wait for a table, and with every job of the server in that
+/// state the renewals took the rest of the pool. So they go one at a time, by
+/// a place of their own, and wait for a lock no longer than `patience`, or
+/// than the operator's own limit: one that was cut is made again, and until
+/// then the server claims no job it works (F407).
+pub(crate) async fn begin_renewal(
+    places: &Places,
+    patience: Duration,
+) -> Result<Write, StoreError> {
+    let place = places.take(&places.renewals).await?;
+    let mut write = Write::holding(places.pool.begin().await?, Some(place));
+    sqlx::query(
+        "SELECT set_config('lock_timeout', $1, true)
+         WHERE current_setting('lock_timeout')::interval = interval '0'
+            OR current_setting('lock_timeout')::interval > $1::text::interval",
+    )
+    // Postgres reads 0 as no limit at all.
+    .bind(format!("{}ms", millis(patience).max(1)))
+    .execute(&mut *write)
+    .await?;
+    Ok(write)
 }
 
 #[cfg(test)]

@@ -1444,10 +1444,15 @@ share of the pool of its own and leaves the rest to everything else (F408):
 Behind a lock (`VACUUM FULL`, an index built without `CONCURRENTLY`, a
 transaction left open in `psql`) the writes beyond the share wait for their
 turn, their pages with them, and none is asked for again as long as each gets
-its table within its 10 minutes. With 1 or 2 connections there are not two to
-leave free: with 1, a locked table still stops everything. Give the pool at
-least 4, and more when many pages are read at once: a share of 1 writes one
-page's answer after the other.
+its table within its 10 minutes. The renewals of the jobs' leases take one
+more connection, one after the other; one that waits a sixtieth of `jobs.lease`
+for a lock (100 ms at least, 2 s at most) is given up and made again (`a job's lease could not
+be renewed` in the log). A lease that runs out so costs nothing: the server
+claims no job it works itself, and the next server claims only once this one
+is gone. With 1 or 2 connections there are not two to leave free: with 1, a
+locked table still stops everything. Give the pool at least 4, and more when
+many pages are read at once: a share of 1 writes one page's answer after the
+other.
 
 ## Names and the SSRF guard
 

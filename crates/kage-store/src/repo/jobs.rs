@@ -784,7 +784,9 @@ impl JobRepo<'_> {
     /// was given back or ended, or it is gone); otherwise the job as it
     /// stands, so that the worker sees a cancel that was asked for
     /// meanwhile. A lease that ran out and that nobody claimed is renewed:
-    /// it is still the only one the job carries.
+    /// it is still the only one the job carries. One renewal goes at a time,
+    /// and waits for a lock no longer than `patience` (F408): the caller makes
+    /// it again.
     ///
     /// # Errors
     ///
@@ -793,9 +795,10 @@ impl JobRepo<'_> {
         &self,
         lease: Lease,
         lease_until: DateTime<Utc>,
+        patience: std::time::Duration,
     ) -> Result<Option<Job>, StoreError> {
         let (id, worker) = (lease.job, lease.token);
-        let mut transaction = begin_renewal(self.places).await?;
+        let mut transaction = begin_renewal(self.places, patience).await?;
         let job = sqlx::query_as!(
             JobRow,
             "UPDATE jobs SET lease_until = $3

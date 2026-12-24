@@ -6876,9 +6876,10 @@ async fn a_server_claims_no_job_it_works() {
     }
 }
 
-/// F407: `jobs` is locked for longer than a lease. The renewal and a claim
-/// wait for it together, the claim began after the renewed lease ends, and it
-/// is let through first: no second worker takes the job.
+/// F407: `jobs` is locked for longer than a lease. The renewals are cut one
+/// after the other and the lease runs out (F408); a claim that began after
+/// that waits for the lock and is let through before the next renewal: no
+/// second worker takes the job, and its own goes on with it.
 #[tokio::test]
 async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() {
     let mut api = Api::start_with(2, 149, FAST, |config| {
@@ -6888,8 +6889,8 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
     .await;
     api.lab.limit_statements().await;
     pages(&api, "/next", page("Next")).await;
-    // Past the lock on the table a renewal waits for the test: which of the
-    // two is first is not left to chance.
+    // Past the lock on the table a renewal waits for the test, and is cut
+    // there: which of the two is first is not left to chance.
     sqlx::raw_sql(
         "CREATE FUNCTION second() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
              IF current_query() LIKE 'UPDATE jobs SET lease_until%' THEN
@@ -6920,10 +6921,9 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
             .execute(&mut holder)
             .await
             .unwrap();
-        // The first renewal behind the lock began within a third of the lease.
+        // No renewal came through since the lock was taken, twice a lease ago.
         late = sqlx::query_scalar(
-            "SELECT count(*) FILTER (WHERE query LIKE 'UPDATE jobs SET lease_until%') > 0
-                AND count(*) FILTER (
+            "SELECT count(*) FILTER (
                     WHERE query LIKE '%SELECT id FROM jobs%WHERE state IN%'
                       AND query_start > now() + interval '2 s') > 0
              FROM pg_locks JOIN pg_stat_activity USING (pid)
@@ -6941,7 +6941,7 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
         .execute(&mut holder)
         .await
         .unwrap();
-    assert!(late, "no renewal and late claim waited for `jobs` together");
+    assert!(late, "no late claim waited for `jobs`");
 
     // The claims go on, and one that takes the next job finds this one first.
     let next = batch_of(&[Api::url("/next/1")]);
