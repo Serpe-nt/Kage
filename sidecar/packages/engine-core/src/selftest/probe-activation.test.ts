@@ -65,12 +65,15 @@ const untouched = (change: Partial<ProbeActivation> = {}): ProbeActivation => ({
   trusted_input_events: 0,
   activating_input_events: 0,
   input_types: [],
+  autoplay_policy: null,
   ...change,
 });
 
-const report = (activation: ProbeActivation | null | undefined): ProbeReport => ({
+const report = (activation: ProbeActivation | null): ProbeReport => ({
   kage_probe: 1,
-  ...(activation === undefined ? {} : { activation }),
+  missing: [],
+  environment: null,
+  activation,
   scopes: {
     window: scope,
     iframe_same_origin: scope,
@@ -97,7 +100,7 @@ const report = (activation: ProbeActivation | null | undefined): ProbeReport => 
   },
 });
 
-const judge = (activation: ProbeActivation | null | undefined) =>
+const judge = (activation: ProbeActivation | null) =>
   judgeProbe(report(activation), expected, 'probe', 1);
 const find = (findings: readonly Finding[], check: string) =>
   findings.find((finding) => finding.check === check);
@@ -304,16 +307,16 @@ describe('user activation on the probe', () => {
     });
   });
 
-  it('warns when the probe page is older than the check, so that nobody trusts a test that did not run', () => {
-    for (const activation of [undefined, null, untouched({ samples: [] })]) {
+  it('fails when the probe page reported nothing, so that nobody trusts a test that did not run', () => {
+    for (const activation of [null, untouched({ samples: [] })]) {
       const findings = judge(activation);
       expect(find(findings, 'automation.user_activation')).toMatchObject({
-        status: 'warn',
-        hard: false,
-        observed: 'the probe page reported no user activation: it is older than this check',
+        status: 'fail',
+        hard: true,
+        observed: 'the probe page reported no user activation',
       });
       expect(find(findings, 'automation.audio_autoplay')).toBeUndefined();
-      expect(verdict(findings, 90, true).passed).toBe(true);
+      expect(verdict(findings, 90, true).passed).toBe(false);
     }
   });
 

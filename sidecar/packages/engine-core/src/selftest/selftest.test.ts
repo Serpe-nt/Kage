@@ -51,7 +51,7 @@ const HIGH_ENTROPY = {
 const scope = (change: Partial<ProbeScope> = {}): ProbeScope => ({
   user_agent: LINUX_UA,
   platform: 'Linux x86_64',
-  // Chrome has no oscpu; what the probe page of before M5 did not read is absent.
+  // Chrome has no oscpu; what these tests do not judge is null.
   oscpu: null,
   app_version: null,
   language: null,
@@ -90,6 +90,8 @@ const navigationHeaders: [string, string][] = [
 const report = (change: (report: ProbeReport) => void = () => undefined): ProbeReport => {
   const value: ProbeReport = {
     kage_probe: 1,
+    missing: [],
+    environment: null,
     // A page nobody touched: loaded by a typed navigation, no input, no activation.
     activation: {
       samples: [
@@ -106,6 +108,7 @@ const report = (change: (report: ProbeReport) => void = () => undefined): ProbeR
       trusted_input_events: 0,
       activating_input_events: 0,
       input_types: [],
+      autoplay_policy: null,
     },
     scopes: {
       window: scope(),
@@ -274,6 +277,7 @@ describe('the coherence probe', () => {
         'automation.webdriver',
         'automation.console_getter',
         'automation.native_getters',
+        'probe.complete',
         'os.window',
         'os.worker',
         'os.blob_worker',
