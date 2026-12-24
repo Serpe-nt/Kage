@@ -820,6 +820,7 @@ pub(crate) struct JobsQuery {
     responses(
         (status = 200, description = "A page of jobs.", body = JobsPage),
         (status = 422, description = "The cursor or the limit is not one.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["jobs"]))
 )]
@@ -850,7 +851,7 @@ pub(crate) async fn list(
     let mut listed = store
         .list_of_key(caller.key.id, before, limit + 1)
         .await
-        .map_err(|error| ApiError::internal(&error))?;
+        .map_err(|error| ApiError::store_ask_again(&error))?;
     let more = listed.len() > usize::try_from(limit).unwrap_or(usize::MAX);
     listed.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let crawls: Vec<JobId> = listed
@@ -864,7 +865,7 @@ pub(crate) async fn list(
         store
             .crawls(&crawls)
             .await
-            .map_err(|error| ApiError::internal(&error))?
+            .map_err(|error| ApiError::store_ask_again(&error))?
     };
     Ok(Json(JobsPage {
         next_cursor: listed

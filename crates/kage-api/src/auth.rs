@@ -437,7 +437,7 @@ async fn refused_for_the_key(
         return error.into_response();
     };
     let limit = error.problem().extensions.get("limit").cloned();
-    let written = record(
+    let written = written(
         state,
         caller,
         action,
@@ -454,7 +454,8 @@ async fn refused_for_the_key(
     .await;
     match written {
         Ok(()) => error.into_response(),
-        Err(failed) => failed.into_response(),
+        // Nothing was done, whatever it asked for (F420).
+        Err(failed) => ApiError::store_ask_again(&failed).into_response(),
     }
 }
 
@@ -556,7 +557,7 @@ pub(crate) async fn audit(
         .extensions()
         .get::<Carried>()
         .map(|Carried(error)| error.code().as_str());
-    let written = record(
+    let written = written(
         &state,
         &caller,
         action_of(&method, &route),
@@ -573,8 +574,10 @@ pub(crate) async fn audit(
     .await;
     match written {
         Ok(()) => response,
-        // An admin action that leaves no trace is not answered as done.
-        Err(error) => error.into_response(),
+        // An admin action that leaves no trace is not answered as done. One
+        // that only read may be asked for again (F420).
+        Err(error) if method.is_safe() => ApiError::store_ask_again(&error).into_response(),
+        Err(error) => ApiError::internal(&error).into_response(),
     }
 }
 
@@ -582,23 +585,8 @@ pub(crate) async fn audit(
 ///
 /// # Errors
 ///
-/// `internal` when the event cannot be written: an action that leaves no
-/// trace is not answered as done.
-pub(crate) async fn record(
-    state: &ApiState,
-    caller: &Caller,
-    action: String,
-    target: Option<String>,
-    outcome: AuditOutcome,
-    details: Value,
-) -> ApiResult<()> {
-    written(state, caller, action, target, outcome, details)
-        .await
-        .map_err(|error| ApiError::internal(&error))
-}
-
-/// Does what [`record`] says, for a caller that has its own answer to a
-/// database that fails.
+/// Fails when the event cannot be written: an action that leaves no trace is
+/// not answered as done.
 pub(crate) async fn written(
     state: &ApiState,
     caller: &Caller,

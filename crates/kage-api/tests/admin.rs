@@ -16,8 +16,9 @@ use axum::http::{Method, StatusCode};
 use common::sched::lab::FAST;
 use common::{Api, ECHO_PATH};
 use kage_core::config::{SelftestPageConfig, SelftestPageKind};
-use kage_core::domain::Scope;
+use kage_core::domain::{KeyLimits, Scope};
 use serde_json::{Value, json};
+use sqlx::{Connection, PgConnection};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
@@ -915,5 +916,95 @@ async fn the_audit_trail_is_swept_past_its_retention() {
     let swept = kage_api::sweep_audit(&api.state, past).await.unwrap();
     assert_eq!(swept, u64::try_from(written).unwrap());
     assert_eq!(count().await, 0);
+    api.shut_down().await;
+}
+
+/// F420: a read that the database cut is `503 unavailable`, whatever it
+/// reads, and so is an admin's when its event cannot be written. Sent again
+/// it is answered. A key that was made without its event is not.
+#[tokio::test]
+async fn a_read_that_the_database_cut_may_be_sent_again() {
+    let mut api = Api::start(1, 149, FAST).await;
+    let scopes = [Scope::Admin, Scope::Fetch, Scope::Jobs, Scope::Sessions];
+    let token = api.key(&scopes).await;
+    let html = "<html><body><p>The shop</p></body></html>";
+    Mock::given(method("GET"))
+        .and(path("/page"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(html, "text/html"))
+        .mount(&api.lab.site)
+        .await;
+    let fetch = json!({ "url": Api::url("/page"), "level": 1 });
+    let read = api.post(&token, "/v1/fetch", &fetch).await.json();
+    let artifact = read["artifacts"]["raw_body"].as_str().unwrap().to_owned();
+    let opened = api
+        .post(&token, "/v1/sessions", &json!({ "id": "s-420" }))
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    let persona = format!("/v1/admin/personas/{}", api.lab.personas[0].id);
+    let artifact = format!("/v1/artifacts/{artifact}");
+    let reads = [
+        ("jobs", "/v1/jobs"),
+        ("artifacts", &artifact),
+        ("requests", &artifact),
+        ("sessions", "/v1/sessions/s-420"),
+        ("personas", "/v1/sessions/s-420"),
+        ("domain_breakers", "/v1/policies/domains/shop.example.org"),
+        ("personas", "/v1/admin/personas"),
+        ("personas", &persona),
+        ("persona_domain_state", &persona),
+        ("proxies", "/v1/admin/proxies"),
+        ("plain_exit_sites", "/v1/admin/proxies"),
+        ("proxies", "/v1/admin/pool"),
+        ("personas", "/v1/admin/pool"),
+        ("audit_events", "/v1/admin/audit"),
+        ("audit_events", "/v1/admin/keys"),
+    ];
+    // For a key without the `admin` scope, whose page an artifact is of is
+    // looked up in `requests`.
+    let reader = api.key(&[Scope::Fetch]).await;
+    api.lab.limit_lock_waits().await;
+    let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+    let hold = async |holder: &mut PgConnection, statement: String| {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+            .execute(holder)
+            .await
+            .unwrap();
+    };
+    hold(&mut holder, "SET lock_timeout = 0; BEGIN".to_owned()).await;
+    let mut wrong = Vec::new();
+    for (table, path) in reads {
+        let lock = format!("ROLLBACK; BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE");
+        hold(&mut holder, lock).await;
+        let by = if table == "requests" { &reader } else { &token };
+        let cut = api.get(by, path).await;
+        if cut.status != StatusCode::SERVICE_UNAVAILABLE || cut.json()["code"] != "unavailable" {
+            wrong.push((path, table, cut.status));
+        }
+    }
+    assert_eq!(wrong, []);
+    let once = KeyLimits {
+        requests_per_minute: 1,
+        ..common::ROOMY
+    };
+    hold(&mut holder, "ROLLBACK".to_owned()).await;
+    let (_, spent) = api.key_with(&[Scope::Admin], once).await;
+    let first = api.get(&spent, "/v1/admin/keys").await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    // The trail is held from here on. A call that the key's limits refuse did
+    // nothing, whatever it asked for; one that was let through may have.
+    let lock = "BEGIN; LOCK TABLE audit_events IN ACCESS EXCLUSIVE MODE";
+    hold(&mut holder, lock.to_owned()).await;
+    let retire = format!("{persona}/retire");
+    let refused = api.post(&spent, &retire, &json!({})).await;
+    refused.problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    let key = json!({ "name": "second", "scopes": ["fetch"] });
+    let made = api.post(&token, "/v1/admin/keys", &key).await;
+    assert_eq!(made.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(made.json()["code"], "internal");
+    hold(&mut holder, "ROLLBACK".to_owned()).await;
+    for (_, path) in reads {
+        let read = api.get(&token, path).await;
+        assert_eq!(read.status, StatusCode::OK, "{path}");
+    }
     api.shut_down().await;
 }

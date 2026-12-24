@@ -4398,9 +4398,13 @@ minute like any call.
   its `Idempotency-Key` sent again says so. A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
-  of #98). A cancel of a job, and the read of a job, of its items or of a
-  result, may be sent again whatever became of it: when the database cannot
-  answer it now it is `503 unavailable` (F406).
+  of #98). A cancel of a job, and every `GET` under `/v1`, may be sent again
+  whatever became of it: when the database cannot answer it now it is
+  `503 unavailable` (F406, F420), or `408 request_timeout` when it has not
+  answered by `server.request_timeout`. An admin's call whose event cannot be
+  written to the audit trail is `503` as well when it is a `GET` or the key's
+  limits refused it; any other that leaves no event is `500 internal`: what
+  it does may be done.
 - Every response has `X-Request-Id` (a UUIDv7 the server makes; one a
   client sends is not taken over); `Idempotency-Key` is honored on
   `POST /v1/jobs` for 24 h (`jobs.idempotency_ttl`; §16.6).

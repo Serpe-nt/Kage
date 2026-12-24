@@ -196,7 +196,7 @@ async fn admins_only(
     } else {
         "admin.metrics.read"
     };
-    let written = auth::record(
+    let written = auth::written(
         &state,
         &caller,
         action.to_owned(),
@@ -212,7 +212,7 @@ async fn admins_only(
     .await;
     match written {
         Ok(()) => error.into_response(),
-        Err(failed) => failed.into_response(),
+        Err(failed) => ApiError::store_ask_again(&failed).into_response(),
     }
 }
 

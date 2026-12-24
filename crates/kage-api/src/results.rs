@@ -269,10 +269,7 @@ pub(crate) async fn result(
     let include = included(&request);
     let bodies = bodies(&state, &record, &include)
         .await
-        .map_err(|error| match error {
-            ArtifactError::Store(error) => ApiError::store_ask_again(&error),
-            error => ApiError::internal(&error),
-        })?;
+        .map_err(|error| artifact_failed(&error))?;
     let viewer = Viewer {
         key: caller.key.id,
         admin: caller.has(Scope::Admin),
@@ -392,6 +389,15 @@ fn entity_tag(artifact: &Artifact, gzip: bool) -> Option<HeaderValue> {
     HeaderValue::from_str(&format!("\"{}{suffix}\"", artifact.content_hash)).ok()
 }
 
+/// An artifact that could not be read: the database's failure, or the
+/// file's.
+fn artifact_failed(error: &ArtifactError) -> ApiError {
+    match error {
+        ArtifactError::Store(error) => ApiError::store_ask_again(error),
+        error => ApiError::internal(error),
+    }
+}
+
 /// The artifact with this id, when the caller may read it.
 async fn owned_artifact(state: &ApiState, caller: &Caller, id: ArtifactId) -> ApiResult<Artifact> {
     let missing = || not_found(ErrorCode::ArtifactNotFound);
@@ -399,7 +405,7 @@ async fn owned_artifact(state: &ApiState, caller: &Caller, id: ArtifactId) -> Ap
         .artifacts()
         .get(id)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| artifact_failed(&error))?
         .filter(|artifact| artifact.expires_at > state.clock().now())
         .ok_or_else(missing)?;
     if caller.has(Scope::Admin) {
@@ -409,7 +415,7 @@ async fn owned_artifact(state: &ApiState, caller: &Caller, id: ArtifactId) -> Ap
     let request = artifact.request_id.ok_or_else(missing)?;
     owned_request(state, caller, request)
         .await
-        .map_err(|error| ApiError::internal(&error))?
+        .map_err(|error| ApiError::store_ask_again(&error))?
         .ok_or_else(missing)?;
     Ok(artifact)
 }
@@ -428,6 +434,7 @@ async fn owned_artifact(state: &ApiState, caller: &Caller, id: ArtifactId) -> Ap
     responses(
         (status = 200, description = "The artifact's bytes, in its own media type (`Content-Type`): an HTML document, a body as the site sent it, a WebP, PNG or JPEG image, a PDF. Read it as bytes, not as JSON.", body = inline(Binary), content_type = "*/*"),
         (status = 404, description = "`artifact_not_found`: no such artifact of this key, or it expired.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`unavailable`: the database cannot answer now; send the same request again later.", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = ["fetch"]))
 )]
@@ -450,7 +457,7 @@ pub(crate) async fn artifact(
             Ok(None) | Err(ArtifactError::Missing { .. }) => {
                 return Err(not_found(ErrorCode::ArtifactNotFound));
             }
-            Err(error) => return Err(ApiError::internal(&error)),
+            Err(error) => return Err(artifact_failed(&error)),
         };
         headers.insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
         if let Some(etag) = entity_tag(&artifact, false) {
