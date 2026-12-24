@@ -15,10 +15,11 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::contract::{
-    DwellMode, ErrorResponse, ExportStateRequest, ExportStateResponse, FlowEvent, FlowRequest,
-    GeneratePersonaRequest, GeneratePersonaResponse, HealthResponse, ImportStateRequest,
-    ImportStateResponse, NavigateRequest, OpenContextRequest, OpenContextResponse, PageResult,
-    SelftestRequest, SelftestResponse, TOKEN_HEADER, UpgradePersonaRequest, UpgradePersonaResponse,
+    CONTRACT_VERSION, DwellMode, ErrorCode, ErrorResponse, ExportStateRequest, ExportStateResponse,
+    FlowEvent, FlowRequest, GeneratePersonaRequest, GeneratePersonaResponse, HealthResponse,
+    ImportStateRequest, ImportStateResponse, NavigateRequest, OpenContextRequest,
+    OpenContextResponse, PageResult, SelftestRequest, SelftestResponse, TOKEN_HEADER,
+    UpgradePersonaRequest, UpgradePersonaResponse,
 };
 use crate::error::BrowserError;
 use crate::ssrf::{self, DeniedHop};
@@ -81,7 +82,7 @@ const NAVIGATION_MARGIN: Duration = Duration::from_secs(30);
 const DEFAULT_SELFTEST_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// How many times the sidecar loads a self-test page at most: once more
-/// after a navigation failure (contract 1.6.0, F95).
+/// after a navigation failure (F95).
 const SELFTEST_LOAD_ATTEMPTS: u32 = 2;
 
 /// The sidecar's pause before it loads a self-test page a second time.
@@ -482,14 +483,57 @@ impl SidecarClient {
             .await
     }
 
-    /// `GET /v1/health`: engine, browser version, contexts in use, uptime.
+    /// `GET /v1/health`: engine, browser version, contexts in use, uptime,
+    /// of a sidecar that speaks Kage's own contract. This is the one place
+    /// that compares the two (spec §10.2).
     ///
     /// # Errors
     ///
-    /// See [`BrowserError`].
+    /// See [`BrowserError`]; [`BrowserError::OtherContract`] when the
+    /// sidecar speaks another one, whatever else it says.
     pub async fn health(&self) -> Result<HealthResponse, BrowserError> {
-        self.call::<(), _>("health", wreq::Method::GET, "/v1/health", None)
-            .await
+        const OPERATION: &str = "health";
+        let (status, bytes) = self
+            .send(OPERATION, wreq::Method::GET, "/v1/health", None)
+            .await?;
+        if !(200..300).contains(&status) {
+            return Err(Self::refusal(OPERATION, status, &bytes));
+        }
+        let unexpected = |error: serde_json::Error| BrowserError::Unexpected {
+            operation: OPERATION,
+            status,
+            detail: error.to_string(),
+        };
+        // The version is read before the rest, which another contract may
+        // give another form.
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).map_err(unexpected)?;
+        let speaks = answer
+            .get("contract_version")
+            .and_then(serde_json::Value::as_str);
+        if let Some(speaks) = speaks.filter(|speaks| *speaks != CONTRACT_VERSION) {
+            return Err(BrowserError::OtherContract {
+                sidecar: speaks.to_owned(),
+            });
+        }
+        serde_json::from_value(answer).map_err(unexpected)
+    }
+
+    /// Makes sure that the sidecar speaks Kage's contract, before something
+    /// is begun there. It is asked every time: the container behind the
+    /// address may have been replaced since. What is begun is only known to
+    /// the sidecar that began it, so that an operation on an open context
+    /// needs no question of its own.
+    async fn speaks_our_contract(&self) -> Result<(), BrowserError> {
+        match self.health().await {
+            // One of its contexts hangs (F103), which does not keep the
+            // others from their work.
+            Err(BrowserError::Refused {
+                code: ErrorCode::Internal,
+                ..
+            })
+            | Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// `GET /v1/metrics`: the sidecar's Prometheus metrics as text.
@@ -522,11 +566,12 @@ impl SidecarClient {
         &self,
         request: &GeneratePersonaRequest,
     ) -> Result<GeneratePersonaResponse, BrowserError> {
+        self.speaks_our_contract().await?;
         self.post("generate_persona", "/v1/personas/generate", request)
             .await
     }
 
-    /// `POST /v1/personas/upgrade` (contract 1.4.0): moves a stored
+    /// `POST /v1/personas/upgrade`: moves a stored
     /// fingerprint to the browser major the sidecar runs, as a browser's own
     /// update moves it; a document of that major comes back unchanged with
     /// `upgraded` false.
@@ -539,6 +584,7 @@ impl SidecarClient {
         &self,
         request: &UpgradePersonaRequest,
     ) -> Result<UpgradePersonaResponse, BrowserError> {
+        self.speaks_our_contract().await?;
         self.post("upgrade_persona", "/v1/personas/upgrade", request)
             .await
     }
@@ -553,6 +599,7 @@ impl SidecarClient {
         &self,
         request: &OpenContextRequest,
     ) -> Result<OpenContextResponse, BrowserError> {
+        self.speaks_our_contract().await?;
         self.post("open_context", "/v1/contexts", request).await
     }
 

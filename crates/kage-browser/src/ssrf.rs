@@ -193,7 +193,7 @@ fn check_from(
 /// whatever came of them: each was asked for. `hop` numbers one that is no
 /// address: the browser went there, and nobody can say where that is.
 fn check_documents(result: &PageResult, policy: SsrfPolicy, hop: usize) -> Result<(), DeniedHop> {
-    let mut listed = result.documents.iter().flatten();
+    let mut listed = result.documents.iter();
     if let Some(unread) = listed.find(|url| Url::parse(url).is_err()) {
         return Err(DeniedHop {
             hop,
@@ -290,9 +290,9 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
     hops
 }
 
-/// The documents a page's tab asked for (`documents`, since contract
-/// 1.11.0) and that are no hop of the page's chain, numbered after those: a
-/// page a script sent the tab through may be none of them. They are checked
+/// The documents a page's tab asked for (`documents`) and that are no hop
+/// of the page's chain, numbered after those: a page a script sent the tab
+/// through may be none of them. They are checked
 /// one by one and are no redirects, so that none counts against their
 /// limit. Only web addresses: a local document asked the network for
 /// nothing, and neither did a link to an app (`tel:`, `whatsapp:`), which
@@ -303,7 +303,7 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
 pub fn document_hops(result: &PageResult) -> Vec<(usize, Url)> {
     let mut hops = capture_hops(result);
     let chain = hops.len();
-    let listed = result.documents.iter().flatten();
+    let listed = result.documents.iter();
     for url in listed.filter_map(|url| Url::parse(url).ok()) {
         let known = hops.iter().any(|(_, hop)| same_document(hop, &url));
         if !known && is_web(&url) {
@@ -330,7 +330,7 @@ fn is_web(url: &Url) -> bool {
 
 /// The addresses a page's tab asked for and that never answered, besides
 /// the one that was asked for, each once: the documents the sidecar heard
-/// no answer to (`documents_unanswered`, since contract 1.11.0), the one
+/// no answer to (`documents_unanswered`), the one
 /// under way at the capture (`unanswered_url`), and the address of a page
 /// the browser could not load, which failed with no status. An address a
 /// document of the list was answered at is none of them. Nothing was read
@@ -339,12 +339,12 @@ fn is_web(url: &Url) -> bool {
 /// guard judges it like any other.
 pub fn unanswered_addresses(result: &PageResult) -> Vec<Url> {
     let silent_at = |at: usize| {
-        let mut places = result.documents_unanswered.iter().flatten();
+        let mut places = result.documents_unanswered.iter();
         places.any(|place| usize::try_from(*place).is_ok_and(|place| place == at))
     };
     let mut answered = Url::parse(&result.url).ok().into_iter().collect::<Vec<_>>();
     let mut silent = Vec::new();
-    for (at, url) in result.documents.iter().flatten().enumerate() {
+    for (at, url) in result.documents.iter().enumerate() {
         if let Ok(url) = Url::parse(url) {
             if silent_at(at) {
                 &mut silent
@@ -406,11 +406,11 @@ pub fn drop_captures(result: &mut PageResult) {
     result.console.clear();
     result.screenshot = None;
     result.pdf = None;
-    result.capture_notes = None;
+    result.capture_notes.clear();
     result.links = None;
     result.links_truncated = false;
     result.download = None;
-    result.missing = None;
+    result.missing.clear();
     result.challenge = ChallengeSignals {
         vendors: Vec::new(),
         script_hosts: Vec::new(),
@@ -449,6 +449,9 @@ mod tests {
                 location: Some((*location).to_owned()),
             })
             .collect();
+        // The example's own tab went through none of these.
+        result.documents.clear();
+        result.documents_unanswered.clear();
         result
     }
 
@@ -467,7 +470,7 @@ mod tests {
         let start = "https://example.com/";
         let mut page = result(start, &[], start);
         for hidden in ["http://127.0.0.1/admin", "http://169.254.169.254/latest"] {
-            page.documents = Some(vec![start.to_owned(), hidden.to_owned(), start.to_owned()]);
+            page.documents = vec![start.to_owned(), hidden.to_owned(), start.to_owned()];
             for denied in [
                 check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
                 check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
@@ -477,7 +480,7 @@ mod tests {
             }
         }
         // One that is no address is not passed over.
-        page.documents = Some(vec![start.to_owned(), "http://[zz]/x".to_owned()]);
+        page.documents = vec![start.to_owned(), "http://[zz]/x".to_owned()];
         let denied = check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
         assert!(matches!(
             denied.unwrap_err().reason,
@@ -497,8 +500,8 @@ mod tests {
             "tel:1",
         ] {
             let mut page = result(start, &[], start);
-            page.documents = Some(vec![start.to_owned(), app.to_owned(), start.to_owned()]);
-            page.documents_unanswered = Some(vec![1]);
+            page.documents = vec![start.to_owned(), app.to_owned(), start.to_owned()];
+            page.documents_unanswered = vec![1];
             for judged in [
                 check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
                 check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
@@ -508,7 +511,7 @@ mod tests {
             assert_eq!(unanswered_addresses(&page), []);
             // A site's own redirect there is a hop of the chain.
             let mut led = result(start, &[(start, app)], start);
-            led.documents = Some(vec![start.to_owned()]);
+            led.documents = vec![start.to_owned()];
             let denied = check_chain(&led, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
             assert_eq!(denied.unwrap_err().url, app);
         }
@@ -519,7 +522,7 @@ mod tests {
         let local = "blob:https://example.org/3f1c";
         let judged = |documents: &[&str]| {
             let mut page = result("about:blank", &[], local);
-            page.documents = Some(documents.iter().map(|&url| url.to_owned()).collect());
+            page.documents = documents.iter().map(|&url| url.to_owned()).collect();
             check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
         };
         assert_eq!(judged(&["https://example.org/", local]), Ok(()));
@@ -538,7 +541,7 @@ mod tests {
             "https://example.org/last",
         ];
         let mut page = result(first, &[], last);
-        page.documents = Some([first, words, last].map(str::to_owned).to_vec());
+        page.documents = [first, words, last].map(str::to_owned).to_vec();
         for judged in [
             check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
             check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
@@ -560,21 +563,18 @@ mod tests {
         ];
         let silent = |over: &dyn Fn(&mut PageResult)| {
             let mut page = result(start, &[], next);
-            page.documents = Some([start, off, next].map(str::to_owned).to_vec());
+            page.documents = [start, off, next].map(str::to_owned).to_vec();
             over(&mut page);
             let urls = unanswered_addresses(&page);
             urls.iter().map(ToString::to_string).collect::<Vec<_>>()
         };
         assert_eq!(silent(&|_| {}), [""; 0]);
-        assert_eq!(
-            silent(&|page| page.documents_unanswered = Some(vec![1])),
-            [off]
-        );
+        assert_eq!(silent(&|page| page.documents_unanswered = vec![1]), [off]);
         // Named twice, and answered once: it is no silent one.
         assert_eq!(
             silent(&|page| {
-                page.documents = Some([start, off, next, off].map(str::to_owned).to_vec());
-                page.documents_unanswered = Some(vec![3]);
+                page.documents = [start, off, next, off].map(str::to_owned).to_vec();
+                page.documents_unanswered = vec![3];
                 page.unanswered_url = Some(off.to_owned());
             }),
             [""; 0]
@@ -617,7 +617,7 @@ mod tests {
             .map(|at| format!("https://example.com/{at}"))
             .collect();
         documents.push("about:blank".to_owned());
-        page.documents = Some(documents);
+        page.documents = documents;
         assert_eq!(
             check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
             Ok(())
@@ -1090,7 +1090,7 @@ mod tests {
             { "capture": "screenshot", "kind": "cut", "message": "the page is too tall" },
         ]))
         .unwrap();
-        assert!(page.capture_notes.is_some());
+        assert!(!page.capture_notes.is_empty());
         page.challenge.vendors = vec!["cloudflare".to_owned()];
         page.challenge.script_hosts = vec!["scripts.lan".to_owned()];
         page.challenge.iframe_hosts = vec!["frames.lan".to_owned()];
