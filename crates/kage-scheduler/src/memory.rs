@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use kage_core::domain::{
     Attempt, DomainBreaker, FetchRecord, Persona, PersonaDomainState, RequestRecord,
 };
-use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
+use kage_core::ids::{ApiKeyId, AttemptId, PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
@@ -130,7 +130,7 @@ impl MemoryBackend {
     }
 
     /// Holds every request about to be counted ([`Backend::dispatched`],
-    /// [`Backend::read_since`]) until `until` is notified, once for each; `None` holds none.
+    /// [`Backend::led`]) until `until` is notified, once for each; `None` holds none.
     pub fn hold_counting(&self, until: Option<Arc<Notify>>) {
         self.state().counting = until;
     }
@@ -419,10 +419,26 @@ impl Backend for MemoryBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
+        (attempt, at): (AttemptId, DateTime<Utc>),
     ) -> Result<(), SchedulerError> {
         self.booking().await?;
-        self.dispatched(persona, domain, None, at).await.map(drop)
+        let held = self.state().counting.clone();
+        if let Some(held) = held {
+            held.notified().await;
+        }
+        let mut state = self.state();
+        let zone = state.personas.get(&persona).map_or_else(
+            || "UTC".to_owned(),
+            |(persona, ..)| persona.timezone.clone(),
+        );
+        let day = place::local_day(at, &zone);
+        let facts = state.facts.entry(domain.to_owned()).or_default();
+        facts
+            .states
+            .entry(persona)
+            .or_insert_with(|| PersonaDomainState::new(persona, domain))
+            .record_led(attempt, at, day);
+        Ok(())
     }
 
     async fn dispatched(
@@ -456,34 +472,6 @@ impl Backend for MemoryBackend {
                 .map_or(Admission::Flow, |breaker| breaker.take_trial(at, &rules))
         });
         Ok(Dispatched { before, admission })
-    }
-
-    async fn read_since(
-        &self,
-        persona: PersonaId,
-        domain: &str,
-        since: DateTime<Utc>,
-        at: DateTime<Utc>,
-    ) -> Result<(), SchedulerError> {
-        let held = self.state().counting.clone();
-        if let Some(held) = held {
-            held.notified().await;
-        }
-        let mut state = self.state();
-        let zone = state.personas.get(&persona).map_or_else(
-            || "UTC".to_owned(),
-            |(persona, ..)| persona.timezone.clone(),
-        );
-        let today = place::local_day(at, &zone);
-        let facts = state.facts.entry(domain.to_owned()).or_default();
-        let counted = facts
-            .states
-            .entry(persona)
-            .or_insert_with(|| PersonaDomainState::new(persona, domain));
-        if counted.last_request_at.is_none_or(|last| last < since) {
-            counted.record_request(at, today);
-        }
-        Ok(())
     }
 
     async fn record_outcome(
@@ -565,6 +553,11 @@ impl Backend for MemoryBackend {
 
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
         self.save_request(request).await
+    }
+
+    /// None: what lets a flow act writes it into the store itself.
+    async fn acted_at(&self, _: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+        Ok(None)
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

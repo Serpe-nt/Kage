@@ -257,6 +257,15 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A page that failed for good is not asked for again after a restart
+  (F455).** Where the server went away between such an attempt and its result,
+  the next one asked the site once more. It ends with what that attempt came
+  to now, as a flow does. A page that was read is still asked for again, since
+  nobody has what it read.
+- **A page a browser was led to is counted once for its attempt (F396).** It
+  could count twice against the persona's day at that site where a worker
+  that had lost its job counted it late, and not at all where another page of
+  the site was read before anybody counted it.
 - **A page a browser captured, or a flow, that is too large to read ends with
   the reason `answer_too_large` after one attempt, no longer `sidecar_error`
   after three (F304).** Kage reads at most 128 MiB of what a browser captured in

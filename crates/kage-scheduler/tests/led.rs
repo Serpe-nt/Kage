@@ -154,6 +154,24 @@ async fn a_page_that_was_counted_is_not_counted_again_when_it_is_taken_up() {
     world.shut_down().await;
 }
 
+/// F396: another page of that site came after the one the attempt read, or
+/// before anybody had counted that one. Each is counted, and once.
+#[tokio::test(start_paused = true)]
+async fn a_page_is_counted_once_whatever_was_read_after_it() {
+    let attempt = stored().await;
+    let mut world = world(2).await;
+    let later = attempt.finished_at + chrono::Duration::seconds(5);
+    let dispatched = world.backend.dispatched(id(0), OTHER, None, later).await;
+    dispatched.unwrap();
+    for _ in 0..2 {
+        taken_up(&world, Level::Human, vec![attempt.clone()]).await;
+        assert_eq!(counted(&world), 2);
+    }
+    let state = world.backend.domain_state(id(0), OTHER).unwrap();
+    assert_eq!(state.last_request_at, Some(later));
+    world.shut_down().await;
+}
+
 /// The page is counted before the role goes, so that a choice of the site's
 /// scout made in between finds the persona among the site's readers.
 #[tokio::test(start_paused = true)]
@@ -203,7 +221,7 @@ async fn each_host_of_a_site_is_counted_once_after_a_restart() {
     let mut world = world(2).await;
     world
         .backend
-        .dispatched(id(0), SHOP, None, attempt.finished_at)
+        .led(id(0), SHOP, (attempt.id, attempt.finished_at))
         .await
         .unwrap();
     for _ in 0..2 {
@@ -249,6 +267,7 @@ async fn an_address_an_attempt_did_not_read_costs_no_scout_its_role() {
         outcome,
         reason: reason.map(str::to_owned),
         status: None,
+        is_final: false,
         ..read.clone()
     };
     for (level, attempt) in [
@@ -511,6 +530,7 @@ fn led_by_a_click() -> AttemptOutput {
 /// A flow that met a wall no other persona would pass.
 fn walled() -> AttemptOutput {
     let mut output = blocked(Outcome::SoftBlock, 0.9);
+    output.classification.retryable = false;
     let wall = output.classification.block.as_mut().unwrap();
     wall.block_type = BlockType::new("login_wall").unwrap();
     output

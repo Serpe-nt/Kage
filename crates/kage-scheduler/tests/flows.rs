@@ -15,7 +15,7 @@ use common::lab::{HIDDEN, Lab, OnFlow, SITE};
 use kage_browser::contract::{FlowAction, PageResult};
 use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
-use kage_core::outcome::{Block, BlockType, Outcome, Vendor};
+use kage_core::outcome::Outcome;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::pipeline::attempt_seed;
@@ -473,121 +473,149 @@ async fn a_step_that_fails_ends_the_flow_and_no_other_persona_tries_the_script()
     lab.shut_down().await;
 }
 
-/// F374: the server went away between a flow's attempt and its result. A
-/// flow that ran to its end, or to a step that failed for good, is not run
-/// again when it is taken up, though it has retries left; one whose page
-/// did not arrive is, as if the server had stayed.
-#[tokio::test]
-async fn a_flow_that_ran_and_has_no_result_is_not_run_again() {
-    let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
+/// Stores a request like that of `first`, as a server left it that went away:
+/// with the attempts `earlier` makes for it, and since when its flow may have
+/// acted. Returns what it comes to when it is taken up again.
+async fn taken_up(
+    lab: &Lab,
+    first: &FetchReport,
+    steps: &Value,
+    acted: Option<chrono::DateTime<chrono::Utc>>,
+    earlier: Vec<Attempt>,
+) -> FetchReport {
     let (_keep, stop) = tokio::sync::watch::channel(false);
-    let first = lab.pipeline.fetch(flow(&search())).await.unwrap();
-    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
-    let run = |lab: &Lab| lab.chromium.with(|sidecar| sidecar.flows.len());
-    let broken = Outcome::ProviderError;
-    let wall = |kind: &str| {
-        Some(Block {
-            vendor: Vendor::new(Vendor::GENERIC).unwrap(),
-            block_type: BlockType::new(kind).unwrap(),
-            confidence: 0.9,
-            evidence: Vec::new(),
-        })
-    };
-    let (login, captcha) = (wall("login_wall"), wall("captcha"));
-    for (outcome, reason, block, ends, runs) in [
-        (Outcome::Ok, None, None, (broken, Some("interrupted")), 1),
-        (
-            broken,
-            Some("flow_step_failed"),
-            None,
-            (broken, Some("flow_step_failed")),
-            1,
-        ),
-        (
-            broken,
-            Some("too_many_redirects"),
-            None,
-            (broken, Some("too_many_redirects")),
-            1,
-        ),
-        // Its tab closed, or its browser ended once it had acted; where it
-        // had not, it is run again, below (F336).
-        (
-            broken,
-            Some("tab_closed"),
-            None,
-            (broken, Some("tab_closed")),
-            1,
-        ),
-        (
-            broken,
-            Some("flow_interrupted"),
-            None,
-            (broken, Some("flow_interrupted")),
-            1,
-        ),
-        // Its answer was too large to be read (F304).
-        (
-            broken,
-            Some("answer_too_large"),
-            None,
-            (broken, Some("answer_too_large")),
-            1,
-        ),
-        (
-            Outcome::SsrfDenied,
-            Some("ssrf_denied"),
-            None,
-            (Outcome::SsrfDenied, Some("ssrf_denied")),
-            1,
-        ),
-        (
-            Outcome::SoftBlock,
-            None,
-            login,
-            (Outcome::SoftBlock, None),
-            1,
-        ),
-        (
-            Outcome::Timeout,
-            Some("timeout"),
-            None,
-            (Outcome::Ok, None),
-            2,
-        ),
-        (broken, Some("browser_ended"), None, (Outcome::Ok, None), 3),
-        (Outcome::Captcha, None, captcha, (Outcome::Ok, None), 4),
-    ] {
-        let id = RequestId::new();
-        let store = lab.store();
-        let mut request = store.requests().get(first.request).await.unwrap().unwrap();
-        request.id = id;
-        request.finished_at = None;
-        request.outcome = None;
-        store.requests().insert(&request).await.unwrap();
-        let earlier = Attempt {
+    let id = RequestId::new();
+    let store = lab.store();
+    let mut request = store.requests().get(first.request).await.unwrap().unwrap();
+    request.id = id;
+    request.finished_at = None;
+    request.outcome = None;
+    store.requests().insert(&request).await.unwrap();
+    if let Some(at) = acted {
+        assert!(store.requests().mark_acted(id, None, at).await.unwrap());
+    }
+    let mut attempts = Vec::new();
+    for attempt in earlier {
+        let attempt = Attempt {
             id: AttemptId::new(),
             request_id: id,
+            ..attempt
+        };
+        store.attempts().insert(&attempt).await.unwrap();
+        attempts.push(attempt);
+    }
+    let fetched = lab
+        .pipeline
+        .fetch_for_job(id, flow(steps), Some(attempts), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = fetched else {
+        panic!("the flow was not finished: {fetched:?}");
+    };
+    let record = store.results().get_by_request(id).await.unwrap().unwrap();
+    assert_eq!(record.outcome, report.outcome);
+    assert_eq!(record.reason, report.reason);
+    *report
+}
+
+/// The steps of a flow that only reads.
+fn reading() -> Value {
+    json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "extract", "capture": document() },
+        { "action": "wait_for", "selector": "#next" },
+        { "action": "goto", "url": site("/product/7") },
+        { "action": "back" },
+    ])
+}
+
+/// F455: the server went away between a flow's attempt and its result. An
+/// attempt that failed for good is not made again, though the request has
+/// retries left; any other is, and so is one that only read the page, as
+/// nobody has what it read (D63).
+#[tokio::test]
+async fn a_flow_taken_up_without_a_result_goes_by_its_last_attempts_word() {
+    let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
+    let first = lab.pipeline.fetch(flow(&reading())).await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    assert!(first.attempts[0].is_final);
+    let mut runs = 1;
+    let broken = Outcome::ProviderError;
+    for (outcome, reason, is_final) in [
+        (Outcome::Ok, None, true),
+        (broken, Some("flow_step_failed"), true),
+        (broken, Some("tab_closed"), true),
+        (Outcome::SsrfDenied, Some("ssrf_denied"), true),
+        (Outcome::SoftBlock, None, true),
+        (Outcome::Timeout, Some("timeout"), false),
+        (broken, Some("browser_ended"), false),
+        (Outcome::Captcha, None, false),
+    ] {
+        let earlier = Attempt {
             outcome,
             reason: reason.map(str::to_owned),
-            block,
+            is_final,
             ..first.attempts[0].clone()
         };
-        store.attempts().insert(&earlier).await.unwrap();
-
-        let fetched = lab
-            .pipeline
-            .fetch_for_job(id, flow(&search()), Some(vec![earlier]), stop.clone())
-            .await
-            .unwrap();
-
-        let JobFetch::Finished(report) = fetched else {
-            panic!("the flow was not finished: {fetched:?}");
+        let report = taken_up(&lab, &first, &reading(), None, vec![earlier]).await;
+        let ends = if is_final && outcome != Outcome::Ok {
+            (outcome, reason)
+        } else {
+            runs += 1;
+            (Outcome::Ok, None)
         };
         assert_eq!((report.outcome, report.reason.as_deref()), ends);
-        assert_eq!(run(&lab), runs, "{outcome:?} {reason:?}");
-        let record = lab.store().results().get_by_request(id).await.unwrap();
-        assert_eq!(record.unwrap().outcome, ends.0);
+        let ran = lab.chromium.with(|sidecar| sidecar.flows.len());
+        assert_eq!(ran, runs, "{outcome:?} {reason:?}");
+    }
+    lab.shut_down().await;
+}
+
+/// F388: a flow that acted is not run again when it is taken up, whatever is
+/// known of its end: nothing, that it read all it was asked to, or why it was
+/// stopped. An attempt before the one it acted in says nothing of that one.
+#[tokio::test]
+async fn a_flow_that_acted_is_not_run_again_when_it_is_taken_up() {
+    let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
+    let first = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(first.outcome, Outcome::Ok, "{:?}", first.reason);
+    let done = &first.attempts[0];
+    let (during, after) = (
+        done.finished_at,
+        done.finished_at + chrono::Duration::seconds(5),
+    );
+    let attempt = |outcome, reason: Option<&str>, is_final| {
+        vec![Attempt {
+            outcome,
+            reason: reason.map(str::to_owned),
+            is_final,
+            ..done.clone()
+        }]
+    };
+    let broken = Outcome::ProviderError;
+    let acted = Some("flow_acted");
+    for (at, earlier, ends) in [
+        (during, Vec::new(), (broken, acted)),
+        (during, attempt(Outcome::Ok, None, true), (broken, acted)),
+        (
+            during,
+            attempt(Outcome::Captcha, None, false),
+            (Outcome::Captcha, acted),
+        ),
+        (
+            after,
+            attempt(Outcome::Timeout, Some("timeout"), false),
+            (broken, acted),
+        ),
+        (
+            during,
+            attempt(broken, Some("flow_step_failed"), true),
+            (broken, Some("flow_step_failed")),
+        ),
+    ] {
+        let report = taken_up(&lab, &first, &search(), Some(at), earlier).await;
+        assert_eq!((report.outcome, report.reason.as_deref()), ends);
+        assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
     }
     lab.shut_down().await;
 }
@@ -653,7 +681,10 @@ async fn that_a_flow_ran_is_written_down_whatever_else_fails() {
             .next_flows
             .push_back(json!({ "final": waf_block() }));
     });
-    lab.pipeline.fetch(flow(&search())).await.unwrap_err();
+    // One that acted is over, and keeps what it came to (F435).
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    assert_eq!(report.outcome, Outcome::Forbidden);
+    assert_eq!(report.reason.as_deref(), Some("flow_acted"));
     assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 3);
     let written: i64 = sqlx::query_scalar("SELECT count(*) FROM attempts")
         .fetch_one(&pool)
@@ -773,13 +804,13 @@ async fn a_wall_inside_a_flow_sends_another_persona_from_the_first_step() {
     let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
     lab.chromium.with(|sidecar| {
         sidecar.next_flows.push_back(json!({
-            // The click led to the wall; the steps after it found nothing.
-            "fail": { "index": 2, "error": "timeout: no navigation after the key" },
+            // The page became the wall; the step that waited found nothing.
+            "fail": { "index": 2, "error": "timeout: no element matched #next" },
             "final": waf_block(),
         }));
     });
 
-    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    let report = lab.pipeline.fetch(flow(&reading())).await.unwrap();
 
     assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
     assert_eq!(report.attempts.len(), 2);
@@ -798,7 +829,7 @@ async fn a_wall_inside_a_flow_sends_another_persona_from_the_first_step() {
         .with(|sidecar| (sidecar.flows.clone(), sidecar.closed.clone()));
     assert_eq!(flows.len(), 2);
     assert_eq!(closed, [flows[0]["context_id"].as_str().unwrap()]);
-    assert_eq!(asked_steps(&flows[1]), SEARCH);
+    assert_eq!(flows[1]["actions"], flows[0]["actions"]);
     let facts = lab.backend.facts(SITE).await.unwrap();
     assert!(
         facts.states[&blocked.persona_id.unwrap()]
@@ -811,7 +842,38 @@ async fn a_wall_inside_a_flow_sends_another_persona_from_the_first_step() {
     );
     let run = report.last.as_ref().unwrap().flow.as_ref().unwrap();
     assert!(run.ok);
-    assert_eq!(run.steps.len(), 7);
+    assert_eq!(run.steps.len(), 5);
+    lab.shut_down().await;
+}
+
+/// F388: the wall came after the flow had typed. Nobody runs it again; the
+/// result says so beside what stopped it, and the wall is booked as any other.
+#[tokio::test]
+async fn a_wall_ends_a_flow_that_acted() {
+    let mut lab = Lab::start(3, 149, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 2, "error": "timeout: no navigation after the key" },
+            "final": waf_block(),
+        }));
+    });
+
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Forbidden);
+    assert_eq!(report.reason.as_deref(), Some("flow_acted"));
+    let [walled] = report.attempts.as_slice() else {
+        panic!("one attempt, not {:?}", report.attempts);
+    };
+    assert_eq!(
+        (walled.outcome, &walled.reason),
+        (Outcome::Forbidden, &None)
+    );
+    assert!(!walled.is_final, "only that it acted ended it");
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 1);
+    let facts = lab.backend.facts(SITE).await.unwrap();
+    let state = &facts.states[&walled.persona_id.unwrap()];
+    assert!(state.cooldown_until.is_some());
     lab.shut_down().await;
 }
 
@@ -878,18 +940,19 @@ async fn a_flow_whose_tab_went_away_runs_again_only_where_nothing_is_done_twice(
         1,
         json!({ "action": "click", "selector": "#order", "human": null }),
     );
-    let (closed, ended, cut) = ("tab_closed", "browser_ended", "flow_interrupted");
+    let (closed, ended) = ("tab_closed", "browser_ended");
     for (steps, at, words, reason, attempts) in [
         (&reads, Some(1), TAB, closed, 1),
         (&reads, None, TAB, closed, 1),
         (&reads, Some(0), BROWSER, ended, 2),
         (&reads, Some(1), BROWSER, ended, 2),
         (&reads, None, BROWSER, ended, 2),
-        // The first page, before the click; the click itself; after it.
+        // The first page, before the click; the click itself; after it. One
+        // that acted is not run again (F388).
         (&orders, Some(0), BROWSER, ended, 2),
-        (&orders, Some(1), BROWSER, cut, 1),
-        (&orders, Some(2), BROWSER, cut, 1),
-        (&orders, None, BROWSER, cut, 1),
+        (&orders, Some(1), BROWSER, ended, 1),
+        (&orders, Some(2), BROWSER, ended, 1),
+        (&orders, None, BROWSER, ended, 1),
         (&orders, None, TAB, closed, 1),
     ] {
         let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
@@ -912,6 +975,12 @@ async fn a_flow_whose_tab_went_away_runs_again_only_where_nothing_is_done_twice(
         assert_eq!(first.reason.as_deref(), Some(reason), "{case}");
         if attempts == 1 {
             assert_eq!(report.outcome, Outcome::ProviderError, "{case}");
+            let why = if reason == ended {
+                "flow_acted"
+            } else {
+                reason
+            };
+            assert_eq!(report.reason.as_deref(), Some(why), "{case}");
             // The site answered what it was asked: nothing is booked to it.
             let last = report.last.as_ref().unwrap();
             assert_eq!(last.courtesy, Courtesy::NotTheSite, "{case}");
@@ -935,8 +1004,8 @@ async fn a_flow_that_acts_is_marked_and_one_that_reads_is_not() {
     for (steps, permits) in [(&reads, 0), (&search(), 1)] {
         let report = lab.pipeline.fetch(flow(steps)).await.unwrap();
         assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
-        let acted = lab.store().requests().has_acted(report.request).await;
-        assert_eq!(acted.unwrap(), permits == 1, "{steps}");
+        let acted = lab.store().requests().acted_at(report.request).await;
+        assert_eq!(acted.unwrap().is_some(), permits == 1, "{steps}");
         assert_eq!(report.last.unwrap().acted, permits == 1, "{steps}");
         let given = lab.chromium.with(|sidecar| sidecar.permitted.len());
         assert_eq!(given, permits, "{steps}");
@@ -966,8 +1035,8 @@ async fn a_flow_that_was_not_let_act_in_time_has_not_acted() {
     let last = report.last.unwrap();
     assert!(!last.acted && last.classification.retryable);
     assert_eq!(last.courtesy, Courtesy::NotTheSite);
-    let acted = lab.store().requests().has_acted(report.request).await;
-    assert!(!acted.unwrap());
+    let acted = lab.store().requests().acted_at(report.request).await;
+    assert_eq!(acted.unwrap(), None);
     lab.shut_down().await;
 }
 
@@ -981,8 +1050,8 @@ async fn a_flow_whose_permit_nobody_knows_counts_as_having_acted() {
     let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
 
     assert!(report.last.unwrap().acted);
-    let acted = lab.store().requests().has_acted(report.request).await;
-    assert!(acted.unwrap());
+    let acted = lab.store().requests().acted_at(report.request).await;
+    assert!(acted.unwrap().is_some());
     lab.shut_down().await;
 }
 
@@ -1046,21 +1115,27 @@ async fn an_answer_too_large_ends_a_page_and_a_flow_at_once() {
 
 #[tokio::test]
 async fn a_flow_whose_answer_broke_off_is_not_taken_for_a_page() {
-    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
-    lab.chromium.with(|sidecar| {
-        sidecar.next_flows.push_back(json!({ "interrupted": true }));
-    });
+    // The sidecar's failure is not the site's: a script that only read runs
+    // again, and one that acted ends there (F336, F388).
+    let acted = (Outcome::ProviderError, Some("flow_acted"));
+    for (steps, ends, runs) in [(reading(), (Outcome::Ok, None), 2), (search(), acted, 1)] {
+        let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+        lab.chromium.with(|sidecar| {
+            sidecar.next_flows.push_back(json!({ "interrupted": true }));
+        });
 
-    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+        let report = lab.pipeline.fetch(flow(&steps)).await.unwrap();
 
-    // The sidecar's failure is not the site's: the script runs again.
-    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
-    assert_eq!(report.attempts.len(), 2);
-    assert_eq!(report.attempts[0].outcome, Outcome::ProviderError);
-    assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), 2);
-    // The browser whose state nobody knows was closed.
-    assert_eq!(lab.chromium.with(|sidecar| sidecar.closed.len()), 1);
-    lab.shut_down().await;
+        assert_eq!((report.outcome, report.reason.as_deref()), ends);
+        assert_eq!(report.attempts.len(), runs);
+        let broken = &report.attempts[0];
+        assert_eq!(broken.outcome, Outcome::ProviderError);
+        assert_eq!(broken.reason.as_deref(), Some("sidecar_error"));
+        assert_eq!(lab.chromium.with(|sidecar| sidecar.flows.len()), runs);
+        // The browser whose state nobody knows was closed.
+        assert_eq!(lab.chromium.with(|sidecar| sidecar.closed.len()), 1);
+        lab.shut_down().await;
+    }
 }
 
 /// The page a flow ends on after a `goto` the site answered with no page,
