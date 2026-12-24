@@ -196,6 +196,14 @@ export interface PageSurface {
    * @returns false when the limit came first.
    */
   painted(limitMs: number): Promise<boolean>;
+  /**
+   * Waits until the browser gives the page what the hand does, for a
+   * bounded time, and never fails (F421). Chrome keeps the page before on
+   * the screen until a new document has painted something, for about half a
+   * second at most, and drops the moves, presses and keys that come
+   * meanwhile. Absent where the browser drops none.
+   */
+  heeded?(): Promise<void>;
 }
 
 /** Time, injectable so that tests do not wait. */

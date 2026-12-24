@@ -1193,6 +1193,68 @@ describe('the browser stays inside its limits', () => {
   const asked = async (start: string) =>
     (await site.requests()).filter((request) => request.path.startsWith(start)).length;
 
+  it('gives a page that shows nothing yet the click and the key, and one with something to see no later (F421)', async () => {
+    type Step = FlowRequest['actions'][number];
+    await withContext('bare', async (context) => {
+      /** When the page heard the step, in ms after it had loaded; `null` where it did not. */
+      const heard = async (page: string, step: Step) => {
+        const events: FlowEvent[] = [];
+        const actions: Step[] = [
+          { action: 'goto', url: named('/landing') },
+          { action: 'goto', url: named(page) },
+          step,
+          { action: 'wait_for', ms: 200 },
+          { action: 'extract', capture: { ...NO_CAPTURE, dom: true } },
+        ];
+        await context.flow(
+          {
+            capture: NO_CAPTURE,
+            timeout_ms: 60_000,
+            // One seed: the hand aims at the same point each time.
+            behavior: { seed: '3'.padStart(64, '0') },
+            actions,
+          },
+          env,
+          (event) => events.push(event),
+        );
+        const steps = events.filter((event) => event.type === 'step');
+        expect(steps.map((done) => done.error)).toEqual(actions.map(() => null));
+        const said = / data-heard="([^"]*)"/.exec(steps.at(-1)?.capture?.dom_html ?? '')?.[1];
+        const at = /(?:mousedown|keydown):(\d+)/.exec(said ?? '')?.[1];
+        return at === undefined ? null : Number(at);
+      };
+      const rounds = async (page: string, step: Step) => [
+        await heard(page, step),
+        await heard(page, step),
+        await heard(page, step),
+      ];
+      const steps: Step[] = [
+        { action: 'click', selector: '#bare' },
+        { action: 'press', key: 'Tab' },
+        { action: 'click', selector: '#bare', human: false },
+        { action: 'press', key: 'Tab', human: false },
+      ];
+      // The pointer rests on the link from here on: a click comes a moment
+      // after the page, while Chrome still holds it back.
+      await heard('/input/bare?shown=1', { action: 'click', selector: '#bare' });
+      for (const step of steps) {
+        const bare = [
+          ...(await rounds('/input/bare', step)),
+          // Chrome counts from the body, which comes long after the answer began.
+          ...(await rounds('/input/bare?late=1200', step)),
+        ];
+        const shown = await rounds('/input/bare?shown=1', step);
+        // The page heard every one of them...
+        const missed = [...bare, ...shown].filter((time) => time === null).length;
+        expect({ step, bare, shown, missed }).toMatchObject({ missed: 0 });
+        // ...and one that shows something was not waited for.
+        const soonest = (times: readonly (number | null)[]) => Math.min(...times.map(Number));
+        expect(soonest(bare)).toBeGreaterThan(450);
+        expect(soonest(shown)).toBeLessThan(soonest(bare));
+      }
+    });
+  }, 300_000);
+
   it('closes no page Chrome rendered ahead, nor the open tab once it shows one (F280)', async () => {
     await withContext('ahead', async (context) => {
       await site.reset();

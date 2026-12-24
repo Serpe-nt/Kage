@@ -1009,6 +1009,12 @@ version's date is the day, in UTC, its tag was made.
   (F451).** Each could choose a request as the trial at the same moment, and
   both went. The one that comes second is refused `domain_paused` now, with
   the moment to ask again, and a job's item waits for it.
+- **In Chrome a click or a key reaches a page that shows nothing yet (F421).**
+  Chrome drops what the mouse and the keyboard do to a new page until it has
+  painted something, for about half a second at most, and the step said `ok`.
+  A `click`, `hover`, `type`, `select` or `press` now waits for the page's
+  first paint, or for 0.65 s after the page loaded where it paints nothing, at
+  most 2 s. A page that shows anything takes no longer.
 
 ## [2.2.1] - 2026-12-25
 

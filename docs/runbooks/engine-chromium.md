@@ -64,6 +64,18 @@ Left to Chrome since 1.0.2, among others: `ThirdPartyStoragePartitioning`,
 throttling of a tab behind another, `--force-color-profile=srgb` (no
 display profile on Xvfb anyway) and `--disable-sync`.
 
+`PaintHolding` keeps the page before on the screen until a new document has
+painted something, for half a second at most, and any Chrome drops the moves,
+presses and keys that come meanwhile. So a step of a flow that points, clicks
+or presses a key waits for the first paint, or for 650 ms after the page
+loaded where it paints nothing (F421); the wheel is not waited for. Chrome
+counts from when it begins to render the page: for a slow body or stylesheet
+long after the answer began, and never after `load`. On a page that still
+loads the 650 ms count from its next frame. No wait is longer than 2 s: a page
+whose stylesheet has not come by then may still not hear the step. A step
+with `human: false` waits too where it clicks, hovers or presses a key;
+`type` and `select` use no mouse or keyboard then.
+
 What the HTTPS upgrade looks like in a result: an `http` address of a
 public host is asked on 443 first. A site with https gives the page over
 https, and the result's `final_url` says so. A site without it is asked
