@@ -147,21 +147,6 @@ impl CachePolicy {
 }
 
 string_enum! {
-    /// How the first navigation to a new origin arrives (spec §10.4).
-    pub enum RefererStrategy {
-        /// Like a typed URL or a bookmark: the first navigation carries no
-        /// `Referer`, `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`. Later
-        /// navigations inside a session carry the previous same-site page as
-        /// `Referer`.
-        Direct => "direct",
-        /// Load a search results page first and click through to the target.
-        SearchEngine => "search_engine",
-        /// Apply no entry strategy; send whatever `Referer` the caller gave.
-        None => "none",
-    }
-}
-
-string_enum! {
     /// What a persona's own day means for a domain (spec §11). Every
     /// persona is awake for a stretch of the day drawn from its seed.
     pub enum ActiveHoursMode {
@@ -362,9 +347,6 @@ pub struct DomainRule {
     /// The response cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheRule>,
-    /// How the first navigation arrives.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub referer_strategy: Option<RefererStrategy>,
     /// What a persona answers the site's consent dialog (F89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<ConsentPolicy>,
@@ -542,8 +524,6 @@ pub struct EffectivePolicy {
     pub pacing_locked: bool,
     /// The response cache.
     pub cache: CachePolicy,
-    /// How the first navigation arrives.
-    pub referer_strategy: RefererStrategy,
     /// What a persona answers the site's consent dialog (F89); `reject`
     /// unless set (D56).
     pub consent: ConsentPolicy,
@@ -828,8 +808,6 @@ impl DomainPolicies {
                     rule.cache.and_then(|cache| cache.ttl)
                 }),
             },
-            referer_strategy: inherited(&rules, defaults, |rule| rule.referer_strategy)
-                .unwrap_or(RefererStrategy::Direct),
             consent: inherited(&rules, defaults, |rule| rule.consent)
                 .unwrap_or(ConsentPolicy::Reject),
             active_hours: inherited(&rules, defaults, |rule| rule.active_hours)
@@ -945,7 +923,7 @@ mod tests {
 
     use super::{
         ActiveHoursMode, ConsentPolicy, Cooldowns, DomainPolicies, DomainRule, PacingRequest,
-        PacingSource, PolicyError, PolicyMatch, RefererStrategy, normalize_host,
+        PacingSource, PolicyError, PolicyMatch, normalize_host,
     };
     use crate::domain::{Engine, Level};
     use crate::duration::HumanDuration;
@@ -966,7 +944,6 @@ domains:
     engines: ["chromium", "firefox"]
     pacing: human
     pacing_locked: false
-    referer_strategy: search_engine
     cooldowns: { rate_limited: 2h, forbidden: 24h }
   "api.lenient.example":
     min_level: 1
@@ -1004,11 +981,6 @@ fast:
 
     #[test]
     fn enum_names_are_the_spec_names() {
-        assert_string_enum(
-            RefererStrategy::ALL,
-            RefererStrategy::as_str,
-            &["direct", "search_engine", "none"],
-        );
         assert_string_enum(
             ActiveHoursMode::ALL,
             ActiveHoursMode::as_str,
@@ -1110,7 +1082,6 @@ domains:
         assert_eq!(policy.pacing, "human");
         assert_eq!(policy.pacing_source, PacingSource::Domain);
         assert!(!policy.pacing_locked);
-        assert_eq!(policy.referer_strategy, RefererStrategy::SearchEngine);
         // Unset in the entry: taken from `defaults`.
         assert_eq!(policy.retries, 2);
         assert_eq!(policy.breaker_threshold, 5);
@@ -1381,7 +1352,6 @@ domains:
         assert_eq!(policy.countries, None);
         assert_eq!(policy.engines, [Engine::Chromium, Engine::Firefox]);
         assert!(!policy.pacing_locked);
-        assert_eq!(policy.referer_strategy, RefererStrategy::Direct);
         assert_eq!(policy.cooldowns, Cooldowns::default());
     }
 
@@ -1411,7 +1381,6 @@ defaults:
   breaker_threshold: 9
   breaker_pause: 1h
   pacing_locked: true
-  referer_strategy: none
   engines: [firefox]
   countries: [NO]
   cooldowns: { soft_block: 1h }
@@ -1425,7 +1394,6 @@ defaults:
         assert_eq!(policy.breaker_threshold, 9);
         assert_eq!(policy.breaker_pause, HumanDuration::from_hours(1));
         assert!(policy.pacing_locked);
-        assert_eq!(policy.referer_strategy, RefererStrategy::None);
         assert_eq!(policy.engines, [Engine::Firefox]);
         assert_eq!(policy.countries, Some(vec!["NO".parse().unwrap()]));
         assert_eq!(policy.cooldowns.soft_block, HumanDuration::from_hours(1));
@@ -1761,10 +1729,10 @@ defaults:
             "defaults:\n  breaker_pause: soon\n",
             "defaults:\n  retries: -1\n",
             "defaults:\n  colour: blue\n",
+            "defaults:\n  referer_strategy: direct\n",
             "domains:\n  example.org:\n    engines: [netscape]\n",
             "domains:\n  example.org:\n    countries: [Germany]\n",
             "domains:\n  example.org:\n    cooldowns: { timeout: 1h }\n",
-            "domains:\n  example.org:\n    referer_strategy: carrier_pigeon\n",
             "domain:\n  example.org: {}\n",
         ] {
             assert!(

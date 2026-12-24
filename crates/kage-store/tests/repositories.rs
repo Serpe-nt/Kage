@@ -1668,7 +1668,6 @@ async fn requests_attempts_and_results_round_trip() {
                 scroll_ended_by: Some("patience".to_owned()),
                 patience_ms: Some(38_000),
                 dwell_ms: Some(6100),
-                referer_strategy: kage_core::policy::RefererStrategy::Direct,
                 moves: Some(87),
                 notches: Some(12),
                 consent: None,

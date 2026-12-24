@@ -32,13 +32,6 @@
 #                      ttl      how long a result is served for when a
 #                               request does not say (cache_ttl_s); not
 #                               set: only requests that ask are served
-#   referer_strategy   how a persona arrives at the first page of a visit
-#                      (spec §10.4). A Referer is never forged: it is what
-#                      the browser sends for a real click.
-#                      direct         a typed URL or a bookmark: no Referer
-#                      none           the same on the wire as direct
-#                      search_engine  load a results page first and click
-#                                     the result that leads to the domain
 #   consent            what a persona at level 3 or on a warm-up visit
 #                      answers the site's consent
 #                      dialog (spec §10.4, F89), clicked by its own hand on
@@ -89,26 +82,11 @@
 #
 # Durations are written as 500ms, 30s, 30m, 2h, 7d, and are at most ten
 # years (3650d): a longer one makes the file invalid.
-#
-# The search_engine strategy needs a results URL for every visit. Kage will
-# build it from a template and a query when it schedules the visit (M7, M8);
-# the sidecar only ever gets the finished URL. No template is enabled, and
-# the key below does not exist yet: until it does, search_engine is a typed
-# visit, and a result says `direct`, what applied (F143). It is here to show what one looks like:
-#
-#   search_template: "https://duckduckgo.com/?q={query}"
-#
-# Before enabling one, know what a search visit costs: it is made from the
-# persona's own address, takes about 0.5 to 2 MB of the proxy plan, and
-# leaves the address next to the query in the search engine's log. Google
-# answers visits that look automated with a wall of its own. Which engine to
-# use is decided in field validation (M13).
 
 defaults:
   min_level: 0
   pacing: human
   pacing_locked: false
-  referer_strategy: direct
   consent: reject
   active_hours: prefer
   min_dwell: 2s
@@ -139,7 +117,6 @@ defaults:
 #       engines: ["chromium", "firefox"]
 #       pacing: human
 #       pacing_locked: false
-#       referer_strategy: search_engine
 #       cooldowns: { rate_limited: 2h, forbidden: 24h }
 #     "api.lenient.example":
 #       pacing: fast

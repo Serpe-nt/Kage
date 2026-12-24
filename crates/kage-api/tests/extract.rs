@@ -503,7 +503,7 @@ async fn a_crawls_scout_reads_the_sitemap_and_its_reader_the_pages() {
         .lab
         .chromium
         .with(|sidecar| sidecar.navigated[0].clone());
-    assert_eq!(file["behavior"]["entry"]["strategy"], "direct");
+    assert_eq!(file["behavior"].get("entry"), None);
     assert_eq!(file["capture"]["raw"], true);
     let scout = asked[0].1.clone();
     assert!(

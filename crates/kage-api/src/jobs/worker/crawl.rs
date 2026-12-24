@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use kage_browser::contract::{EntryOutcome, EntryStrategy, NavigationErrorCode, PageResult};
+use kage_browser::contract::{EntryOutcome, NavigationErrorCode, PageResult};
 use kage_core::domain::{
     Attempt, FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
     Render,
@@ -225,12 +225,6 @@ fn came_of(report: &FetchReport, linked: bool, file: bool) -> Came {
     match (entry.outcome, entry.backs) {
         (EntryOutcome::Arrived | EntryOutcome::FellBack, Some(backs)) => {
             usize::try_from(backs).map_or(Came::Unknown, |backs| Came::Link { backs: Some(backs) })
-        }
-        // `none` leaves only the `Referer` to the caller: the address is typed.
-        (EntryOutcome::Arrived, None)
-            if matches!(entry.strategy, EntryStrategy::Direct | EntryStrategy::None) =>
-        {
-            Came::Typed
         }
         _ => Came::Unknown,
     }
