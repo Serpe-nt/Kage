@@ -50,6 +50,13 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(200);
 /// Longest wait between two connection attempts.
 const MAX_BACKOFF: Duration = Duration::from_secs(2);
 
+/// How long the answer to a flow's permit may take, which the sidecar gives at
+/// once.
+const PERMIT_ANSWER: Duration = Duration::from_secs(5);
+
+/// How often the answer to a flow's permit is asked for at most.
+const PERMIT_ASKS: u32 = 3;
+
 /// The most of an answer a sidecar may send. A page result with its
 /// document, the responses it captured and its log is a few MiB, a flow a
 /// few of those. More is not read into memory, whether it comes from a
@@ -809,6 +816,7 @@ impl SidecarClient {
     /// `POST /v1/contexts/{id}/flow/permit`: lets the flow that asked with
     /// `permit` act, and says whether it was let, by this call or an earlier
     /// one. `false`: it had given up, sent nothing, and will send nothing.
+    /// Asked again where the answer is lost.
     ///
     /// # Errors
     ///
@@ -816,13 +824,39 @@ impl SidecarClient {
     /// act: a context or a permit that the sidecar does not know may be one
     /// it has forgotten.
     pub async fn permit_flow(&self, context: Uuid, permit: Uuid) -> Result<bool, BrowserError> {
-        let answer: PermitFlowResponse = self
-            .post(
-                "permit_flow",
-                &format!("/v1/contexts/{context}/flow/permit"),
-                &PermitFlowRequest { permit },
-            )
-            .await?;
+        const OPERATION: &str = "permit_flow";
+        let path = format!("/v1/contexts/{context}/flow/permit");
+        let body = Self::body(OPERATION, &PermitFlowRequest { permit })?;
+        let mut asked = 1;
+        let (status, bytes) = loop {
+            let answer = self
+                .send_within(
+                    OPERATION,
+                    wreq::Method::POST,
+                    &path,
+                    Some(body.clone()),
+                    Some(PERMIT_ANSWER),
+                )
+                .await;
+            match answer {
+                // The answer to one permit is the same each time.
+                Err(BrowserError::Timeout { .. } | BrowserError::Transport { .. })
+                    if asked < PERMIT_ASKS =>
+                {
+                    asked += 1;
+                }
+                answer => break answer?,
+            }
+        };
+        if !(200..300).contains(&status) {
+            return Err(Self::refusal(OPERATION, status, &bytes));
+        }
+        let answer: PermitFlowResponse =
+            serde_json::from_slice(&bytes).map_err(|error| BrowserError::Unexpected {
+                operation: OPERATION,
+                status,
+                detail: error.to_string(),
+            })?;
         Ok(answer.taken)
     }
 
