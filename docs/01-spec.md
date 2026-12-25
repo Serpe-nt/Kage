@@ -463,7 +463,9 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   `new Worker("chrome://juggler/…")` throws as in stock Firefox;
   `automation.extra_globals`: no `set…` function beyond the browser's
   own).
-- What surrounds the browser is part of the claim: a work area smaller
+- What surrounds the browser is part of the claim: a desktop that gives a
+  window the whole screen when its program asks, and its place back
+  afterwards (both engines, announced on the display); a work area smaller
   than the screen (chromium: a desktop's top bar announced on the display
   and the window placed below it; firefox: what Firefox's baseline
   fingerprinting protection reports of any screen since the 156 build,

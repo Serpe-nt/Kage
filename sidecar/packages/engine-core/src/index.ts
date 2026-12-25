@@ -41,4 +41,4 @@ export * from './x11/file-window.js';
 export * from './x11/focus.js';
 export * from './x11/input.js';
 export * from './x11/keysyms.js';
-export * from './x11/workarea.js';
+export * from './x11/desktop.js';

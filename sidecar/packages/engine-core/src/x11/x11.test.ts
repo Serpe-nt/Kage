@@ -10,12 +10,19 @@ import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
 import { ownDisplays } from '../testing/displays.js';
 
-import { OPCODE, X11Connection, X11Error, parseSetup, socketPathOf } from './connection.js';
+import {
+  OPCODE,
+  X11Connection,
+  X11Error,
+  parseSetup,
+  socketPathOf,
+  type Geometry,
+} from './connection.js';
+import { announceDesktop } from './desktop.js';
 import { FileWindow, InputBesideFileWindow } from './file-window.js';
 import { WindowFocus, activateWindowOn, focusTopWindow, focusTopWindowOn } from './focus.js';
 import { Keymap, X11Input } from './input.js';
 import { KEYSYM_LEVEL3, KEYSYM_SHIFT, NAMED_KEYSYMS, keysymsOf, unicodeKeysym } from './keysyms.js';
-import { announceWorkArea } from './workarea.js';
 
 /**
  * The X11 client against a real X server: an Xvfb with a German keyboard,
@@ -111,7 +118,7 @@ describe('the connection', () => {
   });
 
   it('publishes the work area of the desktop for as long as it is held', async () => {
-    const hint = await announceWorkArea(display.name, { x: 0, y: 32, width: 1280, height: 768 });
+    const hint = await announceDesktop(display.name, { x: 0, y: 32, width: 1280, height: 768 });
     const connection = await X11Connection.connect(display.name);
     const read = async (name: string) => {
       const body = Buffer.alloc(20);
@@ -130,7 +137,7 @@ describe('the connection', () => {
     hint.close();
     connection.close();
     await expect(
-      announceWorkArea(':3998', { x: 0, y: 0, width: 1, height: 1 }),
+      announceDesktop(':3998', { x: 0, y: 0, width: 1, height: 1 }),
     ).rejects.toBeInstanceOf(X11Error);
   });
 });
@@ -1138,6 +1145,134 @@ describe('the keyboard focus of a display', () => {
   const focusOf = async (connection: X11Connection) =>
     (await connection.request(OPCODE.getInputFocus, 0)).readUInt32LE(8);
 
+  it('gives a window the whole screen when it asks, and its own place back, and touches nothing else', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 });
+    const connection = await X11Connection.connect(started.display.name);
+    try {
+      const { root } = connection.setup;
+      const atom = (name: string) => connection.internAtom(name);
+      const [state, fullscreen, above, modal, supported, area] = await Promise.all([
+        atom('_NET_WM_STATE'),
+        atom('_NET_WM_STATE_FULLSCREEN'),
+        atom('_NET_WM_STATE_ABOVE'),
+        atom('_NET_WM_STATE_MODAL'),
+        atom('_NET_SUPPORTED'),
+        atom('_NET_WORKAREA'),
+      ]);
+      // Said by every display; of a work area only one that was given one speaks.
+      expect(await connection.property(root, supported)).toEqual(
+        expect.arrayContaining([state, fullscreen]),
+      );
+      expect(await connection.property(root, supported)).not.toContain(area);
+      expect(await connection.property(root, area)).toEqual([]);
+
+      /** Asks the desktop as a program does: a ClientMessage to the root's watchers. */
+      const ask = (window: number, action: number, first: number, second = 0, type = state) => {
+        const body = Buffer.alloc(40);
+        body.writeUInt32LE(root, 0);
+        // SubstructureNotify and SubstructureRedirect.
+        body.writeUInt32LE(0x180000, 4);
+        body[8] = 33;
+        body[9] = 32;
+        body.writeUInt32LE(window, 12);
+        body.writeUInt32LE(type, 16);
+        [action, first, second, 1].forEach((value, index) => {
+          body.writeUInt32LE(value, 20 + index * 4);
+        });
+        // SendEvent (25).
+        connection.send(25, 0, body);
+      };
+      const make = windowMaker(connection);
+      const place: Geometry = { x: 40, y: 30, width: 400, height: 300 };
+      const whole: Geometry = { x: 0, y: 0, width: 800, height: 600 };
+      const page = make(400, 300, true);
+      connection.placeWindow(page, place);
+      const front = make(200, 100, true);
+      connection.setInputFocus(front);
+      const states = Buffer.alloc(4);
+      states.writeUInt32LE(modal, 0);
+      connection.changeProperty(page, state, 4, 32, states);
+      const becomes = async (at: Geometry, has: number[]) => {
+        await vi.waitFor(async () => {
+          expect(await connection.geometryOf(page)).toEqual(at);
+          expect(await connection.property(page, state)).toEqual(has);
+        });
+      };
+
+      // Asked for twice, it still knows the first place.
+      ask(page, 1, fullscreen);
+      ask(page, 1, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      ask(page, 0, fullscreen);
+      await becomes(place, [modal]);
+      // Its place is known still after it was hidden and shown again meanwhile.
+      ask(page, 1, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      const shown = Buffer.alloc(4);
+      shown.writeUInt32LE(page, 0);
+      // UnmapWindow (10), MapWindow (8).
+      connection.send(10, 0, shown);
+      connection.send(8, 0, shown);
+      ask(page, 0, fullscreen);
+      await becomes(place, [modal]);
+      // One whose program dropped the state meanwhile is answered as any.
+      ask(page, 1, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      connection.send(10, 0, shown);
+      connection.changeProperty(page, state, 4, 32, states);
+      connection.send(8, 0, shown);
+      ask(page, 1, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      ask(page, 0, fullscreen);
+      await becomes(place, [modal]);
+      // Turned round, also as the second of two states.
+      ask(page, 2, above, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      ask(page, 2, fullscreen);
+      await becomes(place, [modal]);
+      // The way back asked for before the way there was done.
+      ask(page, 1, fullscreen);
+      ask(page, 0, fullscreen);
+      // Another state, another message and a window that is not there: nothing, and the next one is answered.
+      ask(page, 1, above);
+      ask(page, 1, fullscreen, 0, modal);
+      ask(0x7fff_fff0, 1, fullscreen);
+      ask(front, 1, fullscreen);
+      await vi.waitFor(async () => {
+        expect(await connection.geometryOf(front)).toEqual(whole);
+      });
+      await becomes(place, [modal]);
+      // Neither raised nor given the keyboard.
+      expect((await connection.queryTree(root)).at(-1)).toBe(front);
+      expect(await focusOf(connection)).toBe(front);
+      ask(page, 1, fullscreen);
+      await becomes(whole, [modal, fullscreen]);
+      expect((await connection.queryTree(root)).at(-1)).toBe(front);
+      expect(await focusOf(connection)).toBe(front);
+
+      // A window that has the number of one that went has a place of its own.
+      const went = Buffer.alloc(4);
+      went.writeUInt32LE(front, 0);
+      // DestroyWindow (4).
+      connection.send(4, 0, went);
+      vi.spyOn(connection, 'newResourceId').mockReturnValueOnce(front);
+      expect(make(300, 200, true)).toBe(front);
+      for (const [action, at] of [
+        [1, whole],
+        [0, { x: 0, y: 0, width: 300, height: 200 }],
+      ] as const) {
+        ask(front, action, fullscreen);
+        await vi.waitFor(async () => {
+          expect(await connection.geometryOf(front)).toEqual(at);
+        });
+      }
+    } finally {
+      connection.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
   it('gives the largest window shown the focus, as a window manager does, and says when none is shown', async () => {
     // Firefox composes dead keys only in a window with the focus, which no
     // window manager gives it on a bare display (the review of #115).
@@ -1154,7 +1289,8 @@ describe('the keyboard focus of a display', () => {
       make(800, 600, false);
       const menu = make(700, 560, true, true);
       await connection.sync();
-      expect(await connection.queryTree(root)).toHaveLength(4);
+      // With the one the display itself keeps, which is never shown.
+      expect(await connection.queryTree(root)).toHaveLength(5);
       expect(await connection.windowState(large)).toEqual({
         viewable: true,
         overrideRedirect: false,
