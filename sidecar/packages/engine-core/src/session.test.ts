@@ -3680,6 +3680,37 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
   });
 
+  it('has nothing to do with a Tab after which a page the driver does not hold has not the focus: something else had it before', async () => {
+    const { session: on, tabs, driver } = session();
+    const acts: string[] = [];
+    Object.assign(driver, {
+      pageFocus: {
+        held: () => false,
+        settled: () => {
+          acts.push('settled');
+          return Promise.resolve();
+        },
+      },
+    });
+    Object.assign(driver.page, {
+      keyboard: {
+        press: (key: string) => {
+          acts.push(key);
+          tabs.focused = false;
+          return Promise.resolve();
+        },
+      },
+    });
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'press', key: 'Tab', human: false },
+      { action: 'press', key: 'Enter', human: false },
+    ]);
+    expect(run.steps.map((step) => step.error)).toEqual([null, null, null]);
+    expect(acts).toEqual(['settled', 'Tab', 'Enter']);
+    expect(tabs.fronts).toBe(0);
+  });
+
   it('is reported by the step that opened it, kept behind the flow’s page, and closed with the flow', async () => {
     const { session: on, tabs } = session();
     // The round's flow (flows-02): a link that opens a tab, a wait, and
@@ -8573,7 +8604,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     const { driver, tabs, opens, run } = rig();
     let takes = 300;
     driver.front = () => sleep(takes);
-    // As Chrome's pages: they say that they have the focus, whatever is in front.
+    // The page says that it has the focus, whatever is in front.
     const opened = () => {
       opens();
       tabs.focused = true;

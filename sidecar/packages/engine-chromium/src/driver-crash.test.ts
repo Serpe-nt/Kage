@@ -2,7 +2,13 @@ import { EventEmitter } from 'node:events';
 
 import { describe, expect, it } from 'vitest';
 
-import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
+import {
+  endCrashedFrames,
+  endWithBrowser,
+  endWithCrash,
+  holdFocus,
+  orBrowserEnd,
+} from './driver-crash.js';
 
 /** How often a frame of the fake driver asks at most, where the driver's would go on for good. */
 const ASKS = 1000;
@@ -91,6 +97,19 @@ function driver() {
     },
   };
 }
+
+describe('the focus the driver holds', () => {
+  it('is let go and held over the driver’s own session of the top frame, and fails as that does', async () => {
+    const { page, client, sent, detach } = driver();
+    void holdFocus(page, false);
+    expect(sent).toEqual(['Emulation.setFocusEmulationEnabled']);
+    client._markAsCrashed();
+    await expect(holdFocus(page, true)).rejects.toThrow('crashed');
+    detach();
+    await expect(holdFocus(page, true)).rejects.toThrow('detached');
+    await expect(holdFocus({} as never, true)).rejects.toBeInstanceOf(Error);
+  });
+});
 
 describe('a frame whose renderer crashed (F146)', () => {
   it('is given up at the next look for its world, with the driver’s own error, and nothing sent', async () => {

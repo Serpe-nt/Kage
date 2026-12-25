@@ -396,7 +396,12 @@ export class X11Input implements InputDevice {
     return Promise.resolve();
   }
 
-  buttonDown(button: PointerButton): Promise<void> {
+  buttonDown(button: PointerButton, covered?: () => boolean): Promise<void> {
+    if (covered?.() === true) {
+      return Promise.reject(
+        new InputCovered('a button was not pressed: the page is behind another'),
+      );
+    }
     this.fake(FAKE.buttonPress, BUTTON[button]);
     return Promise.resolve();
   }

@@ -36,6 +36,7 @@ import {
   savedFile,
   toBrowserCookieParam,
   type BrowserCookie,
+  type Clicks,
   type DriverDownload,
   type DriverPage,
   type DriverResponse,
@@ -50,8 +51,10 @@ import {
 import type { BrowserContext, CDPSession, Page } from 'patchright';
 
 import { DocumentRequests } from './document-requests.js';
+import { holdFocus } from './driver-crash.js';
 import { judgeOf, TOLD_WITHIN_MS } from './key-ear.js';
 import { addressesOf, listedCookie, withWholePaths } from './listed-cookie.js';
+import { PageFocus } from './page-focus.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
 
@@ -222,6 +225,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly readsWaitForCommit = true;
   /** Chrome holds the first paint of a new document, as it does for everybody (ADR 0014, F421). */
   readonly holdsFirstPaint = true;
+  readonly pageFocus = {
+    held: () => this.focus.isHeld(),
+    settled: () => this.focus.settled(),
+  };
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
@@ -238,6 +245,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   /** The open tab; replaced by {@link ChromiumContext.freshPage}. */
   private tab: ChromiumTab;
   private driverPage: DriverPage;
+  /** Whose focus the open tab's page has. */
+  private focus: PageFocus;
   /** The open tab's latest document request, as its debugger saw it (F167). */
   private requests = new DocumentRequests();
   private closed = false;
@@ -267,6 +276,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     this.applied = parts.applied;
     this.tab = parts.tab;
     this.driverPage = this.adopt(parts.tab);
+    this.focus = this.focusOf(parts.tab);
     // Before the session's own: what that does as it hears of one finds it counted.
     parts.targets.onOpened(() => {
       if (!this.opening) {
@@ -369,6 +379,18 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return { ...page, on };
   }
 
+  private focusOf(tab: ChromiumTab): PageFocus {
+    return new PageFocus({
+      evaluate: (expression) => tab.reader.evaluate(expression),
+      hold: (on) => holdFocus(tab.page, on),
+      gone: () => this.closed || this.tab !== tab || tab.page.isClosed(),
+      failed: (error) => {
+        this.wornBy ??= 'the focus of a page could not be held again';
+        this.parts.log.warn({ err: error }, this.wornBy);
+      },
+    });
+  }
+
   /**
    * Replaces the open tab by a fresh one of the same window (F96). The new
    * tab is there before the old one goes: a window whose last tab closes
@@ -382,6 +404,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     const previous = this.tab;
     this.tab = next;
     this.driverPage = this.adopt(next);
+    this.focus = this.focusOf(next);
     await this.closeTabs([previous.targetId], [previous.page]);
     await previous.session.detach().catch(() => undefined);
   }
@@ -660,10 +683,25 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   async openInput(): Promise<InputDevice> {
     const { display, log } = this.parts;
     const window = await FileWindow.on(display);
+    // A click is one tab's from its press to its release.
+    let { focus } = this;
+    const clicks: Clicks = {
+      before: () => {
+        ({ focus } = this);
+        return focus.before();
+      },
+      pressed: () => {
+        focus.pressed();
+      },
+      beforeRelease: () => focus.beforeRelease(),
+      released: () => {
+        focus.released();
+      },
+    };
     try {
       // Chrome composes a dead key with the letter after it, as on a desktop.
       const input = await X11Input.open(display, { deadKeys: true, log });
-      return new InputBesideFileWindow(input, window);
+      return new InputBesideFileWindow(input, window, clicks);
     } catch (error) {
       window.close();
       throw error;

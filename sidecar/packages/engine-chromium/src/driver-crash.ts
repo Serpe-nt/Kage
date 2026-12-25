@@ -32,6 +32,24 @@ function mainFrameOf(page: Page): DriverFrame {
     .mainFrame();
 }
 
+/**
+ * Has the driver hold a page focused and shown whatever is in front of it,
+ * or let go of it, over the driver's own session of the tab: Chrome keeps
+ * this for each session apart, and the driver holds every page as it
+ * attaches (`CRPage`). It reads what {@link endCrashedFrames} checks the
+ * driver for.
+ */
+export function holdFocus(page: Page, enabled: boolean): Promise<unknown> {
+  try {
+    const frame = mainFrameOf(page);
+    return frame._page.delegate
+      ._sessionForFrame(frame)
+      ._client.send('Emulation.setFocusEmulationEnabled', { enabled });
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
 /** The session of a frame whose renderer crashed, as the driver knows it; `null` for any other. */
 function crashedSession(frame: DriverFrame): DriverSession | null {
   let session: DriverSession;

@@ -270,6 +270,10 @@ version's date is the day, in UTC, its tag was made.
   `consent` of the site the visit came to counts; before, that of the site
   that was asked for did. `domains.yaml` may hold at most 1000 entries whose
   `consent` differs from what holds around them.
+- **From a click on, a Chrome persona's page has the browser's own focus.**
+  What the click opens takes it, and the page has it back as the persona
+  goes back, as on a person's desktop. Until now the driver held every page
+  focused and shown.
 - **A persona's display gives a window the whole screen when it asks.** It
   does what a window manager does for a browser there, in both engines, and
   gives the window its place back afterwards. Nothing else about a window

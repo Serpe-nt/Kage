@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { InputDevice } from './device.js';
+import { InputCovered, type InputDevice } from './device.js';
 import {
   GatedInput,
   InputGrant,
@@ -168,6 +168,39 @@ describe('the input gate (QA round four, input-01)', () => {
       expect(acts.slice(-2)).toEqual([release.replace(' up ', ' down '), release]);
       expect(grant.keysDown.size + grant.buttonsDown.size).toBe(0);
     }
+  });
+
+  it('has the device press no button that waited where the grant was revoked meanwhile, or the page is covered', async () => {
+    const { acts, device } = recording();
+    let go: () => void = () => undefined;
+    const gated = new GatedInput({
+      ...device,
+      buttonDown: async (button, covered) => {
+        await new Promise<void>((resolve) => {
+          go = resolve;
+        });
+        if (covered?.() === true) {
+          throw new InputCovered('behind another');
+        }
+        acts.push(`button down ${button}`);
+      },
+    });
+    for (const [revokes, covers, thrown] of [
+      [true, false, InputRevoked],
+      [false, true, InputCovered],
+    ] as const) {
+      const grant = new InputGrant();
+      const pressing = withInputGrant(grant, () => gated.buttonDown('left', () => covers));
+      const refused = expect(pressing).rejects.toBeInstanceOf(thrown);
+      await later(5);
+      if (revokes) {
+        await grant.revoke();
+      }
+      go();
+      await refused;
+      expect(grant.buttonsDown.size).toBe(0);
+    }
+    expect(acts.filter((act) => act.startsWith('button'))).toEqual([]);
   });
 
   it('holds nothing a device refused to press', async () => {

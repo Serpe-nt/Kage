@@ -115,7 +115,7 @@ function scene(
     await vi.runAllTimersAsync();
     return doing;
   };
-  return { acts, moves, releases, spots, now, beside, hand };
+  return { acts, moves, releases, spots, now, device, window, beside, hand };
 }
 
 describe('the input beside the browser’s window to choose a file in', () => {
@@ -187,6 +187,37 @@ describe('the input beside the browser’s window to choose a file in', () => {
       await human.pressButton();
     });
     expect(thrown).toBeInstanceOf(InputCovered);
+    expect(acts).toEqual([]);
+  });
+
+  it('tells of the left button around its press and its release, and asks the display only after the wait', async () => {
+    const { acts, now, device, window } = scene();
+    const clicks = {
+      before: () => {
+        acts.push('before');
+        return Promise.resolve();
+      },
+      pressed: () => acts.push('pressed'),
+      beforeRelease: () => {
+        acts.push('before the release');
+        return Promise.resolve();
+      },
+      released: () => acts.push('released'),
+    };
+    const told = new InputBesideFileWindow(device, window, clicks);
+    await told.buttonDown('left');
+    await told.buttonUp('left');
+    const around = ['before', 'press left', 'pressed', 'before the release', 'released'];
+    expect(acts.splice(0)).toEqual(around);
+    await told.buttonDown('right');
+    await told.buttonUp('right');
+    expect(acts.splice(0)).toEqual(['press right']);
+    // A window that opens during the wait is seen, and nothing goes out.
+    clicks.before = () => {
+      now.shown = true;
+      return Promise.resolve();
+    };
+    await expect(told.buttonDown('left')).rejects.toBeInstanceOf(InputCovered);
     expect(acts).toEqual([]);
   });
 

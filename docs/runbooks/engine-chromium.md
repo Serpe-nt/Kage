@@ -233,11 +233,20 @@ of, and one for a new tab an `other` that goes within the millisecond.
 In a flow the persona looks at such a tab for 0.7 to 2 s and goes back to its
 page (spec §10.5). Whether the page is in front again is Chrome's word:
 `Page.bringToFront` activates the tab and answers within some 5 ms; one that
-fails, or takes longer than 1 s, fails the step. The page cannot say it. The
-driver switches `Emulation.setFocusEmulationEnabled` on for every tab, so
-`document.hasFocus()` is `true`, `visibilityState` `visible`, and no `blur`,
-`focus` or `visibilitychange` comes, while another tab is in front (measured
-on 155). What the page does hear is the pointer: behind a `noopener` tab a
+fails, or takes longer than 1 s, fails the step. The page cannot say it on
+its own. The driver holds every tab focused and shown
+(`Emulation.setFocusEmulationEnabled`), so `document.hasFocus()` is `true` and
+`visibilityState` `visible` whatever is in front of it. From a click of the
+persona's on, the page has the browser's own focus instead
+(`page-focus.ts`, ADR 0016): what the click opens takes it, the page hears
+`blur` and, behind a tab, `visibilitychange`, and hears it back as the persona
+does. The driver lets go between the button's press and its release, once the
+page was given the press, which gives it the browser's focus; and holds the
+page again once it has the focus and is shown, 300 ms after the release at the
+earliest. So the switch itself is never heard. It stays held for a press in a
+frame of another site, which the page does not count, for a key, and for a
+flow step with `human: false`. A tab a page opens later than that, without a
+click, is as before: the page hears nothing of it. What the page does hear is the pointer: behind a `noopener` tab a
 `pointerleave` and `mouseout` about 10 ms after the press (`relatedTarget`
 null, at a point 87 px too low, Chrome's top bar), and `pointerenter` and
 `mouseover` at the unchanged point as it is put in front; behind a tab

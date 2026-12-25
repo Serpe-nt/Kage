@@ -1026,6 +1026,8 @@ function rig(
     layout?: (key: string) => KeyLevels;
     /** Told of every key pressed, after the press. */
     onKey?: (key: string) => void;
+    /** As a button's press is about to go out. */
+    beforeButton?: () => void;
     /** Told of every key about to be pressed, as the device waits for its keyboard. */
     beforeKey?: (key: string) => void;
     /** Told of every key let up, after the release. */
@@ -1077,7 +1079,12 @@ function rig(
       log.push(`move ${x},${y} @${Math.round(now)}`);
       return Promise.resolve();
     },
-    buttonDown: (button) => {
+    buttonDown: (button, covered) => {
+      options.beforeButton?.();
+      if (covered?.() === true) {
+        log.push(`covered ${button}`);
+        return Promise.reject(new InputCovered('behind another'));
+      }
       log.push(`down ${button} @${Math.round(now)}`);
       return Promise.resolve();
     },
@@ -1255,6 +1262,76 @@ describe('a hand whose page a tab covers (F280)', () => {
       expect(elapsed() - clock()).toBeGreaterThanOrEqual(HUMAN_BOUNDS.handTravelMs[0] - 1);
     }
     expect(overlaps).toBeGreaterThan(0);
+  });
+
+  it('presses no button where something came in front of the page as the press was about to go out, and clicks once it is back', async () => {
+    const { state, cover } = covering();
+    let asked = 0;
+    const { human, log } = rig({
+      cover,
+      boxes: { '#a': { x: 100, y: 100, width: 80, height: 30 } },
+      beforeButton: () => {
+        asked += 1;
+        state.on = asked === 1;
+      },
+    });
+    state.log = log;
+    await human.click('#a');
+    const acts = log.map((line) => line.split(' @')[0]).filter((line) => !line?.startsWith('move'));
+    expect(acts).toEqual(['covered left', 'lifted', 'down left', 'up left']);
+  });
+
+  it('waits before a Tab, and before no other key, until it can be told what that does', async () => {
+    const { state, cover } = covering();
+    cover.settled = () => {
+      state.log.push('settled');
+      return Promise.resolve();
+    };
+    const { human, log } = rig({ cover });
+    state.log = log;
+    await human.press('Tab');
+    await human.press('Enter');
+    await human.type('ab', { typos: false });
+    await human.type('a\tb', { typos: false });
+    const keys = log.filter((line) => line === 'settled' || line.startsWith('key '));
+    expect(keys).toEqual([
+      'settled',
+      'key Tab',
+      'key Enter',
+      'key a',
+      'key b',
+      'settled',
+      'key a',
+      'key Tab',
+      'key b',
+    ]);
+  });
+
+  it('waits for that again once something that came in front of a text with a Tab is gone', async () => {
+    const { state, cover } = covering();
+    cover.settled = () => {
+      state.log.push('settled');
+      return Promise.resolve();
+    };
+    let keys = 0;
+    const { human, log } = rig({
+      cover,
+      onKey: () => {
+        keys += 1;
+        state.on = keys === 1;
+      },
+    });
+    state.log = log;
+    await human.type('a\tb', { typos: false });
+    const kinds = ['settled', 'lifted', 'key a', 'key Tab', 'key b'];
+    expect(log.filter((line) => kinds.includes(line))).toEqual([
+      'settled',
+      'key a',
+      'lifted',
+      'settled',
+      'key Tab',
+      'key b',
+    ]);
   });
 
   it('presses nothing that something came in front of as the keyboard got ready, and the whole of it after (F282)', async () => {

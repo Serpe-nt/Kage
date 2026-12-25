@@ -1,7 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { InTheWay } from './close-by-hand.js';
-import type { InputDevice, KeyLevels, Lending, Point, PointerButton } from './device.js';
+import {
+  InputCovered,
+  type InputDevice,
+  type KeyLevels,
+  type Lending,
+  type Point,
+  type PointerButton,
+} from './device.js';
 
 /**
  * An act of the persona's mouse or keyboard asked for by work whose grant
@@ -153,10 +160,19 @@ export class GatedInput implements InputDevice {
     await this.device.pointerMove(x, y);
   }
 
-  async buttonDown(button: PointerButton): Promise<void> {
+  async buttonDown(button: PointerButton, covered?: () => boolean): Promise<void> {
     const grant = this.allowed('a button press');
     grant.pressedOn(this.device);
-    await this.device.buttonDown(button);
+    try {
+      // The device may wait before the press goes out: after a revocation
+      // meanwhile it must not, as the page would hear a whole click.
+      await this.device.buttonDown(button, () => !grant.active || covered?.() === true);
+    } catch (thrown) {
+      if (thrown instanceof InputCovered && !grant.active) {
+        throw revoked('a button press');
+      }
+      throw thrown;
+    }
     if (!grant.active) {
       // Revoked while the press was on its way: nothing let it up yet.
       await this.device.buttonUp(button).catch(() => undefined);

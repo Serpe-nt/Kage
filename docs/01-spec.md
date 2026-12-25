@@ -2979,9 +2979,19 @@ person shows who looks at an empty tab and goes back by the keyboard: its
 page has the focus back after that time, and the pointer, which did not
 move, is over the page again (measured on Chrome 155 and Camoufox 156, for
 tabs opened by a link and by `window.open`, with and without `noopener`).
-In Chrome `document.hasFocus()` stays `true` and the page `visible` all
-along, and the page hears no `blur`: it is not told of the focus, since the
-driver has it believe that it never lost it; it is told of the pointer. Behind a tab opened without its opener
+In Chrome the driver holds every page focused and shown. From a click of the
+persona's on, the page has the browser's own focus instead (ADR 0016), until
+the persona is back at it: it hears a `blur` and a `visibilitychange` to `hidden` as the
+tab comes in front, and both back as the persona returns. A page whose tab
+no such click opened (a step with `human: false`, a key, a press in a frame
+of another site, a timer of the page's), or that was too busy to tell of the
+press while the button was down, hears nothing of the focus, and
+`document.hasFocus()` stays `true`. The session asks Chrome's page for it only
+while the driver holds the page, when a `Tab` that left it is all that can
+have taken it (above). Before a `Tab`, before a text with one and again once
+something that came in front of that text is gone, it waits until the page is
+held again after a click, for a second or two at most.
+The page is told of the pointer always. Behind a tab opened without its opener
 (`noopener`, as a link's is) it hears the pointer leave about 5 ms after the
 press (`mouseout`, `relatedTarget` null, at a point 87 px too low), and come
 back at the same point as the page is put in front (`mouseover`,
@@ -3031,7 +3041,8 @@ session therefore puts it in front again, some every 200 ms, three times a
 go at most and each bounded by 1 s, none after 5 s, and the step fails where
 the page still has none (`a tab the page opened (…) stays in front of the
 flow's page`). A go whose flow is over puts nothing in front. Chrome's
-page hears nothing of the window, as of a tab. A window that closes the
+page hears a `blur` and a `focus` of a window that a click of the persona's
+opened, and nothing of any other, as of a tab (above). A window that closes the
 moment it loads is told of in the same way, as the window has the display's
 focus as soon as it is shown (§10.4, ADR 0021). The persona goes back from
 a window that just opened once that window's page has the focus, for 500 ms

@@ -132,6 +132,14 @@ export class FileWindow {
   }
 }
 
+/** Who is told of every click of the left button, around its press and its release. Nothing here may fail. */
+export interface Clicks {
+  before(): Promise<void>;
+  pressed(): void;
+  beforeRelease(): Promise<void>;
+  released(): void;
+}
+
 /**
  * The input device of a display on which the browser may open its window to
  * choose a file in: while that is shown, no button, no key and no notch of
@@ -149,6 +157,8 @@ export class InputBesideFileWindow implements InputDevice {
   constructor(
     private readonly device: InputDevice & Pick<X11Input, 'windowUnderPointer'>,
     private readonly window: Pick<FileWindow, 'shown' | 'takesKeys' | 'emptySpot' | 'close'>,
+    /** Waited for before the display is asked, so that nothing lies between its answer and the press. */
+    private readonly clicks: Clicks | null = null,
   ) {}
 
   readonly inTheWay: InTheWay = {
@@ -175,15 +185,18 @@ export class InputBesideFileWindow implements InputDevice {
     return this.device.pointerMove(x, y);
   }
 
-  async buttonDown(button: PointerButton): Promise<void> {
+  async buttonDown(button: PointerButton, covered?: () => boolean): Promise<void> {
+    const clicks = button === 'left' ? this.clicks : null;
+    await clicks?.before();
     await this.uncovered('a button press');
-    const pressed = this.device.buttonDown(button);
+    const pressed = this.device.buttonDown(button, covered);
     // Nothing is waited for before this. The answer comes while the button is held.
     this.into = this.device
       .windowUnderPointer()
       .then(async (window) => ((await this.window.emptySpot(window)) === null ? null : window));
     this.into.catch(() => undefined);
     await pressed;
+    clicks?.pressed();
   }
 
   /**
@@ -194,10 +207,13 @@ export class InputBesideFileWindow implements InputDevice {
    */
   async buttonUp(button: PointerButton): Promise<void> {
     const { device } = this;
+    const clicks = button === 'left' ? this.clicks : null;
+    await clicks?.beforeRelease();
     const into = await this.into;
     this.into = Promise.resolve(null);
     if (into === null) {
       await device.buttonUp(button);
+      clicks?.released();
       return;
     }
     const from = await device.pointerPosition();
@@ -212,6 +228,7 @@ export class InputBesideFileWindow implements InputDevice {
       at = spot;
     }
     await device.buttonUp(button);
+    clicks?.released();
     await device.pointerMove(from.x, from.y);
     await device.flush();
     throw new InputCovered('a button press went to a window to choose a file in, and did nothing');

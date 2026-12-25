@@ -71,3 +71,16 @@ The package stays as it was published.
   every one of its contexts, for each attempt.
 - **A larger renderer stack, or other launch switches.** Rejected: a page
   can see them (ADR 0014).
+
+## Addition of 2026-12-25: the page's focus from a click on
+
+Kage also gives a command over the driver's own session of a tab
+(`holdFocus` in `driver-crash.ts`): it has the driver let go of the focus it
+holds for every page, for the time from a click until the page has the
+browser's own focus again (`page-focus.ts`). This is no fault's cure and
+wraps nothing, but it is sent where the decision above says that nothing the
+browser is sent changes, so it is written down here. It has to be that
+session: Chrome keeps this switch for each session apart, and one of Kage's
+own would leave the driver's as it is. The names it reads are those
+`endCrashedFrames` checks as a context opens. What a page hears from then on
+is what the same Chrome tells it without a driver.

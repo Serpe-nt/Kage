@@ -72,7 +72,13 @@ export interface InputDevice {
   readonly screen: { readonly width: number; readonly height: number };
   pointerPosition(): Promise<Point>;
   pointerMove(x: number, y: number): Promise<void>;
-  buttonDown(button: PointerButton): Promise<void>;
+  /**
+   * Presses a button.
+   *
+   * @param covered asked right before the press goes out, with nothing waited for between.
+   * @throws InputCovered where that says so: nothing went out.
+   */
+  buttonDown(button: PointerButton, covered?: () => boolean): Promise<void>;
   buttonUp(button: PointerButton): Promise<void>;
   /** Turns the wheel by one notch. */
   wheelNotch(direction: 'up' | 'down' | 'left' | 'right'): Promise<void>;

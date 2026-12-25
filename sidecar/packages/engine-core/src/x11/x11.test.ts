@@ -940,6 +940,20 @@ describe('the input of a display', () => {
   });
 });
 
+describe('a button of a display’s input', () => {
+  it('does not go down where the page is covered as it is about to', async () => {
+    const input = await X11Input.open(display.name);
+    try {
+      await expect(input.buttonDown('left', () => true)).rejects.toBeInstanceOf(InputCovered);
+      await input.buttonDown('left', () => false);
+      await input.buttonUp('left');
+      await input.flush();
+    } finally {
+      await input.close();
+    }
+  });
+});
+
 describe('the input of a display of another layout', () => {
   it('slips onto the keys next to the one meant on France’s AZERTY (typing-04)', async () => {
     // The typo table was German QWERTZ's by character for every layout: on

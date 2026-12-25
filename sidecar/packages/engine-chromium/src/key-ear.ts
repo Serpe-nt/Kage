@@ -123,7 +123,7 @@ export const judgeOf: KeyJudge = (turn, keys, sure) => `((
     });
   };
 
-  // The page is told nothing of a tab in front of it: with every key given
+  // Whether a tab is in front of it is not looked at: with every key given
   // there is nothing to go on from, and it matters not what it made of them.
   const short = count < keys.length;
   return {

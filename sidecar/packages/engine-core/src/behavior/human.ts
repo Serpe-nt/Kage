@@ -142,6 +142,8 @@ export interface Cover {
   cleared?(): Promise<boolean>;
   /** Whether another window has the keys, also one that was there before and came to the front again. */
   elsewhere?(): Promise<boolean>;
+  /** Waits, for a bounded time, until `elsewhere` can tell what the next `Tab` does. */
+  settled?(): Promise<void>;
 }
 
 /** What came in front while keys went out. */
@@ -675,8 +677,9 @@ export class Human {
    * @param still looked at again where the hand waited for its page, right
    *   before it presses: what the pointer rests on may be another thing by then.
    * @returns whether it pressed: not where `still` says no.
-   * @throws InputCovered when the browser's own window is open: nothing was
-   *   pressed, and the next hover closes it.
+   * @throws InputCovered when the browser's own window is open, or a tab came
+   *   in front as the press was about to go out: nothing was pressed, and the
+   *   next hover sees to it.
    */
   async pressButton(still?: () => Promise<boolean>): Promise<boolean> {
     const { buttonHold, hover } = this.parts.profile;
@@ -691,7 +694,7 @@ export class Human {
       return false;
     }
     this.pointerUsed();
-    await this.parts.device.buttonDown('left');
+    await this.parts.device.buttonDown('left', this.covered);
     await this.clock.sleep(Math.max(35, this.stream.normal(buttonHold.mean, buttonHold.deviation)));
     await this.parts.device.buttonUp('left');
     await this.parts.device.flush();
@@ -835,6 +838,9 @@ export class Human {
     // the keymap that another typing may be using now. (Read through a
     // function: the signal is aborted from outside, at any await.)
     const stopped = () => signal?.aborted === true;
+    if (!stopped() && text.includes('\t')) {
+      await this.parts.cover?.settled?.();
+    }
     if (stopped()) {
       throw new BehaviorError('stopped', 'typing was stopped before its first key');
     }
@@ -1019,6 +1025,10 @@ export class Human {
               // The page may be back already, while the keys went up: then
               // the cover's stream is the one to draw from all the same.
               const away = await this.uncoveredFor(cover);
+              if (text.includes('\t')) {
+                // As before the first key: the page has its focus back only now.
+                await cover.settled?.();
+              }
               watched.seen = this.came();
               watched.behind ||= sent.length > 0;
               this.away = null;
@@ -1464,6 +1474,9 @@ export class Human {
     const physical = physicalKey(key, device.levelsOf(key));
     await this.uncovered();
     await this.parts.surface.heeded?.();
+    if (key === 'Tab') {
+      await this.parts.cover?.settled?.();
+    }
     await this.beforeKey(physical, modifiers, undefined, random);
     // All of it is drawn now: a press that is broken off draws as many.
     const rests = modifiers.map(() => random.uniform(35, 95));

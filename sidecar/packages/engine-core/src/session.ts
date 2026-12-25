@@ -59,6 +59,7 @@ import {
   currentGrant,
   leftByTab,
   motorProfile,
+  movesFocus,
   withoutInputGrant,
   withInputGrant,
   tempo,
@@ -322,6 +323,20 @@ export interface SessionDriver {
    * `PaintHolding`, F421). An engine whose browser drops none leaves it out.
    */
   readonly holdsFirstPaint?: boolean;
+  /**
+   * Whether the driver holds the open page focused and shown, whatever is in
+   * front of it (Chrome, whose driver does at most times). What the page
+   * says of its focus is about the page itself only while it does: that it
+   * has none means that a `Tab` took it into the browser's own buttons.
+   * While it does not, the page also lacks the focus behind a question of
+   * the browser's own, which is no tab or window to come back from (F413),
+   * and is not asked. An engine without it asks its page at all times.
+   */
+  readonly pageFocus?: {
+    held(): boolean;
+    /** Waits, for a bounded time, until it does again after a click, or the page is seen to be without the focus. */
+    settled(): Promise<void>;
+  };
   /**
    * The context's tabs besides the open one, in the order the browser
    * reported them: tabs a page opened (F184). A tab the browser has not
@@ -2234,15 +2249,26 @@ export class PageSession {
   }
 
   /** Whether the open page has the focus: whether the persona's keys reach it. */
-  private focused(): Promise<boolean> {
+  private async focused(): Promise<boolean> {
     // A page that cannot be asked (it is between two documents) is not
     // taken for one that lost the focus. Nor is it asked while the tab waits
     // for the next document: Chrome's answer waits for that document, which
     // may never come (QA round four, flow-01).
-    if (this.pending() !== null) {
-      return Promise.resolve(true);
+    const { pageFocus } = this.parts.driver;
+    const itsOwn = () => pageFocus?.held() === false;
+    if (itsOwn() || this.pending() !== null) {
+      return true;
     }
-    return this.read<boolean>('document.hasFocus()').catch(() => true);
+    const has = await this.read<boolean>('document.hasFocus()').catch(() => true);
+    // The driver may have let go of it meanwhile.
+    return has || itsOwn();
+  }
+
+  /** Waits until the page's word on its focus is worth something, right before a `Tab` ({@link SessionDriver.pageFocus}). */
+  private async focusSettled(): Promise<void> {
+    if (this.pending() === null) {
+      await this.parts.driver.pageFocus?.settled();
+    }
   }
 
   /**
@@ -2293,8 +2319,7 @@ export class PageSession {
       let refused = false;
       if (this.flowTabs === tabs) {
         // The browser's word for it: the page's own answer below tells
-        // nothing here in Chrome, whose pages say that they have the focus
-        // whatever is in front of them (the driver has it emulated).
+        // nothing of a tab in Chrome (SessionDriver.pageFocus).
         // Firefox's page has it back once it is in front (ADR 0021), which
         // the waits after this read: a step fails where the browser does
         // not put the page in front in time, and where the page has no
@@ -2910,7 +2935,8 @@ export class PageSession {
    * the focus a moment later: a persona back before that loses it again,
    * and no wait brings it back. {@link FRONT_AGAIN} times a go at most, each
    * bounded in time, and only where the page just said that it has not the
-   * focus. Chrome's page always says that it has it.
+   * focus. Chrome's page says that it has it while the driver holds it, and is
+   * not asked otherwise ({@link SessionDriver.pageFocus}).
    *
    * @param look which look at the focus this follows, from 0.
    * @param until when the go is over.
@@ -5390,6 +5416,7 @@ export class PageSession {
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
           elsewhere: async () => !(await this.inFront()),
+          settled: () => this.focusSettled(),
           random: () =>
             (this.flowTabs ?? this.visitTabs)?.random() ??
             new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${requestSeed}`),
@@ -7461,6 +7488,9 @@ export class PageSession {
         },
         press: async (key) => {
           await this.firstPaint();
+          if (movesFocus(key)) {
+            await this.focusSettled();
+          }
           this.mine();
           await page.keyboard.press(key);
         },
