@@ -502,7 +502,7 @@ impl<'a> SiteFiles<'a> {
 /// One crawl in the hands of its runner.
 struct Crawl {
     rules: CrawlRules,
-    /// The `deny` patterns, for where the redirects of its pages lead
+    /// The `deny` patterns, for its sitemaps and where redirects lead
     /// (F53).
     deny: Option<Arc<DenyRules>>,
     defaults: Option<Map<String, Value>>,
@@ -794,6 +794,11 @@ impl Crawl {
             let Ok(file) = seed.join("/sitemap.xml") else {
                 continue;
             };
+            let state = if self.denies(&file) {
+                NOT_READ
+            } else {
+                WAITING
+            };
             let sitemaps = &mut self.kept.progress.sitemaps;
             let known = sitemaps.iter().any(|one| one.url == file.as_str());
             let of_site = sitemaps.iter().filter(|one| one.site == site).count();
@@ -801,7 +806,7 @@ impl Crawl {
                 sitemaps.push(SitemapView {
                     site,
                     url: file.to_string(),
-                    state: WAITING.to_owned(),
+                    state: state.to_owned(),
                     urls: 0,
                 });
             }
@@ -955,6 +960,11 @@ impl Crawl {
         first
     }
 
+    /// Whether `deny` names an address: nothing asks for it.
+    fn denies(&self, url: &Url) -> bool {
+        self.deny.as_ref().is_some_and(|deny| deny.names(url))
+    }
+
     /// The visitors of a site: as many places as the crawl has visitors.
     fn slots(&mut self, site: &str) -> &mut Vec<Slot> {
         let most = usize::try_from(self.rules.visitors.max(1)).unwrap_or(1);
@@ -1067,7 +1077,7 @@ impl Crawl {
             .filter_map(|seq| self.open_at(entry_at(*seq)))
             .collect();
         for url in addresses {
-            if self.deny.as_ref().is_some_and(|deny| deny.names(&url)) {
+            if self.denies(&url) {
                 tracing::debug!(
                     job = %runner.job.id,
                     "a page of a crawl is not gone back to: its tab would ask for an address that \
@@ -1447,6 +1457,7 @@ impl Crawl {
             order.job = Some(runner.job.id);
             order.patience = Some(runner.work.patience());
             order.scout = true;
+            order.deny.clone_from(&self.deny);
             // A scout asks once: a file that did not come is not asked for
             // again from another address.
             order.max_retries = Some(0);
@@ -1563,8 +1574,14 @@ impl Crawl {
             }
             sitemap::Kind::Index => {
                 let most = usize::try_from(config.max_sitemaps).unwrap_or(usize::MAX);
-                let taken = SiteFiles::open(&mut self.kept.progress.sitemaps, site)
-                    .add_index(read.entries.iter().map(|entry| &entry.url), most);
+                let named: Vec<&Url> = read
+                    .entries
+                    .iter()
+                    .map(|entry| &entry.url)
+                    .filter(|url| !self.denies(url))
+                    .collect();
+                let taken =
+                    SiteFiles::open(&mut self.kept.progress.sitemaps, site).add_index(named, most);
                 self.note_sitemap(file, "index", taken);
             }
         }

@@ -961,12 +961,12 @@ scope besides `jobs`.
 | Field | Default | |
 |---|---|---|
 | `seeds` | | 1 to 100 addresses. A seed is read whatever `allow` says. |
-| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. |
+| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. Sitemaps are held to it too. |
 | `max_depth` | 3 | Links from a seed, by the shortest way the crawl finds; at most 32; 0 reads the seeds only. |
 | `max_pages` | 100 | Pages asked of the sites, a failed one included; at most `jobs.max_items`. |
 | `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. |
 | `use_sitemaps` | false | See below: a sitemap request is a tell. |
-| `sitemaps` | none | Sitemaps to read first, with or without `use_sitemaps`: addresses on the sites of the seeds, at most `crawl.max_sitemaps` (10) of one site. Refused as a seed is (`ssrf_denied`, `invalid_url`, a match of `deny`), with its place as `item`. A redirect of one is held against the guard, not against `deny`: it is no page. |
+| `sitemaps` | none | Sitemaps to read first, with or without `use_sitemaps`: addresses on the sites of the seeds, at most `crawl.max_sitemaps` (10) of one site. Refused as a seed is (`ssrf_denied`, `invalid_url`, a match of `deny`), with its place as `item`. |
 | `defaults` | | What every page is fetched with: `level` (required), `include`, `pacing`, `behavior`, `persona`, … Not `url`, `session_id`, `method`, `body`, `request_kind`. At level 0 every page is typed, its links are read from the markup of an HTML page (a JSON, XML or plain-text answer gives none, at any level, typed or not: an answer of no type is HTML only when it begins as HTML does), and sitemaps are asked for by the plain client from the site's plain exit. |
 | `visitors` | 1 | Personas that read one site at a time; at most the `domain_concurrency` of the pacing in force, refused beyond, and refused at level 0. |
 | `session_id` | | An open session: its persona reads every page. |
@@ -1084,6 +1084,9 @@ linked from nowhere, not as a habit.
   At most `crawl.max_sitemaps` (10) files per site; up to 1000 further
   ones are listed as `not_read`. One whose address is longer than 8192
   bytes is not listed.
+- `deny` holds for sitemaps as for pages: `/sitemap.xml` is `not_read`
+  where a pattern matches it, a file an index names is left out, and one
+  that redirects to such an address is `failed`.
 - `/sitemap.xml` is the one place Kage looks by itself, and what an index
   there names. Where a site keeps its sitemap elsewhere, name the file in
   `sitemaps`; the same scout reads it, before `/sitemap.xml`, and it counts
