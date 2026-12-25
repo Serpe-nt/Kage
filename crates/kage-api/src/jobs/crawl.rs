@@ -625,8 +625,9 @@ pub(crate) struct SitemapView {
     /// `waiting`, `read` (a list of pages), `index` (a list of sitemaps),
     /// `missing` (the site has none there), `sitemap_unreadable` (the
     /// scout's browser cannot show what it is: a gzipped file in Chrome,
-    /// or no sitemap at all), `failed` (the request did not get through, or
-    /// was redirected to an address `deny` matches),
+    /// or no sitemap at all), `failed` (the request did not get through, was
+    /// redirected to an address `deny` matches, or was not made as the guard
+    /// refuses the address),
     /// `no_scout` (no persona but the site's reader could have asked: it
     /// was not asked for), or `not_read`
     /// (the crawl ended first, `deny` matches the file, or the site has more
@@ -1004,7 +1005,7 @@ mod tests {
         );
         assert_eq!(run.limits.max_entries, 50_000);
         assert!(!run.use_sitemaps);
-        assert!(run.sitemaps.is_empty());
+        assert_eq!(run.sitemaps, [] as [url::Url; 0]);
         assert_eq!(run.visitors, 1);
         assert_eq!(plan_crawl(&asked, checks).await.unwrap().seeds.len(), 2);
 

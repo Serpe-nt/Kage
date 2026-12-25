@@ -787,6 +787,7 @@ async fn serve_api(
             bandwidth: Arc::clone(&engine.bandwidth),
         }),
         metrics,
+        names: None,
     })
     .context("cannot set up the API")?;
 
