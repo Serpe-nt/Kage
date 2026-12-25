@@ -153,7 +153,8 @@ async fn flow(store: &Store, key: &ApiKey, step: Value) -> (Job, [JobItem; 2]) {
     let items = [item(0, false), item(1, true)];
     store.jobs().create(&flow, &items, at).await.unwrap();
     let lease = Lease::new(flow.id, uuid::Uuid::now_v7());
-    let held = store.jobs().take(lease, at, at + Duration::hours(1));
+    let jobs = store.jobs();
+    let held = jobs.take(lease, at, at + Duration::hours(1));
     held.await.unwrap();
     let request = RequestRecord {
         id: RequestId::new(),
