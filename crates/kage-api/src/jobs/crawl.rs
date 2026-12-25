@@ -805,6 +805,12 @@ pub(crate) struct Kept {
     /// against the key's day already (F468).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) put_off: BTreeMap<String, RequestId>,
+    /// The new request of each sitemap that is being asked for, by the file,
+    /// written down before the site is asked: one that is here when the crawl
+    /// is taken up was cut off with its server, or could not be ended, and ends
+    /// (F494).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) asking: BTreeMap<String, RequestId>,
     /// Whether the seeds were put into the frontier.
     #[serde(default)]
     pub(crate) seeded: bool,
