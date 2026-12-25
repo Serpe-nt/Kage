@@ -1121,6 +1121,65 @@ async fn proxies_no_list_names_are_retired_on_the_operators_word_only() {
     refused(&["proxy", "retire", host], "the host's own row").await;
 }
 
+/// F510: the last proxies of a former provider are retired while no server
+/// runs. The next one has no provider and no proxy, and ends their personas
+/// all the same; with their profiles deleted, nothing is left to run for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_provider_ends_the_personas_of_retired_proxies() {
+    let db = TestDb::migrated().await;
+    let echo = Echo::start().await;
+    let mut declared = base_env(&db);
+    declared.push((
+        "KAGE__PROXIES__STATIC_LIST".to_owned(),
+        "198.51.100.10:8080:::DE\n".to_owned(),
+    ));
+    let personas = db.store.personas();
+    assert!(!personas.any_to_end().await.unwrap());
+    let listed = json(&declared, &["proxy", "list", "--sync"]).await;
+    let proxy: ProxyId = listed["proxies"][0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let lived = persona(proxy, Engine::Firefox);
+    personas.insert(&lived).await.unwrap();
+    let mut env = base_env(&db);
+    env.extend(echo_env(&echo));
+    let dir = tempfile::TempDir::new().unwrap();
+    env.push((
+        "KAGE__ARTIFACTS__DIR".to_owned(),
+        dir.path().join("artifacts").to_str().unwrap().to_owned(),
+    ));
+    let retired = json(&env, &["proxy", "retire", "--confirm", "1"]).await;
+    assert_eq!(retired["retired"].as_array().unwrap().len(), 1);
+    assert_eq!(count(&db, "personas", "state = 'active'").await, 1);
+
+    let mut server = Server::start(&env);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count(&db, "personas", "state = 'retired'").await == 0 {
+        server.must_run();
+        assert!(
+            Instant::now() < deadline,
+            "the persona was not ended; the server said:\n{}",
+            server.last_lines()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    drop(server);
+
+    // Its profile is still to be archived, and then to be deleted.
+    assert!(personas.any_to_end().await.unwrap());
+    let done = jiff::Timestamp::now();
+    personas
+        .modify(lived.id, |stored| {
+            stored.profile_archived_at = Some(done);
+            stored.profile_deleted_at = Some(done);
+        })
+        .await
+        .unwrap();
+    assert!(!personas.any_to_end().await.unwrap());
+}
+
 /// F343: a former provider's proxy whose address the list names too, and
 /// which no sync carries over (here a plain exit that would become a
 /// persona's), is left out until it is named by its id.

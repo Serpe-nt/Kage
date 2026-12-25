@@ -615,7 +615,8 @@ those (`kage proxy retire <proxy-id> --confirm 1`), and the output says which
 went.
 A running server ends the personas at its next sweep
 (`personas.sweep_interval`), and sites whose plain exit went choose another
-one.
+one. A server that was down ends them when it starts, also where no provider
+is left, and deletes their profiles after `personas.retention_days`.
 
 - **A plan or list cut by more than half**: no sync believes such a list
   (`provider_list_suspect`), and dead proxies in it can hold

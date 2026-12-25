@@ -3818,6 +3818,12 @@ What the lanes found beside their work (2026-12-23):
   the list one of lines, refused with "the port is not a number". All three
   are read now. Beside it, low: a comment behind an entry was part of its
   password. It is refused, since a password may hold a `#`.
+- **F510 (low, by reading, fixed):** without a provider and with every proxy
+  retired, the server started nothing that looks after personas. Those of the
+  retired proxies stayed active and their profiles were kept, though `kage
+  proxy retire` says that a server ends them as it starts. It runs as long as a
+  persona is to be ended or a profile to be deleted now. Until then the API
+  answers as it does for a provider whose list is empty.
 
 ---
 

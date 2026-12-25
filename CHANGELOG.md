@@ -388,6 +388,10 @@ version's date is the day, in UTC, its tag was made.
   form became another one, and the real one was retired with its persona after
   three syncs. The YAML form was refused with a mark, a comment or `---` above
   `proxies:`.
+- **Personas end with their proxies where no provider is left (F510).** With
+  every proxy retired and none configured, the server did not look after
+  personas: they stayed active and their profiles were kept. It ends them and
+  deletes the profiles after `personas.retention_days`, as it does otherwise.
 - **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
   such a raw body out. `missing` lists it now as `not_kept`, as it does one
   the browser no longer held, or as `timeout` where it did not come in time,
