@@ -3723,6 +3723,22 @@ What the lanes found beside their work (2026-12-23):
   western and central Canada keeps its summer time all year since November
   2026. The hours a persona of such a zone is awake are an hour off. The
   browsers have zones of their own. `jiff` brings the data of 2026 (ADR 0028).
+- **F496 (low, measured, open, not for 3.0.0):** on Chrome, a page whose click
+  opens a tab or a window hears nothing of it. One that nobody drives hears
+  `blur`, that it is hidden, that it is visible, and `focus`. A first change
+  was measured beside such a Chrome and left out: the page then heard `focus`
+  without a `blur`, now and then while it was still hidden, which
+  contradicts itself.
+- **F497 (low, by reading, open):** a worker that stalls can write the row of a
+  sitemap's request after the next one to take the crawl has ended the open
+  ones, and that row stays open.
+- **F498 (low, by reading, open):** a sitemap's result and the end of its
+  request are two transactions. A kill between them leaves the request open.
+- **F499 (low, by reading, open):** a crawl that ended as a whole still shows
+  the sitemaps it never read as `waiting`.
+- **F500 (low, by reading, open):** a sitemap that was put off and then killed
+  during its first fetch goes on with its old request, and its two visits
+  count as one page.
 
 ---
 
