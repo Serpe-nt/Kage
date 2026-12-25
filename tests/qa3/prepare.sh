@@ -49,6 +49,32 @@ stack)
             docker compose --file deploy/compose.yaml build browser-firefox)
         ;;
     esac
+    case " ${NEEDS} " in
+    *' outside '*)
+        # An outside of our own (outside/outside.mjs), images of Kage that trust
+        # it, and the repository where the documents clone it from, with a tag
+        # for the release that is tried.
+        APT_INSTALL_LIMIT=5m scripts/apt.sh libnss3-tools
+        outside=/target/qa/outside
+        mkdir -p "${outside}"
+        : > "${outside}/asked.log"
+        for tag in dev 2.2.1; do
+            docker image inspect "kage:${tag}" > /dev/null 2>&1 || continue
+            id="$(docker create "kage:${tag}")"
+            docker cp "${id}:/usr/local/bin/kage" "${outside}/kage"
+            node tests/qa3/outside/root.mjs "${outside}" "${outside}/kage"
+            docker cp "${outside}/kage" "${id}:/usr/local/bin/kage"
+            docker commit "${id}" "kage:${tag}-outside" > /dev/null
+            docker rm "${id}" > /dev/null
+            rm "${outside}/kage"
+            docker run --rm "kage:${tag}-outside" --version
+        done
+        git clone --quiet --bare "file://${PWD}" /target/qa/kage.git
+        git -C /target/qa/kage.git update-ref refs/heads/main "${BASE}"
+        git -C /target/qa/kage.git symbolic-ref HEAD refs/heads/main
+        git -C /target/qa/kage.git update-ref refs/tags/v3.0.0 "${BASE}"
+        ;;
+    esac
     docker builder prune --all --force > /dev/null
     docker image ls
     ;;

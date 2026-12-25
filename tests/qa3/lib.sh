@@ -271,3 +271,60 @@ second() { bash /scripts/qa/infra/lock/second.sh "${WORLD}" "$1"; }
 # kage_alone <arguments>: the CLI by itself, without a world or a network;
 # every KAGE__* variable and KAGE_CONFIG goes with it (files under /tmp or OUT).
 kage_alone() { bash /scripts/qa/cli/k4.sh "$@"; }
+
+# --- a stack that is typed (needs: outside) ---------------------------------
+
+# outside [2.2.1]: from here on this shell is a new machine's, in an empty
+# folder. What a document says is typed as it stands: the clone comes from a
+# copy of the repository (v3.0.0 is the release that is tried), the images are
+# there already, and Kage's outside services answer (outside/outside.mjs).
+# Two things are not the operator's: `kage` trusts an authority of the
+# bench's, and `docker compose` leaves out what would build or pull.
+outside() {
+    local tag="${1:-dev}"
+    mkdir -p /target/qa/typed && cd /target/qa/typed || return 1
+    case "${PATH}" in "${QA3}/outside/bin:"*) ;; *) PATH="${QA3}/outside/bin:${PATH}" ;; esac
+    chmod +x "${QA3}/outside/bin/docker"
+    export PATH KAGE_IMAGE="kage:${tag}-outside" KAGE_BROWSER_CHROMIUM_IMAGE="kage-browser-chromium:${tag}" \
+        KAGE_BROWSER_FIREFOX_IMAGE="kage-browser-firefox:${tag}" \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///target/qa/kage.git.insteadOf \
+        GIT_CONFIG_VALUE_0=https://github.com/Serpe-nt/Kage.git
+}
+# block <document> <text>: its first ```bash block that has the text, to be
+# typed:  bash -ex <<< "$(block README.md 'git clone')"
+block() {
+    awk -v text="$2" '{ sub(/\r$/, "") }
+        /^```bash$/ { on = 1; held = ""; next }
+        /^```$/ { if (on && index(held, text)) { printf "%s", held; found = 1; exit } on = 0; next }
+        on { held = held $0 "\n" }
+        END { exit !found }' "${QA_REPO}/$1" || { touch "${OUT}/.broken"; echo "BROKEN $1 has no block with: $2" >&2; return 1; }
+}
+# outside_says <json>: the answer of one of its hosts from now on (outside.mjs),
+# e.g. '{"host":"ipinfo.io","status":503}'. outside_asked: its log, JSON lines.
+outside_says() { [ "$(curl --silent --max-time 5 --data-binary "$1" http://11.0.0.53:8099/__set)" = ok ] || { _bench "the outside refused $1"; return 1; }; }
+outside_asked() { cat /target/qa/outside/asked.log; }
+# trust_browsers: the personas' browsers of a typed stack trust the bench's
+# authority too, which an https page at level 2 or 3 needs. It starts both
+# sidecars again. Call it once /readyz has answered 200.
+trust_browsers() {
+    local volume postgres rows engine folder database one
+    volume="$(docker volume inspect kage_personas --format '{{.Mountpoint}}')" || return 1
+    postgres="$(docker ps --quiet --filter label=com.docker.compose.project=kage --filter label=com.docker.compose.service=postgres)"
+    rows="$(docker exec "${postgres}" psql --username kage --dbname kage --tuples-only --no-align \
+        --command 'SELECT engine, profile_dir FROM personas WHERE retired_at IS NULL')"
+    [ -n "${rows}" ] || { _bench "there is no persona whose browser could trust anybody"; return 1; }
+    while IFS='|' read -r engine folder; do
+        database="${volume}/${folder}/user-data"
+        if [ "${engine}" = chromium ]; then database="${volume}/${folder}/home/.pki/nssdb"; fi
+        sudo mkdir -p "${database}"
+        sudo test -f "${database}/cert9.db" || sudo certutil -d "sql:${database}" -N --empty-password
+        sudo certutil -d "sql:${database}" -A -t C,, -n qa3-outside -i /target/qa/outside/ca.pem || { _bench "no trust for ${engine}"; return 1; }
+        sudo chown --recursive 65532:65532 "${volume}/${folder%%/*}"
+        sudo chmod 700 "${database}"
+    done <<< "${rows}"
+    for one in browser-chromium browser-firefox; do
+        docker restart "$(docker ps --quiet --filter label=com.docker.compose.project=kage --filter "label=com.docker.compose.service=${one}")" > /dev/null
+    done
+    until_true 90 "both sidecars are healthy again" _typed_healthy
+}
+_typed_healthy() { [ "$(docker ps --quiet --filter label=com.docker.compose.project=kage --filter health=healthy | wc -l)" -ge 4 ]; }

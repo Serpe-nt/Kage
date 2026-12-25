@@ -12,9 +12,20 @@ set -euo pipefail
 
 # An address of the documentation's own network (RFC 5737): nobody is there.
 resolver=192.0.2.53
+# Or, with `needs: outside`, our own: an address of a public range on this
+# machine, where outside.mjs is every name there is.
+outside=''
+case " ${NEEDS:-} " in *' outside '*) outside=11.0.0.53 ;; esac
+if [ -n "${outside}" ]; then
+    sudo ip link add qa3-outside type dummy
+    sudo ip address add "${outside}/32" dev qa3-outside
+    sudo ip link set qa3-outside up
+    sudo systemd-run --quiet --unit qa3-outside "$(command -v node)" "${PWD}/tests/qa3/outside/outside.mjs" \
+        "${outside}" /target/qa/outside /target/qa/outside/asked.log
+fi
 config=/etc/docker/daemon.json
 daemon="$(sudo cat "${config}" 2> /dev/null || echo '{}')"
-jq --arg resolver "${resolver}" '.dns = [$resolver]' <<< "${daemon}" | sudo tee "${config}" > /dev/null
+jq --arg resolver "${outside:-${resolver}}" '.dns = [$resolver]' <<< "${daemon}" | sudo tee "${config}" > /dev/null
 sudo systemctl restart docker
 
 out="$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
@@ -43,6 +54,13 @@ if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chrom
     "const s = require('node:net').connect(443, '${github}', () => process.exit(0)); s.on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)"; then
     echo "::error::a container could reach the network" >&2
     exit 1
+fi
+if [ -n "${outside}" ]; then
+    docker network create qa3-proof > /dev/null
+    docker run --rm --network qa3-proof --entrypoint node kage-browser-chromium:dev --eval \
+        "fetch('http://api.ipify.org/').then((r) => r.text()).then((t) => console.log('the outside answers', t.trim()), (e) => { console.error(e); process.exit(1); })" \
+        || { echo "::error::the outside does not answer" >&2; sudo journalctl --unit qa3-outside --no-pager | tail -n 20; exit 1; }
+    docker network rm qa3-proof > /dev/null
 fi
 curl --silent --fail --output /dev/null --max-time 20 https://api.github.com/zen || echo "::warning::the runner itself did not reach GitHub just now"
 echo "the world is closed: nothing leaves through ${out}"

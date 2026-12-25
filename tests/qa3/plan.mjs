@@ -39,7 +39,7 @@ let tries = readdirSync(folder).flatMap((file) => {
   if (!(limit >= 1 && limit <= 60)) refuse(`${file}: "limit:" is a number of minutes from 1m to 60m`);
   const needs = (header(text, 'needs') ?? '').split(/\s+/).filter(Boolean);
   for (const need of needs) {
-    if (!/^(2\.2\.1|apt:[a-z0-9.+-]+|image:[a-z0-9./:_-]+@sha256:[0-9a-f]{64})$/.test(need)) refuse(`${file}: "needs: ${need}" is none of 2.2.1, apt:<package>, image:<name>@sha256:<digest>`);
+    if (!/^(2\.2\.1|outside|apt:[a-z0-9.+-]+|image:[a-z0-9./:_-]+@sha256:[0-9a-f]{64})$/.test(need)) refuse(`${file}: "needs: ${need}" is none of 2.2.1, outside, apt:<package>, image:<name>@sha256:<digest>`);
   }
   const crate = header(text, 'crate') ?? '';
   if (kind === 'rust' && !(/^kage(-[a-z]+)?$/.test(crate) && existsSync(new URL(`../../crates/${crate}/Cargo.toml`, import.meta.url)))) refuse(`${file}: its first lines name no crate of ours ("// crate: kage-store")`);
@@ -59,8 +59,8 @@ if (twice) refuse(`two tries have the number ${twice.number}`);
 /** Spreads tries over so many jobs, the longest first, each to the job with the least so far. */
 function spread(some, jobs) {
   const loads = Array.from({ length: jobs }, () => ({ tries: [], minutes: 0 }));
-  // Those that need 2.2.1 stay together: getting it takes minutes.
-  const old = some.filter((one) => one.needs.includes('2.2.1'));
+  // Those that need 2.2.1 or the outside stay together: getting it takes minutes.
+  const old = some.filter((one) => one.needs.includes('2.2.1') || one.needs.includes('outside'));
   for (const one of old) {
     loads[0].tries.push(one);
     loads[0].minutes += one.limit;
@@ -80,7 +80,7 @@ for (const [, kind] of KINDS) {
   const minutes = some.reduce((sum, one) => sum + one.limit, 0);
   const jobs = Math.max(kind === 'stack' ? JOBS : 1, Math.ceil(minutes / MINUTES_OF_A_JOB));
   spread(some, jobs).forEach((load, index) => {
-    if (load.minutes > 300) refuse(`one job would get ${String(load.minutes)} minutes of tries: run fewer that need 2.2.1 at once`);
+    if (load.minutes > 300) refuse(`one job would get ${String(load.minutes)} minutes of tries: run fewer that need 2.2.1 or the outside at once`);
     include.push({
       name: `${kind}-${String(index + 1)}`,
       kind,
