@@ -752,8 +752,9 @@ pub(crate) struct CrawlView {
     /// `sitemaps`).
     pub(crate) sitemaps: Vec<SitemapView>,
     /// Why the crawl stopped reading: `completed` (nothing inside its
-    /// scope is left), `max_pages`, `cancelled` or `expired`; null until the
-    /// job has ended.
+    /// scope is left), `max_pages`, `cancelled`, `expired` or `failed` (it
+    /// could not go on, and the job's `error` says why); null until the job
+    /// has ended.
     #[schema(example = "completed")]
     pub(crate) ended: Option<String>,
 }

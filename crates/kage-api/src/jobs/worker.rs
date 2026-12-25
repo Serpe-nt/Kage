@@ -2053,7 +2053,7 @@ impl Runner {
             return Ok(());
         }
         if self.job.kind == JobKind::Crawl {
-            self.end_stored_sitemaps(reason).await?;
+            self.end_stored_crawl(reason).await?;
         }
         self.end_queued(JobItemState::Failed, reason, &HashMap::new())
             .await?;
