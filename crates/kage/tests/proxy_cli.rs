@@ -464,9 +464,9 @@ async fn without_a_provider_the_commands_say_what_is_missing() {
     assert_eq!(health.status.code(), Some(1));
     assert!(text(&health.stderr).contains("chrome_1"));
 
-    // A database that an older version of kage migrated.
+    // A database that no `kage migrate` has run on.
     let behind = TestDb::migrated().await;
-    sqlx::query("DELETE FROM _sqlx_migrations WHERE version >= 8")
+    sqlx::query("DELETE FROM _sqlx_migrations")
         .execute(behind.store.pool())
         .await
         .unwrap();

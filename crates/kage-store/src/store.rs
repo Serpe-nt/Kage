@@ -66,6 +66,16 @@ impl MigrationStatus {
             .collect()
     }
 
+    /// Whether the database is of a release before 3.0.0, which this one does
+    /// not take over: it has a migration older than the first there is now.
+    pub fn is_of_an_older_release(&self) -> bool {
+        self.migrations.first().is_some_and(|first| {
+            self.unknown_versions
+                .iter()
+                .any(|version| *version < first.version)
+        })
+    }
+
     /// Whether the schema is exactly what this binary expects.
     pub fn is_clean(&self) -> bool {
         self.pending().is_empty() && self.modified().is_empty() && self.unknown_versions.is_empty()
@@ -373,7 +383,8 @@ impl Store {
     /// # Errors
     ///
     /// Fails when a migration cannot be applied or an applied migration was
-    /// modified afterwards.
+    /// modified afterwards, and with [`StoreError::OlderRelease`], nothing
+    /// changed, on a database of a release before 3.0.0.
     pub async fn migrate(&self) -> Result<(), StoreError> {
         if self.pool.is_closed() {
             return Err(StoreError::Database(sqlx::Error::PoolClosed));
@@ -387,10 +398,9 @@ impl Store {
             .acquire_timeout(self.pool.options().get_acquire_timeout())
             .connect_with(options)
             .await?;
-        let applied = MIGRATOR.run(&unlimited).await;
+        let applied = apply(&unlimited).await;
         unlimited.close().await;
-        applied?;
-        Ok(())
+        applied
     }
 
     /// Compares the database with the migrations this binary carries.
@@ -399,46 +409,7 @@ impl Store {
     ///
     /// Fails when the database cannot be queried.
     pub async fn migration_status(&self) -> Result<MigrationStatus, StoreError> {
-        let table_exists: bool =
-            sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
-                .fetch_one(&self.pool)
-                .await?;
-        let applied: Vec<(i64, bool, Vec<u8>)> = if table_exists {
-            sqlx::query_as(
-                "SELECT version, success, checksum FROM _sqlx_migrations ORDER BY version",
-            )
-            .fetch_all(&self.pool)
-            .await?
-        } else {
-            Vec::new()
-        };
-
-        let migrations: Vec<MigrationState> = MIGRATOR
-            .iter()
-            .filter(|migration| migration.migration_type.is_up_migration())
-            .map(|migration| {
-                let found = applied
-                    .iter()
-                    .find(|(version, success, _)| *version == migration.version && *success);
-                MigrationState {
-                    version: migration.version,
-                    description: migration.description.to_string(),
-                    applied: found.is_some(),
-                    checksum_matches: found
-                        .map(|(_, _, checksum)| checksum.as_slice() == &*migration.checksum),
-                }
-            })
-            .collect();
-        let unknown_versions = applied
-            .iter()
-            .map(|(version, _, _)| *version)
-            .filter(|version| !MIGRATOR.version_exists(*version))
-            .collect();
-
-        Ok(MigrationStatus {
-            migrations,
-            unknown_versions,
-        })
+        status_of(&self.pool).await
     }
 
     /// Proxies.
@@ -555,6 +526,58 @@ impl Store {
     pub const fn bandwidth(&self) -> BandwidthRepo<'_> {
         BandwidthRepo::new(self)
     }
+}
+
+/// Applies what `pool`'s database has not, unless it is of a release before
+/// 3.0.0.
+async fn apply(pool: &PgPool) -> Result<(), StoreError> {
+    if status_of(pool).await?.is_of_an_older_release() {
+        return Err(StoreError::OlderRelease);
+    }
+    MIGRATOR.run(pool).await?;
+    Ok(())
+}
+
+/// What of the migrations this binary carries `pool`'s database has.
+async fn status_of(pool: &PgPool) -> Result<MigrationStatus, StoreError> {
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    let applied: Vec<(i64, bool, Vec<u8>)> = if table_exists {
+        sqlx::query_as("SELECT version, success, checksum FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    let migrations: Vec<MigrationState> = MIGRATOR
+        .iter()
+        .filter(|migration| migration.migration_type.is_up_migration())
+        .map(|migration| {
+            let found = applied
+                .iter()
+                .find(|(version, success, _)| *version == migration.version && *success);
+            MigrationState {
+                version: migration.version,
+                description: migration.description.to_string(),
+                applied: found.is_some(),
+                checksum_matches: found
+                    .map(|(_, _, checksum)| checksum.as_slice() == &*migration.checksum),
+            }
+        })
+        .collect();
+    let unknown_versions = applied
+        .iter()
+        .map(|(version, _, _)| *version)
+        .filter(|version| !MIGRATOR.version_exists(*version))
+        .collect();
+
+    Ok(MigrationStatus {
+        migrations,
+        unknown_versions,
+    })
 }
 
 #[cfg(test)]
