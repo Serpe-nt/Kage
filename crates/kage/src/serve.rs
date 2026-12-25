@@ -1158,7 +1158,7 @@ async fn start_proxy_pool(
             "egress.mode is proxies: the host's own rows and their personas were retired"
         );
     }
-    warn_of_plain_exits(config);
+    warn_of_the_declared_list(config);
     if pool.provider_kind().is_none() {
         let stored = pool
             .live()
@@ -1240,9 +1240,21 @@ async fn start_proxy_pool(
     })
 }
 
-/// Warns at start about the declared list's entries without a country
-/// (ADR 0013): they get no persona and serve as plain exits only.
-fn warn_of_plain_exits(config: &Config) {
+/// Warns at start about a declared list that names no proxy (F508), and about
+/// entries without a country (ADR 0013): they get no persona and serve as
+/// plain exits only.
+fn warn_of_the_declared_list(config: &Config) {
+    if kage_proxy::declared_list_is_empty(config) {
+        tracing::warn!(
+            file = config
+                .proxies
+                .static_list_file
+                .as_ref()
+                .map(|file| file.display().to_string()),
+            "the declared proxy list names no proxy: none is added, and none the pool has is \
+             retired on its word; a list in a file is read again at every sync"
+        );
+    }
     let plain = kage_proxy::plain_exit_entries(config);
     if !plain.is_empty() {
         tracing::warn!(

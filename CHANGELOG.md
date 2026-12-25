@@ -369,6 +369,12 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A list file that is empty is a declared list without a proxy (F508).** It
+  counted as no list: a server that started on it never read it again, even
+  once it was filled, and the commands said that there is no provider. The
+  start and `kage config check` warn of it now, nothing is retired on its word,
+  and the next sync reads it again. It also comes before `list_url` now, as a
+  filled one does. An empty `KAGE__PROXIES__STATIC_LIST` is still not set.
 - **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
   such a raw body out. `missing` lists it now as `not_kept`, as it does one
   the browser no longer held, or as `timeout` where it did not come in time,

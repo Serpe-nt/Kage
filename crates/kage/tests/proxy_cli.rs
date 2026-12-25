@@ -895,6 +895,90 @@ async fn a_shorter_declared_list_says_what_went() {
     assert!(!said.contains("hunter2"), "{said}");
 }
 
+/// F508: a list file cut to nothing is a declared list without an entry. Its
+/// proxies are not a former provider's, so `kage proxy retire` offers none,
+/// and the file is in force again once it is filled.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_file_cut_to_nothing_ends_no_proxy() {
+    let db = TestDb::migrated().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("proxies.txt");
+    let list = "198.51.100.10:8080:::AT\n198.51.100.11:8080:::AT\n";
+    std::fs::write(&file, list).unwrap();
+    let mut env = base_env(&db);
+    env.push((
+        "KAGE__PROXIES__STATIC_LIST_FILE".to_owned(),
+        file.to_str().unwrap().to_owned(),
+    ));
+    json(&env, &["proxy", "list", "--sync"]).await;
+
+    std::fs::write(&file, "").unwrap();
+    let shown = json(&env, &["proxy", "retire"]).await;
+    assert_eq!(shown["provider"], "static");
+    assert_eq!(shown["proxies"], serde_json::json!([]));
+    let left_out = shown["left_out"].as_str().unwrap();
+    assert!(left_out.contains("left out: 2 proxies"), "{left_out}");
+    let refused = run(&env, &["proxy", "retire", "--confirm", "2"]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    let synced = json(&env, &["proxy", "list", "--sync"]).await;
+    assert_eq!(synced["provider"]["kind"], "static");
+    assert_eq!(synced["sync"]["listed"], 0);
+    assert_eq!(synced["sync"]["suspect"], true);
+    assert_eq!(count(&db, "proxies", "state <> 'retired'").await, 2);
+
+    std::fs::write(&file, list).unwrap();
+    let synced = json(&env, &["proxy", "list", "--sync"]).await;
+    assert_eq!(synced["sync"]["listed"], 2);
+    assert_eq!(synced["sync"]["gone"], 0);
+    assert_eq!(synced["sync"]["added"], 0);
+}
+
+/// F508: a server that starts on an empty list file says so, and takes the
+/// file's first entry at the next sync.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_on_an_empty_list_file_reads_it_again() {
+    let db = TestDb::migrated().await;
+    let echo = Echo::start().await;
+    let proxy = TestProxy::with_exit(2).await;
+    echo.set_geo(loopback(2), GeoFixture::vienna());
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("proxies.txt");
+    std::fs::write(&file, "").unwrap();
+    let mut env = base_env(&db);
+    env.extend(echo_env(&echo));
+    for (name, value) in [
+        (
+            "KAGE__PROXIES__STATIC_LIST_FILE",
+            file.to_str().unwrap().to_owned(),
+        ),
+        ("KAGE__PROXIES__SYNC_INTERVAL", "1s".to_owned()),
+        (
+            "KAGE__ARTIFACTS__DIR",
+            dir.path().join("artifacts").to_str().unwrap().to_owned(),
+        ),
+    ] {
+        env.push((name.to_owned(), value));
+    }
+    let mut server = Server::start(&env);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !server
+        .last_lines()
+        .contains("the declared proxy list names no proxy")
+    {
+        server.must_run();
+        assert!(Instant::now() < deadline, "{}", server.last_lines());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    std::fs::write(&file, proxy.line("AT")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count(&db, "proxies", "provider = 'static'").await == 0 {
+        server.must_run();
+        assert!(Instant::now() < deadline, "{}", server.last_lines());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// F343, F344: `kage proxy retire` shows what no list in force names and
 /// changes nothing until it is told how many; it refuses what a list names,
 /// and is careful with a list that is empty or cannot be read.
