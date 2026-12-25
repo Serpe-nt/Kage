@@ -2326,10 +2326,7 @@ describe('the tab a request runs in (F96)', () => {
       tabs.whileRead = wanders(pages);
       const wild = await navigate(on, site('/a'));
       expect(wild.documents, String(pages)).toHaveLength(MAX_PAGE_DOCUMENTS);
-      expect(wild.documents.slice(0, -2)).toEqual([
-        site('/a'),
-        ...walk(0, MAX_PAGE_DOCUMENTS - 3),
-      ]);
+      expect(wild.documents.slice(0, -2)).toEqual([site('/a'), ...walk(0, MAX_PAGE_DOCUMENTS - 3)]);
       expect(isWords(wild.documents.at(-2)), String(pages)).toBe(true);
       expect(wild.documents.at(-1)).toBe(site(`/q${String(pages - 1)}`));
       expect([wild.documents_truncated, wild.documents_unanswered]).toEqual([true, []]);
@@ -3281,6 +3278,9 @@ describe('the tab a request runs in (F96)', () => {
       },
     );
     const got = events.flatMap((event) => {
+      if (event.type === 'acts') {
+        return [];
+      }
       const result = event.type === 'final' ? event.result : event.capture;
       return result === null
         ? []
@@ -3400,6 +3400,9 @@ describe('the tab a request runs in (F96)', () => {
       (event) => events.push(event),
     );
     const said = events.flatMap((event) => {
+      if (event.type === 'acts') {
+        return [];
+      }
       const result = event.type === 'final' ? event.result : event.capture;
       return result === null ? [] : [result.console.map((entry) => entry.text)];
     });
@@ -3438,6 +3441,9 @@ describe('the tab a request runs in (F96)', () => {
       },
     );
     const got = events.flatMap((event) => {
+      if (event.type === 'acts') {
+        return [];
+      }
       const result = event.type === 'final' ? event.result : event.capture;
       return result === null ? [] : [result.xhr.map((entry) => entry.url)];
     });
@@ -7827,10 +7833,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
       );
     /** Has the tab `one` hold the page whose link a visit clicks. */
     const holds = () =>
-      session.navigate(
-        { url: site('/from'), tab: 'one', wait: { until: 'load' }, capture },
-        env,
-      );
+      session.navigate({ url: site('/from'), tab: 'one', wait: { until: 'load' }, capture }, env);
     /** The browser shows an empty tab in front, and tells of it. */
     const opens = () => {
       tabs.focused = false;

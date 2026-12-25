@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n                   SELECT id FROM jobs WHERE id = $3 AND worker = $4 FOR SHARE\n               ), marked AS (\n                   UPDATE requests SET acted_at = $2\n                   WHERE id = $1 AND acted_at IS NULL AND finished_at IS NULL\n                     AND job_id IS NOT DISTINCT FROM $3\n                     AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM held))\n                   RETURNING id\n               )\n               SELECT EXISTS (SELECT 1 FROM held) AS \"held!\",\n                      EXISTS (SELECT 1 FROM marked) AS \"done!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "done!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "5ce9582136955b74bbe10355fa99ceab7725990ac0311946df4991431214066f"
+}

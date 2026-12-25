@@ -9,13 +9,7 @@ import type {
   ScreenshotOptions,
 } from '@kage/contract';
 
-import {
-  TAB_LEFT,
-  childGrant,
-  movesFocus,
-  withInputGrant,
-  type Human,
-} from '../behavior/index.js';
+import { TAB_LEFT, childGrant, movesFocus, withInputGrant, type Human } from '../behavior/index.js';
 import type { EngineLog } from '../engine.js';
 
 /** Default budget of one step (spec §10.5). */

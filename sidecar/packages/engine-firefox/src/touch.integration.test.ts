@@ -124,6 +124,7 @@ describe('the touch screen of a Windows persona (F62)', { timeout: 180_000 }, ()
         seed: n.toString(16).padStart(64, '0'),
         claimed_os: 'windows',
         languages: ['de-DE', 'de'],
+        generator: 'camoufox-js',
       });
       const document = fingerprint as FingerprintDocument;
       if (generatedOf(document).config['navigator.maxTouchPoints'] === points) {

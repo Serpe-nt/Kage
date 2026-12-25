@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, request_id, n, persona_id, engine, exit, render, started_at, finished_at,\n                    status, final_url, redirects, truncated, outcome, block, timing, seed,\n                    reason, patience_ms\n             FROM attempts WHERE request_id = $1 ORDER BY n",
+  "query": "SELECT id, request_id, n, persona_id, engine, exit, render, started_at, finished_at,\n                    status, final_url, redirects, truncated, outcome, block, timing, seed,\n                    reason, patience_ms, is_final\n             FROM attempts WHERE request_id = $1 ORDER BY n",
   "describe": {
     "columns": [
       {
@@ -211,6 +211,17 @@
             "name": "patience_ms"
           }
         }
+      },
+      {
+        "ordinal": 19,
+        "name": "is_final",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "attempts",
+            "name": "is_final"
+          }
+        }
       }
     ],
     "parameters": {
@@ -237,8 +248,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "9486db112d890ac2eaf0c5e0e69c43223e8da8ac69f30efdef0d98d1af81459f"
+  "hash": "6c3e427ee77191e321d522842920981acd9d60b163b50f5391526eb16e3da7ab"
 }

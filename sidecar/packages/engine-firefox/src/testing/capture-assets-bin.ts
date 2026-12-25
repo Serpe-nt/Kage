@@ -522,8 +522,10 @@ const visits = (rounds[0] ?? []).map(({ site, page, again }, index) => {
   }
   const asked = [...requests.keys()];
   const about = SITES[site];
-  const never = about === undefined ? [] : expected(page, about).filter((one) => !asked.includes(one));
-  const list = (lines: readonly string[]) => `[\n${lines.map((line) => `   ${line}`).join(',\n')}\n  ]`;
+  const never =
+    about === undefined ? [] : expected(page, about).filter((one) => !asked.includes(one));
+  const list = (lines: readonly string[]) =>
+    `[\n${lines.map((line) => `   ${line}`).join(',\n')}\n  ]`;
   return `{
   "site": ${JSON.stringify(site)}, "page": ${JSON.stringify(page)}, "again": ${String(again)},
   "never_asked": ${JSON.stringify(never)},

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,\n                    last_request_at, last_outcome, block_count_24h, block_window_started_at\n             FROM persona_domain_state WHERE persona_id = $1 AND domain = $2 FOR UPDATE",
+  "query": "SELECT persona_id, domain, cooldown_until, requests_today, counter_day,\n                    last_request_at, last_outcome, block_count_24h, block_window_started_at,\n                    led_by\n             FROM persona_domain_state WHERE persona_id = $1 AND domain = $2",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "block_window_started_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "led_by",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "persona_domain_state",
+            "name": "led_by"
+          }
+        }
       }
     ],
     "parameters": {
@@ -118,8 +129,9 @@
       true,
       true,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "0ee95e059abd8cdb0c19bd19eb9adac16848e3b136e117e756302c9d2d97fe46"
+  "hash": "25c93ff942152603cd9d7ef23235545065496905dfaa5a6e968c42f6a5438bf9"
 }
