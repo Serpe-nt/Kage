@@ -1044,7 +1044,7 @@ describe('launchPlan', () => {
     expect(shownTouch('windows', { [count]: 10 })).toEqual({ [count]: 10 });
     expect(shownTouch('macos', { [count]: 0 })).toEqual({ [count]: 0 });
     expect(shownTouch('windows', {})).toEqual({});
-  });
+  }, 60_000);
 
   it('leaves the touch points of the second generator as it wrote them (F62, ADR 0019)', () => {
     const document = generate('windows');

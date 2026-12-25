@@ -130,7 +130,7 @@ fn the_constants_are_the_documents() {
         by_id("upgrade_persona"),
         Some(("POST", "/v1/personas/upgrade"))
     );
-    assert_eq!(OPERATIONS.len(), 11);
+    assert_eq!(OPERATIONS.len(), 12);
 }
 
 #[test]
