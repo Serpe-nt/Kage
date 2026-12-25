@@ -1,0 +1,87 @@
+name: measure
+
+# Never merged. It finds out which change keeps Firefox from making a letter
+# of a dead key and the next one, and tries what may cure it. Kage's own pages on the runner itself, no site. A runner is
+# noisy: every way is taken in turn on one machine, round after round.
+# tests/measure/ has the tools; the rows are in the artifacts.
+
+on:
+  push:
+    branches: [claude/measure-ff-fixes]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure
+  cancel-in-progress: true
+
+env:
+  # Main, where the dead keys compose.
+  MAIN: bb20d3829b92ff1387dc761ece806d0fc8922270
+
+jobs:
+  compose:
+    name: dead keys, ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: scripts/apt.sh xdotool x11-utils
+      - name: Main beside it, with the browser it had
+        run: |
+          tests/measure/tree.sh "${MAIN}" ../before
+          tests/measure/earlier-firefox.sh ../before
+        env:
+          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
+      - name: Build the sidecar with the hooks
+        run: |
+          node tests/measure/hooks.mjs .
+          cd sidecar && pnpm run build
+      - run: mkdir -p measured
+      - name: This commit, in every way
+        run: tests/measure/run.sh . firefox compose after
+        env:
+          MEASURE_WHAT: ',silent,nothing,unnamed,plan,silent-plan,again,later,first,early'
+          MEASURE_NUMBER: 4
+      - name: Main
+        if: ${{ !cancelled() }}
+        run: tests/measure/run.sh ../before firefox compose before
+        env:
+          MEASURE_WHAT: ''
+          MEASURE_NUMBER: 5
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: python3 tests/measure/compare.py measured/rows.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rows-compose-${{ matrix.part }}
+          path: measured/
+
+  print:
+    name: prints of a page that went
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: The tests that were put right
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project print
+          --testNamePattern "has the paper|image-busy|receipt-meanwhile|after its tab closed|after it went|counts out"
