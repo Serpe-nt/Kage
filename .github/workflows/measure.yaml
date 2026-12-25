@@ -1,0 +1,71 @@
+name: measure
+
+# Never merged. What a page reads of its window at its first script (F505), and
+# what comes of the windows it opens and moves (F506): in the stock Chrome with
+# an ordinary window manager, on a bare display and on Kage's, and in Kage. All
+# of it runs without a network: the test's own proxy on the runner answers for
+# the only two hosts there are. The window managers are Ubuntu's packages.
+# tests/measure/ has the tools; the rows are in the artifacts.
+
+on:
+  push:
+    branches: [claude/measure-windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-windows
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      # One browser's failure says nothing about another's.
+      fail-fast: false
+      matrix:
+        include:
+          - name: chromium-person
+            engine: chromium
+            ways: person-mutter person-xfwm4 person-wayland bare
+          - name: chromium-display
+            engine: chromium
+            ways: desktop switches build placed
+          - name: chromium-kage
+            engine: chromium
+            ways: kage kage-placed
+          - name: firefox
+            engine: firefox
+            ways: kage build build-mutter build-xfwm4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Install the window managers
+        run: |
+          scripts/apt.sh mutter xfwm4 xfconf dbus-daemon python3-xlib x11-utils x11-xkb-utils
+          dpkg-query --show mutter xfwm4
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: Measure
+        env:
+          ENGINE: ${{ matrix.engine }}
+          WAYS: ${{ matrix.ways }}
+        run: |
+          read -ra ways <<< "${WAYS}"
+          tests/measure/run.sh "${ENGINE}" "${ways[@]}"
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: node tests/measure/compare.mjs measured/rows.jsonl | tee measured/compared.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rows-windows-${{ matrix.name }}
+          path: measured/
+          if-no-files-found: ignore
