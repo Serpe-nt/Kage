@@ -342,6 +342,19 @@ describe('launchPlan', () => {
       preferences: {
         intl: { accept_languages: 'de-DE,de,en-US,en', selected_languages: 'de-DE,de,en-US,en' },
         webrtc: { ip_handling_policy: WEBRTC_POLICY },
+        browser: {
+          window_placement: {
+            left: 0,
+            top: 32,
+            right: 1920,
+            bottom: 1080,
+            maximized: false,
+            work_area_left: 0,
+            work_area_top: 32,
+            work_area_right: 1920,
+            work_area_bottom: 1080,
+          },
+        },
       },
       proxy: {
         server: 'http://203.0.113.10:6540',
@@ -354,8 +367,6 @@ describe('launchPlan', () => {
     });
     expect(plan.args).toEqual([
       ...KAGE_SWITCHES,
-      '--window-position=0,32',
-      '--window-size=1920,1048',
       '--lang=de-DE',
       '--use-gl=angle',
       '--use-angle=gl',
@@ -437,6 +448,9 @@ describe('launchPlan', () => {
         '--disable-blink-features',
         '--enable-automation',
         '--proxy-server',
+        // Chrome gives these to every window a page opens (F506).
+        '--window-position',
+        '--window-size',
       ]) {
         expect(args.some((argument) => argument.startsWith(forbidden))).toBe(false);
       }
@@ -447,11 +461,11 @@ describe('launchPlan', () => {
       '--disable-blink-features=AutomationControlled',
     ]);
     const own = KAGE_SWITCHES.length;
-    expect(launchPlan(document, request, { ...host, gl: 'none' }).args).toHaveLength(own + 3);
+    expect(launchPlan(document, request, { ...host, gl: 'none' }).args).toHaveLength(own + 1);
     expect(launchPlan(document, request, { ...host, gl: 'swiftshader' }).args).toContain(
       '--enable-unsafe-swiftshader',
     );
-    expect(launchPlan(document, request, { ...host, gl: 'host' }).args).toHaveLength(own + 3);
+    expect(launchPlan(document, request, { ...host, gl: 'host' }).args).toHaveLength(own + 1);
   });
 
   it("gives the persona as many CPUs as its fingerprint says, at most the host's", () => {
@@ -519,6 +533,12 @@ describe('launchPlan', () => {
       height: 1080 - PANEL_HEIGHT,
     });
     expect(plan.workArea).toEqual({ x: 0, y: 64, width: 3840, height: 2160 - 64 });
+    // Chrome counts its window in CSS pixels.
+    expect(plan.preferences.browser.window_placement).toMatchObject({
+      top: PANEL_HEIGHT,
+      right: 1920,
+      bottom: 1080,
+    });
   });
 });
 
@@ -526,6 +546,19 @@ describe('profile preferences', () => {
   const preferences = {
     intl: { accept_languages: 'de-DE,de', selected_languages: 'de-DE,de' },
     webrtc: { ip_handling_policy: WEBRTC_POLICY },
+    browser: {
+      window_placement: {
+        left: 0,
+        top: 32,
+        right: 1600,
+        bottom: 900,
+        maximized: false,
+        work_area_left: 0,
+        work_area_top: 32,
+        work_area_right: 1600,
+        work_area_bottom: 900,
+      },
+    },
   };
 
   it("merges only Kage's keys and keeps what the profile accrued", () => {
@@ -533,6 +566,8 @@ describe('profile preferences', () => {
       intl: { accept_languages: 'en-US', charset_default: 'utf-8' },
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: 'not an object',
+      // Where Chrome's window was as it ended.
+      browser: { has_seen_welcome_page: true, window_placement: { left: 7, top: 99 } },
     };
     expect(mergePreferences(existing, preferences)).toEqual({
       intl: {
@@ -542,6 +577,7 @@ describe('profile preferences', () => {
       },
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
+      browser: { has_seen_welcome_page: true, ...preferences.browser },
     });
     expect(mergePreferences(null, { a: 1 })).toEqual({ a: 1 });
     expect(mergePreferences([1], { a: { b: 2 } })).toEqual({ a: { b: 2 } });
@@ -565,8 +601,8 @@ describe('profile preferences', () => {
     );
     await prepareProfile(root, preferences);
     expect(JSON.parse(await readFile(paths.preferences, 'utf8'))).toEqual({
-      browser: { has_seen_welcome_page: true },
       ...preferences,
+      browser: { has_seen_welcome_page: true, ...preferences.browser },
     });
     await writeFile(paths.preferences, '{ not json');
     await prepareProfile(root, preferences);
