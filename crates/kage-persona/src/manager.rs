@@ -154,6 +154,9 @@ pub(crate) struct Memory {
     /// The engines whose sidecar last said that it speaks another contract
     /// than Kage, with the version it named.
     other_contracts: HashMap<Engine, String>,
+    /// The engines whose sidecar last ran another browser major than the
+    /// configured one, with the major it ran.
+    other_majors: HashMap<Engine, u32>,
     /// Until when a persona's warm-up waits because its sidecar refused the
     /// visit as an invalid request (F310).
     pub(crate) warmup_waits: HashMap<PersonaId, DateTime<Utc>>,
@@ -1226,7 +1229,10 @@ impl PersonaManager {
         // Asked again at the next sweep: one that is not there is no news.
         let sidecar = self.sidecars.of(engine).clone().with_connect_retries(0);
         let speaks = match tokio::time::timeout(CONTRACT_PATIENCE, sidecar.health()).await {
-            Ok(Ok(_)) => None,
+            Ok(Ok(health)) => {
+                self.note_browser(engine, health.browser_version.as_deref());
+                None
+            }
             Ok(Err(BrowserError::OtherContract { sidecar })) => Some(sidecar),
             Ok(Err(_)) | Err(_) => return,
         };
@@ -1251,6 +1257,37 @@ impl PersonaManager {
                 "the sidecar speaks Kage's contract again"
             ),
             _ => {}
+        }
+    }
+
+    /// Warns when an engine's sidecar runs another browser major than the
+    /// configured one: once, and again when it runs a third. Nothing is
+    /// refused for it here; no persona is generated or moved to that major
+    /// ([`Self::upgrade_browser`]).
+    fn note_browser(&self, engine: Engine, version: Option<&str>) {
+        let runs = version
+            .and_then(|version| version.split('.').next())
+            .and_then(|major| major.parse::<u32>().ok());
+        let configured = self.config.engines.browser_major(engine);
+        let (Some(runs), Some(configured)) = (runs, configured) else {
+            return;
+        };
+        let news = {
+            let majors = &mut self.memory().other_majors;
+            if runs == configured {
+                majors.remove(&engine);
+                false
+            } else {
+                majors.insert(engine, runs) != Some(runs)
+            }
+        };
+        if news {
+            tracing::warn!(
+                engine = engine.as_str(),
+                sidecar_major = runs,
+                configured_major = configured,
+                "the sidecar runs another browser major than engines.<engine>.browser_major names"
+            );
         }
     }
 
