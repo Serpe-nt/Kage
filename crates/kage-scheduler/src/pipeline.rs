@@ -200,8 +200,9 @@ pub struct FetchOrder {
     /// that read a crawl's sitemaps is not the one that reads its pages.
     /// A pinned fetch has its persona whatever this says.
     pub exclude: Vec<PersonaId>,
-    /// The `deny` patterns of the crawl the fetch is a page or a sitemap of: a redirect
-    /// to an address they name is not followed, or its page not kept (F53).
+    /// The `deny` patterns of the crawl the fetch is a page or a sitemap
+    /// of: a redirect to an address they name is not followed, or its page
+    /// not kept (F53).
     /// The address asked for is the crawl's to judge.
     pub deny: Option<Arc<DenyRules>>,
     /// The fetch is the site's scout's: it asks for what no reader asks
