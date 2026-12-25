@@ -3704,6 +3704,12 @@ What the lanes found beside their work (2026-12-23):
 - **F492 (low, by reading, open):** a sitemap whose fetch the server's stop cut
   off is asked for again under a new request, and the old one probably stays
   open in the database.
+- **F493 (low, open):** level 1 gives every request of a connection the
+  HTTP/2 weight of a navigation (42). The pinned Firefox gives 22 to
+  stylesheets, scripts, the icon and `fetch()`, and 42, 32 or 12 by
+  `fetchpriority` and preload (recorded with F489). The HTTP library takes
+  one weight for each connection: a patch of it, in a pull request of its
+  own.
 
 ---
 
