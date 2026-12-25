@@ -3680,6 +3680,39 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
   });
 
+  it('is none where a Tab left the page for good: the flow ends there, and the next request has a fresh one', async () => {
+    const { session: on, tabs, driver } = session();
+    const pressed: string[] = [];
+    const device = await driver.openInput();
+    driver.openInput = () =>
+      Promise.resolve({
+        ...device,
+        // The way back does not bring the page its focus.
+        keyDown: (down: string) => {
+          pressed.push(down);
+          tabs.focused = false;
+          return Promise.resolve();
+        },
+        keyUp: () => Promise.resolve(),
+      });
+    const freshPage = driver.freshPage.bind(driver);
+    driver.freshPage = async () => {
+      await freshPage();
+      tabs.focused = true;
+    };
+    const run = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'press', key: 'Tab' },
+      { action: 'press', key: 'a' },
+    ]);
+    expect(run.steps.map((step) => step.error)).toEqual([null, '`Tab` left the page']);
+    expect(pressed).toEqual(['Tab', 'Shift', 'Tab']);
+    expect([run.final.ok, tabs.fresh]).toEqual([false, 0]);
+    const next = await flow(on, [{ action: 'goto', url: site('/a') }]);
+    expect([next.final.ok, tabs.fresh, tabs.focused]).toEqual([true, 1, true]);
+    expect(pressed).toHaveLength(3);
+  });
+
   it('has nothing to do with a Tab after which a page the driver does not hold has not the focus: something else had it before', async () => {
     const { session: on, tabs, driver } = session();
     const acts: string[] = [];

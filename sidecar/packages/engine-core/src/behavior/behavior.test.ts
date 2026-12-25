@@ -2083,6 +2083,18 @@ describe('a Tab that leaves the page', () => {
     expect(before.pressed()).toEqual(['Tab']);
   });
 
+  it('goes back once: a page that has not the keys then either is given no more', async () => {
+    for (const act of ['press', 'type'] as const) {
+      const { human, pressed, state, held, away } = page(0);
+      // Two `Tab`s from the page, not one.
+      state.at = 1;
+      const acted = act === 'press' ? human.press('Tab') : human.type('\tb', { typos: false });
+      await expect(acted, act).rejects.toMatchObject({ reason: 'tab_left', message: TAB_LEFT });
+      expect(pressed(), act).toEqual(['Tab', 'Shift', 'Tab']);
+      expect([away(), held.size], act).toEqual([true, 0]);
+    }
+  });
+
   it('takes no page for left that something came in front of', async () => {
     const { human, pressed } = page(0, true);
     await human.press('Tab').catch(() => undefined);
