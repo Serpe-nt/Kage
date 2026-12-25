@@ -5,15 +5,15 @@
 #
 # Only kage publishes a port. Images built from this repository are tagged
 # :dev; a release records the digests of the images it pushed here. Those
-# of 2.2.0, signed and attested by the release workflow (docs/runbooks/
+# of 2.2.1, signed and attested by the release workflow (docs/runbooks/
 # repo.md, Releases, says how to verify them), run without building kage
 # or the Chromium sidecar; the Firefox sidecar is not published (docs/adr/
 # 0008) and is built from the same tag:
 #
-#   git checkout v2.2.0 && scripts/dev-secrets.sh
+#   git checkout v2.2.1 && scripts/dev-secrets.sh
 #   docker compose --file deploy/compose.yaml build browser-firefox
-#   export KAGE_IMAGE=ghcr.io/serpe-nt/kage@sha256:b641d1317305122d0db661863dcdff0217a10e127f4910696bcd862bdbd01a8e
-#   export KAGE_BROWSER_CHROMIUM_IMAGE=ghcr.io/serpe-nt/kage-browser-chromium@sha256:cb58ffccdd193688aded5f37eed6765d57c353dd8e1eabb75c6bad32817b61d5
+#   export KAGE_IMAGE=ghcr.io/serpe-nt/kage@sha256:a68b4b09d12cdaa1c87ddd288ef43e0291aa7289a188a6810ff32279b323bc09
+#   export KAGE_BROWSER_CHROMIUM_IMAGE=ghcr.io/serpe-nt/kage-browser-chromium@sha256:76567e4d7be52f4232878c9429d523962ca13ab712dd8509750b8ce4af1e3c51
 #   docker compose --file deploy/compose.yaml up --detach --wait
 #
 # Two networks: `default`, where kage meets Postgres and has its way out to
