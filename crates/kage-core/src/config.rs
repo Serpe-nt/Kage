@@ -583,14 +583,17 @@ impl Config {
                 (None, Some(path)) => Some(read_secret_file(spec.env, &path)?),
                 (None, None) => None,
             };
-            // An empty secret is a mistake, not a value.
-            match value.filter(|value| !value.is_empty()) {
+            // The declared list is read again from its file at every sync
+            // (ADR 0013), so its path is kept.
+            if spec.key == "proxies.static_list" {
+                static_list_file = path;
+            }
+            // An empty secret is a mistake, not a value. A file named for
+            // the declared list is one all the same, with no entry in it:
+            // without it its proxies would be a former provider's (F508).
+            let declared = spec.key == "proxies.static_list" && static_list_file.is_some();
+            match value.filter(|value| declared || !value.is_empty()) {
                 Some(value) => {
-                    // The declared list is read again from its file at
-                    // every sync (ADR 0013), so its path is kept.
-                    if spec.key == "proxies.static_list" {
-                        static_list_file = path;
-                    }
                     from_env.push((spec.key.to_owned(), named));
                     figment = figment.merge((spec.key, value));
                 }
@@ -1357,6 +1360,52 @@ urls:
             Err(ConfigError::MissingSecrets(names)) if names == ["KAGE__PROXIES__STATIC_LIST"]
         ));
         assert!(invalid(Config::load(None, with(&[choose("rotating")]))).contains("provider"));
+    }
+
+    /// F508: a file that was named is a declared list, whatever is in it.
+    #[test]
+    fn a_list_file_without_an_entry_is_a_declared_list() {
+        let dir = TempDir::new().unwrap();
+        for text in ["", "\n", " \n\n", "# none yet\n"] {
+            let file = write(&dir, "proxies.txt", text);
+            let named = ("KAGE__PROXIES__STATIC_LIST_FILE", file.to_str().unwrap());
+            let sources = (
+                "KAGE__LIST_URL__SOURCES",
+                "sources: [{name: a, url: 'https://vendor.example/hidden'}]",
+            );
+            for extra in [
+                vec![named],
+                vec![named, ("KAGE__PROXIES__STATIC_LIST", "")],
+                vec![named, ("KAGE__PROXIES__PROVIDER", "static")],
+                vec![named, sources],
+            ] {
+                let config = Config::load(None, with(&extra)).unwrap();
+
+                assert_eq!(
+                    config.proxy_provider(),
+                    ResolvedProvider::Static,
+                    "{text:?}"
+                );
+                assert_eq!(
+                    config.proxies.static_list_file.as_deref(),
+                    Some(file.as_path())
+                );
+                let list = config.proxies.static_list.as_ref().unwrap();
+                assert_eq!(StaticProxy::parse_list(list.expose()).unwrap().len(), 0);
+            }
+        }
+
+        // An empty variable is not set, as compose passes it, and an empty
+        // file of another secret is no value.
+        let unset = Config::load(None, with(&[("KAGE__PROXIES__STATIC_LIST", "")])).unwrap();
+        assert_eq!(unset.proxy_provider(), ResolvedProvider::None);
+        let empty = write(&dir, "key.txt", "\n");
+        let no_key = Config::load(
+            None,
+            with(&[("KAGE__WEBSHARE__API_KEY_FILE", empty.to_str().unwrap())]),
+        )
+        .unwrap();
+        assert_eq!(no_key.proxy_provider(), ResolvedProvider::None);
     }
 
     #[test]

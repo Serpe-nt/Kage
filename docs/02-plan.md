@@ -3803,6 +3803,14 @@ What the lanes found beside their work (2026-12-23):
   go before the window's page was told its place. The fix holds the window
   until its page has answered, and is measured again first: where that page
   answers late, the page that opened it may be held too long.
+- **F508 (medium, measured, fixed):** a declared list's file that was cut to
+  nothing counted as no list. A command then had no provider, and `kage proxy
+  retire`, new in 3.0.0, offered every live proxy with its persona as a former
+  provider's; with `--confirm` they ended for good. A server that started on
+  such a file never read it again. A file the operator names is a declared list
+  now, whatever is in it: nothing is retired on an empty one's word, the start
+  and `kage config check` say that it names no proxy, and the next sync reads
+  it again. An empty variable is still not set.
 
 ---
 
