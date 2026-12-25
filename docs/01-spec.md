@@ -3942,7 +3942,7 @@ counts it as `failed`. The job's `crawl` counts what it discovered,
 fetched, failed, skipped by reason, found repeated, how its pages were
 reached, its sitemaps, and why it
 stopped reading (`completed`,
-`max_pages`, `cancelled`, `expired`). Cancel, pause, deadline and
+`max_pages`, `cancelled`, `expired`, `failed`). Cancel, pause, deadline and
 idempotency are a batch's (§16.6); a cancel finishes the page that is
 being read and asks for no other.
 
@@ -5343,7 +5343,10 @@ refused, F208, `unresolved`, `address_denied`, `transport`); every attempt is a 
 (`webhook_attempts`), which the log reads (jobs-10). An answer that shows
 the job before its end does not list the event of that end (F404), nor does
 it say why a crawl stopped reading: `crawl.ended` is null until the job has
-ended (F419). What waits survives a
+ended (F419). It is `failed` for a crawl that could not go on (its key was
+disabled, it lost its workers again and again, or it could not be taken up),
+and the job's `error` says why (F502); one that had stopped reading by itself
+before that keeps its own reason. What waits survives a
 restart.
 
 **Retention.** A finished job, its items, their requests, results and

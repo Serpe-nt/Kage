@@ -1443,7 +1443,8 @@ async fn a_crawl_that_expires_with_pages_left_does_not_succeed() {
 }
 
 /// F360: a crawl whose key was disabled may have had more to read, so that it
-/// is `partial` when all it read succeeded. A batch has an item for each of
+/// is `partial` when all it read succeeded, and says that it `failed`, though
+/// it had not begun to read (F502). A batch has an item for each of
 /// its pages: when they all succeeded, so did it, whatever its key.
 #[tokio::test]
 async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole() {
@@ -1496,6 +1497,12 @@ async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole()
             Some((state.to_owned(), Some("key_disabled".to_owned())))
         );
     }
+    let ended: Option<String> =
+        sqlx::query_scalar("SELECT crawl #>> '{progress,ended}' FROM jobs WHERE kind = 'crawl'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(ended.as_deref(), Some("failed"));
     work.stop().await;
     api.shut_down().await;
 }
@@ -3894,9 +3901,9 @@ async fn a_sitemaps_request_that_could_not_be_ended_ends_at_the_next_claim() {
     api.shut_down().await;
 }
 
-/// F494, F499: a crawl that is ended as a whole while a sitemap of it waits
-/// ends the file's request with its own reason, asks for nothing, and does not
-/// show the file as waiting.
+/// F494, F499, F502: a crawl that is ended as a whole while a sitemap of it
+/// waits ends the file's request with its own reason, asks for nothing, does
+/// not show the file as waiting, and says that it failed.
 #[tokio::test]
 async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
     for (how, change) in [
@@ -3956,6 +3963,12 @@ async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
                 .await
                 .unwrap();
         assert_eq!(shown.as_deref(), Some("not_read"), "{how}");
+        let shown: Option<String> =
+            sqlx::query_scalar("SELECT crawl #>> '{progress,ended}' FROM jobs")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(shown.as_deref(), Some("failed"), "{how}");
         assert_eq!(asked(&api).await, [""; 0], "{how}");
         work.stop().await;
         api.shut_down().await;

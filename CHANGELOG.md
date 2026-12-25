@@ -377,6 +377,9 @@ version's date is the day, in UTC, its tag was made.
   where the server was killed before the page's result was written.
 - **A crawl that fails as a whole shows no sitemap as `waiting` (F499).** Those
   it never read are `not_read`, as in a crawl that is cancelled.
+- **A crawl that could not go on says so (F502).** Its `crawl.ended` stayed
+  null after the job had ended. It is `failed` now, a new value of the field,
+  and the job's `error` says why: its key was disabled, for example.
 - **A sitemap that waited and was then cut by a kill counts as two pages
   (F500).** It was asked for twice and counted once.
 - **The request of a sitemap that the server's stop cut off ends (F492).** The
