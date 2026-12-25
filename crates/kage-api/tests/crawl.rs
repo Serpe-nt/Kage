@@ -3599,6 +3599,187 @@ async fn a_sitemap_is_not_asked_for_again_before_its_cut_request_ended() {
     api.shut_down().await;
 }
 
+/// F494: the server is killed while it asks for a sitemap the first time. The
+/// next one ends the request, and asks for the file anew, once; or, where the
+/// crawl is over, ends it with what ended the crawl.
+#[tokio::test]
+async fn the_request_of_a_sitemap_whose_server_was_killed_ends() {
+    for (left, reason) in [
+        ("lost_leases = 1", "interrupted"),
+        ("lost_leases = 5", "worker_lost"),
+    ] {
+        let mut api = Api::start_with(3, 149, FAST, quick).await;
+        let site = [leaf("/", &[]), leaf("/listed", &[])];
+        serve(&api, &site, Duration::ZERO).await;
+        list_one(&api, Duration::from_mins(1)).await;
+        let scopes = [Scope::Jobs, Scope::Crawl];
+        let (key, token) = api.key_with(&scopes, common::ROOMY).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+            "defaults": { "level": 0 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        for _ in 0..600 {
+            if !asked(&api).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+        work.kill().await;
+        assert_eq!(sitemap_requests(&api).await, [(true, 0, None, None)]);
+        let over = format!("UPDATE jobs SET {left}, lease_until = now() - interval '1 hour'");
+        sqlx::query(sqlx::AssertSqlSafe(over))
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        let said = |outcome: &str| Some(outcome.to_owned());
+        let cut = (false, 0, said("provider_error"), said(reason));
+        let mut asked = asked(&api).await;
+        asked.sort();
+        if reason == "worker_lost" {
+            assert_eq!(done["error"], reason, "{done}");
+            assert_eq!(sitemap_requests(&api).await, [cut], "{done}");
+            assert_eq!(asked, ["/sitemap.xml"], "{done}");
+        } else {
+            assert_eq!(done["state"], "succeeded", "{done}");
+            assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
+            let read = (false, 1, said("ok"), None);
+            assert_eq!(sitemap_requests(&api).await, [cut, read], "{done}");
+            // Two visits to the file, two pages of the day.
+            assert_eq!(requests_of(&api, key).await, 4);
+            let expected = ["/", "/listed", "/sitemap.xml", "/sitemap.xml"];
+            assert_eq!(asked, expected, "{done}");
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F494: where the database is away as the request of a sitemap that nobody
+/// asks for any more is to end, the crawl's next claim ends it.
+#[tokio::test]
+async fn a_sitemaps_request_that_could_not_be_ended_ends_at_the_next_claim() {
+    let mut api = Api::start_with(3, 149, FAST, |config| {
+        quick(config);
+        config.security.resolve_on_host = true;
+    })
+    .await;
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_hours(1),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+    blocked.await.unwrap();
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let waits = |job: &Value| job["paused"]["reason"] == "domain_paused" || ended(job);
+    let paused = api.job_until(&token, &id, waits).await;
+    assert_eq!(paused["state"], "paused", "{paused}");
+    // The file's address is refused from now on, and no result is written.
+    api.lab.names.moved.lock().unwrap().push(SITE.to_owned());
+    let pool = api.lab.store().pool().clone();
+    let again = "UPDATE jobs SET paused_until = now() - interval '1 second'";
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '40001'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON results FOR EACH ROW EXECUTE FUNCTION refuse()",
+        again,
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let given_back = |job: &Value| ended(job) || job["paused"]["reason"] == "error";
+    let cut = api.job_until(&token, &id, given_back).await;
+    assert_eq!(cut["state"], "paused", "{cut}");
+    assert_eq!(cut["crawl"]["sitemaps"][0]["state"], "failed", "{cut}");
+    assert_eq!(sitemap_requests(&api).await, [(true, 0, None, None)]);
+    for statement in ["DROP TRIGGER refuse ON results", again] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let done = api.job_until(&token, &id, ended).await;
+    let said = |word: &str| Some(word.to_owned());
+    let over = (false, 0, said("provider_error"), said("interrupted"));
+    assert_eq!(sitemap_requests(&api).await, [over], "{done}");
+    assert_eq!(asked(&api).await, [""; 0], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F494: a crawl that is ended as a whole while a sitemap of it waits ends the
+/// file's request with its own reason, and asks for nothing.
+#[tokio::test]
+async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
+    for (how, change) in [
+        ("disabled", "UPDATE api_keys SET disabled_at = now()"),
+        ("lost", "UPDATE jobs SET lost_leases = 5"),
+        (
+            "unreadable",
+            "UPDATE jobs SET spec = jsonb_set(spec, '{seeds}', '[]')",
+        ),
+    ] {
+        let mut api = Api::start_with(3, 149, FAST, quick).await;
+        let rules = BreakerRules {
+            threshold: 1,
+            pause: Duration::from_hours(1),
+            max_pause: Duration::from_hours(6),
+            trial_timeout: Duration::from_mins(10),
+        };
+        let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+        blocked.await.unwrap();
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+            "defaults": { "level": 0 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let waits = |job: &Value| job["paused"]["reason"] == "domain_paused" || ended(job);
+        let paused = api.job_until(&token, &id, waits).await;
+        assert_eq!(paused["state"], "paused", "{how}: {paused}");
+        assert_eq!(sitemap_requests(&api).await, [(true, 0, None, None)]);
+        let pool = api.lab.store().pool().clone();
+        let again = "UPDATE jobs SET paused_until = now() - interval '1 second'";
+        for change in [change, again] {
+            sqlx::query(change).execute(&pool).await.unwrap();
+        }
+        // Not through the API: its key may be disabled.
+        let mut error: Option<String> = None;
+        for _ in 0..600 {
+            error = sqlx::query_scalar("SELECT error FROM jobs WHERE finished_at IS NOT NULL")
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+                .flatten();
+            if error.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(error.is_some(), "{how}: the crawl did not end as a whole");
+        let ended = (false, 0, Some("provider_error".to_owned()), error);
+        assert_eq!(sitemap_requests(&api).await, [ended], "{how}");
+        assert_eq!(asked(&api).await, [""; 0], "{how}");
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// F492: a sitemap was read by way of another site and its result could not be
 /// written. Its request ends before the next one, and its scout is counted as
 /// no reader of that other site.

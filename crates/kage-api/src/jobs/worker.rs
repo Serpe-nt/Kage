@@ -376,7 +376,7 @@ enum Next {
     /// It ends it, before it asks any site: the job is cancelled or past its
     /// deadline, its key is disabled, its crawl cannot be begun, the page is
     /// one the crawl has recorded as failed, or the request is a sitemap's
-    /// that was cut.
+    /// that was cut or that nobody asks for.
     Ends,
     /// It may ask the request's site again.
     Asks,
@@ -1018,11 +1018,12 @@ impl Work {
     /// the request it was put off with, goes on. When an attempt of that one is
     /// stored already (it was cut, or its result was not taken), the site is asked
     /// anew, by a request that counts as well: a sitemap's has one attempt
-    /// (F468). The old one, which asked as `spec` says, ends first (F492).
-    /// `Err` with why it waits.
+    /// (F468): `new`, which its crawl has written down (F494). The old one,
+    /// which asked as `spec` says, ends first (F492). `Err` with why it waits.
     async fn sitemap_request(
         &self,
         put_off: Option<RequestId>,
+        new: RequestId,
         spec: &Value,
     ) -> Result<(RequestId, Option<Vec<kage_core::domain::Attempt>>), ItemEnd> {
         if let Some(request) = put_off {
@@ -1051,7 +1052,7 @@ impl Work {
             }
         }
         self.spend_page().await?;
-        Ok((RequestId::new(), None))
+        Ok((new, None))
     }
 
     /// What an item comes to whose request was found under way elsewhere:
@@ -2049,6 +2050,9 @@ impl Runner {
             self.finish_items(&ends, Some(reason)).await?;
             self.finalize(Some(reason)).await?;
             return Ok(());
+        }
+        if self.job.kind == JobKind::Crawl {
+            self.end_stored_sitemaps(reason).await?;
         }
         self.end_queued(JobItemState::Failed, reason, &HashMap::new())
             .await?;

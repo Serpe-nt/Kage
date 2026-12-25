@@ -3713,11 +3713,12 @@ What the lanes found beside their work (2026-12-23):
   `fetchpriority` and preload (recorded with F489). The HTTP library takes
   one weight for each connection: a patch of it, in a pull request of its
   own.
-- **F494 (low, by reading, open):** the request of a sitemap stays open in the
+- **F494 (low, open, fix written):** the request of a sitemap stayed open in the
   database in three rarer cases: the server is killed during the file's first
   fetch, since the crawl has not written down which request it is; the crawl
   ends while the file waits, because its key was disabled or it lost its
-  workers; and the fetch fails inside Kage, for example by a panic.
+  workers; and the fetch fails inside Kage, for example by a panic. It ends in
+  each of them now: as `interrupted`, with the crawl's reason, as `internal`.
 - **F495 (low, measured, open):** the time zones Kage reckons with are of 2025
   (`chrono-tz` 0.10.4, data 2025b), and 15 zones are kept otherwise by now:
   western and central Canada keeps its summer time all year since November
