@@ -127,7 +127,7 @@ a pull request of its own; the decision below is as amended.
    every variable that would make btls-sys take another BoringSSL (a
    prebuilt library, or a name it reads before this one). Every recipe that
    compiles Rust derives the tree first, as does the image build, and
-   `scripts/boringssl-source.test.mjs` holds them to it. `just deny`
+   `scripts/patched-crates.test.mjs` holds them to it. `just deny`
    derives it afresh and compares it, file by file, with a tree already
    derived in that checkout.
 5. **The gate holds it.** The fingerprint gate requires the capture's
@@ -140,6 +140,47 @@ a pull request of its own; the decision below is as amended.
    compared by the exact length only for a Firefox profile; for a browser
    that draws the length, the captured and the sent one must both be among
    the four.
+
+### Amendment, 2026-12-25 (F493): http2, for the weight of a request
+
+Status of the amendment: accepted on 2026-12-25 by the session that plans
+3.0.0, because the pinned browser's own value is the more human one. The owner
+was told of it and has not reviewed it yet.
+
+http2 0.5.20 writes one priority into the `HEADERS` frame of every request
+of a connection. Firefox 156 gives a request the weight of what it asks for
+(`tests/fixtures/http-assets/firefox-156.json`, on no stream and not
+exclusive in every case):
+
+| Request | Weight |
+|---|---|
+| Navigation; stylesheet with `fetchpriority="high"`; preload of a stylesheet, a script or a module | 42 |
+| Script with `fetchpriority="high"` | 32 |
+| Other stylesheets and scripts, the icon, `fetch()`, `XMLHttpRequest` | 22 |
+| Script with `fetchpriority="low"` | 12 |
+
+`patches/http2/request-priority.patch` lets a request carry its own priority
+in its extensions and leaves one that carries none as it was. wreq and
+wreq-proto hand the extensions on already, so that http2 is the only crate
+patched. Only `firefox_156` attaches one (`Identity::weight`); Chrome's
+profiles and those of wreq-util never do, and a test compares the frames
+Chrome's profile writes for a navigation and a `fetch()`, byte for byte, with
+those recorded from the published http2 (`tests/fixtures/http2-frames/`). A
+preflight has 22, as its request has: recorded for `fetch()` and
+`XMLHttpRequest`, on a first and on a second visit. Not recorded, and taken
+from these rows: a preload with a `fetchpriority`, a print stylesheet with
+`high`, and an async, deferred or module script with `high` or `low`.
+
+The crate is derived as the BoringSSL tree is: `scripts/http2-source.sh`
+takes the tarball `Cargo.lock` pins, checks its sha256, applies the patch and
+names the directory after the hash of the script and the patch. `paths` in
+`.cargo/config.toml` puts it in the place of the published crate, so
+`Cargo.lock` and `deny.toml` do not change here either. Cargo fails without
+the directory, and `kage-http` calls a method only the patch has, so it does
+not compile with the published crate. Cargo says nothing of an override that
+is out of date: `scripts/patched-crates.test.mjs` compares the path with the
+lockfile, the script and the patch, and `just deny` derives the crate afresh.
+The patch goes once a published http2 and wreq take a priority per request.
 
 ## Consequences
 

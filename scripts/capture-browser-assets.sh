@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Records what the pinned Camoufox sends for what a page's markup asks for
 # (stylesheets, scripts, modules, images, fonts, the icon), on how many
-# connections and in which order, and writes it to
+# connections and in which order, and what a script asks another site for with a
+# preflight, and writes it to
 # tests/fixtures/http-assets/firefox-<major>.json (spec §9, F489).
 #
 #   scripts/capture-browser-assets.sh

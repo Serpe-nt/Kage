@@ -324,6 +324,8 @@ pub struct Identity {
     accept_document: HeaderValue,
     accept_encoding: HeaderValue,
     accept_language: HeaderValue,
+    /// Whether a request has the weight of its kind ([`Self::weight`]).
+    weighs: bool,
 }
 
 impl Identity {
@@ -375,7 +377,29 @@ impl Identity {
             accept_document: base.accept_document,
             accept_encoding: base.accept_encoding,
             accept_language,
+            weighs: choice.own().is_some_and(|own| own.headers_weight.is_some()),
         })
+    }
+
+    /// The weight field of the priority in the HTTP/2 `HEADERS` frame of a
+    /// request, as sent (one less than the weight it means), on no stream and
+    /// not exclusive. `None`: the connection's own, which is a navigation's
+    /// for Kage's own Firefox and every request's for a profile of wreq-util.
+    /// As captured from the pinned Camoufox (`tests/fixtures/http-assets/`):
+    /// a preflight has its request's.
+    pub(crate) const fn weight(&self, kind: RequestKind, markup: Markup) -> Option<u8> {
+        if !self.weighs {
+            return None;
+        }
+        match (kind, markup.load, markup.hint) {
+            (RequestKind::Document, ..) => None,
+            (RequestKind::Style | RequestKind::Script, Load::Ahead, _)
+            | (RequestKind::Style, _, Hint::High) => Some(41),
+            (RequestKind::Script, _, Hint::High) => Some(31),
+            (RequestKind::Script, _, Hint::Low) => Some(11),
+            // The only image asked for is the icon.
+            _ => Some(21),
+        }
     }
 
     /// The browser family.

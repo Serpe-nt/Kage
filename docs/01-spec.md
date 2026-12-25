@@ -1634,8 +1634,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   `use-credentials`, no cookies either way; a redirect the page's origin may
   not read is not followed), and `Priority` follows the element, its
   `fetchpriority`, and whether the page waits for it. A `media` with a
-  condition is taken to hold. The headers and their order are those captured
-  from the pinned Camoufox (`tests/fixtures/http-assets/`, F489). An asset the client already
+  condition is taken to hold. The headers and their order, and the weight of
+  each request over HTTP/2 (F493), are those captured from the pinned Camoufox
+  (`tests/fixtures/http-assets/`, F489). An asset the client already
   holds fresh is not fetched again and a stale one is revalidated ("What a
   persona remembers of its assets" below). Bodies
   are read to the end and dropped (2 MB each, 8 MB per page); a failing

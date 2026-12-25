@@ -34,7 +34,9 @@ use kage_http::profile::{
     self, BROWSER_ONLY_MAJORS, Family, OWN_PROFILES, VERIFIED_MAJORS, mapping_table,
 };
 use kage_http::selftest::{self, BrowserCapture, CapturedEch, CapturedTls, Expected, Observed};
-use kage_http::{ClientFactory, ClientSpec, FetchSpec, HttpClient, HttpSettings, ProfileChoice};
+use kage_http::{
+    ClientFactory, ClientSpec, FetchSpec, HttpClient, HttpSettings, ProfileChoice, RequestKind,
+};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::ProducesTickets;
@@ -1530,5 +1532,41 @@ async fn every_browser_capture_is_accounted_for() {
         );
         let capture = capture.unwrap_or_else(|error| panic!("{stem}.json: {error}"));
         capture_says_what_its_name_says(stem, &capture);
+    }
+}
+
+/// Each request of `firefox_156` has the weight of its kind, as Firefox's
+/// (ADR 0022), and those of a profile of wreq-util keep the one priority the
+/// profile has, on the first request of a connection and on the next ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_carries_the_priority_of_its_kind() {
+    let bench = Bench::start().await;
+    for (profile, navigation, scripted) in [
+        ("firefox_156", "0:0:42", "0:0:22"),
+        ("firefox_151", "0:0:22", "0:0:22"),
+        ("chrome_149", "1:0:220", "1:0:220"),
+    ] {
+        let client = bench
+            .factory
+            .ephemeral(&spec(profile, ClaimedOs::Windows), &bench.proxy.endpoint())
+            .unwrap();
+        for (kind, expected) in [
+            (RequestKind::Document, navigation),
+            (RequestKind::Fetch, scripted),
+            (RequestKind::Xhr, scripted),
+            (RequestKind::Document, navigation),
+        ] {
+            let mut fetch = FetchSpec::operator_get(TestEcho::url("/"));
+            fetch.kind = kind;
+            if kind != RequestKind::Document {
+                let page = TestEcho::url("/page").to_string();
+                fetch.headers.push(("Referer".to_owned(), page));
+            }
+            let fetched = client.fetch(&fetch).await.unwrap();
+            let http2 = observation(&fetched.body).http2.unwrap();
+            let priority = http2.headers_priority.unwrap();
+            let (_, sent) = priority.split_once(':').unwrap();
+            assert_eq!(sent, expected, "{profile} {kind:?}");
+        }
     }
 }

@@ -23,7 +23,7 @@ if [ "${QA_PREPARE:-all}" = images ]; then
     exit 0
 fi
 # The CLI on this side (for just openapi and config checks), and the node projects.
-su dev -c "${env_setup}; cd ${repo} && scripts/boringssl-source.sh && cargo build --package kage --locked" > /out/build-cli.log 2>&1
+su dev -c "${env_setup}; cd ${repo} && scripts/http2-source.sh && scripts/boringssl-source.sh && cargo build --package kage --locked" > /out/build-cli.log 2>&1
 cli=$?
 su dev -c "${env_setup}; cd ${repo}/sidecar && pnpm install --frozen-lockfile && pnpm --filter @kage/contract run build; cd ${repo}/tests/api-client && pnpm install --frozen-lockfile && pnpm run build" > /out/build-node.log 2>&1
 node=$?
