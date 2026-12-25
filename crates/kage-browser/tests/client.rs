@@ -622,6 +622,48 @@ async fn a_flow_that_asks_to_act_is_answered_while_it_waits() {
     assert!(asked.contains(permit.as_str().unwrap()), "{asked}");
 }
 
+/// F388: whether a flow was let act is asked for again when the answer is
+/// lost, as it is the same each time. An answer that says that the sidecar does
+/// not know is one.
+#[tokio::test]
+async fn the_lost_answer_to_a_permit_is_asked_for_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let sidecar = tokio::spawn(async move {
+        let (mut lost, _) = listener.accept().await.unwrap();
+        let first = read_request(&mut lost).await;
+        drop(lost);
+        let (mut permit, _) = listener.accept().await.unwrap();
+        let again = read_request(&mut permit).await;
+        permit
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{\"taken\":true}")
+            .await
+            .unwrap();
+        (first, again)
+    });
+    let asking = SidecarClient::new(&settings(&format!("http://{address}"))).unwrap();
+    let permit = Uuid::now_v7();
+    assert!(asking.permit_flow(context(), permit).await.unwrap());
+    let (first, again) = sidecar.await.unwrap();
+    for asked in [first, again] {
+        assert!(asked.contains(&permit.to_string()), "{asked}");
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("{}/permit", flow_route())))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(
+                json!({ "code": "permit_unknown", "message": "no flow asked with it" }),
+            ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let unknown = client(&server).permit_flow(context(), permit).await;
+    assert_eq!(unknown.unwrap_err().code(), Some(ErrorCode::PermitUnknown));
+}
+
 #[tokio::test]
 async fn a_flow_whose_answer_ends_without_a_final_event_was_interrupted() {
     let server = sidecar_of_flows(vec![
