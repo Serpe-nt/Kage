@@ -80,8 +80,12 @@ impl Pipeline {
     /// The same for the attempts a request had before it was taken up again.
     /// An attempt older than `egress.scout_quarantine`
     /// keeps nobody from scouting any more: its persona may be the site's
-    /// scout again.
+    /// scout again. A scout reads no page of the sites its files led to
+    /// (F492).
     pub(super) async fn read_before(&self, course: &Course) -> Result<(), SchedulerError> {
+        if course.order.scout {
+            return Ok(());
+        }
         for attempt in &course.attempts {
             if attempt.finished_at < self.lately() {
                 continue;

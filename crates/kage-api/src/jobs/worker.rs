@@ -374,8 +374,9 @@ impl WorkError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
     /// It ends it, before it asks any site: the job is cancelled or past its
-    /// deadline, its key is disabled, its crawl cannot be begun, or the page
-    /// is one the crawl has recorded as failed.
+    /// deadline, its key is disabled, its crawl cannot be begun, the page is
+    /// one the crawl has recorded as failed, or the request is a sitemap's
+    /// that was cut.
     Ends,
     /// It may ask the request's site again.
     Asks,
@@ -1017,17 +1018,32 @@ impl Work {
     /// the request it was put off with, goes on. When an attempt of that one is
     /// stored already (it was cut, or its result was not taken), the site is asked
     /// anew, by a request that counts as well: a sitemap's has one attempt
-    /// (F468). `Err` with why it waits.
+    /// (F468). The old one, which asked as `spec` says, ends first (F492).
+    /// `Err` with why it waits.
     async fn sitemap_request(
         &self,
         put_off: Option<RequestId>,
+        spec: &Value,
     ) -> Result<(RequestId, Option<Vec<kage_core::domain::Attempt>>), ItemEnd> {
         if let Some(request) = put_off {
             match self.earlier(put_off).await {
                 Ok(Ok(earlier)) if earlier.as_ref().is_none_or(Vec::is_empty) => {
                     return Ok((request, earlier));
                 }
-                Ok(_) => {}
+                Ok(Ok(_)) => {
+                    // Nobody knows of it once the new one is written down: while
+                    // the database is away for it, the site is not asked.
+                    let ended = self.abandon_request(request, spec, INTERRUPTED, Next::Ends);
+                    if let Err(error) = ended.await {
+                        tracing::warn!(job = %self.job, %request, %error, "the request of a sitemap that was cut could not be ended; the sitemap waits");
+                        return Err(if error.is_store_unreachable() {
+                            store_failed()
+                        } else {
+                            ItemEnd::Stopped
+                        });
+                    }
+                }
+                Ok(Err(_)) => {}
                 Err(error) => {
                     tracing::warn!(job = %self.job, %request, %error, "a sitemap's request could not be read");
                     return Err(store_end(&error));
@@ -1457,6 +1473,8 @@ impl Work {
             api_key: Some(self.key.id),
             job: Some(self.job),
             spec: input.clone(),
+            // Whoever asked for a sitemap scouted, and read no page (F492).
+            scout: input.get("sitemap").and_then(Value::as_bool) == Some(true),
             ..order
         };
         let pipeline = &self.engine.pipeline;
