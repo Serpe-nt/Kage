@@ -1403,6 +1403,15 @@ impl Crawl {
                 self.note_sitemap(&file, "failed", 0);
                 continue;
             };
+            // As a page's: the name may have changed since the crawl was
+            // accepted, and an index may name any (F490).
+            let ssrf = runner.work.state.config().security.ssrf();
+            let resolver = runner.work.state.resolver();
+            if guard(&url, ssrf, resolver).await.is_err() {
+                self.note_sitemap(&file, "failed", 0);
+                self.persist(runner).await?;
+                continue;
+            }
             // The site's scout: whoever asked for a sitemap of it before,
             // else one chosen now. One marked address a site, not two. A
             // plain client that leaves from the host or from a plain exit of

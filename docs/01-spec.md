@@ -4015,7 +4015,8 @@ Nothing but `/sitemap.xml` is guessed. A crawl may name files itself
 §19, `deny`; a problem names its place as `item`). `deny` holds for every
 sitemap: `/sitemap.xml` is `not_read` where a pattern matches it, a file an
 index names is left out, and a redirect to such an address ends the file's
-fetch `redirect_denied` as it does a page's (`failed`). Each file is a typed navigation
+fetch `redirect_denied` as it does a page's (`failed`). A sitemap's name is
+checked like a page's, just before it is asked for (F490). Each file is a typed navigation
 through the scheduler in the scout's browser: those named, `/sitemap.xml`, and what
 an index names of the same site, at most
 `crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
