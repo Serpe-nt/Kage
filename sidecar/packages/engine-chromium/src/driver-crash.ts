@@ -111,7 +111,10 @@ export function endCrashedFrames(page: Page): void {
  * The commands of a tab's session that Chrome's browser process answers
  * itself, so that they are answered after the tab's renderer crashed too.
  */
-const ANSWERED_BY_THE_BROWSER: ReadonlySet<string> = new Set(['Network.setCookie']);
+const ANSWERED_BY_THE_BROWSER: ReadonlySet<string> = new Set([
+  'Network.getCookies',
+  'Network.setCookie',
+]);
 
 /**
  * Has a session fail what it waits for, and what it is asked after, once

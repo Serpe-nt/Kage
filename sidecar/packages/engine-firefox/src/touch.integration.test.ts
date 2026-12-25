@@ -117,7 +117,7 @@ describe('the touch screen of a Windows persona (F62)', { timeout: 180_000 }, ()
     await rm(root, { recursive: true, force: true });
   }, 120_000);
 
-  /** A Windows persona whose device was drawn with this many touch points. */
+  /** A Windows persona whose device was drawn with this many touch points: none where the document names none. */
   const drawnWith = async (points: number) => {
     for (let n = 0; n < 1000; n += 1) {
       const { fingerprint } = await engine.generatePersona({
@@ -127,7 +127,7 @@ describe('the touch screen of a Windows persona (F62)', { timeout: 180_000 }, ()
         generator: 'camoufox-js',
       });
       const document = fingerprint as FingerprintDocument;
-      if (generatedOf(document).config['navigator.maxTouchPoints'] === points) {
+      if ((generatedOf(document).config['navigator.maxTouchPoints'] ?? 0) === points) {
         return document;
       }
     }

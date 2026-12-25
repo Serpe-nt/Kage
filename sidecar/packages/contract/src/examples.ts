@@ -99,6 +99,7 @@ const pageResult = {
   screenshot: artifact,
   pdf: null,
   side_effects: [],
+  capture_notes: [],
   error: null,
   behavior: {
     seed: SEED,
@@ -146,7 +147,6 @@ const pageResult = {
     },
   ],
   links_truncated: false,
-  capture_notes: [],
   unanswered_url: null,
   documents: ['https://example.org/listing?page=2', 'https://www.example.org/listing?page=2'],
   documents_truncated: false,
