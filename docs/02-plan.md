@@ -3730,16 +3730,31 @@ What the lanes found beside their work (2026-12-23):
   was measured beside such a Chrome and left out: the page then heard `focus`
   without a `blur`, now and then while it was still hidden, which
   contradicts itself.
-- **F497 (low, by reading, open):** a worker that stalls can write the row of a
-  sitemap's request after the next one to take the crawl has ended the open
-  ones, and that row stays open.
-- **F498 (low, by reading, open):** a sitemap's result and the end of its
-  request are two transactions. A kill between them leaves the request open.
-- **F499 (low, by reading, open):** a crawl that ended as a whole still shows
-  the sitemaps it never read as `waiting`.
-- **F500 (low, by reading, open):** a sitemap that was put off and then killed
-  during its first fetch goes on with its old request, and its two visits
-  count as one page.
+- **F497 (low, by reading, open, fix written):** a worker that stalls can write
+  the row of any request of a job after the next one to take the job has ended
+  the open ones, and that row stays open. A request begins only while its job
+  is held now.
+- **F498 (low, by reading, open, fix written):** the result of a request and
+  its end were two transactions. A kill between them left the request open.
+  They are one write now.
+- **F499 (low, by reading, open, fix written):** a crawl that ended as a whole
+  still showed the sitemaps it never read as `waiting`. They are `not_read`.
+- **F500 (low, by reading, open, fix written):** a sitemap that was put off
+  and then killed during its first fetch went on with its old request, and its
+  two visits counted as one page. It counts anew now, even where its site was
+  not asked yet, as a file asked for the first time does. Accepted: where two
+  writes in a row fail, one page too many is counted.
+- **F501 (low, by reading, open, fix written):** the request of a page that a
+  flow captured stayed open where the server was killed before the page's
+  result was written. It is stored as one that has ended now.
+- **F502 (low, by reading, open, fix written):** `crawl.ended` stayed null for
+  a crawl that could not go on, after its job had ended. It is `failed` now.
+- **F503 (accepted):** a request that a database outage kept from ending says
+  `interrupted` afterwards, whatever its fetch brought. Accepted with it:
+  purging a key while its flow stores a capture deletes that capture's
+  request; `crawl.fetching` can stay at one or more for a crawl that was
+  killed while it read and then ended; and a worker that stalls with a sitemap
+  that was put off can ask its site once more.
 
 ---
 
