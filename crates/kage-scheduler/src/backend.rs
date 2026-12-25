@@ -154,8 +154,14 @@ pub trait Backend: Send + Sync + fmt::Debug {
         at: DateTime<Utc>,
     ) -> Result<(), SchedulerError>;
 
-    /// Stores a request as it was accepted.
-    async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
+    /// Stores a request as it was accepted; one of a job only while the job is
+    /// held under `lease`: fails with [`kage_store::StoreError::LeaseLost`],
+    /// and writes nothing, when it is not (F497).
+    async fn save_request(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError>;
 
     /// Stores a request that belongs to a page a site has answered already:
     /// a page a flow captured. What is written of an answer waits longer for
@@ -601,8 +607,17 @@ impl Backend for StoreBackend {
         Ok(())
     }
 
-    async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
-        Ok(self.store.requests().insert(request).await?)
+    async fn save_request(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError> {
+        let requests = self.store.requests();
+        match lease {
+            Some(lease) => requests.insert_under(request, lease).await?,
+            None => requests.insert(request).await?,
+        }
+        Ok(())
     }
 
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {

@@ -61,6 +61,41 @@ fn deferred(fetch: JobFetch) -> Deferred {
     }
 }
 
+/// F497: a worker that stalled and lost its job begins no request of it, and
+/// asks the site for nothing; the job's holder does.
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_lost_its_job_begins_no_request_of_it() {
+    let mut world = World::new(1, DEFAULT_DOMAINS);
+    let (_keep, stop) = never();
+    let taken = Lease::new(JobId::new(), Uuid::now_v7());
+    let held = Lease::new(taken.job, Uuid::now_v7());
+    world.backend.lose_lease(taken);
+    let under = |lease| FetchOrder {
+        job: Some(taken.job),
+        lease: Some(lease),
+        ..page("https://shop.example/1")
+    };
+    let request = RequestId::new();
+    let lost = world
+        .pipeline
+        .fetch_for_job(request, under(taken), None, stop.clone())
+        .await
+        .unwrap_err();
+    assert!(lost.is_lease_lost(), "{lost}");
+    assert!(world.backend.requests().is_empty());
+    assert!(world.script.seen().is_empty());
+
+    world.script.then(ok());
+    let read = world
+        .pipeline
+        .fetch_for_job(request, under(held), None, stop)
+        .await
+        .unwrap();
+    assert_eq!(finished(read).outcome, Outcome::Ok);
+    assert_eq!(world.backend.requests().len(), 1);
+    world.shut_down().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_job_waits_out_a_paused_domain_instead_of_failing_its_page() {
     let rules = "defaults: { breaker_threshold: 2, breaker_pause: 30m, retries: 1 }\ndomains: {}\n";

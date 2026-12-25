@@ -3661,6 +3661,66 @@ async fn the_request_of_a_sitemap_whose_server_was_killed_ends() {
     }
 }
 
+/// F497: a worker stalls once it has written down which request it asks for a
+/// sitemap with, and another takes the crawl meanwhile. The first one begins
+/// no request and does not ask the site.
+#[tokio::test]
+async fn a_worker_that_lost_the_crawl_asks_for_no_sitemap() {
+    let mut api = Api::start_with(3, 149, FAST, quick).await;
+    let site = [leaf("/", &[]), leaf("/listed", &[])];
+    serve(&api, &site, Duration::ZERO).await;
+    list_one(&api, Duration::ZERO).await;
+    let pool = api.lab.store().pool().clone();
+    // The crawl is another's as soon as the request is written down, and stays
+    // it until the test takes it away.
+    let taken = "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             NEW.worker := gen_random_uuid();
+             NEW.lease_until := now() + interval '1 hour';
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER taken BEFORE UPDATE OF crawl ON jobs FOR EACH ROW
+         WHEN (NEW.crawl ? 'asking') EXECUTE FUNCTION taken()";
+    sqlx::raw_sql(taken).execute(&pool).await.unwrap();
+    let scopes = [Scope::Jobs, Scope::Crawl];
+    let (key, token) = api.key_with(&scopes, common::ROOMY).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let mut asking = false;
+    for _ in 0..600 {
+        asking = sqlx::query_scalar("SELECT coalesce(crawl ? 'asking', false) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if asking {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(asking, "no sitemap was asked for");
+    // The one that has it now goes away, and the crawl is claimed anew.
+    let gone = "DROP TRIGGER taken ON jobs;
+         UPDATE jobs SET lease_until = now() - interval '1 hour'";
+    sqlx::raw_sql(gone).execute(&pool).await.unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
+    let read = (false, 1, Some("ok".to_owned()), None);
+    assert_eq!(sitemap_requests(&api).await, [read], "{done}");
+    assert_eq!(requests_of(&api, key).await, 3);
+    let mut asked = asked(&api).await;
+    asked.sort();
+    assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F494: where the database is away as the request of a sitemap that nobody
 /// asks for any more is to end, the crawl's next claim ends it.
 #[tokio::test]
