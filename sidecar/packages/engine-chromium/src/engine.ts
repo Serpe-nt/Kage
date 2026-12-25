@@ -37,7 +37,7 @@ import type { HostFacts } from './host.js';
 import { DRIVER_SWITCHES_LEFT_OUT, cpuListOf, launchPlan } from './launch-plan.js';
 import { PageReader } from './page-reader.js';
 import { prepareProfile } from './profile.js';
-import { TabTargets } from './tab-targets.js';
+import { TabTargets, closeTab } from './tab-targets.js';
 
 /** The wrapper that starts Chrome under the persona's CPU affinity mask. */
 export const CHROME_WRAPPER = fileURLToPath(new URL('../bin/chrome-affinity.sh', import.meta.url));
@@ -49,8 +49,8 @@ const LAUNCH_TIMEOUT_MS = 60_000;
  * Makes a tab the persona's, before its first navigation so that every
  * document of it gets all of this: the engine's own debugger session on it
  * (log entries and the protocol of responses are read from the browser
- * process and are invisible to pages) and the reader's world. The tab a
- * browser begins with and the fresh tab of a later request (F96) are made
+ * process and are invisible to pages) and the reader's world. A browser's
+ * first page (F64) and the fresh tab of a later request (F96) are made
  * alike.
  */
 async function prepareTab(browser: BrowserContext, page: Page): Promise<ChromiumTab> {
@@ -215,14 +215,25 @@ export class ChromiumEngine implements Engine {
       endWithBrowser(browserSession, browser);
       const targets = await started.orEnd(TabTargets.of(browserSession));
       const version = await started.orEnd(browserSession.send('Browser.getVersion'));
-      // The tab the browser began with, made the persona's before its first
-      // navigation; the fresh tab of a later request is made the same way
-      // (F96).
+      // The tab the browser begins with has the keyboard focus in its address
+      // bar, and keeps it there as the driver loads a page: that page heard no
+      // key before a click (F64). A tab the driver opens has it in the page,
+      // so the first page is such a tab, made the persona's before its first
+      // navigation and before any site is asked for; the fresh tab of a later
+      // request is made the same way (F96). It is there before the start's
+      // tab goes: a window whose last tab closes closes itself.
       const persistent = browser;
       const makeTab = (page: Page) => prepareTab(persistent, page);
-      const first = browser.pages()[0] ?? (await started.orEnd(browser.newPage()));
+      const launched = browser.pages();
+      const first = await started.orEnd(browser.newPage());
       endCrashedFrames(first);
       const tab = await started.orEnd(makeTab(first));
+      for (const blank of launched) {
+        const close = () => blank.close();
+        if (!(await started.orEnd(closeTab(close, close)))) {
+          throw new Error('the tab the browser began with did not close');
+        }
+      }
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: version.userAgent,
