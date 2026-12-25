@@ -5095,7 +5095,8 @@ killed, is asked for with a new request, which counts anew (F468). When a
 worker loses the job while it asks for such a sitemap, the next one may ask
 with the same request: if the first one's attempt is stored before its own, it
 notes the file as `failed` and the crawl goes on without it, so that the site
-is not asked a third time.
+is not asked a third time. Where nobody asks for a sitemap that was put off
+any more, its request ends with the reason (F491).
 A retry that finds no
 persona waits by itself: it may not have the personas that tried its page (§8.3), and
 under `domain_concurrency: 1` one of them is the site's one visitor,

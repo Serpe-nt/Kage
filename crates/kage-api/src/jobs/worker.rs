@@ -1397,11 +1397,24 @@ impl Work {
         let Some(request) = item.request_id else {
             return Ok(None);
         };
-        let mut over = self.request_ends(item, request, reason).await;
+        self.abandon_request(request, &item.input, reason, next)
+            .await
+    }
+
+    /// The same for a request that is no item's (a sitemap's), asked for as
+    /// `input` says.
+    async fn abandon_request(
+        &self,
+        request: RequestId,
+        input: &Value,
+        reason: &str,
+        next: Next,
+    ) -> Result<Option<ItemEnd>, SchedulerError> {
+        let mut over = self.request_ends(input, request, reason).await;
         if matches!(&over, Err(error) if error.is_record_conflict()) {
             // A worker that lost the job wrote the result meanwhile: what it
             // says is the item's too.
-            over = self.request_ends(item, request, reason).await;
+            over = self.request_ends(input, request, reason).await;
         }
         match over {
             Ok(came_to) => Ok(came_to),
@@ -1412,7 +1425,7 @@ impl Work {
     /// Does what [`Self::abandon`] says.
     async fn request_ends(
         &self,
-        item: &JobItem,
+        input: &Value,
         request: RequestId,
         reason: &str,
     ) -> Result<Option<ItemEnd>, SchedulerError> {
@@ -1423,7 +1436,7 @@ impl Work {
         if let Some(result) = store.results().get_by_request(request).await? {
             return Ok(came_to(result, reason));
         }
-        let planned = serde_json::from_value::<FetchRequest>(item.input.clone())
+        let planned = serde_json::from_value::<FetchRequest>(input.clone())
             .ok()
             .and_then(|input| self.plan_request(&input, CacheUse::Nothing).ok())
             .map(|planned| planned.order);
@@ -1443,7 +1456,7 @@ impl Work {
             priority: Priority::Job,
             api_key: Some(self.key.id),
             job: Some(self.job),
-            spec: item.input.clone(),
+            spec: input.clone(),
             ..order
         };
         let pipeline = &self.engine.pipeline;
