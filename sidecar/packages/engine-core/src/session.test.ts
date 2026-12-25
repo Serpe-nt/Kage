@@ -6,6 +6,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
 import {
+  CONSENT_ANSWER_ALLOWANCE_MS,
   ExportStateResponseSchema,
   FlowStepEventSchema,
   MAX_PAGE_DOCUMENTS,
@@ -7929,6 +7930,57 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect(within).toBeGreaterThanOrEqual(195);
     expect(within).toBeLessThan(1000);
     expect(after('press', 'wheel down').length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('gives the dialogs of every site the tab goes through one time, from the first it saw (F313)', async () => {
+    // The first site's dialog goes away under the hand with its page, and
+    // the site the tab came to is slow to show its own.
+    const there = 'elsewhere.example.net';
+    const slow = 300;
+    let until = Number.NaN;
+    let askedThere = Number.NaN;
+    let pressed = false;
+    const { driver, session, visit, opens } = rig(() => {
+      pressed = true;
+      opens();
+    });
+    const own = session as unknown as {
+      backToVisit(tabs: object, until: number): Promise<void>;
+    };
+    const back = own.backToVisit.bind(session);
+    own.backToVisit = (tabs, ends) => {
+      until = Number.isNaN(until) ? ends : until;
+      return back(tabs, ends);
+    };
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    const answers = new Map<string, () => Promise<unknown>>([
+      [reads.control, () => Promise.resolve(null)],
+      [consentLookExpression(null, hostname), () => Promise.resolve({ elsewhere: there })],
+      [
+        consentLookExpression(options, there),
+        async () => {
+          if (Number.isNaN(askedThere)) {
+            askedThere = Date.now();
+          }
+          await sleep(slow);
+          const controls = { reject: true, accept: true, settings: false };
+          return { platform: 'one', index: 0, marker: false, ...controls };
+        },
+      ],
+      [
+        consentBoxExpression({ host: null, selectors: ['#no'] }, there),
+        () => Promise.resolve({ x: 600, y: 600, width: 120, height: 40 }),
+      ],
+      [consentShownExpression(theDialog, there), () => Promise.resolve(!pressed)],
+    ]);
+    Object.assign(page, {
+      evaluate: (expression: string) => answers.get(expression)?.() ?? evaluate(expression),
+    });
+    expect(await visit()).toMatchObject(answered);
+    // The first dialog was seen before the second was looked for, and the
+    // second only `slow` after that.
+    expect(until - CONSENT_ANSWER_ALLOWANCE_MS).toBeLessThanOrEqual(askedThere);
   }, 20_000);
 
   it('goes on with the visit where the page does not come back, or the next tab opens each time', async () => {
