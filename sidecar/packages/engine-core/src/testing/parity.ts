@@ -6780,6 +6780,31 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('tells a page the size of a window as it opens it (F507)', async () => {
+      await withContext('size-at-once', async (context) => {
+        for (const how of ['sized', 'window', 'sized', 'window']) {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: named(`/looks?how=${how}`) },
+            press,
+            rest(1000),
+          ]);
+          const told = (await site.reports()).filter((report) => report['page'] === 'looks');
+          expect(told, how).toHaveLength(1);
+          const { outer, inner, took } = told[0] as unknown as {
+            outer: [number, number];
+            inner: [number, number];
+            took: number;
+          };
+          measured('what an opener reads as its window opens', { how, outer, inner, took });
+          expect(inner[0], how).toBeGreaterThan(0);
+          expect(outer[0], how).toBeGreaterThanOrEqual(inner[0]);
+          // The browser's own rows are above the page.
+          expect(outer[1], how).toBeGreaterThan(inner[1]);
+        }
+      });
+    });
+
     it('goes back to the flow’s page from a window of its own size, and types there (F281)', async () => {
       // Such a window opens at the screen's corner, above the page where the
       // field is. Firefox with no window manager put the page in front of it

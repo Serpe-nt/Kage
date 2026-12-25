@@ -281,6 +281,21 @@ same. The names are private: a bump of patchright checks that they are
 there (the engine refuses to start a browser otherwise), and whether the
 handler is still needed.
 
+A window that a page opened is let go only once its page answered
+(`driver-opened.ts`, F507). Chrome holds every new tab for the driver until
+the driver has prepared it, and the page that opened it waits inside
+`window.open` meanwhile. Chrome tells the new page the place of its window
+twice, first 0 by 0 and then the right one. The driver sends its preparation
+and lets the tab go in one breath, so `window.open` came back between the
+two, and the opener read an outer size of 0 by 0. The driver's last command,
+`Runtime.runIfWaitingForDebugger`, now waits for the page's answer to
+`Page.getFrameTree`, which the driver sends before it, or for one second.
+Chrome is sent the same commands in the same order, and the preparation is in
+place before the page's first script as before. Only a window whose opener can
+look at it waits (`canAccessOpener`); a tab opened with `noopener` and the
+engine's own go as they did. The wrap reads private parts of the driver, and
+where one is missing no context opens.
+
 ## Checking a persona: the self-test
 
 `POST /v1/contexts/{id}/selftest` loads pages in the persona's own context

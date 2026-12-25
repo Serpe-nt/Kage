@@ -379,6 +379,9 @@ version's date is the day, in UTC, its tag was made.
   later one was, and as in Firefox.
 - **A popup in Chrome has the size and the place its page asks for (F506).** It
   opened as large as the whole browser, and the page could not move it.
+- **A page in Chrome reads the size of a window as it opens it (F507).** It read
+  an outer size of 0 by 0 for the first moment, as no page does in a Chrome that
+  nothing drives.
 - **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**
   Every one of them was asked for in the same way. A module and an element
   with `crossorigin` make a request of CORS now, `Priority` follows what the
