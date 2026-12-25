@@ -301,7 +301,10 @@ async fn read_document_within(
             cut,
         },
         Err(error) => {
-            tracing::warn!(%error, "a page's document could not be read");
+            tracing::warn!(
+                panicked = error.is_panic(),
+                "a page's document could not be read"
+            );
             Reading::default()
         }
     }

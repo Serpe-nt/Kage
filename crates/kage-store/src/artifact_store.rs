@@ -380,7 +380,7 @@ where
 {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|error| ArtifactError::Worker(error.to_string()))?
+        .map_err(|error| ArtifactError::Worker(format!("panicked: {}", error.is_panic())))?
 }
 
 fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> ArtifactError + '_ {
@@ -581,7 +581,17 @@ mod tests {
 
     use kage_core::domain::{ArtifactEncoding, ContentHash};
 
-    use super::{blob_path, hash_of, is_text, prepare_blob, publish_blob, read_blob, remove_file};
+    use super::{
+        ArtifactError, blob_path, hash_of, is_text, prepare_blob, publish_blob, read_blob,
+        remove_file, run_blocking,
+    };
+
+    #[tokio::test]
+    async fn a_worker_that_panicked_is_an_error_without_the_panics_text() {
+        let work = || -> Result<(), ArtifactError> { panic!("left out") };
+        let error = run_blocking(work).await.unwrap_err();
+        assert_eq!(error.to_string(), "artifact worker failed: panicked: true");
+    }
 
     #[test]
     fn text_types_are_recognized_with_or_without_parameters() {
