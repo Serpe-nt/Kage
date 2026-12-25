@@ -76,7 +76,7 @@ async fn not_asked(permit: Uuid) {
 
 /// The answer of a flow made of the contract's example events, one per
 /// line. Examples 0 and 1 are steps (the second one failed), 2 and 3 are
-/// final events (of a flow that passed and of one that did not), 4 is the
+/// final events (of a flow that passed and of one that did not), 7 is the
 /// line a flow asks with before it acts.
 fn flow_lines(examples: &[usize], end_of_line: &str) -> String {
     let mut lines = String::new();
@@ -578,7 +578,7 @@ async fn a_flow_that_asks_to_act_is_answered_while_it_waits() {
         );
         flow.write_all(head.as_bytes()).await.unwrap();
         // The line that asks comes in two parts.
-        let asks = flow_lines(&[0, 4], "\n");
+        let asks = flow_lines(&[0, 7], "\n");
         let (one, two) = asks.split_at(asks.len() - 10);
         for part in [one, two] {
             let chunk = format!("{:x}\r\n{part}\r\n", part.len());
@@ -618,7 +618,7 @@ async fn a_flow_that_asks_to_act_is_answered_while_it_waits() {
     );
     let asked = sidecar.await.unwrap();
     assert!(asked.starts_with(&format!("POST {}/permit ", flow_route())));
-    let permit = example_json("FlowEvent", 4)["permit"].clone();
+    let permit = example_json("FlowEvent", 7)["permit"].clone();
     assert!(asked.contains(permit.as_str().unwrap()), "{asked}");
 }
 
