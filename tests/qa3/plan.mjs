@@ -41,6 +41,7 @@ let tries = readdirSync(folder).flatMap((file) => {
   for (const need of needs) {
     if (!/^(2\.2\.1|outside|apt:[a-z0-9.+-]+|image:[a-z0-9./:_-]+@sha256:[0-9a-f]{64})$/.test(need)) refuse(`${file}: "needs: ${need}" is none of 2.2.1, outside, apt:<package>, image:<name>@sha256:<digest>`);
   }
+  if (kind !== 'stack' && needs.some((need) => need === 'outside' || need === '2.2.1')) refuse(`${file}: 2.2.1 and the outside are for tries with the stack (.sh)`);
   const crate = header(text, 'crate') ?? '';
   if (kind === 'rust' && !(/^kage(-[a-z]+)?$/.test(crate) && existsSync(new URL(`../../crates/${crate}/Cargo.toml`, import.meta.url)))) refuse(`${file}: its first lines name no crate of ours ("// crate: kage-store")`);
   if (kind === 'sidecar' && !/^(contract|engine-core|engine-chromium|engine-firefox|server)$/.test(header(text, 'package') ?? '')) refuse(`${file}: its first lines name no package ("// package: engine-firefox")`);

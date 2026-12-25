@@ -21,6 +21,11 @@ const [address, folder, file] = process.argv.slice(2);
 const log = (entry) => appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
 const known = (name) => NAMES.some((one) => (one.startsWith('.') ? name.endsWith(one) : name === one));
 let set = {};
+// What it was told to answer is lost with it: said here, and it starts again.
+process.on('uncaughtException', (error) => {
+  log({ died: String(error) });
+  process.exit(1);
+});
 
 const names = dgram.createSocket('udp4');
 names.on('message', (query, from) => {
@@ -56,8 +61,9 @@ nothing of it matters, and a reader who scrolls down will find its end soon.</p>
 
 const answer = (req, res) => {
   const host = String(req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
-  const seen = `11.${req.socket.remoteAddress.split('.').slice(1).join('.')}`;
-  log({ scheme: req.socket.encrypted ? 'https' : 'http', method: req.method, host, url: req.url, from: req.socket.remoteAddress, agent: req.headers['user-agent'] });
+  const from = req.socket.remoteAddress ?? '0.0.0.0';
+  const seen = `11.${from.split('.').slice(1).join('.')}`;
+  log({ scheme: req.socket.encrypted ? 'https' : 'http', method: req.method, host, url: req.url, from, agent: req.headers['user-agent'] });
   const wanted = set[host];
   if (wanted?.never) return;
   const send = (status, type, body, headers = {}) => res.writeHead(status, { 'content-type': type, ...headers }).end(body);

@@ -291,12 +291,14 @@ outside() {
         GIT_CONFIG_VALUE_0=https://github.com/Serpe-nt/Kage.git
 }
 # block <document> <text>: its first ```bash block that has the text, to be
-# typed:  bash -ex <<< "$(block README.md 'git clone')"
+# typed from a file (`exec` reads what is left of a script on stdin):
+#   block README.md 'git clone' > one.sh; bash -ex one.sh
+# A <placeholder> in it is a redirection to bash: put a value there first.
 block() {
     awk -v text="$2" '{ sub(/\r$/, "") }
-        /^```bash$/ { on = 1; held = ""; next }
-        /^```$/ { if (on && index(held, text)) { printf "%s", held; found = 1; exit } on = 0; next }
-        on { held = held $0 "\n" }
+        /^ *```bash$/ { on = 1; held = ""; pad = index($0, "`") - 1; next }
+        /^ *```$/ { if (on && index(held, text)) { printf "%s", held; found = 1; exit } on = 0; next }
+        on { held = held (substr($0, 1, pad) ~ /^ *$/ ? substr($0, pad + 1) : $0) "\n" }
         END { exit !found }' "${QA_REPO}/$1" || { touch "${OUT}/.broken"; echo "BROKEN $1 has no block with: $2" >&2; return 1; }
 }
 # outside_says <json>: the answer of one of its hosts from now on (outside.mjs),

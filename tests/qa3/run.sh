@@ -48,13 +48,16 @@ clean() {
     done
     if [ -f /target/qa/outside/asked.log ]; then
         cp /target/qa/outside/asked.log "${logs}/outside.log"
-        : > /target/qa/outside/asked.log
-        curl --silent --output /dev/null --max-time 5 --request POST http://11.0.0.53:8099/__reset
     fi
     docker ps --all --format '{{.Names}}: {{.Image}}, {{.Status}}' > "${logs}/containers.txt"
     docker ps --all --quiet | xargs --no-run-if-empty docker rm --force --volumes > /dev/null
     docker volume ls --quiet | xargs --no-run-if-empty docker volume rm --force > /dev/null
     docker network prune --force > /dev/null
+    # Once nobody is left who could still ask.
+    if [ -f /target/qa/outside/asked.log ]; then
+        : > /target/qa/outside/asked.log
+        curl --silent --output /dev/null --max-time 5 --request POST http://11.0.0.53:8099/__reset
+    fi
     sudo rm -rf /target/qa/runs /target/qa/typed /out/qa/logs
     mkdir -p /target/qa/runs /out/qa/logs
 }

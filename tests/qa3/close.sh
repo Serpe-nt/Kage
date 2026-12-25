@@ -17,10 +17,8 @@ resolver=192.0.2.53
 outside=''
 case " ${NEEDS:-} " in *' outside '*) outside=11.0.0.53 ;; esac
 if [ -n "${outside}" ]; then
-    sudo ip link add qa3-outside type dummy
-    sudo ip address add "${outside}/32" dev qa3-outside
-    sudo ip link set qa3-outside up
-    sudo systemd-run --quiet --unit qa3-outside "$(command -v node)" "${PWD}/tests/qa3/outside/outside.mjs" \
+    sudo ip address add "${outside}/32" dev lo
+    sudo systemd-run --quiet --unit qa3-outside --property=Restart=always "$(command -v node)" "${PWD}/tests/qa3/outside/outside.mjs" \
         "${outside}" /target/qa/outside /target/qa/outside/asked.log
 fi
 config=/etc/docker/daemon.json
@@ -31,11 +29,17 @@ sudo systemctl restart docker
 out="$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
 [ -n "${out}" ] || { echo "::error::no way out was found to close" >&2; exit 1; }
 sudo groupadd --force qa3
-sudo iptables --insert DOCKER-USER --out-interface "${out}" --jump DROP
+# Closed is every way but to this machine and its containers, whatever the
+# interface: a runner can have more than the one of its default route.
+sudo iptables --insert DOCKER-USER --jump DROP
+for bridge in docker0 br-+; do sudo iptables --insert DOCKER-USER --out-interface "${bridge}" --jump RETURN; done
 sudo iptables --insert DOCKER-USER --destination "${resolver}" --jump REJECT
 sudo iptables --insert OUTPUT --destination "${resolver}" --jump REJECT
 for tables in iptables ip6tables; do
-    sudo "${tables}" --insert OUTPUT --out-interface "${out}" --match owner --gid-owner qa3 --jump DROP
+    sudo "${tables}" --insert OUTPUT --match owner --gid-owner qa3 --jump DROP
+    for inside in lo docker0 br-+; do
+        sudo "${tables}" --insert OUTPUT --out-interface "${inside}" --match owner --gid-owner qa3 --jump ACCEPT
+    done
     # The machine's own resolver would ask on its behalf.
     for protocol in udp tcp; do
         sudo "${tables}" --insert OUTPUT --protocol "${protocol}" --dport 53 --match owner --gid-owner qa3 --jump REJECT
@@ -48,6 +52,9 @@ github="$(getent ahostsv4 api.github.com | head -n 1 | cut -d ' ' -f 1)"
 if sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
     curl --silent --output /dev/null --max-time 5 --resolve "api.github.com:443:${github}" https://api.github.com; then
     echo "::error::a try could reach the network" >&2
+    ip route get "${github}" >&2
+    ip -4 route show >&2
+    sudo iptables --list OUTPUT --verbose --numeric >&2
     exit 1
 fi
 if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chromium:dev --eval \
@@ -63,4 +70,4 @@ if [ -n "${outside}" ]; then
     docker network rm qa3-proof > /dev/null
 fi
 curl --silent --fail --output /dev/null --max-time 20 https://api.github.com/zen || echo "::warning::the runner itself did not reach GitHub just now"
-echo "the world is closed: nothing leaves through ${out}"
+echo "the world is closed (the default way out was ${out})"

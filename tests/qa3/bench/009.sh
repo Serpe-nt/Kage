@@ -22,12 +22,12 @@ block README.md 'kage key create' > ../second.sh
 # The token goes into no log.
 token="$(bash <(sed '/^$/,$d' ../second.sh) 2> "${OUT}/key.err" | grep --only-matching 'kage_[A-Za-z0-9_-]*' | tail -n 1)"
 must equal "the key is shown" "$([ -n "${token}" ] && echo yes)" yes
-BODY="$(sed '1,/^$/d' ../second.sh | sed "s/<token>/${token}/" | bash 2> /dev/null)"
+BODY="$(sed '1,/^$/d' ../second.sh | sed "s/<token>/${token}/" | bash 2> "${OUT}/fetch.err")"
 # At night of the persona's place a page can take longer than a caller waits.
 job="$(value '.job_id // empty')"
 if [ -n "${job}" ]; then
     note "carried on as a job"
-    state() { BODY="$(curl --silent --header "Authorization: Bearer ${token}" "http://127.0.0.1:8080/v1/jobs/${job}")"; value .state | grep --quiet --extended-regexp 'succeeded|partial|failed'; }
+    state() { BODY="$(curl --silent --header "Authorization: Bearer ${token}" "http://127.0.0.1:8080/v1/jobs/${job}")"; value .state | grep --quiet --extended-regexp 'succeeded|partial|failed|cancelled'; }
     until_true 600 "the job ended" state
     check "the page was read" '.state == "succeeded"'
 else
