@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use kage_core::config::Config;
 use kage_core::policy::PolicyStore;
+use kage_http::HopResolver;
 use kage_persona::PersonaManager;
 use kage_proxy::{Clock, CredentialCipher, HealthChecker, Pool};
 use kage_scheduler::{Bandwidth, Pipeline};
@@ -61,6 +62,10 @@ pub struct ApiParts {
     /// Where `/metrics` is rendered from; `None` when no exporter is
     /// installed, as in most tests.
     pub metrics: Option<MetricsHandle>,
+    /// What looks host names up under `security.resolve_on_host`; `None` for
+    /// the system's resolver. A test gives its own, which must not depend on
+    /// what a name resolves to today.
+    pub names: Option<Arc<dyn HopResolver>>,
 }
 
 impl fmt::Debug for ApiParts {
@@ -157,11 +162,12 @@ impl ApiState {
             .secrets
             .master_key_bytes()
             .ok_or(StateError::MasterKey)?;
-        let resolver = parts
-            .config
-            .security
-            .resolve_on_host
-            .then(|| HostResolver::for_config(&parts.config));
+        let resolver = parts.config.security.resolve_on_host.then(|| {
+            let names = parts.names.as_ref().map(Arc::clone);
+            names
+                .map_or_else(HostResolver::system, HostResolver::over)
+                .with_private_names(&parts.config)
+        });
         Ok(Self(Arc::new(Inner {
             limits: Limits::new(parts.config.server.requests_per_minute),
             handles: Handles::new(&key),

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use common::sched::lab::{FAST, OnFlow};
+use common::sched::lab::{FAST, HIDDEN, OnFlow};
 use common::sched::proxy::TestProxy;
 use common::{Api, SITE, request};
 use kage_core::config::Config;
@@ -886,6 +886,73 @@ async fn no_sitemap_that_deny_names_is_read() {
         work.stop().await;
         api.shut_down().await;
     }
+}
+
+/// F490: a sitemap's name is looked up just before it is asked for, as a
+/// page's is: one whose name changed since the crawl was accepted, and one
+/// that an index names, are not asked for where the guard refuses them.
+#[tokio::test]
+async fn a_sitemaps_name_is_checked_like_a_pages() {
+    let mut api = Api::start_with(3, 149, BROWSER_FAST, |config| {
+        quick(config);
+        config.security.resolve_on_host = true;
+    })
+    .await;
+    show(&api, &[leaf("/", &[]), leaf("/open", &[])]);
+    let hidden = format!("http://{HIDDEN}/map.xml");
+    let named = "http://maps.kage.test/map.xml";
+    let kept = "http://plans.kage.test/map.xml";
+    api.lab.chromium.with(|sidecar| {
+        let index = format!(
+            "<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+             <sitemap><loc>{hidden}</loc></sitemap></sitemapindex>"
+        );
+        let map = format!(
+            "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+             <url><loc>{}</loc></url></urlset>",
+            Api::url("/open")
+        );
+        let pages = &mut sidecar.pages;
+        pages.insert(Api::url("/index.xml"), raw(&index));
+        for file in [named, kept, hidden.as_str()] {
+            pages.insert(file.to_owned(), raw(&map));
+        }
+    });
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")],
+        "sitemaps": [Api::url("/index.xml"), named, kept], "defaults": { "level": 3 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let moved = "maps.kage.test".to_owned();
+    api.lab.names.moved.lock().unwrap().push(moved);
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let states: Vec<(&Value, &Value)> = done["crawl"]["sitemaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| (&one["url"], &one["state"]))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (&json!(Api::url("/index.xml")), &json!("index")),
+            (&json!(named), &json!("failed")),
+            (&json!(kept), &json!("read")),
+            (&json!(hidden), &json!("failed")),
+        ],
+        "{done}"
+    );
+    let asked = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
+    for refused in [named, hidden.as_str()] {
+        assert!(asked.iter().all(|one| one["url"] != refused), "{asked:?}");
+    }
+    work.stop().await;
+    api.shut_down().await;
 }
 
 #[tokio::test]

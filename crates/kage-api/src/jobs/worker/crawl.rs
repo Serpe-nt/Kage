@@ -1052,24 +1052,19 @@ impl Crawl {
     /// a script may have written there (F53): the tab's record is dropped,
     /// and the address is typed. So it is where the record holds the page no
     /// more.
-    async fn settle_arrival(
-        &mut self,
-        runner: &Runner,
-        site: &str,
-        seq: u64,
-    ) -> Result<(), WorkError> {
+    fn settle_arrival(&mut self, runner: &Runner, site: &str, seq: u64) {
         let Some((slot, from)) = self
             .kept
             .flights
             .get(&seq)
             .and_then(|flight| Some((flight.slot, flight.from?)))
         else {
-            return Ok(());
+            return;
         };
         let tab = self.slot(site, slot).tab.clone();
         let Some(at) = tab.iter().rposition(|held| *held == from) else {
             self.type_instead(seq);
-            return Ok(());
+            return;
         };
         // The open page itself is not loaded again.
         let gone_back_over = tab.iter().take(tab.len().saturating_sub(1)).skip(at);
@@ -1088,7 +1083,6 @@ impl Crawl {
                 break;
             }
         }
-        Ok(())
     }
 
     /// Makes a page one whose address is typed.
@@ -1264,7 +1258,7 @@ impl Crawl {
                 .map(position),
         };
         self.kept.flights.insert(seq, Flight { slot, from });
-        self.settle_arrival(runner, site, seq).await?;
+        self.settle_arrival(runner, site, seq);
         let at = runner
             .store()
             .job_items()
@@ -1329,7 +1323,7 @@ impl Crawl {
                     self.held.remove(&site);
                 }
                 busy.insert(self.slot_of(entry));
-                self.settle_arrival(runner, &site, position(entry)).await?;
+                self.settle_arrival(runner, &site, position(entry));
                 self.send(runner, set, item, entry, place);
             }
             if spent || self.sitemaps_open(&site) {
@@ -1403,6 +1397,15 @@ impl Crawl {
                 self.note_sitemap(&file, "failed", 0);
                 continue;
             };
+            // As a page's: the name may have changed since the crawl was
+            // accepted, and an index may name any (F490).
+            let ssrf = runner.work.state.config().security.ssrf();
+            let resolver = runner.work.state.resolver();
+            if guard(&url, ssrf, resolver).await.is_err() {
+                self.note_sitemap(&file, "failed", 0);
+                self.persist(runner).await?;
+                continue;
+            }
             // The site's scout: whoever asked for a sitemap of it before,
             // else one chosen now. One marked address a site, not two. A
             // plain client that leaves from the host or from a plain exit of

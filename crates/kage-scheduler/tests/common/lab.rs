@@ -74,20 +74,23 @@ pub const HIDDEN: &str = "hidden.kage.test";
 
 /// The host's lookups in the lab under `security.resolve_on_host`: never
 /// the system's, so that nothing here asks a resolver of the network. Every
-/// name of the lab is a public address but [`HIDDEN`], which is private; a
+/// name of the lab is a public address but [`HIDDEN`] and those `moved`, which are private; a
 /// name the table does not know cannot be looked up.
 #[derive(Debug, Default)]
 pub struct LabNames {
     /// Every name looked up, in order.
     pub asked: Mutex<Vec<String>>,
+    /// Names that have moved into the private network since.
+    pub moved: Mutex<Vec<String>>,
 }
 
 #[async_trait]
 impl HopResolver for LabNames {
     async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.asked.lock().unwrap().push(host.to_owned());
+        let moved = self.moved.lock().unwrap().iter().any(|name| name == host);
         match host {
-            HIDDEN => Ok(vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))]),
+            name if moved || name == HIDDEN => Ok(vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))]),
             name if name.ends_with(".kage.test") => {
                 Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
             }
