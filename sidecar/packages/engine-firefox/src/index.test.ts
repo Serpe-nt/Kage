@@ -193,6 +193,14 @@ describe('engine-firefox pins (fingerprint-critical, see docs/versions.md)', () 
     expect((refused as EngineError).message).toContain('just setup-camoufox');
   });
 
+  it('never meets the display that gives a window the whole screen without the driver’s statement that keeps it', async () => {
+    // The display does so for every engine (engine-core `x11/desktop.ts`).
+    // Read from the build itself: the pins alone could go back with it.
+    const omni = await readFile(path.join(host.installDir, 'omni.ja'));
+    const driver = readArchiveEntry(omni, 'modules/juggler/TargetRegistry.js')?.toString() ?? '';
+    expect(driver).toMatch(/domWindow\.resizeBy = .*domWindow\.fullScreen \|\|/);
+  });
+
   it('knows which keys the build no longer reads and which languages it ships', () => {
     // Declared with "removed" so that older documents still validate.
     for (const key of [

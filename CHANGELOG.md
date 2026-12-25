@@ -269,6 +269,10 @@ version's date is the day, in UTC, its tag was made.
   `consent` of the site the visit came to counts; before, that of the site
   that was asked for did. `domains.yaml` may hold at most 1000 entries whose
   `consent` differs from what holds around them.
+- **A persona's display gives a window the whole screen when it asks.** It
+  does what a window manager does for a browser there, in both engines, and
+  gives the window its place back afterwards. Nothing else about a window
+  changes.
 - **`header_not_placeable` has another title.** It spoke of a missing
   capture, which is one of its two reasons; the other is a header a script
   cannot always set. The code and `detail` are as they were.

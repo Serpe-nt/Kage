@@ -649,8 +649,12 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return result.success;
   }
 
-  windowOrigin(): Point {
-    return this.parts.windowOrigin;
+  windowOrigin(outer: { readonly width: number; readonly height: number }): Point {
+    // Below the desktop's bar, but not while the page has the whole screen.
+    const { width, height } = this.applied.screen;
+    return outer.width === width && outer.height === height
+      ? { x: 0, y: 0 }
+      : this.parts.windowOrigin;
   }
 
   async openInput(): Promise<InputDevice> {
