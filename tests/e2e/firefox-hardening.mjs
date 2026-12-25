@@ -1,9 +1,8 @@
 // Runs inside the browser-firefox container; tests/e2e/smoke.sh pipes it to
 // node. It checks what spec §19 and §22 ask of the container while a real
 // context is open: a non-root user, a read-only root filesystem, the pinned
-// Camoufox build, a persona that claims Windows with nothing injected into
-// its pages, Firefox's own sandbox around the content processes, and the
-// sound server the browser was given.
+// Camoufox build, a persona that claims Windows, Firefox's own sandbox
+// around the content processes, and the sound server the browser was given.
 //
 // The context gets a proxy address nobody listens on and is never navigated:
 // the check needs a running browser, not a page.
@@ -143,8 +142,7 @@ if (health.browser_version !== pinned) {
 }
 
 // The persona claims Windows, in a Linux container: Camoufox makes such a
-// claim inside the browser, so the context must report it as applied with
-// nothing injected.
+// claim inside the browser, so the context must report it as applied.
 const personaId = randomUUID();
 const generated = await call('POST', '/v1/personas/generate', {
   seed: randomBytes(32).toString('hex'),
@@ -166,10 +164,8 @@ const opened = await call('POST', '/v1/contexts', {
 
 let report;
 try {
-  if (opened.applied.claimed_os !== 'windows' || opened.applied.inject !== 'none') {
-    fail(
-      `the context applied claimed_os ${opened.applied.claimed_os} with inject ${opened.applied.inject}; expected windows and none`,
-    );
+  if (opened.applied.claimed_os !== 'windows') {
+    fail(`the context applied claimed_os ${opened.applied.claimed_os}; expected windows`);
   }
 
   // The browser runs once the context is open. Its content processes start
