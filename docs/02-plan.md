@@ -3768,14 +3768,22 @@ What the lanes found beside their work (2026-12-23):
   it. Left as it is: a turn that was given as the signal came is still used, and
   a page or a flow of a job that the scheduler sends back just then can wait a
   minute after the restart.
-- **F505 (low, seen in a measurement, open):** a page's first script now and
-  then reads the outer window of Kage's Chrome as 0 by 0 at 0, 0 (17 of 96
-  pages, on first and later pages); a moment later the values are right. Whether
-  a stock Chrome says the same is being measured beside one.
-- **F506 (medium, open, as in 2.2.1):** in Kage's Chrome a popup opens as large
-  as the work area whatever size its page asks for, and `moveTo` moves nothing.
-  It is measured beside a stock Chrome under ordinary window managers before
-  anything is changed.
+- **F505 (low, measured, nothing changed):** a page's first script now and
+  then reads the outer window of Kage's Chrome as 0 by 0 at 0, 0, and the right
+  values some milliseconds later. A stock Chrome that nothing drives says the
+  same, under two window managers, in a Wayland session and on a bare display:
+  Chrome's page may run before it is told where its window is. No page can tell
+  Kage by it. Over many visits one could: where a site answered late, a used tab
+  read it on 18 of 45 pages in Kage and on 7 of 106 in the stock one. Kage's
+  switches alone do part of that (14 of 38); which of them is not measured.
+- **F506 (medium, measured, fixed):** in Kage's Chrome a popup opened as large as
+  the work area whatever size its page asked for, and `moveTo` moved nothing.
+  Chrome gives `--window-size` and `--window-position` to every window it opens:
+  a stock Chrome with the two switches does the same, and without them it opens
+  a popup as asked. The window's place is in the profile now, where Chrome keeps
+  it itself. Left as it is: with no window manager a popup has no title bar, so
+  its page can be at the very top of the work area (`screenY` 32), where GNOME's
+  and Xfce's window managers put it 24 to 37 pixels lower.
 
 ---
 
