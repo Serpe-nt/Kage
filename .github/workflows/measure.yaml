@@ -1,0 +1,120 @@
+name: measure
+
+# Runs the workspace's tests, and shows that those of a crawl's sitemaps fail
+# without their part of the change; runs the sidecar's, and shows that those of
+# a flow do not rest on the clock. This branch only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-f494]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      - run: just boringssl
+      # Each of these says its own, whatever the one before it said.
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-rust
+      # `just test-rust`, to the end whatever fails. Starts Postgres containers.
+      - name: The workspace's tests
+        id: tests
+        if: ${{ !cancelled() }}
+        env:
+          # As the justfile exports it.
+          SQLX_OFFLINE: 'true'
+        run: cargo test --workspace --all-features --locked --no-fail-fast
+      - name: Each test passes, and fails without its part of the change
+        if: ${{ !cancelled() }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: measure/red.sh rust
+      - if: ${{ !cancelled() }}
+        run: just lint-rust
+      - name: Install sqlx-cli
+        if: ${{ !cancelled() }}
+        run: just setup-sqlx
+      - name: The migrations and .sqlx agree with the queries
+        if: ${{ !cancelled() }}
+        run: just sqlx-check
+
+  node:
+    name: the sidecar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just fmt-check-node
+      - if: ${{ !cancelled() }}
+        run: just lint-node
+      - if: ${{ !cancelled() }}
+        run: just contract-check
+      - if: ${{ !cancelled() }}
+        run: just test-api-client
+      - name: The sidecar's suite but for parity and print
+        if: ${{ !cancelled() }}
+        run: just test-node-part rest
+      - name: No flow test rests on the clock standing still
+        if: ${{ !cancelled() }}
+        run: measure/clock.sh
+
+  # Both engines' own browsers: the two parity tests whose assertion changed.
+  steps:
+    name: steps out of time in ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: cd sidecar && pnpm run build
+      - name: The parity suite's tests of steps that ran out of time
+        env:
+          ENGINE: ${{ matrix.engine }}
+          NO_COLOR: '1'
+        run: |
+          set -o pipefail
+          cd sidecar
+          pnpm exec vitest run --project "parity-${ENGINE}-*" -t 'input-01|stops a type step whose budget ran out' --reporter=verbose | tee "${RUNNER_TEMP}/parity.txt"
+          # A test that was only skipped proves nothing.
+          grep -E '✓.*input-01' "${RUNNER_TEMP}/parity.txt"
+          grep -E '✓.*stops a type step whose budget ran out' "${RUNNER_TEMP}/parity.txt"
