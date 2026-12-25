@@ -1,6 +1,6 @@
 // Reports what an idle browser context sent and received by itself.
 //
-//   node background-traffic.mjs <samples file> <sidecar log>
+//   node background-traffic.mjs <samples file> <sidecar log> <report json>
 //
 // The samples are lines `<epoch ms> <rx bytes> <tx bytes>`: the counters of
 // the sidecar container's network interface, read every few seconds while
@@ -12,13 +12,23 @@
 //
 // The interface counts whole packets, so the figures include TCP and IP
 // headers; a proxy provider bills a little less. This is a measurement, not
-// a check: it always exits 0 and says when it could not measure.
+// a check of the figures: it exits 0 whatever they are, and also when the
+// self-test never came to its pages. A log or samples that cannot be read
+// are an error.
 import { readFileSync } from "node:fs";
 
-const [samplesFile, logFile] = process.argv.slice(2);
-if (!samplesFile || !logFile) {
-  console.error("usage: background-traffic.mjs <samples file> <sidecar log>");
+import { idleWindow } from "./sidecar-log.mjs";
+
+const [samplesFile, logFile, reportFile] = process.argv.slice(2);
+if (!samplesFile || !logFile || !reportFile) {
+  console.error("usage: background-traffic.mjs <samples file> <sidecar log> <report json>");
   process.exit(2);
+}
+
+/** Ends with an error: there is something to measure, and it cannot be read. */
+function unreadable(why) {
+  console.error(`error: background traffic: ${why}`);
+  process.exit(1);
 }
 
 const samples = readFileSync(samplesFile, "utf8")
@@ -27,33 +37,32 @@ const samples = readFileSync(samplesFile, "utf8")
   .filter((fields) => fields.length === 3 && fields.every(Number.isFinite))
   .map(([at, rx, tx]) => ({ at, rx, tx }));
 
-let opened = null;
-let asked = null;
-for (const line of readFileSync(logFile, "utf8").split("\n")) {
-  let entry;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    continue;
-  }
-  if (typeof entry?.time !== "number") {
-    continue;
-  }
-  if (opened === null && entry.msg === "context opened") {
-    opened = entry.time;
-  } else if (opened !== null && asked === null && String(entry.req?.url ?? "").endsWith("/selftest")) {
-    asked = entry.time;
-  }
+let idle;
+try {
+  idle = idleWindow(readFileSync(logFile, "utf8"), readFileSync(reportFile, "utf8"));
+} catch (error) {
+  unreadable(error.message);
+}
+if (idle === null) {
+  console.log("    background traffic: not measured (the self-test did not come to its pages)");
+  process.exit(0);
 }
 
-const inside = samples.filter((sample) => opened !== null && asked !== null && sample.at >= opened && sample.at <= asked);
+const inside = samples.filter((sample) => sample.at >= idle.opened && sample.at <= idle.asked);
 if (inside.length < 3) {
-  console.log("    background traffic: not measured (no idle window in the samples)");
+  // They are taken every five seconds: only a short window has so few.
+  if (idle.asked - idle.opened >= 60_000) {
+    unreadable(`${samples.length} samples could be read, ${inside.length} of them from the idle window`);
+  }
+  console.log("    background traffic: not measured (the idle window was too short)");
   process.exit(0);
 }
 
 const first = inside[0];
 const last = inside.at(-1);
+if (first.at - idle.opened > 30_000 || idle.asked - last.at > 30_000) {
+  unreadable("the samples do not cover the idle window from its beginning to its end");
+}
 const seconds = (last.at - first.at) / 1000;
 const total = (sample) => sample.rx + sample.tx;
 const bytes = total(last) - total(first);

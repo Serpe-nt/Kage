@@ -227,8 +227,8 @@ start_sampler() {
         while true; do
             counters="$(docker exec "${sidecar}" cat \
                 /sys/class/net/eth0/statistics/rx_bytes /sys/class/net/eth0/statistics/tx_bytes \
-                2> /dev/null | tr '\n' ' ')" || break
-            echo "$(date +%s%3N) ${counters}" >> "${file}"
+                2> /dev/null | tr '\n' ' ')" \
+                && echo "$(date +%s%3N) ${counters}" >> "${file}"
             sleep 5
         done
     ) &
@@ -260,8 +260,10 @@ measure_chromium_idle() {
         # The browser has exited with its context: its NetLog is complete.
         docker exec "${sidecar}" cat /tmp/kage-netlog.json \
             > "${workdir}/idle-${mode}-netlog.json" 2> /dev/null || true
-        node tests/live/background-traffic.mjs "${workdir}/idle-${mode}-net.txt" "${workdir}/idle-${mode}-sidecar.log"
-        node tests/live/netlog-hosts.mjs "${workdir}/idle-${mode}-netlog.json" "${workdir}/idle-${mode}-sidecar.log"
+        node tests/live/background-traffic.mjs "${workdir}/idle-${mode}-net.txt" "${workdir}/idle-${mode}-sidecar.log" "${workdir}/idle-${mode}.json" \
+            || failed+=("chromium-idle-traffic-${mode}")
+        node tests/live/netlog-hosts.mjs "${workdir}/idle-${mode}-netlog.json" "${workdir}/idle-${mode}-sidecar.log" "${workdir}/idle-${mode}.json" \
+            || failed+=("chromium-idle-hosts-${mode}")
         docker rm --force --volumes "${sidecar}" > /dev/null 2>&1 || true
         sidecar=""
         docker rmi "${image}" > /dev/null 2>&1 || true
@@ -313,7 +315,8 @@ for engine in "${engines[@]}"; do
         kill "${sampler}" 2> /dev/null || true
         sampler=""
         docker logs "${sidecar}" > "${workdir}/${engine}-sidecar.log" 2>&1 || true
-        node tests/live/background-traffic.mjs "${workdir}/${engine}-net.txt" "${workdir}/${engine}-sidecar.log"
+        node tests/live/background-traffic.mjs "${workdir}/${engine}-net.txt" "${workdir}/${engine}-sidecar.log" "${workdir}/${engine}-report-1.json" \
+            || failed+=("${engine}-idle-traffic")
     fi
 
     if [ -n "${KAGE_LIVE_EVIDENCE_DIR:-}" ]; then
@@ -346,4 +349,4 @@ for engine in "${engines[@]}"; do
     fi
 done
 
-[ "${#failed[@]}" -eq 0 ] || fail "the browser self-test did not pass for: ${failed[*]}"
+[ "${#failed[@]}" -eq 0 ] || fail "the browser check did not pass for: ${failed[*]}"

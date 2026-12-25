@@ -1,0 +1,8 @@
+{"level":"INFO","timestamp":"2026-11-07T21:55:33.367Z","fields":{"chrome":"155.0.8059.39","cpus":32,"gl":"llvmpipe","message":"chromium engine ready"}}
+{"level":"INFO","timestamp":"2026-11-07T21:55:38.039Z","request":"req-1","fields":{"req":{"method":"GET","url":"/v1/health"},"message":"incoming request"}}
+{"level":"INFO","timestamp":"2026-11-07T21:55:38.042Z","request":"req-1","fields":{"res":{"status":200},"responseTime":2.8877290000000357,"message":"request completed"}}
+{"level":"INFO","timestamp":"2026-11-07T21:57:31.104Z","request":"req-e","trace_id":"36235be7522f02458c58f68e05001dcd","span_id":"feb9ac4a8bb618d4","fields":{"req":{"method":"POST","url":"/v1/contexts"},"message":"incoming request"}}
+{"level":"INFO","timestamp":"2026-11-07T21:57:31.652Z","fields":{"persona_id":"01a1b802-c069-7658-9c67-27245b4cc3e4","display":":100","cpus":"8-13","inject":"none","message":"context opened"}}
+{"level":"INFO","timestamp":"2026-11-07T21:57:31.654Z","request":"req-e","trace_id":"36235be7522f02458c58f68e05001dcd","span_id":"feb9ac4a8bb618d4","fields":{"res":{"status":201},"responseTime":550.1607670000085,"message":"request completed"}}
+{"level":"INFO","timestamp":"2026-11-07T22:03:46.765Z","request":"req-1k","fields":{"req":{"method":"POST","url":"/v1/contexts/4a076b3d-20aa-410f-8b1c-0039afcdd99e/selftest"},"message":"incoming request"}}
+{"level":"INFO","timestamp":"2026-11-07T22:03:47.859Z","request":"req-1k","fields":{"res":{"status":200},"responseTime":1093.5695670000277,"message":"request completed"}}
