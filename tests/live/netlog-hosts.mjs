@@ -1,7 +1,7 @@
 // Lists the hosts an idle Chrome asked for by itself, from its NetLog
 // (`--log-net-log`, written by the measurement image of the live check).
 //
-//   node netlog-hosts.mjs <netlog file> <sidecar log>
+//   node netlog-hosts.mjs <netlog file> <sidecar log> <report json>
 //
 // The window is the one background-traffic.mjs measures: from the moment
 // the sidecar opened the context to the moment the self-test asked for its
@@ -16,9 +16,9 @@ import { readFileSync } from 'node:fs';
 
 import { idleWindow } from './sidecar-log.mjs';
 
-const [netlogFile, logFile] = process.argv.slice(2);
-if (!netlogFile || !logFile) {
-  console.error('usage: netlog-hosts.mjs <netlog file> <sidecar log>');
+const [netlogFile, logFile, reportFile] = process.argv.slice(2);
+if (!netlogFile || !logFile || !reportFile) {
+  console.error('usage: netlog-hosts.mjs <netlog file> <sidecar log> <report json>');
   process.exit(2);
 }
 
@@ -44,7 +44,7 @@ function unreadable(why) {
 
 let idle;
 try {
-  idle = idleWindow(readFileSync(logFile, 'utf8'));
+  idle = idleWindow(readFileSync(logFile, 'utf8'), readFileSync(reportFile, 'utf8'));
 } catch (error) {
   unreadable(error.message);
 }
