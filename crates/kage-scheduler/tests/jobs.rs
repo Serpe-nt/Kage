@@ -82,7 +82,7 @@ async fn a_worker_that_lost_its_job_begins_no_request_of_it() {
         .await
         .unwrap_err();
     assert!(lost.is_lease_lost(), "{lost}");
-    assert!(world.backend.requests().is_empty());
+    assert_eq!(world.backend.requests(), []);
     assert!(world.script.seen().is_empty());
 
     world.script.then(ok());
