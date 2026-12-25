@@ -14,8 +14,10 @@
 //!
 //! - **What.** Only after a `200` HTML response to a `GET`. In document
 //!   order: stylesheets (`<link rel=stylesheet>`), scripts (`<script src>`
-//!   without `nomodule` and with a script type), and style or script
-//!   preloads; then the icon (`<link rel~=icon>`, else `/favicon.ico`).
+//!   without `nomodule` and with a script type), and style, script or
+//!   module preloads; once these are done the stylesheets for another
+//!   medium than the screen; then the icon (`<link rel~=icon>`, else
+//!   `/favicon.ico`).
 //!   `<base href>` is honoured. Markup inside comments, scripts, styles,
 //!   `<noscript>` and `<template>` is not markup and is skipped. The
 //!   markup is read from the document as decoded in its own encoding
@@ -45,11 +47,20 @@
 //!   revalidated with `If-None-Match` or `If-Modified-Since`. A persona's
 //!   cache outlives a restart ([`crate::asset_cache`], F26).
 //!
-//! A failing asset never fails the fetch. The header values of asset
-//! requests (their `Accept`, `Priority` and order) are written from
-//! published captures. Kage's own captures of the real browsers
-//! (`tests/fixtures/fingerprints/browser/`) hold no asset request, so
-//! nothing here has confirmed them.
+//! A failing asset never fails the fetch.
+//!
+//! # As Firefox asks
+//!
+//! How the markup asks for an asset decides more than its address
+//! ([`Markup`]): a module and an element with `crossorigin` make a request of
+//! CORS, which names the page's origin and takes no cookies to another one,
+//! and `Priority` depends on the element, its `fetchpriority` and its place.
+//! The headers are those the pinned Camoufox was captured sending
+//! (`tests/fixtures/http-assets/`, `scripts/capture-browser-assets.sh`); the
+//! tests here replay the capture. They compare no HTTP/2 priority (ADR 0017,
+//! known limits) and no connections. A `media` with a condition
+//! (`(max-width: 600px)`) is taken to hold: the client has no window to
+//! measure.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,7 +69,7 @@ use std::time::Duration;
 use chrono::Utc;
 use futures_util::StreamExt;
 use http::header::LOCATION;
-use http::{Method, StatusCode};
+use http::{HeaderMap, Method, StatusCode};
 use kage_core::config::SubresourceScope;
 use kage_core::seed::Seed;
 use kage_core::ssrf::check_url;
@@ -68,8 +79,9 @@ use url::Url;
 
 use crate::asset_cache::CacheDecision;
 use crate::client::HttpClient;
-use crate::fetch::{Fetched, Guard, Outgoing, check_target_addresses, read_body};
-use crate::headers::{CallerHeaders, FetchSite, RequestKind, Via};
+use crate::fetch::{Chain, Fetched, Guard, Outgoing, check_target_addresses, read_body};
+use crate::headers::{CallerHeaders, Cors, FetchSite, Hint, Load, Markup, RequestKind, Via};
+use crate::preflight::permits_origin;
 use crate::site;
 
 /// How much of a page is searched for assets.
@@ -86,13 +98,31 @@ const RAW_TEXT: [&str; 9] = [
     "script", "style", "textarea", "title", "noscript", "template", "xmp", "iframe", "noframes",
 ];
 
+/// The elements that do not end a document's head.
+const HEAD: [&str; 13] = [
+    "html", "head", "base", "basefont", "bgsound", "link", "meta", "noframes", "noscript",
+    "script", "style", "template", "title",
+];
+
+/// Every asset is asked for with it.
+static GET: Method = Method::GET;
+
+/// A stylesheet or a script the markup names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Link {
+    pub kind: RequestKind,
+    pub markup: Markup,
+    /// The address, as written.
+    pub href: String,
+}
+
 /// What a page's markup asks a browser to fetch, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Discovered {
     /// `<base href>`, the first one.
     pub base: Option<String>,
     /// Stylesheets and scripts in document order.
-    pub assets: Vec<(RequestKind, String)>,
+    pub assets: Vec<Link>,
     /// `<link rel~=icon>`, the first one.
     pub icon: Option<String>,
 }
@@ -181,16 +211,72 @@ fn find(html: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|position| from + position)
 }
 
+/// How an element with these attributes asks for its asset. A module is
+/// always asked for with CORS.
+fn markup_of<'a>(attr: impl Fn(&str) -> Option<&'a str>, module: bool, load: Load) -> Markup {
+    let lower = |name| attr(name).map(str::to_ascii_lowercase);
+    Markup {
+        cors: match lower("crossorigin").as_deref() {
+            Some("use-credentials") => Cors::Credentials,
+            None if !module => Cors::No,
+            _ => Cors::Anonymous,
+        },
+        hint: match lower("fetchpriority").as_deref() {
+            Some("high") => Hint::High,
+            Some("low") => Hint::Low,
+            _ => Hint::Auto,
+        },
+        load,
+    }
+}
+
+/// Whether a stylesheet with this `media` is one for the screen. A condition
+/// is taken to hold.
+fn is_for_the_screen(media: &str) -> bool {
+    let media = media.trim().to_ascii_lowercase();
+    media.is_empty()
+        || media.split(',').any(|query| {
+            let mut words = query.split_ascii_whitespace();
+            let mut medium = words.next().unwrap_or_default();
+            let negated = medium == "not";
+            if negated || medium == "only" {
+                medium = words.next().unwrap_or_default();
+            }
+            let screen = medium.starts_with('(') || matches!(medium, "all" | "screen");
+            screen != negated || (negated && query.contains('('))
+        })
+}
+
+/// Whether the text after a `<` is an end tag that ends the head.
+fn ends_head(tag: &[u8]) -> bool {
+    [&b"/head"[..], b"/body", b"/html"].iter().any(|end| {
+        tag.get(..end.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(end))
+    })
+}
+
 /// Finds what a page asks a browser to fetch for its first paint.
+#[allow(clippy::too_many_lines)] // One element after the other.
 pub(crate) fn scan(html: &[u8]) -> Discovered {
     let html = &html[..html.len().min(SCAN_LIMIT)];
     let mut discovered = Discovered::default();
+    let mut in_head = true;
     let mut at = 0;
     while let Some(open) = find(html, at, b"<") {
+        in_head &= html[at..open].trim_ascii().is_empty();
         at = open + 1;
         if html[at..].starts_with(b"!--") {
             match find(html, at, b"-->") {
                 Some(end) => at = end + 3,
+                None => break,
+            }
+            continue;
+        }
+        if matches!(html.get(at), Some(b'/' | b'!' | b'?')) {
+            // An end tag or a doctype.
+            in_head &= !ends_head(&html[at..]);
+            match find(html, at, b">") {
+                Some(end) => at = end + 1,
                 None => break,
             }
             continue;
@@ -200,10 +286,11 @@ pub(crate) fn scan(html: &[u8]) -> Discovered {
             at += 1;
         }
         if at == name_start {
-            // An end tag, a doctype, or a `<` that is just text.
+            // A `<` that is just text.
             continue;
         }
         let name = lower(&html[name_start..at]);
+        in_head &= HEAD.contains(&name.as_str());
         let (attrs, after) = attributes(html, at);
         at = after;
         let attr = |wanted: &str| {
@@ -230,39 +317,54 @@ pub(crate) fn scan(html: &[u8]) -> Discovered {
                     // An alternate stylesheet is only loaded on request,
                     // a disabled one not at all.
                     if !rel.contains(&"alternate") && attr("disabled").is_none() {
-                        discovered
-                            .assets
-                            .push((RequestKind::Style, href.to_owned()));
+                        let load = if attr("media").is_none_or(is_for_the_screen) {
+                            Load::Now
+                        } else {
+                            Load::Later
+                        };
+                        discovered.assets.push(Link {
+                            kind: RequestKind::Style,
+                            markup: markup_of(attr, false, load),
+                            href: href.to_owned(),
+                        });
                     }
-                } else if rel.contains(&"preload") {
-                    match attr("as").unwrap_or_default().to_ascii_lowercase().as_str() {
-                        "style" => discovered
-                            .assets
-                            .push((RequestKind::Style, href.to_owned())),
-                        "script" => {
-                            discovered
-                                .assets
-                                .push((RequestKind::Script, href.to_owned()));
-                        }
-                        _ => {}
-                    }
+                } else if rel.contains(&"preload") || rel.contains(&"modulepreload") {
+                    let module = !rel.contains(&"preload");
+                    let wanted = attr("as").unwrap_or_default().to_ascii_lowercase();
+                    let kind = match wanted.as_str() {
+                        "style" if !module => RequestKind::Style,
+                        "script" => RequestKind::Script,
+                        "" if module => RequestKind::Script,
+                        _ => continue,
+                    };
+                    discovered.assets.push(Link {
+                        kind,
+                        markup: markup_of(attr, module, Load::Ahead),
+                        href: href.to_owned(),
+                    });
                 } else if rel.contains(&"icon") && discovered.icon.is_none() {
                     discovered.icon = Some(href.to_owned());
                 }
             }
             "script" => {
                 let kind = attr("type").unwrap_or_default().trim().to_ascii_lowercase();
+                let module = kind == "module";
                 let runs = kind.is_empty()
-                    || kind == "module"
+                    || module
                     || kind.ends_with("/javascript")
                     || kind.ends_with("/ecmascript");
                 if runs
                     && attr("nomodule").is_none()
                     && let Some(src) = attr("src").filter(|src| !src.is_empty())
                 {
-                    discovered
-                        .assets
-                        .push((RequestKind::Script, src.to_owned()));
+                    let waited_for =
+                        in_head && !module && attr("defer").is_none() && attr("async").is_none();
+                    let load = if waited_for { Load::Now } else { Load::Later };
+                    discovered.assets.push(Link {
+                        kind: RequestKind::Script,
+                        markup: markup_of(attr, module, load),
+                        href: src.to_owned(),
+                    });
                 }
             }
             _ => {}
@@ -282,11 +384,19 @@ pub(crate) fn scan(html: &[u8]) -> Discovered {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asset {
     pub kind: RequestKind,
+    pub markup: Markup,
     pub url: Url,
 }
 
+/// Whether a browser asks for it only when the page has the others: a
+/// stylesheet for another medium.
+fn waits(kind: RequestKind, markup: Markup) -> bool {
+    kind == RequestKind::Style && markup.load == Load::Later
+}
+
 /// Turns what the markup of a document written in `encoding` names into
-/// the first-party assets to fetch, in document order, and the icon.
+/// the first-party assets to fetch, in document order but for those that
+/// wait for the others, and the icon.
 pub(crate) fn plan(
     document: &Url,
     discovered: &Discovered,
@@ -327,22 +437,29 @@ pub(crate) fn plan(
     }
     .map(|url| Asset {
         kind: RequestKind::Image,
+        markup: Markup::default(),
         url,
     });
     let room = max.saturating_sub(usize::from(icon.is_some()));
     let mut seen = HashSet::new();
     let mut assets = Vec::new();
-    for (kind, href) in &discovered.assets {
+    let (first, last): (Vec<&Link>, Vec<&Link>) =
+        (discovered.assets.iter()).partition(|link| !waits(link.kind, link.markup));
+    for link in first.into_iter().chain(last) {
         if assets.len() >= room {
             break;
         }
-        let Some(url) = resolve(href) else {
+        let Some(url) = resolve(&link.href) else {
             continue;
         };
         if Some(&url) == icon.as_ref().map(|icon| &icon.url) || !seen.insert(url.clone()) {
             continue;
         }
-        assets.push(Asset { kind: *kind, url });
+        assets.push(Asset {
+            kind: link.kind,
+            markup: link.markup,
+            url,
+        });
     }
     (assets, if max == 0 { None } else { icon })
 }
@@ -390,6 +507,27 @@ fn is_html(fetched: &Fetched) -> bool {
     })
 }
 
+/// Whether an answer lets the page that asked with `cors` read it.
+///
+/// # Errors
+///
+/// Why it does not.
+fn is_permitted(cors: Cors, origin: &str, headers: &HeaderMap) -> Result<(), &'static str> {
+    permits_origin(origin, headers)?;
+    let is = |name: &str, value: &str| {
+        headers
+            .get(name)
+            .is_some_and(|found| found.as_bytes().trim_ascii() == value.as_bytes())
+    };
+    if cors == Cors::Credentials
+        && (is("access-control-allow-origin", "*")
+            || !is("access-control-allow-credentials", "true"))
+    {
+        return Err("it does not permit cookies");
+    }
+    Ok(())
+}
+
 struct AssetRun<'a> {
     client: &'a HttpClient,
     document: &'a Url,
@@ -424,6 +562,49 @@ impl AssetRun<'_> {
         }
     }
 
+    /// What a redirect makes of a request for an asset.
+    fn redirected(
+        &self,
+        cors: Cors,
+        (site, mut chain): (FetchSite, Chain),
+        from: &Url,
+        to: &Url,
+    ) -> (FetchSite, Chain) {
+        if cors == Cors::No {
+            chain.via = Via::Redirect;
+        } else {
+            chain.follow(self.document, from, to);
+        }
+        (site.after_redirect(Some(self.document), to), chain)
+    }
+
+    /// The request for one address of an asset, `chain` having led there.
+    fn outgoing<'o>(
+        &'o self,
+        asset: &Asset,
+        (url, site): (&'o Url, FetchSite),
+        chain: Chain,
+        caller: &'o CallerHeaders,
+    ) -> Outgoing<'o> {
+        Outgoing {
+            kind: asset.kind,
+            markup: asset.markup,
+            method: &GET,
+            url,
+            site,
+            referrer: Some(self.document),
+            opaque_origin: chain.opaque,
+            via: chain.via,
+            follows: false,
+            credentials: asset.markup.cors != Cors::Anonymous || !chain.crossed,
+            body: None,
+            caller,
+            conditional: &[],
+            started: Instant::now(),
+            deadline: self.deadline,
+        }
+    }
+
     /// Asks for the asset and for what it redirects to, each address by what
     /// the cache has of that address.
     async fn request(&self, asset: &Asset, record: &mut AssetRecord) -> Result<(), String> {
@@ -431,23 +612,11 @@ impl AssetRun<'_> {
         let caller = CallerHeaders::none();
         let mut url = asset.url.clone();
         let mut site = FetchSite::between(self.document, &url);
+        let cors = asset.markup.cors;
+        let mut chain = Chain::start(Some(self.document).filter(|_| cors != Cors::No), &url);
         for _ in 0..=ASSET_REDIRECTS {
-            let mut outgoing = Outgoing {
-                kind: asset.kind,
-                method: &Method::GET,
-                url: &url,
-                site,
-                referrer: Some(self.document),
-                opaque_origin: false,
-                via: Via::Asked,
-                follows: false,
-                credentials: true,
-                body: None,
-                caller: &caller,
-                conditional: &[],
-                started,
-                deadline: self.deadline,
-            };
+            let mut outgoing = self.outgoing(asset, (&url, site), chain, &caller);
+            let origin = outgoing.origin().filter(|_| chain.crossed);
             let mut sent = self
                 .client
                 .carried(&outgoing)
@@ -521,13 +690,18 @@ impl AssetRun<'_> {
                 }
                 return Ok(());
             };
+            if let Some(origin) = origin {
+                // The browser never asks where this one leads.
+                is_permitted(cors, &origin, &headers)
+                    .map_err(|reason| format!("a redirect the page may not read: {reason}"))?;
+            }
             let next = url
                 .join(location.trim())
                 .map_err(|_| "redirected to something that is not a URL".to_owned())?;
             if !self.is_the_pages_own(&next) {
                 return Err("redirected to another site".to_owned());
             }
-            site = site.after_redirect(Some(self.document), &next);
+            (site, chain) = self.redirected(cors, (site, chain), &url, &next);
             url = next;
         }
         Err("too many redirects".to_owned())
@@ -553,7 +727,7 @@ impl HttpClient {
         // The markup as the browser reads it: decoded in the document's
         // own encoding, which an asset's query is written in (F161).
         let (text, encoding) = page.decoded_ref();
-        let (assets, icon) = plan(
+        let (mut assets, icon) = plan(
             document,
             &scan(text.as_bytes()),
             settings.scope,
@@ -582,22 +756,32 @@ impl HttpClient {
             deadline,
         };
 
-        // The parser reaches the head's assets a few milliseconds apart.
-        let mut start_at = began + Duration::from_secs_f64(pauses.uniform(0.005, 0.040));
-        let mut starts = Vec::with_capacity(assets.len());
-        for _ in &assets {
-            starts.push(start_at);
-            start_at += Duration::from_secs_f64(pauses.uniform(0.0, 0.006));
+        let waiting =
+            assets.split_off(assets.partition_point(|asset| !waits(asset.kind, asset.markup)));
+        let mut records: Vec<AssetRecord> = Vec::new();
+        for batch in [assets, waiting] {
+            if batch.is_empty() {
+                continue;
+            }
+            // The parser reaches the head's assets a few milliseconds apart.
+            let mut start_at =
+                Instant::now() + Duration::from_secs_f64(pauses.uniform(0.005, 0.040));
+            let mut starts = Vec::with_capacity(batch.len());
+            for _ in &batch {
+                starts.push(start_at);
+                start_at += Duration::from_secs_f64(pauses.uniform(0.0, 0.006));
+            }
+            let fetched: Vec<AssetRecord> = futures_util::stream::iter(
+                batch
+                    .into_iter()
+                    .zip(starts)
+                    .map(|(asset, start_at)| run.fetch(asset, start_at)),
+            )
+            .buffered(settings.max_concurrent.max(1))
+            .collect()
+            .await;
+            records.extend(fetched);
         }
-        let mut records: Vec<AssetRecord> = futures_util::stream::iter(
-            assets
-                .into_iter()
-                .zip(starts)
-                .map(|(asset, start_at)| run.fetch(asset, start_at)),
-        )
-        .buffered(settings.max_concurrent.max(1))
-        .collect()
-        .await;
 
         if let Some(icon) = icon {
             let pause = Duration::from_secs_f64(pauses.uniform(0.100, 0.600));
@@ -616,22 +800,59 @@ impl HttpClient {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    use chrono::Utc;
+    use http::header::{HOST, HeaderMap, HeaderName, HeaderValue};
     use kage_core::config::SubresourceScope;
+    use kage_core::domain::{ClaimedOs, ProxyEndpoint, ProxyScheme};
+    use kage_core::ids::ProxyId;
+    use kage_core::secret::Secret;
+    use tokio::time::Instant;
     use url::Url;
 
-    use super::{Asset, Discovered, plan, scan};
-    use crate::headers::RequestKind;
+    use super::{Asset, AssetRun, Discovered, Link, is_for_the_screen, is_permitted, plan, scan};
+    use crate::client::{ClientFactory, ClientSpec, HttpSettings};
+    use crate::fetch::{Chain, Guard};
+    use crate::headers::{CallerHeaders, Cors, FetchSite, Hint, Load, Markup, RequestKind};
+    use crate::profile::ProfileChoice;
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
     }
 
-    fn style(href: &str) -> (RequestKind, String) {
-        (RequestKind::Style, href.to_owned())
+    fn style(href: &str) -> Link {
+        Link {
+            kind: RequestKind::Style,
+            markup: Markup::default(),
+            href: href.to_owned(),
+        }
     }
 
-    fn script(src: &str) -> (RequestKind, String) {
-        (RequestKind::Script, src.to_owned())
+    fn script(src: &str) -> Link {
+        Link {
+            kind: RequestKind::Script,
+            ..style(src)
+        }
+    }
+
+    impl Link {
+        fn load(mut self, load: Load) -> Self {
+            self.markup.load = load;
+            self
+        }
+
+        fn cors(mut self, cors: Cors) -> Self {
+            self.markup.cors = cors;
+            self
+        }
+
+        fn hint(mut self, hint: Hint) -> Self {
+            self.markup.hint = hint;
+            self
+        }
     }
 
     #[test]
@@ -673,16 +894,412 @@ mod tests {
             found.assets,
             [
                 style("/css/main.css?v=3&theme=dark"),
-                style("/css/print.css"),
+                style("/css/print.css").load(Load::Later),
                 style("/css/unquoted.css"),
-                script("/js/early.js"),
-                style("/css/late.css"),
-                script("/js/app.js"),
-                script("/js/module.mjs"),
-                script("/js/body.js"),
+                script("/js/early.js").load(Load::Ahead),
+                style("/css/late.css").load(Load::Ahead),
+                script("/js/app.js").load(Load::Later),
+                script("/js/module.mjs")
+                    .load(Load::Later)
+                    .cors(Cors::Anonymous),
+                script("/js/body.js").load(Load::Later),
             ]
         );
         assert_eq!(found.icon.as_deref(), Some("/static/favicon.png"));
+    }
+
+    #[test]
+    fn the_markup_says_how_an_asset_is_asked_for() {
+        let found = scan(
+            b"<!doctype html>\n<!-- text --><script src=/now.js></script>\
+              <script async src=/async.js fetchpriority=High></script>\
+              <link rel=modulepreload href=/ahead.mjs>\
+              <link rel=modulepreload as=style href=/no-module.css>\
+              <link rel=stylesheet href=/a.css crossorigin fetchpriority=low>\
+              <script src=/b.js crossorigin=anonymous></script>\
+              <script src=/c.js crossorigin=USE-CREDENTIALS></script>\
+              <script type=module src=/d.mjs crossorigin=use-credentials></script>\
+              </head><script src=/after.js></script>",
+        );
+        assert_eq!(
+            found.assets,
+            [
+                script("/now.js"),
+                script("/async.js").load(Load::Later).hint(Hint::High),
+                script("/ahead.mjs").load(Load::Ahead).cors(Cors::Anonymous),
+                style("/a.css").cors(Cors::Anonymous).hint(Hint::Low),
+                script("/b.js").cors(Cors::Anonymous),
+                script("/c.js").cors(Cors::Credentials),
+                script("/d.mjs").load(Load::Later).cors(Cors::Credentials),
+                script("/after.js").load(Load::Later),
+            ]
+        );
+
+        // Whatever belongs to a body ends the head, said or not.
+        for body in ["<body>", "<p>", "text", "</head>", "<img src=/a.png>"] {
+            let found =
+                scan(format!("<title>t</title>{body}<script src=/a.js></script>").as_bytes());
+            assert_eq!(found.assets, [script("/a.js").load(Load::Later)], "{body}");
+        }
+        for head in [
+            "",
+            "<meta charset=utf-8>",
+            "<style>p{}</style>",
+            "<base href=/>",
+        ] {
+            let found = scan(format!("<head>{head}<script src=/a.js></script>").as_bytes());
+            assert_eq!(found.assets, [script("/a.js")], "{head}");
+        }
+    }
+
+    #[test]
+    fn a_stylesheet_for_another_medium_waits_for_the_others() {
+        for (media, screen) in [
+            ("", true),
+            ("all", true),
+            ("Screen", true),
+            ("only screen and (min-width: 1px)", true),
+            ("(max-width: 600px)", true),
+            ("print, screen", true),
+            ("not print", true),
+            ("print", false),
+            ("only print and (orientation: landscape)", false),
+            ("speech, print", false),
+            ("not all", false),
+        ] {
+            assert_eq!(is_for_the_screen(media), screen, "{media:?}");
+        }
+
+        let found = Discovered {
+            assets: vec![
+                style("/print.css").load(Load::Later),
+                script("/later.js").load(Load::Later),
+                style("/main.css"),
+            ],
+            ..Discovered::default()
+        };
+        let (assets, _) = planned(
+            "https://www.example.org/",
+            &found,
+            SubresourceScope::SameSite,
+            12,
+        );
+        assert_eq!(
+            assets,
+            [
+                "https://www.example.org/later.js",
+                "https://www.example.org/main.css",
+                "https://www.example.org/print.css",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_reads_only_what_its_origin_may() {
+        let permits = |cors, answer: &[(&'static str, &'static str)]| {
+            let headers: HeaderMap = answer
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        HeaderName::from_static(name),
+                        HeaderValue::from_static(value),
+                    )
+                })
+                .collect();
+            is_permitted(cors, "https://www.example.org", &headers).is_ok()
+        };
+        let any = ("access-control-allow-origin", "*");
+        let own = ("access-control-allow-origin", "https://www.example.org");
+        let cookies = ("access-control-allow-credentials", "true");
+
+        assert!(!permits(Cors::Anonymous, &[]));
+        assert!(permits(Cors::Anonymous, &[any]));
+        assert!(permits(Cors::Anonymous, &[own]));
+        assert!(!permits(Cors::Credentials, &[any, cookies]));
+        assert!(!permits(Cors::Credentials, &[own]));
+        assert!(permits(Cors::Credentials, &[own, cookies]));
+    }
+
+    /// `tests/fixtures/http-assets/<engine>-<major>.json`.
+    #[derive(serde::Deserialize)]
+    struct Capture {
+        /// The values of the headers a request names without one.
+        usual: BTreeMap<String, String>,
+        visits: Vec<CapturedVisit>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct CapturedVisit {
+        site: String,
+        page: String,
+        again: bool,
+        requests: Vec<CapturedRequest>,
+        /// What one address was asked for with otherwise: some are reached
+        /// from three origins.
+        differs: Vec<CapturedRequest>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct CapturedRequest {
+        /// Host, path and query.
+        asset: String,
+        http: String,
+        headers: Vec<String>,
+    }
+
+    impl CapturedRequest {
+        fn lines(&self, usual: &BTreeMap<String, String>) -> Vec<String> {
+            self.headers
+                .iter()
+                .filter(|line| !line.starts_with(':'))
+                .map(|line| match usual.get(&line.to_ascii_lowercase()) {
+                    Some(value) => format!("{line}: {value}"),
+                    None => line.clone(),
+                })
+                .collect()
+        }
+
+        /// The validators it was asked for with.
+        fn conditional(&self) -> Vec<(HeaderName, HeaderValue)> {
+            self.headers
+                .iter()
+                .filter_map(|line| line.split_once(": "))
+                .filter(|(name, _)| name.to_ascii_lowercase().starts_with("if-"))
+                .map(|(name, value)| (name.parse().unwrap(), value.parse().unwrap()))
+                .collect()
+        }
+    }
+
+    /// The stylesheets and scripts of the captured page `kinds`, as
+    /// `capture-assets-bin.ts` writes them; `$` stands for the address.
+    const HEAD: [(&str, &str); 21] = [
+        ("preload_style.css", "<link rel=preload as=style href=$>"),
+        ("preload_script.js", "<link rel=preload as=script href=$>"),
+        ("preload_module.js", "<link rel=modulepreload href=$>"),
+        ("style.css", "<link rel=stylesheet href=$>"),
+        (
+            "style_print.css",
+            "<link rel=stylesheet media=print href=$>",
+        ),
+        ("style_cors.css", "<link rel=stylesheet crossorigin href=$>"),
+        (
+            "style_high.css",
+            "<link rel=stylesheet fetchpriority=high href=$>",
+        ),
+        (
+            "style_low.css",
+            "<link rel=stylesheet fetchpriority=low href=$>",
+        ),
+        ("style_moved.css", "<link rel=stylesheet href=$>"),
+        ("style_moved_away.css", "<link rel=stylesheet href=$>"),
+        ("script.js", "<script src=$></script>"),
+        ("script_defer.js", "<script defer src=$></script>"),
+        ("script_async.js", "<script async src=$></script>"),
+        ("script_cors.js", "<script crossorigin src=$></script>"),
+        (
+            "script_credentials.js",
+            "<script crossorigin=use-credentials src=$></script>",
+        ),
+        (
+            "script_high.js",
+            "<script fetchpriority=high src=$></script>",
+        ),
+        ("script_low.js", "<script fetchpriority=low src=$></script>"),
+        ("script_moved.js", "<script src=$></script>"),
+        ("script_moved_away.js", "<script src=$></script>"),
+        ("module.js", "<script type=module src=$></script>"),
+        (
+            "module_async.js",
+            "<script type=module async src=$></script>",
+        ),
+    ];
+    const BODY: [(&str, &str); 2] = [
+        ("script_body.js", "<script src=$></script>"),
+        ("script_body_defer.js", "<script defer src=$></script>"),
+    ];
+
+    /// A page of the capture, without what Kage does not ask for.
+    fn captured_page(page: &str, own: &str, near: &str) -> String {
+        if page == "ordinary" {
+            return format!(
+                "<head><link rel=stylesheet href=/o1.css><script src=/o2.js></script>\
+                 <script defer src=/o3.js></script><link rel=stylesheet href={near}/o4.css>\
+                 <script async src=/o5.js></script><script type=module src=/o6.js></script>\
+                 <script src={near}/o7.js></script></head><body>\
+                 <script src=/o9.js></script></body>"
+            );
+        }
+        let tags = |tags: &[(&str, &str)]| {
+            tags.iter()
+                .flat_map(|(file, tag)| {
+                    [own, near].map(|origin| tag.replace('$', &format!("{origin}/{file}")))
+                })
+                .collect::<String>()
+        };
+        format!(
+            "<head>{}<link rel=icon href=/icon.svg></head><body>{}</body>",
+            tags(&HEAD),
+            tags(&BODY)
+        )
+    }
+
+    /// Every header of every stylesheet, script and icon the pinned browser
+    /// asked for, in its order, is what level 1 sends for the same markup
+    /// (`scripts/capture-browser-assets.sh`).
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One capture, read from front to back.
+    async fn assets_are_asked_for_as_the_captured_browser_did() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/http-assets/firefox-156.json"
+        );
+        let capture: Capture =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let factory = ClientFactory::in_memory(HttpSettings::default());
+        let spec =
+            ClientSpec::new(ProfileChoice::named("firefox_156", ClaimedOs::Windows).unwrap());
+        let nobody = ProxyEndpoint {
+            id: ProxyId::new(),
+            host: "127.0.0.1".to_owned(),
+            port: 9,
+            username: Secret::new(""),
+            password: Secret::new(""),
+            scheme: ProxyScheme::Http,
+        };
+        let caller = CallerHeaders::none();
+        let (budget, requests) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let mut differ = Vec::new();
+        let mut compared = 0;
+
+        for visit in &capture.visits {
+            let (scheme, host, cookie) = match visit.site.as_str() {
+                "bare" => ("https", "bare.test", false),
+                "cookie" => ("https", "kage.test", true),
+                "http1" => ("https", "h1.test", true),
+                "plain" => ("http", "plain.test", true),
+                other => panic!("{other} is no site of the capture"),
+            };
+            let own = format!("{scheme}://www.{host}");
+            let near = format!("{scheme}://static.{host}");
+            let document = url(&format!("{own}/{}", visit.page));
+            let client = factory.ephemeral(&spec, &nobody).unwrap();
+            if cookie {
+                client
+                    .jar()
+                    .store(&document, &format!("visitor=7; Domain={host}"), Utc::now());
+            }
+            let run = AssetRun {
+                client: &client,
+                document: &document,
+                guard: Guard::OperatorEndpoint,
+                budget: &budget,
+                requests: &requests,
+                deadline: Instant::now() + Duration::from_secs(60),
+            };
+            let (assets, icon) = plan(
+                &document,
+                &scan(captured_page(&visit.page, &own, &near).as_bytes()),
+                SubresourceScope::SameSite,
+                1000,
+                encoding_rs::UTF_8,
+            );
+            // Why it asks for no icon again, the capture does not say.
+            let icon = icon.filter(|_| !visit.again);
+
+            let mut asked = BTreeSet::new();
+            for asset in assets.iter().chain(&icon) {
+                let mut address = asset.url.clone();
+                let mut chain = Chain::start(
+                    Some(&document).filter(|_| asset.markup.cors != Cors::No),
+                    &address,
+                );
+                let mut site = FetchSite::between(&document, &address);
+                loop {
+                    let named = &address[url::Position::BeforeHost..];
+                    asked.insert(named.to_owned());
+                    let seen: Vec<&CapturedRequest> = (visit.requests.iter())
+                        .chain(&visit.differs)
+                        .filter(|seen| seen.asset == named)
+                        .collect();
+                    let sent: Vec<Vec<String>> = seen
+                        .iter()
+                        .map(|seen| {
+                            let conditional = seen.conditional();
+                            let mut outgoing =
+                                run.outgoing(asset, (&address, site), chain, &caller);
+                            outgoing.conditional = &conditional;
+                            let (_, order) = client.headers_of(&outgoing).unwrap();
+                            let mut headers = client.carried(&outgoing).unwrap();
+                            if seen.http == "2.0" {
+                                order
+                                    .http2_names(&headers)
+                                    .iter()
+                                    .map(|name| {
+                                        format!("{name}: {}", headers[name].to_str().unwrap())
+                                    })
+                                    .collect()
+                            } else {
+                                let host = address.host_str().unwrap();
+                                headers.insert(HOST, host.parse().unwrap());
+                                order
+                                    .http1_lines(&headers)
+                                    .iter()
+                                    .map(|(name, value)| format!("{name}: {value}"))
+                                    .collect()
+                            }
+                        })
+                        .collect();
+                    compared += 1;
+                    if !(seen.iter().zip(&sent))
+                        .any(|(seen, sent)| seen.lines(&capture.usual) == *sent)
+                    {
+                        differ.push(format!(
+                            "{} {} again={} {named}:\n  {sent:?}, not\n  {:?}",
+                            visit.site,
+                            visit.page,
+                            visit.again,
+                            seen.iter()
+                                .map(|seen| seen.lines(&capture.usual))
+                                .collect::<Vec<_>>(),
+                        ));
+                    }
+
+                    if address.query().is_some() || !address.path().contains("_moved") {
+                        break;
+                    }
+                    let to = if address.path().contains("_moved_away") {
+                        &near
+                    } else if named.starts_with("www.") {
+                        &own
+                    } else {
+                        &near
+                    };
+                    let next = url(&format!("{to}{}?landed", address.path()));
+                    (site, chain) =
+                        run.redirected(asset.markup.cors, (site, chain), &address, &next);
+                    address = next;
+                }
+            }
+
+            // Nothing else of the kind was asked for but what the page's own
+            // script and stylesheet did.
+            for seen in &visit.requests {
+                let path = seen.asset.split('?').next().unwrap_or_default();
+                let ours = seen.asset.starts_with(&format!("www.{host}/"))
+                    || seen.asset.starts_with(&format!("static.{host}/"));
+                if ours
+                    && [".css", ".js"].iter().any(|end| path.ends_with(end))
+                    && !path.ends_with("/imported.css")
+                    && !path.ends_with("/inserted.js")
+                    && !asked.contains(&seen.asset)
+                {
+                    differ.push(format!("{} {}: never asked for", visit.site, seen.asset));
+                }
+            }
+        }
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+        assert_eq!(capture.visits.len(), 16);
+        assert_eq!(compared, 504);
     }
 
     #[test]
@@ -897,6 +1514,7 @@ mod tests {
             plain.0,
             [Asset {
                 kind: RequestKind::Style,
+                markup: Markup::default(),
                 url: url("http://site.kage.test/a.css")
             }]
         );

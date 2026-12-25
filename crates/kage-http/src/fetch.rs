@@ -69,7 +69,8 @@ use crate::client::{HopResolver, HttpClient};
 use crate::cookies::{CookieContext, HopCookies};
 use crate::error::{HttpError, Refusal, Stage, from_wreq};
 use crate::headers::{
-    self, CallerHeaders, FetchSite, HeaderOrder, HeaderPlan, PreflightPlan, RequestKind, Via,
+    self, CallerHeaders, FetchSite, HeaderOrder, HeaderPlan, Markup, PreflightPlan, RequestKind,
+    Via,
 };
 use crate::preflight;
 use crate::profile::Family;
@@ -469,21 +470,24 @@ impl Trail {
 /// One request to send.
 pub(crate) struct Outgoing<'a> {
     pub kind: RequestKind,
+    /// How the page's markup asks for it.
+    pub markup: Markup,
     pub method: &'a Method,
     pub url: &'a Url,
     pub site: FetchSite,
     /// The page the request comes from.
     pub referrer: Option<&'a Url>,
-    /// The request names no origin but `null`: a scripted request whose
+    /// The request names no origin but `null`: a request of CORS whose
     /// redirect chain crossed origins twice.
     pub opaque_origin: bool,
-    /// How a script's request came to this address.
+    /// How a script's request or an asset's came to this address.
     pub via: Via,
     /// Whether the request before it just left an HTTP/1.1 connection to
     /// this origin open, which this one goes out on.
     pub follows: bool,
     /// Whether cookies are sent with the request and stored from its
-    /// response. A script's request to another origin carries none.
+    /// response. A script's request to another origin carries none, nor
+    /// does an asset's of CORS that does not ask for them.
     pub credentials: bool,
     pub body: Option<Bytes>,
     pub caller: &'a CallerHeaders,
@@ -495,7 +499,7 @@ pub(crate) struct Outgoing<'a> {
 
 impl Outgoing<'_> {
     /// The origin the request says it comes from.
-    fn origin(&self) -> Option<String> {
+    pub(crate) fn origin(&self) -> Option<String> {
         if self.opaque_origin {
             Some("null".to_owned())
         } else {
@@ -536,26 +540,27 @@ pub(crate) struct Incoming {
     pub waited: Duration,
 }
 
-/// What becomes of a script's request on its way through redirects.
+/// What becomes of a request of CORS, a script's or an asset's, on its way
+/// through redirects.
 #[derive(Debug, Clone, Copy, Default)]
-struct Chain {
+pub(crate) struct Chain {
     /// The request left its page's origin, here or on an earlier hop:
     /// from there on it is a request across origins, wherever it goes.
-    crossed: bool,
+    pub crossed: bool,
     /// It left an origin that was not its page's for yet another one.
-    opaque: bool,
-    via: Via,
+    pub opaque: bool,
+    pub via: Via,
 }
 
 impl Chain {
-    fn start(page: Option<&Url>, target: &Url) -> Self {
+    pub(crate) fn start(page: Option<&Url>, target: &Url) -> Self {
         Self {
             crossed: page.is_some_and(|page| !site::same_origin(page, target)),
             ..Self::default()
         }
     }
 
-    fn follow(&mut self, page: &Url, from: &Url, to: &Url) {
+    pub(crate) fn follow(&mut self, page: &Url, from: &Url, to: &Url) {
         self.opaque |= !site::same_origin(from, to) && !site::same_origin(page, from);
         self.crossed |= !site::same_origin(page, to);
         self.via = if self.crossed {
@@ -1071,6 +1076,7 @@ impl HttpClient {
             asked.push(url.clone());
             let mut outgoing = Outgoing {
                 kind: spec.kind,
+                markup: Markup::default(),
                 method: &method,
                 url: &url,
                 site,
@@ -1252,9 +1258,13 @@ impl HttpClient {
     }
 
     /// The headers of a request and their order, all but its cookies.
-    fn headers_of(&self, outgoing: &Outgoing<'_>) -> Result<(HeaderMap, HeaderOrder), HttpError> {
+    pub(crate) fn headers_of(
+        &self,
+        outgoing: &Outgoing<'_>,
+    ) -> Result<(HeaderMap, HeaderOrder), HttpError> {
         let Outgoing {
             kind,
+            markup,
             method,
             url,
             site,
@@ -1269,6 +1279,7 @@ impl HttpClient {
         let (mut headers, order) = headers::build(&HeaderPlan {
             identity: &self.identity,
             kind,
+            markup,
             method,
             url,
             site,

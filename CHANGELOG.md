@@ -354,6 +354,12 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**
+  Every one of them was asked for in the same way. A module and an element
+  with `crossorigin` make a request of CORS now, `Priority` follows what the
+  markup says, a `modulepreload` is asked for too, and a stylesheet for print
+  comes after the others. It concerns `http.fetch_subresources` only, which is
+  off by default.
 - **The request of a sitemap that waited ends with it (F491).** Where nobody
   asked for the file any more (its address was refused by then, no scout was
   left, or the crawl was cancelled or expired), the request stayed open in the

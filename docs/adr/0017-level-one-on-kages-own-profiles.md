@@ -157,10 +157,10 @@ What the pinned crates can express (wreq 0.16.1, wreq-util 0.2.0, btls
   patch to BoringSSL: Firefox sends 240 bytes to most sites, stock
   BoringSSL one of four lengths, and wreq has no option for it
   ([ADR 0022](0022-patched-boringssl-for-firefox-ech.md)).
-- Not compared, as a known limit: the `HEADERS` priority of requests
-  other than the typed navigation. `firefox_156` sends weight 42 on each
-  of its requests, subresources too when `http.fetch_subresources` is
-  on; the capture holds the navigation's only.
+- Known limit: wreq takes one `HEADERS` priority for each connection, so
+  `firefox_156` sends the typed navigation's, weight 42, on each of its
+  requests. Those of a page's assets are recorded in
+  `tests/fixtures/http-assets/firefox-156.json` and not compared.
 - Not compared, as a known limit: a resumed `ClientHello`
   (`pre_shared_key`, `early_data`). The capture opens one connection per
   name and the echo never ends one, so neither Camoufox nor the http
