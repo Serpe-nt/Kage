@@ -20,7 +20,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use common::sched::lab::{FAST, HIDDEN, OnFlow};
 use common::sched::proxy::TestProxy;
-use common::{Api, SITE, request};
+use common::{Api, Background, SITE, request};
 use jiff::Timestamp;
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
@@ -1278,7 +1278,7 @@ async fn a_page_whose_result_was_stored_when_the_crawl_changed_hands_keeps_its_l
         .await
         .unwrap();
     let restarted = api.restarted_state();
-    let again = common::Background::worker_only(&restarted);
+    let again = Background::worker_only(&restarted);
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
     assert_eq!(done["crawl"]["ended"], "completed");
@@ -1406,7 +1406,7 @@ async fn a_crawl_that_expires_with_pages_left_does_not_succeed() {
     // Its first page takes 14 seconds, and its deadline comes after six.
     // The other waits for its place meanwhile. No webhook is sent: what
     // would be is looked at in the store.
-    let work = common::Background::worker_only(&api.state);
+    let work = Background::worker_only(&api.state);
     let reading = crawl().await;
     api.job_until(&token, &reading, |job| job["crawl"]["fetching"] == 1)
         .await;
@@ -2081,7 +2081,7 @@ async fn a_retry_that_waits_for_the_visit_waits_by_itself_after_the_crawl_change
     // The server stops, and another takes the crawl up.
     work.stop().await;
     let restarted = api.restarted_state();
-    let again = common::Background::worker_only(&restarted);
+    let again = Background::worker_only(&restarted);
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
@@ -2845,7 +2845,7 @@ async fn nothing_is_gone_back_over_after_a_page_that_was_tried_and_put_off() {
             .await
             .unwrap();
             assert_eq!(held, 1);
-            work = common::Background::worker_only(&api.restarted_state());
+            work = Background::worker_only(&api.restarted_state());
         }
         let paused = api
             .job_until(&token, &id, |job| job["state"] == "paused")
@@ -3509,9 +3509,9 @@ async fn sitemap_requests(api: &Api) -> Vec<(bool, i64, Option<String>, Option<S
     .unwrap()
 }
 
-/// A crawl of a site whose sitemap was being read when its server stopped,
-/// and the key that asked for it.
-async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
+/// A crawl of a site whose sitemap is being read, the server that reads it,
+/// which cuts it when it stops, and the key that asked for it.
+async fn at_its_sitemap() -> (Api, Background, ApiKeyId, String, String) {
     let api = Api::start_with(3, 149, FAST, |config| {
         quick(config);
         config.jobs.wind_down = HumanDuration::new(Duration::ZERO);
@@ -3537,10 +3537,28 @@ async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    (api, work, key, token, id)
+}
+
+/// The same once its server has stopped.
+async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
+    let (api, work, key, token, id) = at_its_sitemap().await;
     work.stop().await;
     // The attempt that was cut is on the record, and its request is open.
     assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
     (api, key, token, id)
+}
+
+/// F504: the server stops while a renewal of the crawl's lease is with the
+/// database. It does not ask again itself for the sitemap it cut.
+#[tokio::test]
+async fn a_server_that_stops_does_not_ask_again_for_the_sitemap_it_cut() {
+    let (mut api, work, ..) = at_its_sitemap().await;
+    api.hold_renewals().await;
+    work.stop().await;
+    assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    api.shut_down().await;
 }
 
 /// F468: a sitemap whose fetch was cut with its server is asked for anew: the
@@ -3675,9 +3693,7 @@ async fn the_request_of_a_sitemap_whose_server_was_killed_ends() {
 
 /// A crawl whose sitemap was put off, and that may go on now: its first claim
 /// found the site paused. The file's first answer takes `delay`.
-async fn put_off_at_its_sitemap(
-    delay: Duration,
-) -> (Api, common::Background, ApiKeyId, String, String) {
+async fn put_off_at_its_sitemap(delay: Duration) -> (Api, Background, ApiKeyId, String, String) {
     let api = Api::start_with(3, 149, FAST, quick).await;
     let site = [leaf("/", &[]), leaf("/listed", &[])];
     serve(&api, &site, Duration::ZERO).await;
