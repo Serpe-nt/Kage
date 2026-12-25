@@ -3375,7 +3375,9 @@ booked to the site, and it may be run again. A permit that comes later
 changes nothing (`taken: false`), and Kage takes back the mark this run set,
 under the same lease. After any other answer, `permit_unknown` and
 `context_not_found` among them, or none, the mark stays: a sidecar may have
-forgotten what it let act. A flow in a session asks as any other.
+forgotten what it let act. An answer that is lost is asked for again, twice at
+most, and the mark is taken back also where its own write may have been lost.
+A flow in a session asks as any other.
 
 A flow with the mark ends with the attempt that stopped it. Where it would
 have been tried again but for the mark, the result keeps that attempt's
