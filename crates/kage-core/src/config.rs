@@ -401,8 +401,7 @@ impl ArtifactsConfig {
 
 /// The effective configuration.
 ///
-/// Later milestones add their own sections. `Debug` and `Serialize` are safe
-/// to print: every secret shows as `[redacted]`.
+/// `Debug` and `Serialize` are safe to print: every secret shows as `[redacted]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {

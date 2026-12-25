@@ -216,8 +216,7 @@ pub struct BrowserCapture {
     pub akamai: String,
     /// The priority fields of the typed navigation's `HEADERS` frame, as
     /// `stream:exclusive:dependency:weight`, which the Akamai fingerprint
-    /// does not hold. `None` in a capture recorded before 2.2, and for a
-    /// frame without them.
+    /// does not hold. `None` for a frame without them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers_priority: Option<String>,
     /// The header names of a typed navigation over HTTP/2, in wire order.

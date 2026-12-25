@@ -82,8 +82,7 @@ server:
   docs: true
   # Days an event of the audit trail is kept, 1 to 3650. Older events are
   # deleted by the retention job at start and every
-  # artifacts.sweep_interval. Releases before 2.2 do not know this key and
-  # do not start with it.
+  # artifacts.sweep_interval.
   audit_retention_days: 400
 
 database:
