@@ -83,9 +83,9 @@ serve try-a.test "${OUT}/site.mjs" '{}' 4000 9000 || exit 3
 serve try-b.test "${OUT}/site.mjs" '{}' 0 0 || exit 3
 serve try-c.test "${OUT}/site.mjs" '{"/maps/named.xml":9000,"/sitemap.xml":9000,"/maps/child.xml":9000,"/a2":9000,"/list":9000}' 0 0 || exit 3
 add_rules <<'Y' > /dev/null
-  try-a.test: { pacing: fast, min_dwell: 300ms, active_hours: ignore }
-  try-b.test: { pacing: fast, min_dwell: 300ms, active_hours: ignore }
-  try-c.test: { pacing: fast, min_dwell: 300ms, active_hours: ignore }
+  try-a.test: { pacing: fast, min_dwell: 500ms, active_hours: ignore }
+  try-b.test: { pacing: fast, min_dwell: 500ms, active_hours: ignore }
+  try-c.test: { pacing: fast, min_dwell: 500ms, active_hours: ignore }
 Y
 
 # The 16 pages the crawl may read, and the files its sitemaps are.
