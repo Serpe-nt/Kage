@@ -373,6 +373,8 @@ version's date is the day, in UTC, its tag was made.
   that stalled and lost its job could begin a request after the next worker had
   ended the open ones; it begins none now, and does not ask the site. And a
   result and the end of its request are one write, which a kill cannot part.
+- **The request of a page a flow captured does not stay open (F501).** It did
+  where the server was killed before the page's result was written.
 - **A crawl that fails as a whole shows no sitemap as `waiting` (F499).** Those
   it never read are `not_read`, as in a crawl that is cancelled.
 - **A sitemap that waited and was then cut by a kill counts as two pages
