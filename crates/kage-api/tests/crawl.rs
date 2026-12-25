@@ -3640,6 +3640,13 @@ async fn a_scouts_request_that_ends_later_makes_it_no_reader() {
     let paused = api.job_until(&token, &id, waits).await;
     assert_eq!(paused["state"], "paused", "{paused}");
     assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    // How the page ended is noted where it was shown, which makes no reader:
+    // no page is counted there.
+    let store = api.lab.store().clone();
+    let led = store.persona_domain_state();
+    let states = led.list_for_domain("elsewhere.test").await.unwrap();
+    assert_eq!(states.len(), 1, "{states:?}");
+    assert_eq!(states[0].last_request_at, None, "{states:?}");
     sqlx::raw_sql("DROP TRIGGER refuse ON results")
         .execute(&pool)
         .await
@@ -3654,13 +3661,11 @@ async fn a_scouts_request_that_ends_later_makes_it_no_reader() {
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert_eq!(requests[0].3.as_deref(), Some("interrupted"));
     assert!(requests.iter().all(|(open, ..)| !open), "{requests:?}");
-    let readers: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM persona_domain_state WHERE domain = 'elsewhere.test'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(readers, 0, "the scout is counted as a reader elsewhere");
+    let states = led.list_for_domain("elsewhere.test").await.unwrap();
+    let readers = states
+        .iter()
+        .filter(|state| state.requests_today > 0 || state.last_request_at.is_some());
+    assert_eq!(readers.count(), 0, "a reader elsewhere: {states:?}");
     work.stop().await;
     api.shut_down().await;
 }
