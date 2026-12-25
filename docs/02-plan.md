@@ -3701,6 +3701,9 @@ What the lanes found beside their work (2026-12-23):
   and whose address is then refused left its request open in the database, as
   one that finds no scout did, and one that waits as its crawl is cancelled or
   expires. The request ends with the reason now.
+- **F492 (low, by reading, open):** a sitemap whose fetch the server's stop cut
+  off is asked for again under a new request, and the old one probably stays
+  open in the database.
 
 ---
 
