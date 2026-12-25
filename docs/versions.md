@@ -73,22 +73,23 @@ and drives the build with playwright-core 1.62.1: the parity suite passes
 on it. The image build and `scripts/setup-camoufox.sh` fetch the pinned
 build by URL and checksum, and the engine refuses any other.
 
-**It runs with two statements of its driver taken out and three added (ADR 0021).**
-Juggler's `modules/juggler/content/main.js` sets `overrideHasFocus` and
-`forceActiveState` on every top-level page, so a page never heard that
+**It runs with two statements of its driver taken out and three added (ADR
+0021).** Juggler's `modules/juggler/content/main.js` sets `overrideHasFocus`
+and `forceActiveState` on every top-level page, so a page never heard that
 another tab was in front of it (F282). `scripts/patch-camoufox-juggler.mjs`
-overwrites the two statements with text of the same length inside the
-build's `omni.ja`, and in `modules/juggler/TargetRegistry.js` a comment
-with a shorter one and `this._linkedBrowser.focus();`, which gives a page
-its focus back from a window it opened. In `onOpenWindow` of the same file
-two more take the room of comments, for every browser window: a print of
-the shortcut has a file of its own name (F445), and a window on the whole
-screen is not made smaller. 1488 bytes differ, nothing is repacked. It turns exactly the
-released archive into exactly the pinned result. The image build and `scripts/setup-camoufox.sh` run it;
-the engine refuses any other archive. A profile that last started under
-another archive has its `startupCache` removed first: with it kept, the
-old `TargetRegistry.js` runs on (measured). At a bump the tool refuses the new archive: measure the new build and write the
-change for it, or delete the tool and its two checksums.
+overwrites the two statements with text of the same length inside the build's
+`omni.ja`, and in `modules/juggler/TargetRegistry.js` a comment with a shorter
+one and `this._linkedBrowser.focus();`, which gives a page its focus back from
+a window it opened. In `onOpenWindow` of the same file two more take the room
+of comments, for every browser window: a print of the shortcut has a file of
+its own name (F445), and a window on the whole screen is not made smaller. 1488
+bytes differ, nothing is repacked. It turns exactly the released archive into
+exactly the pinned result. The image build and `scripts/setup-camoufox.sh` run
+it; the engine refuses any other archive. A profile that last started under
+another archive has its `startupCache` removed first: with it kept, the old
+`TargetRegistry.js` runs on (measured). At a bump the tool refuses the new
+archive: measure the new build and write the change for it, or delete the tool
+and its two checksums.
 
 **Firefox itself is two majors ahead.** Mozilla moved to a two-week
 cycle after 154: 156.0 shipped on 2026-09-15, 156.0.1 on 09-22, 157 on

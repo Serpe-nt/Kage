@@ -3229,20 +3229,19 @@ The release review of the browser side (2026-12-22, the same commits):
   answer, the persona rests on the new document before the first turn of the
   wheel, as on any page.
 - **F340 (medium, the documents and the note fixed after 2.2.0, the paper
-  for 3.0.0):** a PDF printed by Firefox had a page of the persona's screen (1440
-  by 810 points at 1920 by 1080), where the runbook said A4. Camoufox gives the printing device the
-  size of `screen.width` and `screen.height`, too, so the paper preferences
-  have no effect. The Firefox captures lane corrected the documents, and
-  the result says with every PDF of Firefox that `format` and `landscape`
-  were not followed, and `print_background: false` where it was asked for
-  (`options_ignored`). The owner chose the paper a new Firefox takes for
-  "Save to PDF" (2026-12-24, in place of paper by the persona's country,
-  2026-12-23): US Letter on Windows and macOS for every country, by the
-  system's locale on Linux. The browser now starts without the two screen
-  keys, reads its display instead, and prints on that paper; the note is
-  there only where something else was asked for. Firefox's own
-  header and footer (title, address, page number, date) stay, as a person
-  gets them.
+  for 3.0.0):** a PDF printed by Firefox had a page of the persona's screen
+  (1440 by 810 points at 1920 by 1080), where the runbook said A4. Camoufox
+  gives the printing device the size of `screen.width` and `screen.height`,
+  too, so the paper preferences have no effect. The Firefox captures lane
+  corrected the documents, and the result says with every PDF of Firefox that
+  `format` and `landscape` were not followed, and `print_background: false`
+  where it was asked for (`options_ignored`). The owner chose the paper a new
+  Firefox takes for "Save to PDF" (2026-12-24, in place of paper by the
+  persona's country, 2026-12-23): US Letter on Windows and macOS for every
+  country, by the system's locale on Linux. The browser now starts without the
+  two screen keys, reads its display instead, and prints on that paper; the
+  note is there only where something else was asked for. Firefox's own header
+  and footer (title, address, page number, date) stay, as a person gets them.
 - **F345 (medium, fixed by the Firefox captures lane, after 2.2.0):** a page
   whose print styles load an image of their own got no PDF from Firefox
   where the image took a while (3 of 3 at 500 ms): the visit failed and the
