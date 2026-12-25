@@ -672,7 +672,12 @@ human:
             .unwrap()
             .resolve("example.org");
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url })), &firefox_only, &now),
+            conflict_of(
+                &german,
+                &planned(json!({ "url": url })),
+                &firefox_only,
+                &now
+            ),
             Some("policy.engines")
         );
         let french = DomainPolicies::from_yaml("defaults:\n  countries: [FR]\n")
@@ -684,7 +689,12 @@ human:
         );
         // A browser-only persona cannot fetch at level 1.
         assert_eq!(
-            conflict_of(&german, &planned(json!({ "url": url, "level": 1 })), &open, &now),
+            conflict_of(
+                &german,
+                &planned(json!({ "url": url, "level": 1 })),
+                &open,
+                &now
+            ),
             Some("level")
         );
         for level in [2, 3] {
