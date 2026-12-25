@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use chrono::{DateTime, Duration, SubsecRound, Utc};
+use jiff::{SignedDuration, Timestamp};
 use kage_core::domain::{
     ApiKey, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, KeyLimits, Level,
     RequestRecord, Scope,
@@ -83,12 +83,12 @@ fn key(name: &str) -> ApiKey {
             daily_page_budget: None,
         },
         disabled_at: None,
-        created_at: Utc::now().trunc_subsecs(6),
+        created_at: kage_core::duration::whole_micros(Timestamp::now()),
         last_used_at: None,
     }
 }
 
-fn job(key: &ApiKey, at: DateTime<Utc>) -> Job {
+fn job(key: &ApiKey, at: Timestamp) -> Job {
     Job {
         id: JobId::new(),
         api_key_id: key.id,
@@ -120,7 +120,7 @@ fn job(key: &ApiKey, at: DateTime<Utc>) -> Job {
 /// A flow of one step after its first page, taken up by a server that the
 /// backup says still holds it, with the item of that step and the last one.
 async fn flow(store: &Store, key: &ApiKey, step: Value) -> (Job, [JobItem; 2]) {
-    let at = Utc::now().trunc_subsecs(6);
+    let at = kage_core::duration::whole_micros(Timestamp::now());
     let flow = Job {
         kind: JobKind::Flow,
         spec: json!({
@@ -154,7 +154,7 @@ async fn flow(store: &Store, key: &ApiKey, step: Value) -> (Job, [JobItem; 2]) {
     store.jobs().create(&flow, &items, at).await.unwrap();
     let lease = Lease::new(flow.id, uuid::Uuid::now_v7());
     let jobs = store.jobs();
-    let held = jobs.take(lease, at, at + Duration::hours(1));
+    let held = jobs.take(lease, at, at + SignedDuration::from_hours(1));
     held.await.unwrap();
     let request = RequestRecord {
         id: RequestId::new(),
@@ -211,7 +211,7 @@ async fn the_flows_of_a_restored_backup_that_can_act_are_ended_and_no_others() {
     let (acts, _) = flow(&store, &owner, click.clone()).await;
     let scroll = json!({ "action": "scroll", "depth": 0.5 });
     let (reads, _) = flow(&store, &owner, scroll).await;
-    let crawl = job(&owner, Utc::now().trunc_subsecs(6));
+    let crawl = job(&owner, kage_core::duration::whole_micros(Timestamp::now()));
     store.jobs().insert(&crawl).await.unwrap();
     // One that was over, and whose items were not written, is not run again.
     let (over, items) = flow(&store, &owner, click).await;
@@ -314,13 +314,13 @@ async fn the_jobs_of_every_key_or_of_one_are_listed_page_by_page() {
     let pool = PgPoolOptions::new().connect(&database_url).await.unwrap();
     let store = Store::from_pool(pool.clone());
     let (one, two) = (key("project-a"), key("project-b"));
-    let start = Utc::now().trunc_subsecs(6);
+    let start = kage_core::duration::whole_micros(Timestamp::now());
     let mut jobs = Vec::new();
     for owner in [&one, &two] {
         store.api_keys().insert(owner).await.unwrap();
     }
     for (owner, minute) in [(&one, 0), (&two, 1), (&one, 2)] {
-        let mut job = job(owner, start + Duration::minutes(minute));
+        let mut job = job(owner, start + SignedDuration::from_mins(minute));
         if minute == 2 {
             job.state = JobState::Paused;
             job.paused_reason = Some("domain_paused".to_owned());

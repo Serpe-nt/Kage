@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use tokio::sync::watch;
 
@@ -157,7 +156,7 @@ impl Pipeline {
     ) -> Landing {
         let patience = course
             .give_up_at
-            .map(|at| (at - self.now()).to_std().unwrap_or(Duration::ZERO));
+            .map(|at| kage_core::duration::between(self.now(), at));
         let mut stop = stop.cloned();
         tokio::select! {
             () = landed(landing) => Landing::Landed,

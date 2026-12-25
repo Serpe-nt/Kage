@@ -34,13 +34,14 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use jiff::Timestamp;
 use kage_core::config::Config;
 use kage_core::domain::{
     CountryCode, GeoRecord, HealthFailure, Proxy, ProxyHealth, ProxyReplacement, ProxyState,
     ReplaceReason,
 };
 use kage_core::ids::ProxyId;
+use kage_core::persona::place::{utc_day, utc_midnight};
 
 use crate::provider::AutoReplace;
 
@@ -82,14 +83,14 @@ pub struct PoolRules {
     /// Failed checks in a row that send a proxy into backoff (N).
     pub failure_threshold: u32,
     /// First backoff; it doubles with every cycle in a row.
-    pub backoff_base: chrono::Duration,
+    pub backoff_base: jiff::SignedDuration,
     /// Longest backoff.
-    pub backoff_cap: chrono::Duration,
+    pub backoff_cap: jiff::SignedDuration,
     /// Backoff cycles in a row before a replacement is considered (M).
     pub backoff_cycles: u32,
     /// How long a proxy must have been failing without a break before it is
     /// replaced.
-    pub replace_after: chrono::Duration,
+    pub replace_after: jiff::SignedDuration,
     /// Replacements Kage may request per budget window: the provider's
     /// subscription term when the account reports one, else the UTC calendar
     /// month ([`budget_window_start`]).
@@ -111,9 +112,7 @@ pub struct PoolRules {
 impl PoolRules {
     /// The rules in the configuration.
     pub fn from_config(config: &Config) -> Self {
-        let duration = |value: std::time::Duration| {
-            chrono::Duration::from_std(value).unwrap_or(chrono::Duration::MAX)
-        };
+        let duration = kage_core::duration::signed;
         Self {
             failure_threshold: config.proxies.failure_threshold,
             backoff_base: duration(config.proxies.backoff_base.get()),
@@ -136,10 +135,10 @@ impl Default for PoolRules {
     fn default() -> Self {
         Self {
             failure_threshold: 3,
-            backoff_base: chrono::Duration::minutes(1),
-            backoff_cap: chrono::Duration::hours(1),
+            backoff_base: jiff::SignedDuration::from_mins(1),
+            backoff_cap: jiff::SignedDuration::from_hours(1),
             backoff_cycles: 3,
-            replace_after: chrono::Duration::hours(6),
+            replace_after: jiff::SignedDuration::from_hours(6),
             replacements_per_month: 5,
             // Decision D31: Webshare may replace a proxy its own checks
             // found dead.
@@ -175,7 +174,7 @@ pub struct ExitObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeReport {
     /// When the probe ran.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What the echo saw, or why none could be read.
     pub exit: Result<ExitObservation, HealthFailure>,
     /// Whether the exit address is the host's own. `None` when the host
@@ -189,7 +188,7 @@ pub struct ProbeReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReputationReport {
     /// When the lookup ran.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Abuse score, 0 (clean) to 100.
     pub score: u8,
     /// How the reputation provider classifies the address.
@@ -291,41 +290,35 @@ pub enum ReplacementDecision {
 /// the term's start. An account read that is older than its own term (the
 /// plan renewed since) is rolled forward by whole terms. Without a usable
 /// term the window is the UTC calendar month ([`month_start`]).
-pub fn budget_window_start(
-    now: DateTime<Utc>,
-    term: Option<(DateTime<Utc>, DateTime<Utc>)>,
-) -> DateTime<Utc> {
+pub fn budget_window_start(now: Timestamp, term: Option<(Timestamp, Timestamp)>) -> Timestamp {
     let Some((start, end)) = term.filter(|(start, end)| start < end && *start <= now) else {
         return month_start(now);
     };
     if now < end {
         return start;
     }
-    let length = end.signed_duration_since(start).num_seconds().max(1);
-    let terms = now.signed_duration_since(start).num_seconds() / length;
-    start + chrono::Duration::seconds(terms.saturating_mul(length))
+    let length = end.duration_since(start).as_secs().max(1);
+    let terms = now.duration_since(start).as_secs() / length;
+    start + jiff::SignedDuration::from_secs(terms.saturating_mul(length))
 }
 
 /// The start of the UTC calendar month `now` falls in: the window the
 /// replacement budget is counted over when the provider reports no term.
-pub fn month_start(now: DateTime<Utc>) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0)
-        .single()
-        // The first of a month at midnight exists in UTC.
-        .unwrap_or(now)
+pub fn month_start(now: Timestamp) -> Timestamp {
+    utc_midnight(utc_day(now).first_of_month())
 }
 
 /// The backoff of cycle `cycle` (0 for the first): the base doubled `cycle`
 /// times, capped, then jittered into the upper half of that, so it is never
 /// longer than the cap and never shorter than half of it. `jitter` is a
 /// number in `0..1`.
-pub fn backoff_delay(cycle: u32, rules: &PoolRules, jitter: f64) -> chrono::Duration {
-    let base_ms = rules.backoff_base.num_milliseconds().max(0);
-    let cap_ms = rules.backoff_cap.num_milliseconds().max(0);
-    let doubled = 2_i64
+pub fn backoff_delay(cycle: u32, rules: &PoolRules, jitter: f64) -> jiff::SignedDuration {
+    let base_ms = rules.backoff_base.as_millis().max(0);
+    let cap_ms = rules.backoff_cap.as_millis().max(0);
+    let doubled = 2_i128
         .checked_pow(cycle)
         .and_then(|factor| base_ms.checked_mul(factor))
-        .unwrap_or(i64::MAX);
+        .unwrap_or(i128::MAX);
     let ceiling = doubled.min(cap_ms);
     let jitter = if jitter.is_finite() {
         jitter.clamp(0.0, 1.0)
@@ -333,11 +326,11 @@ pub fn backoff_delay(cycle: u32, rules: &PoolRules, jitter: f64) -> chrono::Dura
         1.0
     };
     let half = ceiling / 2;
-    // `half` is at most half an i64 of milliseconds and the factor at most
-    // one, so the product fits and the sum stays within `ceiling`.
+    // The factor is at most one, so the sum stays within `ceiling`, which
+    // is within the configured cap.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let jittered = half + (half as f64 * jitter) as i64;
-    chrono::Duration::milliseconds(jittered.clamp(0, ceiling))
+    let jittered = half + (half as f64 * jitter) as i128;
+    jiff::SignedDuration::from_millis_i128(jittered.clamp(0, ceiling))
 }
 
 /// Applies one probe to a proxy.
@@ -532,7 +525,7 @@ pub fn mark_shared_exit(
     }
 }
 
-fn enter_backoff(proxy: &mut Proxy, now: DateTime<Utc>, jitter: f64, rules: &PoolRules) {
+fn enter_backoff(proxy: &mut Proxy, now: Timestamp, jitter: f64, rules: &PoolRules) {
     let delay = backoff_delay(proxy.backoff_count, rules, jitter);
     proxy.state = ProxyState::Backoff;
     proxy.backoff_until = Some(now + delay);
@@ -594,7 +587,7 @@ pub fn reported_state_in(proxy: &Proxy, outage: bool) -> ProxyState {
 /// Ends a backoff that has run out: the proxy becomes `degraded` and is
 /// probed once. With `force`, the backoff ends even if it has time left
 /// (an operator asked for a check now).
-pub fn expire_backoff(proxy: &mut Proxy, now: DateTime<Utc>, force: bool) -> Vec<Effect> {
+pub fn expire_backoff(proxy: &mut Proxy, now: Timestamp, force: bool) -> Vec<Effect> {
     let mut effects = Vec::new();
     if proxy.state == ProxyState::Backoff
         && (force || proxy.backoff_until.is_none_or(|until| until <= now))
@@ -686,11 +679,7 @@ pub fn is_hosting(usage_type: &str) -> bool {
 /// M cycles in a row, failing without a break for at least `replace_after`.
 /// A leak never qualifies. Reputation: usable or in backoff, with enough
 /// bad lookups in a row.
-pub fn replacement_due(
-    proxy: &Proxy,
-    now: DateTime<Utc>,
-    rules: &PoolRules,
-) -> Option<ReplaceReason> {
+pub fn replacement_due(proxy: &Proxy, now: Timestamp, rules: &PoolRules) -> Option<ReplaceReason> {
     let health = proxy.last_health.as_ref();
     let last_probe_read_nothing = health
         .is_some_and(|health| !health.reachable && health.failure != Some(HealthFailure::Leak));
@@ -699,7 +688,7 @@ pub fn replacement_due(
         && proxy.backoff_count >= rules.backoff_cycles
         && proxy
             .failing_since
-            .is_some_and(|since| now.signed_duration_since(since) >= rules.replace_after);
+            .is_some_and(|since| now.duration_since(since) >= rules.replace_after);
     if unreachable {
         return Some(ReplaceReason::Unreachable);
     }
@@ -723,7 +712,7 @@ pub fn start_replacement(
     reason: ReplaceReason,
     used_this_month: u32,
     provider_available: Option<u32>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     rules: &PoolRules,
 ) -> ReplacementDecision {
     if !matches!(
@@ -755,7 +744,7 @@ pub fn start_replacement(
 /// The provider replaced the proxy: it is retired. Its replacement record
 /// stays and keeps counting against the month it was requested in. Returns
 /// whether anything changed.
-pub fn finish_replacement(proxy: &mut Proxy, now: DateTime<Utc>) -> bool {
+pub fn finish_replacement(proxy: &mut Proxy, now: Timestamp) -> bool {
     if proxy.state != ProxyState::Replacing {
         return false;
     }
@@ -767,12 +756,7 @@ pub fn finish_replacement(proxy: &mut Proxy, now: DateTime<Utc>) -> bool {
 
 /// The replacement did not happen: the proxy goes back to `backoff` and its
 /// place in the budget is freed. Returns whether anything changed.
-pub fn fail_replacement(
-    proxy: &mut Proxy,
-    now: DateTime<Utc>,
-    jitter: f64,
-    rules: &PoolRules,
-) -> bool {
+pub fn fail_replacement(proxy: &mut Proxy, now: Timestamp, jitter: f64, rules: &PoolRules) -> bool {
     if proxy.state != ProxyState::Replacing {
         return false;
     }
@@ -786,7 +770,7 @@ pub fn fail_replacement(
 
 /// The proxy is gone from the provider's list: it is retired from any
 /// state. Returns whether anything changed.
-pub fn retire(proxy: &mut Proxy, now: DateTime<Utc>) -> bool {
+pub fn retire(proxy: &mut Proxy, now: Timestamp) -> bool {
     if !proxy.state.is_live() {
         return false;
     }

@@ -11,8 +11,9 @@ mod common;
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, Utc};
 use common::{Log, TestDb, now};
+use jiff::{SignedDuration, Timestamp};
+use jiff_sqlx::ToSqlx as _;
 use kage_core::config::{ArtifactsConfig, DatabaseConfig};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, DeliveryState, Engine, Exit, FetchRecord, FrontierEntry,
@@ -34,7 +35,7 @@ use uuid::Uuid;
 /// How long a renewal waits for a lock.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
 
-fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
+fn job(api_key_id: ApiKeyId, created_at: Timestamp, items: u32) -> Job {
     Job {
         id: JobId::new(),
         api_key_id,
@@ -54,7 +55,7 @@ fn job(api_key_id: ApiKeyId, created_at: DateTime<Utc>, items: u32) -> Job {
         lost_leases: 0,
         cancel_requested: false,
         error: None,
-        deadline: Some(created_at + Duration::days(7)),
+        deadline: Some(created_at + SignedDuration::from_hours(7 * 24)),
         paused_until: None,
         paused_reason: None,
         created_at,
@@ -142,11 +143,11 @@ async fn an_idempotency_key_names_its_job_until_its_time_is_over() {
     let other = common::api_key("other", &[Scope::Jobs]);
     db.store.api_keys().insert(&other).await.unwrap();
     let start = now();
-    let keyed = |api_key_id, at: DateTime<Utc>| {
+    let keyed = |api_key_id, at: Timestamp| {
         let mut made = job(api_key_id, at, 1);
         made.idempotency_key = Some("order-17".to_owned());
         made.idempotency_hash = Some([7; 32]);
-        made.idempotency_until = Some(at + Duration::hours(24));
+        made.idempotency_until = Some(at + SignedDuration::from_hours(24));
         made
     };
     let first = keyed(key.id, start);
@@ -161,14 +162,14 @@ async fn an_idempotency_key_names_its_job_until_its_time_is_over() {
     );
 
     // The same key again within the day: the first job, and nothing stored.
-    let again = keyed(key.id, start + Duration::hours(23));
+    let again = keyed(key.id, start + SignedDuration::from_hours(23));
     let answer = db
         .store
         .jobs()
         .create(
             &again,
             &items(&again, &["a.example"]),
-            start + Duration::hours(23),
+            start + SignedDuration::from_hours(23),
         )
         .await
         .unwrap();
@@ -187,7 +188,7 @@ async fn an_idempotency_key_names_its_job_until_its_time_is_over() {
 
     // A day later the key names nothing: a new job, and the old one keeps
     // everything but the key.
-    let later = start + Duration::hours(24);
+    let later = start + SignedDuration::from_hours(24);
     let second = keyed(key.id, later);
     assert_eq!(
         db.store.jobs().create(&second, &[], later).await.unwrap(),
@@ -215,14 +216,14 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     let start = now();
     let jobs = db.store.jobs();
     let first = job(key.id, start, 1);
-    let second = job(key.id, start + Duration::seconds(1), 1);
-    let third = job(key.id, start + Duration::seconds(2), 1);
+    let second = job(key.id, start + SignedDuration::from_secs(1), 1);
+    let third = job(key.id, start + SignedDuration::from_secs(2), 1);
     for one in [&third, &first, &second] {
         jobs.create(one, &[], start).await.unwrap();
     }
     let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
-    let at = start + Duration::seconds(10);
-    let lease = at + Duration::seconds(60);
+    let at = start + SignedDuration::from_secs(10);
+    let lease = at + SignedDuration::from_secs(60);
 
     // Oldest first, as many as asked for; a queued job is running once
     // claimed.
@@ -248,14 +249,14 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     let renewed = jobs
         .renew(
             Lease::new(first.id, alice),
-            lease + Duration::seconds(60),
+            lease + SignedDuration::from_secs(60),
             PATIENCE,
         )
         .await
         .unwrap()
         .unwrap();
     assert_eq!(renewed.id, first.id);
-    let after_lease = lease + Duration::seconds(1);
+    let after_lease = lease + SignedDuration::from_secs(1);
     // But not its own holder's, which names what it works (F407).
     let held = [second.id, third.id];
     let own = jobs.claim(bob, after_lease, after_lease, 10, &held).await;
@@ -264,7 +265,7 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
         .claim(
             bob,
             after_lease,
-            after_lease + Duration::seconds(60),
+            after_lease + SignedDuration::from_secs(60),
             10,
             &[],
         )
@@ -283,7 +284,7 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
     assert_eq!(
         jobs.renew(
             Lease::new(second.id, alice),
-            after_lease + Duration::seconds(60),
+            after_lease + SignedDuration::from_secs(60),
             PATIENCE
         )
         .await
@@ -305,7 +306,7 @@ async fn a_claim_is_a_lease_that_another_worker_respects_until_it_runs_out() {
         .claim(
             bob,
             after_lease,
-            after_lease + Duration::seconds(60),
+            after_lease + SignedDuration::from_secs(60),
             10,
             &[],
         )
@@ -333,8 +334,8 @@ async fn a_claim_counts_the_worker_that_was_lost_before_it() {
     let minute = std::cell::Cell::new(0);
     let claim = |over: bool| {
         minute.set(minute.get() + 1);
-        let at = start + Duration::minutes(minute.get());
-        let (token, until) = (Uuid::now_v7(), at + Duration::seconds(30));
+        let at = start + SignedDuration::from_mins(minute.get());
+        let (token, until) = (Uuid::now_v7(), at + SignedDuration::from_secs(30));
         let jobs = db.store.jobs();
         async move {
             let got = if over {
@@ -418,8 +419,8 @@ async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
     let start = now();
     let jobs = db.store.jobs();
     let broken = job(key.id, start, 1);
-    let first = job(key.id, start + Duration::seconds(1), 1);
-    let second = job(key.id, start + Duration::seconds(2), 1);
+    let first = job(key.id, start + SignedDuration::from_secs(1), 1);
+    let second = job(key.id, start + SignedDuration::from_secs(2), 1);
     for one in [&second, &broken, &first] {
         jobs.create(one, &[], start).await.unwrap();
     }
@@ -437,8 +438,8 @@ async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
         log.lines().iter().filter(|line| line.contains(&id)).count()
     };
 
-    let mut at = start + Duration::seconds(10);
-    let until = |at: DateTime<Utc>| at + Duration::minutes(1);
+    let mut at = start + SignedDuration::from_secs(10);
+    let until = |at: Timestamp| at + SignedDuration::from_mins(1);
     let worker = Uuid::now_v7();
     // Nor does it take the only place of a claim from them.
     let mut ids: Vec<JobId> = Vec::new();
@@ -459,7 +460,7 @@ async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
             let cancel = sqlx::query(cancel).bind(broken.id.as_uuid());
             cancel.execute(pool).await.unwrap();
         }
-        for later in [Duration::seconds(30), Duration::seconds(31)] {
+        for later in [SignedDuration::from_secs(30), SignedDuration::from_secs(31)] {
             at += later;
             let worker = Uuid::now_v7();
             let claimed = if over {
@@ -471,13 +472,13 @@ async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
         }
         assert_eq!(told(), 2 + usize::try_from(turn).unwrap());
     }
-    let row: (Option<Uuid>, Option<DateTime<Utc>>, i32) =
+    let row: (Option<Uuid>, Option<jiff_sqlx::Timestamp>, i32) =
         sqlx::query_as("SELECT worker, lease_until, lost_leases FROM jobs WHERE id = $1")
             .bind(broken.id.as_uuid())
             .fetch_one(pool)
             .await
             .unwrap();
-    assert_eq!(row, (None, Some(until(at)), 0));
+    assert_eq!(row, (None, Some(until(at).to_sqlx()), 0));
 
     // The claim of the jobs that are over gives its only place to another too.
     at = until(at);
@@ -512,7 +513,7 @@ async fn a_job_that_cannot_be_read_is_left_out_of_the_claim() {
 /// them does.
 struct Killed<'a> {
     store: &'a Store,
-    at: DateTime<Utc>,
+    at: Timestamp,
     held: Vec<(JobId, Lease)>,
 }
 
@@ -521,7 +522,7 @@ impl Killed<'_> {
     async fn claims(&mut self, limit: u32) -> Vec<(JobId, u32)> {
         let token = Uuid::now_v7();
         let held: Vec<JobId> = self.held.iter().map(|(job, _)| *job).collect();
-        let until = self.at + Duration::hours(1);
+        let until = self.at + SignedDuration::from_hours(1);
         let claimed = self
             .store
             .jobs()
@@ -540,7 +541,7 @@ impl Killed<'_> {
     /// The server is gone, and its leases run out.
     fn killed(&mut self) {
         self.held.clear();
-        self.at += Duration::hours(2);
+        self.at += SignedDuration::from_hours(2);
     }
 
     /// An item of a job that is worked ends.
@@ -564,7 +565,7 @@ impl Killed<'_> {
     }
 
     /// A job that is worked is given back until `until`.
-    async fn waits(&mut self, job: JobId, until: DateTime<Utc>) {
+    async fn waits(&mut self, job: JobId, until: Timestamp) {
         let place = self.held.iter().position(|(held, _)| *held == job).unwrap();
         let (_, lease) = self.held.remove(place);
         let wait = Some((until, "domain_paused"));
@@ -602,7 +603,7 @@ async fn a_job_that_kills_its_server_ends_none_of_those_beside_it() {
         for n in 0..4 {
             let pages = if n == place { others + 1 } else { 1 };
             let sites = vec!["a.example"; pages];
-            let created = start + Duration::seconds(i64::try_from(n).unwrap());
+            let created = start + SignedDuration::from_secs(i64::try_from(n).unwrap());
             let mut parent = job(key.id, created, u32::try_from(pages).unwrap());
             if n != place {
                 parent.lost_leases = before;
@@ -620,7 +621,7 @@ async fn a_job_that_kills_its_server_ends_none_of_those_beside_it() {
         let bad = ids[place];
         let mut server = Killed {
             store: &db.store,
-            at: start + Duration::minutes(1),
+            at: start + SignedDuration::from_mins(1),
             held: Vec::new(),
         };
         let mut kills = 0;
@@ -673,7 +674,7 @@ async fn jobs_on_their_last_chance_take_turns() {
     let key = common::seed_key(&db.store).await;
     let start = now();
     let new = async |seconds: i64, lost: u32| {
-        let parent = job(key.id, start + Duration::seconds(seconds), 2);
+        let parent = job(key.id, start + SignedDuration::from_secs(seconds), 2);
         let all = items(&parent, &["a.example"; 2]);
         db.store.jobs().create(&parent, &all, start).await.unwrap();
         sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
@@ -690,7 +691,7 @@ async fn jobs_on_their_last_chance_take_turns() {
     let turns = [new(3, last).await, new(4, last).await, new(5, last).await];
     let mut server = Killed {
         store: &db.store,
-        at: start + Duration::minutes(1),
+        at: start + SignedDuration::from_mins(1),
         held: Vec::new(),
     };
 
@@ -700,7 +701,7 @@ async fn jobs_on_their_last_chance_take_turns() {
     assert_eq!(server.claims(5).await, [(sound, 0)], "none that fell");
     // It waits for its site: the next has its turn, and the first is back
     // before that is over.
-    let back = server.at + Duration::minutes(1);
+    let back = server.at + SignedDuration::from_mins(1);
     server.waits(turns[0], back).await;
     let newer = new(6, 0).await;
     assert_eq!(server.claims(1).await, [(turns[1], last)]);
@@ -716,7 +717,7 @@ async fn jobs_on_their_last_chance_take_turns() {
     assert_eq!(server.claims(5).await, expected);
     assert_eq!(server.claims(5).await, [], "with none after it as well");
     // All of them wait: those that fell run meanwhile.
-    let back = server.at + Duration::minutes(1);
+    let back = server.at + SignedDuration::from_mins(1);
     server.waits(turns[2], back).await;
     assert_eq!(server.held_back().await, None);
     assert_eq!(server.claims(1).await, [(fell[0], 1)]);
@@ -734,7 +735,7 @@ async fn jobs_on_their_last_chance_take_turns() {
     server.held = mine;
     assert_eq!(server.held_back().await, None);
     // One that waits for a turn is known when no other does.
-    let back = server.at + Duration::minutes(1);
+    let back = server.at + SignedDuration::from_mins(1);
     server.waits(turns[2], back).await;
     let late = new(8, 2).await;
     assert_eq!(server.claims(5).await, [(late, 2)]);
@@ -753,7 +754,7 @@ async fn a_job_that_is_to_be_ended_runs_beside_none_on_its_last_chance() {
     let start = now();
     let mut ids = Vec::new();
     for (n, lost) in [(0, 7), (1, 5), (2, 4), (3, 4), (4, 1), (5, 0)] {
-        let parent = job(key.id, start + Duration::seconds(n), 1);
+        let parent = job(key.id, start + SignedDuration::from_secs(n), 1);
         let all = items(&parent, &["a.example"]);
         db.store.jobs().create(&parent, &all, start).await.unwrap();
         sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
@@ -766,7 +767,7 @@ async fn a_job_that_is_to_be_ended_runs_beside_none_on_its_last_chance() {
     }
     let mut server = Killed {
         store: &db.store,
-        at: start + Duration::minutes(1),
+        at: start + SignedDuration::from_mins(1),
         held: Vec::new(),
     };
     assert_eq!(server.claims(5).await, [(ids[2], 4), (ids[5], 0)]);
@@ -797,9 +798,9 @@ async fn a_job_that_is_over_waits_for_no_turn() {
     let start = now();
     let mut ids = Vec::new();
     for (n, lost) in [(0, 4), (1, 4), (2, 4), (3, 1)] {
-        let mut parent = job(key.id, start + Duration::seconds(n), 1);
+        let mut parent = job(key.id, start + SignedDuration::from_secs(n), 1);
         if n == 0 {
-            parent.deadline = Some(start + Duration::seconds(1));
+            parent.deadline = Some(start + SignedDuration::from_secs(1));
         }
         let all = items(&parent, &["a.example"]);
         db.store.jobs().create(&parent, &all, start).await.unwrap();
@@ -814,7 +815,7 @@ async fn a_job_that_is_over_waits_for_no_turn() {
     db.store.jobs().request_cancel(ids[1]).await.unwrap();
     let mut server = Killed {
         store: &db.store,
-        at: start + Duration::minutes(1),
+        at: start + SignedDuration::from_mins(1),
         held: Vec::new(),
     };
     let first = [(ids[0], 4), (ids[1], 4), (ids[2], 4)];
@@ -841,7 +842,7 @@ async fn a_carried_jobs_first_claim_counts_the_carrier_that_was_lost() {
     jobs.create_leased(&parent, &all, start, Uuid::now_v7(), start)
         .await
         .unwrap();
-    let at = start + Duration::minutes(1);
+    let at = start + SignedDuration::from_mins(1);
     let claimed = jobs.claim(Uuid::now_v7(), at, at, 1, &[]).await.unwrap();
     assert_eq!(claimed[0].lost_leases, 1);
 }
@@ -852,10 +853,10 @@ async fn two_workers_claiming_at_once_never_get_the_same_job() {
     let key = common::seed_key(&db.store).await;
     let start = now();
     for n in 0..40 {
-        let one = job(key.id, start + Duration::milliseconds(n), 0);
+        let one = job(key.id, start + SignedDuration::from_millis(n), 0);
         db.store.jobs().create(&one, &[], start).await.unwrap();
     }
-    let at = start + Duration::seconds(5);
+    let at = start + SignedDuration::from_secs(5);
     let claim = |worker: Uuid| {
         let store = db.store.clone();
         async move {
@@ -863,7 +864,7 @@ async fn two_workers_claiming_at_once_never_get_the_same_job() {
             loop {
                 let got = store
                     .jobs()
-                    .claim(worker, at, at + Duration::seconds(60), 3, &[])
+                    .claim(worker, at, at + SignedDuration::from_secs(60), 3, &[])
                     .await
                     .unwrap();
                 if got.is_empty() {
@@ -896,7 +897,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     let waiting = job(key.id, start, 1);
     jobs.create(&waiting, &[], start).await.unwrap();
     let worker = Uuid::now_v7();
-    let lease = |at: DateTime<Utc>| at + Duration::seconds(60);
+    let lease = |at: Timestamp| at + SignedDuration::from_secs(60);
     assert_eq!(
         jobs.claim(worker, start, lease(start), 1, &[])
             .await
@@ -906,7 +907,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     );
 
     // Everything left of it waits for a paused site: given back paused.
-    let until = start + Duration::minutes(30);
+    let until = start + SignedDuration::from_mins(30);
     jobs.release(
         Lease::new(waiting.id, worker),
         Some((until, "domain_paused")),
@@ -918,7 +919,7 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     assert_eq!(paused.paused_until, Some(until));
     assert_eq!(paused.paused_reason.as_deref(), Some("domain_paused"));
 
-    let early = start + Duration::minutes(29);
+    let early = start + SignedDuration::from_mins(29);
     assert_eq!(
         jobs.claim(worker, early, lease(early), 1, &[])
             .await
@@ -963,11 +964,11 @@ async fn a_paused_job_is_left_alone_until_what_it_waits_for_is_over() {
     );
     jobs.release(
         Lease::new(another.id, worker),
-        Some((start + Duration::days(30), "no_persona")),
+        Some((start + SignedDuration::from_hours(30 * 24), "no_persona")),
     )
     .await
     .unwrap();
-    let at_deadline = start + Duration::days(7);
+    let at_deadline = start + SignedDuration::from_hours(7 * 24);
     let due = jobs
         .claim(Uuid::now_v7(), at_deadline, lease(at_deadline), 5, &[])
         .await
@@ -985,10 +986,10 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     let key = common::seed_key(&db.store).await;
     let start = now();
     let jobs = db.store.jobs();
-    let lease = start + Duration::seconds(60);
+    let lease = start + SignedDuration::from_secs(60);
     let due = |minutes: i64| {
-        let mut one = job(key.id, start + Duration::seconds(minutes), 1);
-        one.deadline = Some(start + Duration::minutes(minutes));
+        let mut one = job(key.id, start + SignedDuration::from_secs(minutes), 1);
+        one.deadline = Some(start + SignedDuration::from_mins(minutes));
         one
     };
     let (worked, paused, queued, cancelled, open) = (due(1), due(2), due(3), due(60), due(61));
@@ -1008,7 +1009,7 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     );
     jobs.release(
         Lease::new(paused.id, first),
-        Some((start + Duration::days(1), "no_persona")),
+        Some((start + SignedDuration::from_hours(24), "no_persona")),
     )
     .await
     .unwrap();
@@ -1018,8 +1019,8 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     jobs.request_cancel(cancelled.id).await.unwrap().unwrap();
 
     let ids = |taken: Vec<Job>| taken.iter().map(|job| job.id).collect::<Vec<_>>();
-    let over = async |at: DateTime<Utc>, limit: u32| {
-        let until = at + Duration::minutes(3);
+    let over = async |at: Timestamp, limit: u32| {
+        let until = at + SignedDuration::from_mins(3);
         ids(jobs
             .claim_over(Uuid::now_v7(), at, until, limit, &[])
             .await
@@ -1028,7 +1029,7 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     // The one a worker holds is its worker's until the lease ran out.
     jobs.renew(
         Lease::new(worked.id, holder),
-        start + Duration::minutes(5),
+        start + SignedDuration::from_mins(5),
         PATIENCE,
     )
     .await
@@ -1036,10 +1037,10 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     .unwrap();
     // The cancel is seen at once, a deadline when it comes and not before.
     assert_eq!(over(start, 5).await, [cancelled.id]);
-    let second = start + Duration::minutes(2);
-    assert_eq!(over(second - Duration::milliseconds(1), 5).await, []);
+    let second = start + SignedDuration::from_mins(2);
+    assert_eq!(over(second - SignedDuration::from_millis(1), 5).await, []);
     assert_eq!(over(second, 5).await, [paused.id]);
-    let last = start + Duration::minutes(5);
+    let last = start + SignedDuration::from_mins(5);
     // None that the server that claims works itself (F407).
     let held = [worked.id, paused.id, queued.id, cancelled.id];
     let own = jobs.claim_over(Uuid::now_v7(), last, last, 5, &held).await;
@@ -1066,17 +1067,20 @@ async fn a_job_that_is_over_waits_after_a_run_that_failed() {
     let mut one = job(key.id, start, 1);
     one.deadline = Some(start);
     jobs.create(&one, &[], start).await.unwrap();
-    let over = async |worker: Uuid, at: DateTime<Utc>| {
-        let taken = jobs.claim_over(worker, at, at + Duration::minutes(1), 5, &[]);
+    let over = async |worker: Uuid, at: Timestamp| {
+        let taken = jobs.claim_over(worker, at, at + SignedDuration::from_mins(1), 5, &[]);
         taken.await.unwrap().len()
     };
     let worker = Uuid::now_v7();
     assert_eq!(over(worker, start).await, 1);
-    let again = start + Duration::seconds(30);
+    let again = start + SignedDuration::from_secs(30);
     jobs.release(Lease::new(one.id, worker), Some((again, "error")))
         .await
         .unwrap();
-    assert_eq!(over(worker, again - Duration::milliseconds(1)).await, 0);
+    assert_eq!(
+        over(worker, again - SignedDuration::from_millis(1)).await,
+        0
+    );
     assert_eq!(over(worker, again).await, 1);
 }
 
@@ -1089,10 +1093,10 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
     let key = common::seed_key(&db.store).await;
     let start = now();
     let jobs = db.store.jobs();
-    let again = start + Duration::seconds(30);
+    let again = start + SignedDuration::from_secs(30);
     let worker = Uuid::now_v7();
-    let claimed = async |at: DateTime<Utc>| {
-        let taken = jobs.claim(worker, at, at + Duration::minutes(1), 5, &[]);
+    let claimed = async |at: Timestamp| {
+        let taken = jobs.claim(worker, at, at + SignedDuration::from_mins(1), 5, &[]);
         taken
             .await
             .unwrap()
@@ -1102,7 +1106,7 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
     };
     let mut late = job(key.id, start, 1);
     late.deadline = Some(start);
-    let mut cancelled = job(key.id, start + Duration::seconds(1), 1);
+    let mut cancelled = job(key.id, start + SignedDuration::from_secs(1), 1);
     cancelled.cancel_requested = true;
     for one in [&late, &cancelled] {
         jobs.create(one, &[], start).await.unwrap();
@@ -1116,7 +1120,7 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
             let held = Lease::new(one.id, worker);
             jobs.release(held, Some((again, reason))).await.unwrap();
         }
-        let early = claimed(again - Duration::milliseconds(1)).await;
+        let early = claimed(again - SignedDuration::from_millis(1)).await;
         assert_eq!(early, before, "{reason}");
         for id in early {
             jobs.release(Lease::new(id, worker), None).await.unwrap();
@@ -1153,7 +1157,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
             .await
             .unwrap()
     );
-    let wait_until = start + Duration::minutes(30);
+    let wait_until = start + SignedDuration::from_mins(30);
     assert!(
         repo.defer(held, all[0].id, Some(wait_until), Some("no_persona"))
             .await
@@ -1170,7 +1174,7 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
         repo.waits(parent.id).await.unwrap(),
         HashMap::from([(all[0].id, "no_persona".to_owned())])
     );
-    let later = start + Duration::minutes(31);
+    let later = start + SignedDuration::from_mins(31);
     assert!(repo.start(held, all[0].id, None, later).await.unwrap());
     assert_eq!(repo.waits(parent.id).await.unwrap(), HashMap::new());
     let running = &repo.open(parent.id).await.unwrap()[0];
@@ -1283,7 +1287,13 @@ async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     assert_eq!(
         db.store
             .jobs()
-            .claim(Uuid::now_v7(), later, later + Duration::minutes(1), 5, &[])
+            .claim(
+                Uuid::now_v7(),
+                later,
+                later + SignedDuration::from_mins(1),
+                5,
+                &[]
+            )
             .await
             .unwrap(),
         []
@@ -1375,7 +1385,7 @@ async fn the_visitors_of_a_job_are_kept_with_it() {
     );
 }
 
-fn delivery(job: &Job, event: WebhookEvent, origin: &str, at: DateTime<Utc>) -> WebhookDelivery {
+fn delivery(job: &Job, event: WebhookEvent, origin: &str, at: Timestamp) -> WebhookDelivery {
     WebhookDelivery {
         id: WebhookDeliveryId::new(),
         job_id: job.id,
@@ -1404,13 +1414,13 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
         &parent,
         WebhookEvent::JobCompleted,
         app,
-        start + Duration::seconds(1),
+        start + SignedDuration::from_secs(1),
     );
     let elsewhere = delivery(
         &parent,
         WebhookEvent::JobFailed,
         other,
-        start + Duration::seconds(2),
+        start + SignedDuration::from_secs(2),
     );
     for one in [&first, &second, &elsewhere] {
         hooks.enqueue(one).await.unwrap();
@@ -1419,17 +1429,17 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
     assert_eq!(hooks.get(first.id).await.unwrap(), Some(first.clone()));
 
     // Nothing is due before its time.
-    let before = start - Duration::seconds(1);
+    let before = start - SignedDuration::from_secs(1);
     assert_eq!(
         hooks
-            .claim_due(before, before + Duration::seconds(30), &[])
+            .claim_due(before, before + SignedDuration::from_secs(30), &[])
             .await
             .unwrap(),
         None
     );
     // The oldest first; a receiver with one in flight is passed over.
-    let at = start + Duration::seconds(5);
-    let lease = at + Duration::seconds(30);
+    let at = start + SignedDuration::from_secs(5);
+    let lease = at + SignedDuration::from_secs(30);
     let one = hooks.claim_due(at, lease, &[]).await.unwrap().unwrap();
     assert_eq!(one.id, first.id);
     let two = hooks
@@ -1456,7 +1466,7 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
     );
 
     // A failure with a retry: logged, and due again later.
-    let retry_at = at + Duration::seconds(30);
+    let retry_at = at + SignedDuration::from_secs(30);
     let failed = WebhookAttempt {
         delivery_id: first.id,
         n: 1,
@@ -1494,7 +1504,7 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
     );
     assert_eq!(
         done.finished_at,
-        Some(retry_at + Duration::milliseconds(80))
+        Some(retry_at + SignedDuration::from_millis(80))
     );
     assert_eq!(hooks.attempts(first.id).await.unwrap(), [failed, delivered]);
     // One that never got through.
@@ -1539,7 +1549,7 @@ async fn a_jobs_end_and_its_event_are_written_together_or_not_at_all() {
     let progress = delivery(&parent, WebhookEvent::JobProgress, origin, start);
     db.store.webhooks().enqueue(&progress).await.unwrap();
     let held = common::hold(&db.store, parent.id, start).await;
-    let end = start + Duration::seconds(5);
+    let end = start + SignedDuration::from_secs(5);
 
     // An event that cannot be stored: its id is taken. The progress that
     // waits is not overtaken either.
@@ -1606,7 +1616,7 @@ async fn a_progress_event_that_was_overtaken_is_not_delivered_late() {
             job,
             WebhookEvent::JobProgress,
             origin,
-            start + Duration::seconds(seconds),
+            start + SignedDuration::from_secs(seconds),
         )
     };
     let ten = progress(&parent, 0);
@@ -1616,7 +1626,7 @@ async fn a_progress_event_that_was_overtaken_is_not_delivered_late() {
     hooks.enqueue(&theirs).await.unwrap();
     // One that is being attempted right now is not taken away.
     let in_flight = hooks
-        .claim_due(start, start + Duration::seconds(30), &[])
+        .claim_due(start, start + SignedDuration::from_secs(30), &[])
         .await
         .unwrap()
         .unwrap();
@@ -1643,7 +1653,7 @@ async fn a_progress_event_that_was_overtaken_is_not_delivered_late() {
         &parent,
         WebhookEvent::JobCompleted,
         origin,
-        start + Duration::seconds(40),
+        start + SignedDuration::from_secs(40),
     );
     hooks.enqueue(&end).await.unwrap();
     // The end of the job overtakes the progress that still waits.
@@ -1662,7 +1672,7 @@ async fn fetched(
     store: &Store,
     key: ApiKeyId,
     job_id: Option<JobId>,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> kage_core::ids::RequestId {
     let mut request = common::request(Some(key));
     request.created_at = at;
@@ -1699,8 +1709,8 @@ async fn fetched(
     .bind("a".repeat(64))
     .bind(ArtifactKind::DomHtml.as_str())
     .bind(request.id.as_uuid())
-    .bind(at)
-    .bind(at + Duration::days(14))
+    .bind(at.to_sqlx())
+    .bind((at + SignedDuration::from_hours(14 * 24)).to_sqlx())
     .execute(store.pool())
     .await
     .unwrap();
@@ -1722,7 +1732,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     let other = common::api_key("other", &[Scope::Fetch]);
     db.store.api_keys().insert(&other).await.unwrap();
     let start = now();
-    let old = start - Duration::days(20);
+    let old = start - SignedDuration::from_hours(20 * 24);
 
     // Fetches by themselves: an old and a new one of each key.
     let mine_old = fetched(&db.store, key.id, None, old).await;
@@ -1731,7 +1741,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     // A job that ended long ago, one that ended just now, one that runs.
     let mut ended_old = job(key.id, old, 1);
     ended_old.state = JobState::Succeeded;
-    ended_old.finished_at = Some(old + Duration::hours(1));
+    ended_old.finished_at = Some(old + SignedDuration::from_hours(1));
     let mut ended_new = job(key.id, start, 1);
     ended_new.state = JobState::Succeeded;
     ended_new.finished_at = Some(start);
@@ -1761,7 +1771,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
 
     // The purge of one key before a moment: its own fetches, not the
     // other key's, and not what is part of a job.
-    let cutoff = start - Duration::days(14);
+    let cutoff = start - SignedDuration::from_hours(14 * 24);
     assert_eq!(
         db.store
             .requests()
@@ -1811,7 +1821,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     );
     assert_eq!(db.store.requests().get(theirs_old).await.unwrap(), None);
     // A purge of everything a key has, to this moment.
-    let everything = start + Duration::seconds(1);
+    let everything = start + SignedDuration::from_secs(1);
     assert_eq!(
         db.store
             .jobs()
@@ -1883,7 +1893,11 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(
         db.store
             .requests()
-            .delete_before(everything + Duration::days(2), Some(key.id), true)
+            .delete_before(
+                everything + SignedDuration::from_hours(2 * 24),
+                Some(key.id),
+                true
+            )
             .await
             .unwrap(),
         (1, 0)
@@ -2094,7 +2108,7 @@ fn committed_query(marker: &str) -> String {
 }
 
 /// A page of a crawl at a position, waiting, for the fencing tests.
-fn waiting_page(job: JobId, seq: u64, at: DateTime<Utc>) -> FrontierEntry {
+fn waiting_page(job: JobId, seq: u64, at: Timestamp) -> FrontierEntry {
     let url = format!("https://example.org/{seq}");
     FrontierEntry {
         id: FrontierId::new(),
@@ -2148,7 +2162,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     // A claims it, starts an item and writes the frontier; its lease runs
     // out without a renewal, and B claims the job: no clock is waited for.
     let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
-    let lease = start + Duration::seconds(60);
+    let lease = start + SignedDuration::from_secs(60);
     assert_eq!(
         jobs.claim(alice, start, lease, 1, &[]).await.unwrap().len(),
         1
@@ -2159,9 +2173,9 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
         .save(old, std::slice::from_ref(&mine))
         .await
         .unwrap();
-    let after = lease + Duration::seconds(1);
+    let after = lease + SignedDuration::from_secs(1);
     let taken = jobs
-        .claim(bob, after, after + Duration::seconds(60), 1, &[])
+        .claim(bob, after, after + SignedDuration::from_secs(60), 1, &[])
         .await
         .unwrap();
     assert_eq!(taken.len(), 1);
@@ -2176,14 +2190,14 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
         assert!(!error.is_connection());
     };
     assert_eq!(
-        jobs.renew(old, after + Duration::hours(1), PATIENCE)
+        jobs.renew(old, after + SignedDuration::from_hours(1), PATIENCE)
             .await
             .unwrap(),
         None
     );
     lost(jobs.release(old, None).await.unwrap_err());
     lost(
-        jobs.release(old, Some((after + Duration::hours(1), "error")))
+        jobs.release(old, Some((after + SignedDuration::from_hours(1), "error")))
             .await
             .unwrap_err(),
     );
@@ -2244,7 +2258,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
 
     // B's writes go through.
     assert!(
-        jobs.renew(new, after + Duration::hours(1), PATIENCE)
+        jobs.renew(new, after + SignedDuration::from_hours(1), PATIENCE)
             .await
             .unwrap()
             .is_some()
@@ -2262,7 +2276,7 @@ async fn a_worker_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     assert_eq!(ended.state, JobState::Succeeded);
     // An ended job is held by nobody.
     assert_eq!(
-        jobs.renew(new, after + Duration::hours(1), PATIENCE)
+        jobs.renew(new, after + SignedDuration::from_hours(1), PATIENCE)
             .await
             .unwrap(),
         None
@@ -2635,7 +2649,7 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     assert!(refused.unwrap_err().is_lease_lost());
     assert!(requests.acted_at(request.id).await.unwrap().is_some());
     // The mark of another run stays.
-    let other = start + Duration::milliseconds(1);
+    let other = start + SignedDuration::from_millis(1);
     requests.unmark_acted(request.id, new, other).await.unwrap();
     assert!(requests.acted_at(request.id).await.unwrap().is_some());
     requests.unmark_acted(request.id, new, start).await.unwrap();
@@ -2647,7 +2661,7 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     requests.unmark_acted(alone.id, None, start).await.unwrap();
     sqlx::query("UPDATE requests SET outcome = 'ok', finished_at = $2 WHERE id = $1")
         .bind(alone.id.as_uuid())
-        .bind(start)
+        .bind(start.to_sqlx())
         .execute(db.store.pool())
         .await
         .unwrap();
@@ -2693,7 +2707,7 @@ async fn a_job_created_under_its_lease_makes_its_written_requests_its_own() {
             &items,
             start,
             Uuid::now_v7(),
-            start + Duration::minutes(1),
+            start + SignedDuration::from_mins(1),
         )
         .await
         .unwrap();
@@ -2772,7 +2786,7 @@ async fn jobs_are_listed_newest_first_by_key_and_for_the_operator() {
     let start = now();
     let mut all = Vec::new();
     for (key, minutes) in [(&mine, 0), (&theirs, 1), (&mine, 2), (&mine, 2), (&mine, 1)] {
-        let job = job(key.id, start + Duration::minutes(minutes), 0);
+        let job = job(key.id, start + SignedDuration::from_mins(minutes), 0);
         jobs.insert(&job).await.unwrap();
         all.push(job);
     }
@@ -2843,14 +2857,14 @@ async fn a_page_of_a_keys_jobs_is_read_from_the_index_of_the_key() {
         .unwrap();
     // The place 2000 jobs down the list.
     let newest = db.store.jobs().list_of_key(key.id, None, 1).await.unwrap();
-    let before = newest[0].created_at - Duration::seconds(1999);
+    let before = newest[0].created_at - SignedDuration::from_secs(1999);
 
     let query = committed_query("WHERE api_key_id = $1\n               AND (created_at, id) <");
     let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "EXPLAIN (ANALYZE, FORMAT JSON) {query}"
     )))
     .bind(key.id.as_uuid())
-    .bind(before)
+    .bind(before.to_sqlx())
     .bind(Uuid::max())
     .bind(51_i64)
     .fetch_one(db.store.pool())
@@ -3055,7 +3069,7 @@ async fn what_an_open_crawl_has_left_is_told_without_its_items() {
     let jobs = db.store.jobs();
     jobs.create(&crawl, &[], start).await.unwrap();
     let worker = Uuid::now_v7();
-    let until = start + Duration::minutes(1);
+    let until = start + SignedDuration::from_mins(1);
     assert_eq!(
         jobs.claim(worker, start, until, 1, &[])
             .await
@@ -3142,7 +3156,7 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
             exit: (n == 2).then_some(Exit::Host),
             render: Render::Browser,
             started_at: start,
-            finished_at: start + Duration::microseconds(8_400_001),
+            finished_at: start + SignedDuration::from_micros(8_400_001),
             status: Some(503),
             final_url: Some("https://a.example/?q=\u{e9}\"".to_owned()),
             redirects: vec!["https://a.example/".to_owned()],
@@ -3194,7 +3208,7 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
             ..Visit::default()
         },
         reading: Some(serde_json::json!({ "links": [] })),
-        created_at: start + Duration::seconds(9),
+        created_at: start + SignedDuration::from_secs(9),
     };
     store.results().insert(&record).await.unwrap();
     // The second: a request without a result yet; the third: a request that
@@ -3382,7 +3396,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
 
     // A fetch that outlasts its caller is carried on as a job.
     let carried = job(key.id, at, 0);
-    let until = at + Duration::hours(1);
+    let until = at + SignedDuration::from_hours(1);
     let token = Uuid::now_v7();
     limits!(
         PATIENT,
@@ -3473,7 +3487,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     let nothing = serde_json::json!({});
     limits!(
         "w1s_30s",
-        jobs.renew(lease, at + Duration::hours(1), PATIENCE)
+        jobs.renew(lease, at + SignedDuration::from_hours(1), PATIENCE)
     );
     limits!(PATIENT, jobs.set_paused(lease, None));
     limits!(PATIENT, jobs.set_visitors(lease, &nothing));

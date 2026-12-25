@@ -1,6 +1,7 @@
 //! The `personas` and `persona_domain_state` tables.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil};
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{CoolingReason, DomainBreaker, Persona, PersonaDomainState, PersonaState};
 use kage_core::ids::{AttemptId, PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
@@ -41,13 +42,13 @@ struct PersonaRow {
     state: String,
     cooling_reason: Option<String>,
     warmup_visits: i32,
-    warmed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    retired_at: Option<DateTime<Utc>>,
+    warmed_at: Option<jiff_sqlx::Timestamp>,
+    created_at: Timestamp,
+    retired_at: Option<jiff_sqlx::Timestamp>,
     retire_reason: Option<String>,
-    profile_archived_at: Option<DateTime<Utc>>,
+    profile_archived_at: Option<jiff_sqlx::Timestamp>,
     profile_archive: Option<String>,
-    profile_deleted_at: Option<DateTime<Utc>>,
+    profile_deleted_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<PersonaRow> for Persona {
@@ -80,13 +81,13 @@ impl TryFrom<PersonaRow> for Persona {
             state: parse((TABLE, "state"), &row.state)?,
             cooling_reason: parse_opt((TABLE, "cooling_reason"), row.cooling_reason.as_deref())?,
             warmup_visits: to_u32((TABLE, "warmup_visits"), row.warmup_visits)?,
-            warmed_at: row.warmed_at,
+            warmed_at: row.warmed_at.map(jiff_sqlx::Timestamp::to_jiff),
             created_at: row.created_at,
-            retired_at: row.retired_at,
+            retired_at: row.retired_at.map(jiff_sqlx::Timestamp::to_jiff),
             retire_reason: row.retire_reason,
-            profile_archived_at: row.profile_archived_at,
+            profile_archived_at: row.profile_archived_at.map(jiff_sqlx::Timestamp::to_jiff),
             profile_archive: row.profile_archive,
-            profile_deleted_at: row.profile_deleted_at,
+            profile_deleted_at: row.profile_deleted_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -134,13 +135,13 @@ impl PersonaRepo<'_> {
             persona.state.as_str(),
             persona.cooling_reason.map(CoolingReason::as_str),
             to_i32((TABLE, "warmup_visits"), persona.warmup_visits)?,
-            persona.warmed_at,
-            persona.created_at,
-            persona.retired_at,
+            persona.warmed_at.map(Timestamp::to_sqlx),
+            persona.created_at.to_sqlx(),
+            persona.retired_at.map(Timestamp::to_sqlx),
             persona.retire_reason,
-            persona.profile_archived_at,
+            persona.profile_archived_at.map(Timestamp::to_sqlx),
             persona.profile_archive,
-            persona.profile_deleted_at,
+            persona.profile_deleted_at.map(Timestamp::to_sqlx),
         )
         .execute(self.pool)
         .await?;
@@ -275,7 +276,7 @@ impl PersonaRepo<'_> {
     /// Fails when the query fails or a row does not parse.
     pub async fn list_archive_due(
         &self,
-        retired_by: DateTime<Utc>,
+        retired_by: Timestamp,
     ) -> Result<Vec<Persona>, StoreError> {
         sqlx::query_as!(
             PersonaRow,
@@ -287,7 +288,7 @@ impl PersonaRepo<'_> {
              FROM personas
              WHERE state = 'retired' AND profile_archived_at IS NULL AND retired_at <= $1
              ORDER BY id",
-            retired_by,
+            retired_by.to_sqlx(),
         )
         .fetch_all(self.pool)
         .await?
@@ -304,7 +305,7 @@ impl PersonaRepo<'_> {
     /// Fails when the query fails or a row does not parse.
     pub async fn list_delete_due(
         &self,
-        archived_by: DateTime<Utc>,
+        archived_by: Timestamp,
     ) -> Result<Vec<Persona>, StoreError> {
         sqlx::query_as!(
             PersonaRow,
@@ -317,7 +318,7 @@ impl PersonaRepo<'_> {
              WHERE profile_archived_at IS NOT NULL AND profile_deleted_at IS NULL
                AND profile_archived_at <= $1
              ORDER BY id",
-            archived_by,
+            archived_by.to_sqlx(),
         )
         .fetch_all(self.pool)
         .await?
@@ -482,12 +483,12 @@ async fn write(connection: &mut PgConnection, persona: &Persona) -> Result<(), S
         persona.state.as_str(),
         persona.cooling_reason.map(CoolingReason::as_str),
         to_i32((TABLE, "warmup_visits"), persona.warmup_visits)?,
-        persona.warmed_at,
-        persona.retired_at,
+        persona.warmed_at.map(Timestamp::to_sqlx),
+        persona.retired_at.map(Timestamp::to_sqlx),
         persona.retire_reason,
-        persona.profile_archived_at,
+        persona.profile_archived_at.map(Timestamp::to_sqlx),
         persona.profile_archive,
-        persona.profile_deleted_at,
+        persona.profile_deleted_at.map(Timestamp::to_sqlx),
     )
     .execute(connection)
     .await?;
@@ -502,13 +503,13 @@ repository!(
 struct DomainStateRow {
     persona_id: Uuid,
     domain: String,
-    cooldown_until: Option<DateTime<Utc>>,
+    cooldown_until: Option<jiff_sqlx::Timestamp>,
     requests_today: i32,
-    counter_day: Option<NaiveDate>,
-    last_request_at: Option<DateTime<Utc>>,
+    counter_day: Option<jiff_sqlx::Date>,
+    last_request_at: Option<jiff_sqlx::Timestamp>,
     last_outcome: Option<String>,
     block_count_24h: i32,
-    block_window_started_at: Option<DateTime<Utc>>,
+    block_window_started_at: Option<jiff_sqlx::Timestamp>,
     led_by: Vec<Uuid>,
 }
 
@@ -520,16 +521,18 @@ impl TryFrom<DomainStateRow> for PersonaDomainState {
         Ok(Self {
             persona_id: PersonaId::from_uuid(row.persona_id),
             domain: row.domain,
-            cooldown_until: row.cooldown_until,
+            cooldown_until: row.cooldown_until.map(jiff_sqlx::Timestamp::to_jiff),
             requests_today: to_u32((TABLE, "requests_today"), row.requests_today)?,
-            counter_day: row.counter_day,
-            last_request_at: row.last_request_at,
+            counter_day: row.counter_day.map(jiff_sqlx::Date::to_jiff),
+            last_request_at: row.last_request_at.map(jiff_sqlx::Timestamp::to_jiff),
             last_outcome: parse_opt::<Outcome>(
                 (TABLE, "last_outcome"),
                 row.last_outcome.as_deref(),
             )?,
             block_count_24h: to_u32((TABLE, "block_count_24h"), row.block_count_24h)?,
-            block_window_started_at: row.block_window_started_at,
+            block_window_started_at: row
+                .block_window_started_at
+                .map(jiff_sqlx::Timestamp::to_jiff),
             led_by: row.led_by.into_iter().map(AttemptId::from_uuid).collect(),
         })
     }
@@ -659,7 +662,7 @@ impl PersonaDomainStateRepo<'_> {
         &self,
         persona_id: PersonaId,
         domain: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         change: impl FnOnce(&mut PersonaDomainState) -> T,
         breaker: impl FnOnce(&mut DomainBreaker) -> B,
     ) -> Result<(T, B), StoreError> {
@@ -742,13 +745,13 @@ async fn write_state(
              led_by = EXCLUDED.led_by",
         state.persona_id.as_uuid(),
         state.domain,
-        state.cooldown_until,
+        state.cooldown_until.map(Timestamp::to_sqlx),
         to_i32((TABLE, "requests_today"), state.requests_today)?,
-        state.counter_day,
-        state.last_request_at,
+        state.counter_day.map(civil::Date::to_sqlx),
+        state.last_request_at.map(Timestamp::to_sqlx),
         state.last_outcome.map(Outcome::as_str),
         to_i32((TABLE, "block_count_24h"), state.block_count_24h)?,
-        state.block_window_started_at,
+        state.block_window_started_at.map(Timestamp::to_sqlx),
         &state
             .led_by
             .iter()

@@ -16,9 +16,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil};
 use kage_core::domain::Attempt;
 use kage_core::ids::{ApiKeyId, PersonaId};
+use kage_core::persona::place::utc_day;
 
 /// The most sites one key's reading is kept of.
 pub(crate) const SITES_PER_KEY: usize = 2_000;
@@ -38,8 +39,8 @@ const KEPT: i64 = 26 * 4;
 struct Quarters(Vec<(i64, u64)>);
 
 impl Quarters {
-    fn add(&mut self, at: DateTime<Utc>) {
-        let quarter = at.timestamp().div_euclid(QUARTER);
+    fn add(&mut self, at: Timestamp) {
+        let quarter = at.as_second().div_euclid(QUARTER);
         self.forget_before(quarter - KEPT);
         match self.0.iter().position(|(kept, _)| *kept >= quarter) {
             Some(index) if self.0[index].0 == quarter => self.0[index].1 += 1,
@@ -53,8 +54,8 @@ impl Quarters {
     }
 
     /// The requests from `since` on, which is a quarter hour's start.
-    fn since(&self, since: DateTime<Utc>) -> u64 {
-        let quarter = since.timestamp().div_euclid(QUARTER);
+    fn since(&self, since: Timestamp) -> u64 {
+        let quarter = since.as_second().div_euclid(QUARTER);
         self.0
             .iter()
             .filter(|(kept, _)| *kept >= quarter)
@@ -77,8 +78,8 @@ struct Site {
 
 impl Site {
     /// Whether nothing is kept that a count would find at `now`.
-    fn is_spent(&mut self, now: DateTime<Utc>) -> bool {
-        let oldest = now.timestamp().div_euclid(QUARTER) - KEPT;
+    fn is_spent(&mut self, now: Timestamp) -> bool {
+        let oldest = now.as_second().div_euclid(QUARTER) - KEPT;
         self.all.forget_before(oldest);
         self.personas.retain(|_, quarters| {
             quarters.forget_before(oldest);
@@ -93,7 +94,7 @@ impl Site {
 struct Key {
     sites: HashMap<String, Site>,
     /// The day it was last said that a site of the key is not counted.
-    told: Option<NaiveDate>,
+    told: Option<civil::Date>,
 }
 
 #[derive(Debug, Default)]
@@ -104,7 +105,7 @@ struct Kept {
 
 impl Kept {
     /// The key's count of a site, made when there is room.
-    fn site(&mut self, key: ApiKeyId, site: &str, now: DateTime<Utc>) -> Option<&mut Site> {
+    fn site(&mut self, key: ApiKeyId, site: &str, now: Timestamp) -> Option<&mut Site> {
         let room = self.sites < SITES;
         let kept = self.keys.entry(key).or_default();
         if !kept.sites.contains_key(site) {
@@ -115,7 +116,7 @@ impl Kept {
                 self.sites -= before - kept.sites.len();
             }
             if kept.sites.len() >= SITES_PER_KEY || self.sites >= SITES {
-                let today = now.date_naive();
+                let today = utc_day(now);
                 if kept.told != Some(today) {
                     kept.told = Some(today);
                     tracing::warn!(
@@ -200,7 +201,7 @@ impl Tally {
 
     /// Counts a request of `key` on `site` that counted against the daily
     /// cap of `persona` at `at`.
-    pub(crate) fn read(&self, key: ApiKeyId, site: &str, persona: PersonaId, at: DateTime<Utc>) {
+    pub(crate) fn read(&self, key: ApiKeyId, site: &str, persona: PersonaId, at: Timestamp) {
         let mut kept = self.kept();
         if let Some(site) = kept.site(key, site, at) {
             site.all.add(at);
@@ -230,7 +231,7 @@ impl Tally {
         key: ApiKeyId,
         site: &str,
         persona: Option<PersonaId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> UnderWay {
         let mut kept = self.kept();
         let Some(counted) = kept.site(key, site, now) else {
@@ -254,7 +255,7 @@ impl Tally {
         key: ApiKeyId,
         site: &str,
         persona: Option<PersonaId>,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Counted {
         let kept = self.kept();
         let Some(site) = kept.keys.get(&key).and_then(|kept| kept.sites.get(site)) else {
@@ -276,13 +277,13 @@ impl Tally {
     }
 
     /// Lets go of what counts nothing any more.
-    pub(crate) fn forget_spent(&self, now: DateTime<Utc>) {
+    pub(crate) fn forget_spent(&self, now: Timestamp) {
         let mut kept = self.kept();
         let mut sites = 0;
         kept.keys.retain(|_, key| {
             key.sites.retain(|_, site| !site.is_spent(now));
             sites += key.sites.len();
-            !key.sites.is_empty() || key.told == Some(now.date_naive())
+            !key.sites.is_empty() || key.told == Some(utc_day(now))
         });
         kept.sites = sites;
     }
@@ -290,17 +291,17 @@ impl Tally {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use kage_core::ids::{ApiKeyId, PersonaId};
 
     use super::{Counted, SITES_PER_KEY, Tally};
 
-    fn noon() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap()
+    fn noon() -> Timestamp {
+        "2026-12-20T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
-    fn midnight() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap()
+    fn midnight() -> Timestamp {
+        "2026-12-20T00:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     #[test]
@@ -309,18 +310,23 @@ mod tests {
         let (one, other) = (ApiKeyId::new(), ApiKeyId::new());
         let (a, b) = (PersonaId::new(), PersonaId::new());
         tally.read(one, "a.example", a, noon());
-        tally.read(one, "a.example", a, noon() + Duration::minutes(1));
-        tally.read(one, "a.example", b, noon() + Duration::hours(2));
-        tally.read(one, "a.example", b, midnight() - Duration::minutes(1));
+        tally.read(one, "a.example", a, noon() + SignedDuration::from_mins(1));
+        tally.read(one, "a.example", b, noon() + SignedDuration::from_hours(2));
+        tally.read(
+            one,
+            "a.example",
+            b,
+            midnight() - SignedDuration::from_mins(1),
+        );
 
         let of = |persona, since| tally.of(one, "a.example", persona, since).read;
         assert_eq!(of(None, midnight()), 3);
-        assert_eq!(of(None, midnight() - Duration::hours(1)), 4);
+        assert_eq!(of(None, midnight() - SignedDuration::from_hours(1)), 4);
         assert_eq!(of(Some(a), midnight()), 2);
         assert_eq!(of(Some(b), midnight()), 1);
         // From a persona's own midnight, a quarter hour's start.
-        assert_eq!(of(Some(b), noon() + Duration::minutes(105)), 1);
-        assert_eq!(of(Some(a), noon() + Duration::minutes(15)), 0);
+        assert_eq!(of(Some(b), noon() + SignedDuration::from_mins(105)), 1);
+        assert_eq!(of(Some(a), noon() + SignedDuration::from_mins(15)), 0);
         // Another site and another key are counted apart.
         assert_eq!(
             tally.of(one, "b.example", None, midnight()),
@@ -331,8 +337,8 @@ mod tests {
             Counted::default()
         );
         // Requests out of order are kept in order.
-        tally.read(one, "a.example", a, noon() - Duration::hours(1));
-        assert_eq!(of(Some(a), noon() - Duration::minutes(30)), 2);
+        tally.read(one, "a.example", a, noon() - SignedDuration::from_hours(1));
+        assert_eq!(of(Some(a), noon() - SignedDuration::from_mins(30)), 2);
     }
 
     #[test]
@@ -341,12 +347,17 @@ mod tests {
         let key = ApiKeyId::new();
         let persona = PersonaId::new();
         tally.read(key, "a.example", persona, midnight());
-        let later = midnight() + Duration::hours(25);
+        let later = midnight() + SignedDuration::from_hours(25);
         tally.forget_spent(later);
         assert_eq!(tally.of(key, "a.example", None, midnight()).read, 1);
-        tally.read(key, "a.example", persona, midnight() + Duration::hours(27));
+        tally.read(
+            key,
+            "a.example",
+            persona,
+            midnight() + SignedDuration::from_hours(27),
+        );
         assert_eq!(tally.of(key, "a.example", None, midnight()).read, 1);
-        tally.forget_spent(midnight() + Duration::hours(54));
+        tally.forget_spent(midnight() + SignedDuration::from_hours(54));
         assert_eq!(tally.of(key, "a.example", None, midnight()).read, 0);
         assert_eq!(tally.kept().sites, 0);
         assert!(tally.kept().keys.is_empty());
@@ -366,11 +377,11 @@ mod tests {
         drop(pool);
         assert_eq!((of(None), of(Some(persona))), (1, 1));
         // Nothing is let go while it is under way.
-        tally.forget_spent(noon() + Duration::days(3));
+        tally.forget_spent(noon() + SignedDuration::from_hours(3 * 24));
         assert_eq!(of(None), 1);
         drop(second);
         assert_eq!(of(None), 0);
-        tally.forget_spent(noon() + Duration::days(3));
+        tally.forget_spent(noon() + SignedDuration::from_hours(3 * 24));
         assert_eq!(tally.kept().sites, 0);
     }
 
@@ -398,11 +409,16 @@ mod tests {
         );
         drop(guard);
         // Room comes back as its counts are spent.
-        let tomorrow = noon() + Duration::hours(27);
+        let tomorrow = noon() + SignedDuration::from_hours(27);
         tally.read(busy, "more.example", persona, tomorrow);
         assert_eq!(
             tally
-                .of(busy, "more.example", None, tomorrow - Duration::hours(1))
+                .of(
+                    busy,
+                    "more.example",
+                    None,
+                    tomorrow - SignedDuration::from_hours(1)
+                )
                 .read,
             1
         );

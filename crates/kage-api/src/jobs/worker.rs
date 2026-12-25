@@ -53,13 +53,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{
     ApiKey, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level,
     SessionId, WebhookEvent,
 };
 use kage_core::ids::{ApiKeyId, JobId, JobItemId, PersonaId, RequestId};
 use kage_core::outcome::Outcome;
+use kage_core::persona::place;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
@@ -399,7 +400,7 @@ enum ItemEnd {
     /// It cannot be attempted now.
     Deferred {
         reason: String,
-        until: Option<DateTime<Utc>>,
+        until: Option<Timestamp>,
         /// It may wait by itself: the site's other pages are not held for
         /// it ([`kage_scheduler::pipeline::Deferred::alone`], F240).
         alone: bool,
@@ -541,11 +542,8 @@ fn internal() -> ItemEnd {
     }
 }
 
-fn later(now: DateTime<Utc>, wait: Duration) -> DateTime<Utc> {
-    chrono::Duration::from_std(wait)
-        .ok()
-        .and_then(|wait| now.checked_add_signed(wait))
-        .unwrap_or(now)
+fn later(now: Timestamp, wait: Duration) -> Timestamp {
+    now.checked_add(wait).unwrap_or(now)
 }
 
 /// A page of `site` ended: a hold on the site that waits for a persona is
@@ -607,7 +605,7 @@ impl AloneWait {
 type Alone = HashMap<JobItemId, AloneWait>;
 
 /// Whether `item` waits by itself at `now`.
-fn waits_alone(alone: &Alone, item: &JobItem, now: DateTime<Utc>) -> bool {
+fn waits_alone(alone: &Alone, item: &JobItem, now: Timestamp) -> bool {
     alone.contains_key(&item.id) && item.not_before.is_some_and(|until| until > now)
 }
 
@@ -617,8 +615,8 @@ fn waits_alone(alone: &Alone, item: &JobItem, now: DateTime<Utc>) -> bool {
 fn alone_until<'a>(
     alone: &'a Alone,
     items: impl Iterator<Item = &'a JobItem> + Clone,
-    now: DateTime<Utc>,
-) -> Option<(DateTime<Utc>, &'a str)> {
+    now: Timestamp,
+) -> Option<(Timestamp, &'a str)> {
     if !items.clone().all(|item| waits_alone(alone, item, now)) {
         return None;
     }
@@ -628,7 +626,7 @@ fn alone_until<'a>(
 }
 
 /// A site that is left alone: until when, and what for.
-type Hold = (DateTime<Utc>, String);
+type Hold = (Timestamp, String);
 
 /// Leaves `site` alone for an item of it that is taken up again and waits
 /// with it: until the item's time, unless that is over. What an earlier
@@ -638,7 +636,7 @@ fn holds_again(
     held: &mut HashMap<String, Hold>,
     site: &str,
     (until, reason): Hold,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) {
     if until > now {
         held.entry(site.to_owned()).or_insert((until, reason));
@@ -656,7 +654,7 @@ fn is_spent((_, reason): &Hold) -> bool {
 /// request began, and it may go at `now`. An item that was itself told that
 /// the day is spent (its request was never written) has a time to come back
 /// that is not over.
-fn is_counted(item: &JobItem, now: DateTime<Utc>) -> bool {
+fn is_counted(item: &JobItem, now: Timestamp) -> bool {
     item.request_id.is_some() && item.not_before.is_none_or(|until| until <= now)
 }
 
@@ -671,8 +669,8 @@ type Told = HashMap<JobItemId, String>;
 fn first_counted<'a>(
     told: &'a Told,
     items: impl Iterator<Item = &'a JobItem>,
-    now: DateTime<Utc>,
-) -> Option<(DateTime<Utc>, &'a str)> {
+    now: Timestamp,
+) -> Option<(Timestamp, &'a str)> {
     items
         .filter(|item| item.request_id.is_some())
         .filter_map(|item| {
@@ -868,7 +866,7 @@ struct Work {
 }
 
 impl Work {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.state.clock().now()
     }
 
@@ -1150,12 +1148,10 @@ impl Work {
         match spent {
             Ok(()) => Ok(()),
             Err(error) if error.code() == ErrorCode::BudgetExhausted => {
-                let tomorrow = self
-                    .now()
-                    .date_naive()
-                    .succ_opt()
-                    .and_then(|day| day.and_hms_opt(0, 0, 0))
-                    .map(|midnight| midnight.and_utc());
+                let tomorrow = place::utc_day(self.now())
+                    .tomorrow()
+                    .ok()
+                    .map(place::utc_midnight);
                 Err(ItemEnd::Deferred {
                     reason: ErrorCode::BudgetExhausted.as_str().to_owned(),
                     until: tomorrow,
@@ -1688,7 +1684,7 @@ impl Runner {
         }
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.work.now()
     }
 
@@ -1904,7 +1900,7 @@ impl Runner {
     }
 
     /// Gives the job back without ending it.
-    async fn release(&self, paused: Option<(DateTime<Utc>, &str)>) -> Result<(), StoreError> {
+    async fn release(&self, paused: Option<(Timestamp, &str)>) -> Result<(), StoreError> {
         self.store().jobs().release(self.lease(), paused).await
     }
 
@@ -1913,7 +1909,7 @@ impl Runner {
     async fn defer(
         &self,
         item: JobItemId,
-        wait: Option<(DateTime<Utc>, &str)>,
+        wait: Option<(Timestamp, &str)>,
     ) -> Result<(), StoreError> {
         let (until, reason) = wait.unzip();
         self.store()
@@ -1927,7 +1923,7 @@ impl Runner {
     /// now, or the job's deadline once that is over. What stood in the way
     /// then is what the items left say they waited for, however long after it
     /// the job is claimed (F397).
-    fn waits_at(&self) -> DateTime<Utc> {
+    fn waits_at(&self) -> Timestamp {
         let now = self.now();
         self.job.deadline.map_or(now, |deadline| deadline.min(now))
     }
@@ -1958,15 +1954,15 @@ impl Runner {
     fn or_deadline(&self, wait: Duration) -> Duration {
         let left = self.job.deadline.map(|deadline| {
             let left = deadline - self.now();
-            left.to_std().unwrap_or(Duration::ZERO)
+            kage_core::duration::unsigned(left)
         });
         left.map_or(wait, |left| left.min(wait))
     }
 
     /// Waits until `until`, unless something is said meanwhile or the job's
     /// deadline comes.
-    async fn wait_until(&mut self, until: DateTime<Utc>) {
-        let wait = (until - self.now()).to_std().unwrap_or(Duration::ZERO);
+    async fn wait_until(&mut self, until: Timestamp) {
+        let wait = kage_core::duration::between(self.now(), until);
         let wait = self.or_deadline(wait);
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
@@ -2268,7 +2264,7 @@ impl Runner {
                 STARVED
             } else {
                 next.map_or(Duration::from_hours(1), |(until, _)| {
-                    (until - now).to_std().unwrap_or(Duration::ZERO)
+                    kage_core::duration::between(now, until)
                 })
             };
             let wake = self.or_deadline(wake);
@@ -3515,7 +3511,7 @@ impl Runner {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::outcome::Outcome;
     use tokio::sync::watch;
 
@@ -3647,8 +3643,13 @@ mod tests {
     /// Follow-up F54.
     #[test]
     fn a_page_that_ends_lifts_its_sites_wait_for_a_persona_and_nothing_else() {
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let waits_for = |reason: &str| (noon + chrono::Duration::hours(1), reason.to_owned());
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let waits_for = |reason: &str| {
+            (
+                noon + jiff::SignedDuration::from_hours(1),
+                reason.to_owned(),
+            )
+        };
         let mut sites = HashMap::from([
             ("a.example".to_owned(), waits_for("no_persona")),
             ("b.example".to_owned(), waits_for("no_persona")),
@@ -3668,8 +3669,8 @@ mod tests {
         assert_eq!(sites["b.example"], waits_for("no_persona"));
     }
 
-    fn item(seq: u64, not_before: Option<chrono::DateTime<Utc>>) -> JobItem {
-        let at = Utc.with_ymd_and_hms(2026, 10, 11, 11, 0, 0).unwrap();
+    fn item(seq: u64, not_before: Option<Timestamp>) -> JobItem {
+        let at = "2026-10-11T11:00:00Z".parse::<Timestamp>().unwrap();
         JobItem {
             id: JobItemId::new(),
             job_id: JobId::new(),
@@ -3702,8 +3703,8 @@ mod tests {
     /// go, with what that one waits for.
     #[test]
     fn a_site_whose_items_all_wait_by_themselves_goes_when_the_first_may() {
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let minutes = |count: i64| noon + chrono::Duration::minutes(count);
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let minutes = |count: i64| noon + jiff::SignedDuration::from_mins(count);
         let early = item(1, Some(minutes(20)));
         let late = item(2, Some(minutes(10)));
         let fresh = item(3, None);
@@ -3738,8 +3739,8 @@ mod tests {
     /// tried it was turned away, has it asked again.
     #[test]
     fn a_page_that_may_end_the_visit_has_a_retry_that_waits_by_itself_asked_again() {
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let until = Some(noon + chrono::Duration::minutes(10));
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let until = Some(noon + jiff::SignedDuration::from_mins(10));
         let (visitor, earlier, other) = (PersonaId::new(), PersonaId::new(), PersonaId::new());
         let fresh = || {
             let retry = item(1, until);
@@ -3800,8 +3801,8 @@ mod tests {
     /// what it was told itself, else what its site is left alone for.
     #[test]
     fn a_spent_day_holds_only_what_was_not_counted() {
-        let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let at = |minutes| Some(now + chrono::Duration::minutes(minutes));
+        let now = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let at = |minutes| Some(now + jiff::SignedDuration::from_mins(minutes));
         let counted = |seq, until| JobItem {
             request_id: Some(kage_core::ids::RequestId::new()),
             ..item(seq, until)
@@ -3862,8 +3863,8 @@ mod tests {
     /// retry whose time is just over, and forgot the day for it.
     #[test]
     fn a_wait_that_is_over_does_not_take_the_place_of_a_spent_day() {
-        let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let at = |minutes| now + chrono::Duration::minutes(minutes);
+        let now = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let at = |minutes| now + jiff::SignedDuration::from_mins(minutes);
         let spent = (at(600), "budget_exhausted".to_owned());
         let mut held: HashMap<String, Hold> = HashMap::new();
         for over in [at(-1), now] {
@@ -3881,7 +3882,7 @@ mod tests {
     fn attempt(n: u32, persona: Option<PersonaId>, outcome: Outcome) -> kage_core::domain::Attempt {
         use kage_core::domain::{Attempt, Render, Timing};
         use kage_core::ids::{AttemptId, RequestId};
-        let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let at = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         Attempt {
             id: AttemptId::new(),
             request_id: RequestId::new(),
@@ -4033,10 +4034,10 @@ mod tests {
     fn what_was_refused_without_a_time_is_asked_again_soon() {
         assert_eq!(default_wait("egress_unsafe"), Duration::from_mins(1));
         assert_eq!(default_wait("bandwidth_exhausted"), Duration::from_mins(10));
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         assert_eq!(
             later(noon, Duration::from_mins(10)),
-            Utc.with_ymd_and_hms(2026, 10, 11, 12, 10, 0).unwrap()
+            "2026-10-11T12:10:00Z".parse::<Timestamp>().unwrap()
         );
         // A wait nobody can add to a date changes nothing.
         assert_eq!(later(noon, Duration::MAX), noon);

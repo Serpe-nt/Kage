@@ -29,8 +29,8 @@ kage-store = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
+jiff = { workspace = true }
 # Traces (spec §20): the spans of every crate, made with `tracing`, sent as
 # OTLP/HTTP protobuf through wreq (`telemetry.rs`). `internal-logs` says in
 # the log when an export fails, which is otherwise silent.

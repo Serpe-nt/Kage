@@ -46,8 +46,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderMap, HeaderName, HeaderValue, LOCATION};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
+use jiff::Timestamp;
 use kage_core::domain::{
     AuditOutcome, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, Level, Scope,
     SessionId, WebhookEvent,
@@ -541,11 +541,7 @@ pub(crate) async fn create(
     };
 
     let config = state.config().jobs;
-    let later = |wait: std::time::Duration| {
-        chrono::Duration::from_std(wait)
-            .ok()
-            .and_then(|wait| now.checked_add_signed(wait))
-    };
+    let later = |wait: std::time::Duration| now.checked_add(wait).ok();
     let webhook_secret = webhook
         .as_ref()
         .map(|webhook| {
@@ -669,9 +665,7 @@ async fn advisories_of(
     let counting = found.map_or(Counting::Key, Counting::Session);
     let before = before_on(state, caller.key.id, &sites, counting).await;
     let now = crate::stored(state.clock().now());
-    let deadline = chrono::Duration::from_std(state.config().jobs.max_age.get())
-        .ok()
-        .and_then(|age| now.checked_add_signed(age));
+    let deadline = now.checked_add(state.config().jobs.max_age.get()).ok();
     let mut horizons = Vec::from_iter(deadline.map(|deadline| Horizon::deadline(now, deadline)));
     if let Some(pinned) = found {
         horizons.push(crate::fetch::session_end(state, pinned, now));
@@ -689,7 +683,7 @@ async fn made_by_key(
     state: &ApiState,
     caller: &Caller,
     key: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> ApiResult<Option<Job>> {
     let Some(key) = key else {
         return Ok(None);
@@ -1128,17 +1122,9 @@ pub(crate) async fn cancel(
 /// # Errors
 ///
 /// Fails when the store fails.
-pub async fn sweep(
-    state: &ApiState,
-    now: DateTime<Utc>,
-) -> Result<(u64, u64), kage_store::StoreError> {
+pub async fn sweep(state: &ApiState, now: Timestamp) -> Result<(u64, u64), StoreError> {
     let config = state.config();
-    let before = |kept: std::time::Duration| {
-        chrono::Duration::from_std(kept)
-            .ok()
-            .and_then(|kept| now.checked_sub_signed(kept))
-            .unwrap_or(now)
-    };
+    let before = |kept: std::time::Duration| now.checked_sub(kept).unwrap_or(now);
     let ended = state
         .store()
         .jobs()

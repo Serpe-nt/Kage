@@ -58,7 +58,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, ConsentPlatform, ConsentSetting,
     ConsentSite, ConsentText, DwellMode, Entry, EntryOutcome, FlowAction, FlowBehavior, FlowEvent,
@@ -1897,7 +1897,7 @@ pub struct PathExecutor {
 }
 
 /// The last page of each persona on each domain, and when it was fetched.
-type LastPages = HashMap<(PersonaId, String), (Url, DateTime<Utc>)>;
+type LastPages = HashMap<(PersonaId, String), (Url, Timestamp)>;
 
 impl fmt::Debug for PathExecutor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -2554,7 +2554,7 @@ impl PathExecutor {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         // What nobody came back to for a day is forgotten.
-        pages.retain(|_, (_, at)| now.signed_duration_since(*at) < chrono::Duration::days(1));
+        pages.retain(|_, (_, at)| now.duration_since(*at) < jiff::SignedDuration::from_hours(24));
         pages.insert((persona, domain.to_owned()), (url, now));
     }
 
@@ -2804,7 +2804,7 @@ impl PathExecutor {
     /// Takes back the mark this run set at `at` for a flow that was not let
     /// act, and says whether it is gone. A mark that stays only ends a flow
     /// that could have been run again.
-    async fn unmark(&self, job: &AttemptJob, at: DateTime<Utc>) -> bool {
+    async fn unmark(&self, job: &AttemptJob, at: Timestamp) -> bool {
         let requests = self.manager.store().requests();
         let mut pauses = UNMARK_PAUSES.iter();
         loop {

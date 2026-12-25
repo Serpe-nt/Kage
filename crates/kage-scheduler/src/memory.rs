@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::config::EnginesConfig;
 use kage_core::domain::{
     Attempt, DomainBreaker, FetchRecord, Persona, PersonaDomainState, RequestRecord,
@@ -76,7 +76,7 @@ struct State {
     cache: HashMap<String, ResponseCacheEntry>,
     /// Sessions opened for a host: the key, the host, the persona and when the
     /// session ends.
-    sessions: Vec<(ApiKeyId, String, PersonaId, DateTime<Utc>)>,
+    sessions: Vec<(ApiKeyId, String, PersonaId, Timestamp)>,
     /// Leases another claim took: a write under one of them is lost.
     lost: Vec<Lease>,
 }
@@ -313,7 +313,7 @@ impl MemoryBackend {
 
     /// Opens a session of `persona` for `host` that ends at `expires_at`:
     /// one of the one key that opens them all here.
-    pub fn put_session(&self, host: &str, persona: PersonaId, expires_at: DateTime<Utc>) {
+    pub fn put_session(&self, host: &str, persona: PersonaId, expires_at: Timestamp) {
         let key = ApiKeyId::from_uuid(uuid::Uuid::nil());
         self.put_session_of(key, host, persona, expires_at);
     }
@@ -324,7 +324,7 @@ impl MemoryBackend {
         key: ApiKeyId,
         host: &str,
         persona: PersonaId,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) {
         self.state()
             .sessions
@@ -399,8 +399,8 @@ impl Backend for MemoryBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
-        before: Option<DateTime<Utc>>,
+        at: Timestamp,
+        before: Option<Timestamp>,
     ) -> Result<(), SchedulerError> {
         let held = self.state().giving_back.clone();
         if let Some(held) = held {
@@ -426,7 +426,7 @@ impl Backend for MemoryBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        (attempt, at): (AttemptId, DateTime<Utc>),
+        (attempt, at): (AttemptId, Timestamp),
     ) -> Result<(), SchedulerError> {
         self.booking().await?;
         let held = self.state().counting.clone();
@@ -453,7 +453,7 @@ impl Backend for MemoryBackend {
         persona: PersonaId,
         domain: &str,
         trial: Option<BreakerRules>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Dispatched, SchedulerError> {
         let held = self.state().counting.clone();
         if let Some(held) = held {
@@ -487,10 +487,10 @@ impl Backend for MemoryBackend {
         domain: &str,
         outcome: Outcome,
         cooldown: Option<Duration>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
         self.booking().await?;
-        let cooldown = cooldown.and_then(|cooldown| chrono::Duration::from_std(cooldown).ok());
+        let cooldown = cooldown.and_then(|cooldown| jiff::SignedDuration::try_from(cooldown).ok());
         self.with_domain_state(persona, domain, |state| {
             state.record_outcome(outcome, at, cooldown);
         });
@@ -501,7 +501,7 @@ impl Backend for MemoryBackend {
         &self,
         domain: &str,
         rules: &BreakerRules,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError> {
         self.booking().await?;
         Ok(self
@@ -517,7 +517,7 @@ impl Backend for MemoryBackend {
     async fn breaker_success(
         &self,
         domain: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError> {
         Ok(self
             .state()
@@ -532,8 +532,8 @@ impl Backend for MemoryBackend {
     async fn breaker_release(
         &self,
         domain: &str,
-        began: DateTime<Utc>,
-        at: DateTime<Utc>,
+        began: Timestamp,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
         {
             let mut state = self.state();
@@ -571,7 +571,7 @@ impl Backend for MemoryBackend {
     }
 
     /// None: what lets a flow act writes it into the store itself.
-    async fn acted_at(&self, _: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+    async fn acted_at(&self, _: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
         Ok(None)
     }
 
@@ -647,7 +647,7 @@ impl Backend for MemoryBackend {
         &self,
         site: &str,
         proxy: ProxyId,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> Result<(), SchedulerError> {
         let mut state = self.state();
         state.site_exits.insert(site.to_owned(), proxy);
@@ -736,7 +736,7 @@ impl Backend for MemoryBackend {
         &self,
         site: &str,
         persona: PersonaId,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> Result<(), SchedulerError> {
         self.state().scouts.insert(site.to_owned(), persona);
         Ok(())
@@ -764,7 +764,7 @@ impl Backend for MemoryBackend {
     async fn readers(
         &self,
         site: &str,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<PersonaId>, SchedulerError> {
         let state = self.state();
         let scout = state.scouts.get(site);
@@ -787,7 +787,7 @@ impl Backend for MemoryBackend {
     async fn session_personas(
         &self,
         site: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<HeldPersona>, SchedulerError> {
         let open: Vec<(ApiKeyId, PersonaId)> = self
             .state()
@@ -819,7 +819,7 @@ impl Backend for MemoryBackend {
     async fn cached(
         &self,
         cache_key: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<CacheHit>, SchedulerError> {
         let state = self.state();
         let Some(entry) = state

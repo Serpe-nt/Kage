@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{ArtifactKind, ArtifactRef, FetchRecord};
 use kage_core::ids::{ApiKeyId, ArtifactId, ResultId};
 use kage_store::repo::ResponseCacheEntry;
@@ -42,8 +42,8 @@ pub struct CachePlan {
 
 /// Whether an entry is young enough for a fetch that accepts results up
 /// to `ttl` old: nobody gets a page older than they asked for.
-fn young_enough(cached_at: DateTime<Utc>, ttl: Duration, now: DateTime<Utc>) -> bool {
-    (now - cached_at).to_std().is_ok_and(|age| age <= ttl)
+fn young_enough(cached_at: Timestamp, ttl: Duration, now: Timestamp) -> bool {
+    Duration::try_from(now - cached_at).is_ok_and(|age| age <= ttl)
 }
 
 /// Whether a result is one the cache keeps: a page that was fetched
@@ -239,10 +239,7 @@ impl Pipeline {
             metrics::cache("bypass");
             return;
         }
-        let Some(expires_at) = chrono::Duration::from_std(plan.ttl)
-            .ok()
-            .and_then(|ttl| record.created_at.checked_add_signed(ttl))
-        else {
+        let Ok(expires_at) = record.created_at.checked_add(plan.ttl) else {
             return;
         };
         let entry = ResponseCacheEntry {
@@ -266,21 +263,21 @@ impl Pipeline {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::domain::{CaptureNote, FetchRecord, Visit};
     use kage_core::ids::{RequestId, ResultId};
     use kage_core::outcome::Outcome;
 
     use super::{worth_keeping, young_enough};
 
-    fn at() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 13, 9, 0, 0).unwrap()
+    fn at() -> Timestamp {
+        "2026-10-13T09:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     #[test]
     fn nobody_gets_a_page_older_than_they_asked_for() {
         let ttl = Duration::from_mins(10);
-        let later = |seconds| at() + chrono::Duration::seconds(seconds);
+        let later = |seconds| at() + jiff::SignedDuration::from_secs(seconds);
         assert!(young_enough(at(), ttl, at()));
         assert!(young_enough(at(), ttl, later(599)));
         assert!(young_enough(at(), ttl, later(600)));

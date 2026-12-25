@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{ClaimedOs, CountryCode, Engine, Level, Render, SessionId};
@@ -35,9 +35,9 @@ pub struct RequestRecord {
     /// The full request body as accepted (spec §16.4).
     pub spec: serde_json::Value,
     /// When the request was accepted.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the last attempt finished.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
     /// Final outcome, once finished.
     pub outcome: Option<Outcome>,
 }
@@ -88,9 +88,9 @@ pub struct Attempt {
     /// The path taken.
     pub render: Render,
     /// When the attempt started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the attempt finished.
-    pub finished_at: DateTime<Utc>,
+    pub finished_at: Timestamp,
     /// HTTP status of the final response, if one arrived.
     pub status: Option<u16>,
     /// URL after redirects, if a response arrived.
@@ -316,9 +316,9 @@ pub struct Artifact {
     /// The request that produced it, if still known.
     pub request_id: Option<RequestId>,
     /// When it was stored.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the retention job may delete it.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// A pointer from a result to one of its artifacts.
@@ -603,7 +603,7 @@ pub struct FetchRecord {
     pub cached: bool,
     /// When the page of a result that was served from the cache was
     /// fetched; `None` for a result that was fetched for its own request.
-    pub cached_at: Option<DateTime<Utc>>,
+    pub cached_at: Option<Timestamp>,
     /// Why the request ended without the site's verdict, as a stable
     /// `snake_case` name: for example `domain_paused` (spec §8.3).
     pub reason: Option<String>,
@@ -611,7 +611,7 @@ pub struct FetchRecord {
     /// persona did, the browser's log, what a capture fired.
     pub visit: Visit,
     /// When the result was stored.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl FetchRecord {
@@ -626,7 +626,7 @@ impl FetchRecord {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use serde_json::json;
 
     use super::{
@@ -792,7 +792,7 @@ mod tests {
             reason: None,
             visit: Visit::default(),
             reading: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
 
         assert_eq!(record.artifact(ArtifactKind::DomHtml), Some(dom));

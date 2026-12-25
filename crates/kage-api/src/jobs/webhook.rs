@@ -50,8 +50,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
+use jiff::Timestamp;
 use kage_core::config::WebhooksConfig;
 use kage_core::domain::{DeliveryState, Job, WebhookAttempt, WebhookDelivery, WebhookEvent};
 use kage_core::ids::{JobId, WebhookDeliveryId};
@@ -130,13 +130,13 @@ pub fn verify(
     timestamp: &str,
     body: &str,
     signed: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     tolerance: Duration,
 ) -> bool {
     let Ok(at) = timestamp.parse::<i64>() else {
         return false;
     };
-    let age = now.timestamp().abs_diff(at);
+    let age = now.as_second().abs_diff(at);
     if age > tolerance.as_secs() {
         return false;
     }
@@ -150,7 +150,7 @@ struct Payload<'a> {
     id: WebhookDeliveryId,
     #[serde(rename = "type")]
     kind: &'static str,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     job: &'a JobView,
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn delivery(
     job: &Job,
     crawl: Option<CrawlView>,
     event: WebhookEvent,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Option<WebhookDelivery> {
     let url = Url::parse(job.webhook_url.as_deref()?).ok()?;
     let origin = kage_core::config::origin_of(&url)?;
@@ -223,7 +223,7 @@ pub(crate) async fn enqueue(
     store: &Store,
     job: &Job,
     event: WebhookEvent,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<bool, kage_store::StoreError> {
     let crawl = crawl_of(store, job).await?;
     let Some(delivery) = delivery(job, crawl, event, at) else {
@@ -405,14 +405,14 @@ struct Receiver {
     /// Failures in a row.
     failures: u32,
     /// Left alone until then, after a failure.
-    blocked_until: Option<DateTime<Utc>>,
+    blocked_until: Option<Timestamp>,
 }
 
 /// What an attempt came to, for the sender's own bookkeeping.
 struct Sent {
     origin: String,
     delivered: bool,
-    next: Option<DateTime<Utc>>,
+    next: Option<Timestamp>,
 }
 
 /// Sends what is due. One per server.
@@ -491,7 +491,7 @@ impl WebhookSender {
     /// The receivers nothing is sent to right now: one delivery is in
     /// flight to them, or their last attempt failed and they are left
     /// alone until their next probe.
-    fn busy(&self, now: DateTime<Utc>) -> Vec<String> {
+    fn busy(&self, now: Timestamp) -> Vec<String> {
         self.receivers()
             .iter()
             .filter(|(_, receiver)| {
@@ -533,10 +533,7 @@ impl WebhookSender {
         loop {
             let now = self.clock.now();
             let lease = self.config.timeout.get() + LEASE_SLACK;
-            let lease_until = chrono::Duration::from_std(lease)
-                .ok()
-                .and_then(|lease| now.checked_add_signed(lease))
-                .unwrap_or(now);
+            let lease_until = now.checked_add(lease).unwrap_or(now);
             let busy = self.busy(now);
             let claimed = match self
                 .store
@@ -573,9 +570,7 @@ impl WebhookSender {
             // Left alone until the event that probed it is due again; when
             // that event gave up, as long as its failures in a row say.
             let step = receiver.failures.min(self.config.max_retries.max(1));
-            let own = chrono::Duration::from_std(self.config.backoff(step))
-                .ok()
-                .and_then(|wait| self.clock.now().checked_add_signed(wait));
+            let own = self.clock.now().checked_add(self.config.backoff(step)).ok();
             receiver.blocked_until = sent.next.or(own);
         }
         // A receiver that answers well and has nothing in flight needs no
@@ -608,7 +603,7 @@ impl WebhookSender {
             .as_ref()
             .and_then(|sealed| self.cipher.open_bound(&secret_binding(job.id), sealed).ok())
             .ok_or("secret_unreadable")?;
-        let timestamp = self.clock.now().timestamp();
+        let timestamp = self.clock.now().as_second();
         Ok(Outgoing {
             private: self.config.is_private(&url),
             url,
@@ -668,10 +663,7 @@ impl WebhookSender {
             AttemptEnd::Failed
         } else {
             let wait = retry_wait(&self.config, delivery.id, n, retry_after);
-            let next = chrono::Duration::from_std(wait)
-                .ok()
-                .and_then(|wait| ended_at.checked_add_signed(wait))
-                .unwrap_or(ended_at);
+            let next = ended_at.checked_add(wait).unwrap_or(ended_at);
             AttemptEnd::Retry(next)
         };
         let result = match end {
@@ -704,7 +696,7 @@ impl WebhookSender {
             delivery_id: delivery.id,
             n,
             started_at,
-            duration_ms: u32::try_from((ended_at - started_at).num_milliseconds().max(0))
+            duration_ms: u32::try_from((ended_at - started_at).as_millis().max(0))
                 .unwrap_or(u32::MAX),
             status,
             error,
@@ -729,7 +721,7 @@ mod tests {
     use std::net::IpAddr;
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::config::WebhooksConfig;
     use kage_core::ids::WebhookDeliveryId;
 
@@ -828,8 +820,8 @@ mod tests {
     fn a_receiver_accepts_a_fresh_signature_and_nothing_else() {
         let secret = b"0123456789abcdef";
         let body = "{\"type\":\"job.completed\"}";
-        let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
-        let at = now.timestamp();
+        let now = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let at = now.as_second();
         let signed = signature(secret, at, body);
         let five = Duration::from_mins(5);
         let accepts = |timestamp: &str, body: &str, signed: &str, now| {
@@ -842,13 +834,13 @@ mod tests {
             &at.to_string(),
             body,
             &signed,
-            now + chrono::Duration::minutes(4)
+            now + jiff::SignedDuration::from_mins(4)
         ));
         assert!(accepts(
             &at.to_string(),
             body,
             &signed,
-            now - chrono::Duration::minutes(4)
+            now - jiff::SignedDuration::from_mins(4)
         ));
         // A replay, a changed body, a changed timestamp, another secret,
         // a header that is no number.
@@ -856,7 +848,7 @@ mod tests {
             &at.to_string(),
             body,
             &signed,
-            now + chrono::Duration::minutes(6)
+            now + jiff::SignedDuration::from_mins(6)
         ));
         assert!(!accepts(
             &at.to_string(),

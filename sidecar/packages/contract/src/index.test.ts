@@ -673,4 +673,22 @@ describe('requests are strict', () => {
     expect(CookieSchema.safeParse({ ...cookie, same_site: 'Lax' }).success).toBe(false);
     expect(CookieSchema.safeParse({ ...cookie, expires_at: '2027-01-01' }).success).toBe(false);
   });
+
+  it('reads a time with any number of digits after the point, as Kage writes them', () => {
+    const cookie = (first('ImportStateRequest')['cookies'] as Record<string, unknown>[])[0];
+    for (const [digits, milliseconds] of [
+      ['', 0],
+      ['.5', 500],
+      ['.25', 250],
+      ['.125', 125],
+      ['.1234', 123],
+      ['.123456', 123],
+      ['.123456789', 123],
+    ] as const) {
+      const written = `2027-01-01T00:00:00${digits}Z`;
+      const read = CookieSchema.parse({ ...cookie, expires_at: written });
+      const moment = new Date(read.expires_at ?? '').getTime();
+      expect(moment - Date.UTC(2027, 0, 1), written).toBe(milliseconds);
+    }
+  });
 });

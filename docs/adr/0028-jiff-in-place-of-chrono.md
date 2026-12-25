@@ -57,9 +57,22 @@ since November 2026, so a persona there kept hours that were an hour off
 | A time in a spring gap is none | It is moved on by the gap's length (02:30 becomes 03:30) | Keeps its rule: the first instant after the gap (03:00) |
 | The last moment is in the year 262142 | 9999-12-30T22:00:00.999999999Z | Sites write 31 December 9999 for "never". Such a date of a cookie, a header, a sitemap or a page is the last moment, not an unreadable one. Sums of dates that could pass it stop there (`kage_core::duration::after`) |
 | Years before 0 have four digits | Six: `-004713-11-25` | The API reads the longer form |
-| `.100Z` in JSON: 0, 3, 6 or 9 digits of a second | `.1Z`: only the digits needed | Both are RFC 3339. The answers of the API and the times extraction returns are the shorter form |
+| `.100Z` in JSON: 0, 3, 6 or 9 digits of a second | `.1Z`: only the digits needed | Nothing: the number varied before, and every reader takes any (below) |
 | `:60` is a leap second | Read as `:59` | Matters for a page's dates and a sitemap's only |
-| `parse_from_rfc3339` is strict | The reader takes more forms of ISO 8601 | One reader, `kage_crawl::written`, for the dates of pages and sitemaps: it asks for `YYYY-MM-DD` first and takes no zone in brackets |
+| `parse_from_rfc3339` is strict | The reader takes more forms of ISO 8601 | One reader, `kage_crawl::written`, for the dates of pages and sitemaps. It checks the form itself before jiff reads the numbers: `YYYY-MM-DD`, then `HH:MM` with or without seconds, then `Z` or an offset |
+
+So the number of digits after the point varies, from none to nine. All that
+reads a time Kage writes was looked at:
+
+- The sidecar's schemas (`z.iso.datetime()`) take any number, and it reckons
+  with `Date`, which does too. A test of the contract holds both.
+- The generated TypeScript client has a time as a text, and the client
+  written on it reads it with `Date`.
+- A webhook's body is signed as the text that is sent and stored. The time
+  in its header is whole seconds.
+- What is stored as JSON is read back into a `Timestamp`, and no query reads
+  a time out of JSON. Times are sorted and compared as timestamps, in Rust
+  and in Postgres, never as text.
 
 Seeds that hold a time use its milliseconds as an `i64`, and a page's cursor
 its microseconds. Both are the same numbers as before, so recorded seeds

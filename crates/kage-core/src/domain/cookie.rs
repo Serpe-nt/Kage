@@ -5,7 +5,7 @@
 //! path exchanges the same fields with the sidecar when state moves between
 //! the two paths (milestone M6).
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::macros::string_enum;
@@ -51,13 +51,13 @@ pub struct HttpCookie {
     pub same_site: Option<CookieSameSite>,
     /// When the cookie expires; `None` for a session cookie.
     #[serde(default)]
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// When the cookie took its place in the order cookies are sent in:
     /// older ones are sent first. As it was first stored, and in Chrome also
     /// as it got another value.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the cookie was last sent or stored.
-    pub last_used_at: DateTime<Utc>,
+    pub last_used_at: Timestamp,
 }
 
 impl HttpCookie {
@@ -68,7 +68,7 @@ impl HttpCookie {
     }
 
     /// Whether the cookie has expired at `now`.
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expired(&self, now: Timestamp) -> bool {
         self.expires_at.is_some_and(|expires| expires <= now)
     }
 
@@ -87,7 +87,7 @@ pub struct HeldCookie {
     /// The cookie's value.
     pub value: String,
     /// When it expires; `None` for a session cookie.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 impl HeldCookie {
@@ -157,7 +157,7 @@ impl CookieChange {
     /// `at`, so that a browser whose clock is behind takes it for one too.
     /// It is `Secure` where the browser may hold one that is. One without a
     /// name has a value: Chrome refuses to set a cookie with neither.
-    pub fn deletion(&self, at: DateTime<Utc>) -> HttpCookie {
+    pub fn deletion(&self, at: Timestamp) -> HttpCookie {
         HttpCookie {
             domain: self.domain.clone(),
             host_only: self.host_only,
@@ -175,7 +175,7 @@ impl CookieChange {
                 ),
             http_only: false,
             same_site: None,
-            expires_at: Some(at - Duration::days(1)),
+            expires_at: Some(at - SignedDuration::from_hours(24)),
             created_at: at,
             last_used_at: at,
         }
@@ -184,13 +184,13 @@ impl CookieChange {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
     use super::{CookieChange, CookieSameSite, HttpCookie};
 
     #[test]
     fn a_cookie_knows_whether_it_is_a_session_cookie_and_whether_it_expired() {
-        let now = Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap();
+        let now = "2026-10-09T12:00:00Z".parse::<Timestamp>().unwrap();
         let mut cookie = HttpCookie {
             domain: "example.org".to_owned(),
             host_only: true,
@@ -206,12 +206,12 @@ mod tests {
         };
 
         assert!(cookie.is_session());
-        assert!(!cookie.is_expired(now + Duration::days(4000)));
+        assert!(!cookie.is_expired(now + SignedDuration::from_hours(4000 * 24)));
 
-        cookie.expires_at = Some(now + Duration::hours(1));
+        cookie.expires_at = Some(now + SignedDuration::from_hours(1));
         assert!(!cookie.is_session());
         assert!(!cookie.is_expired(now));
-        assert!(cookie.is_expired(now + Duration::hours(1)));
+        assert!(cookie.is_expired(now + SignedDuration::from_hours(1)));
 
         let json = serde_json::to_value(&cookie).unwrap();
         assert_eq!(json["same_site"], "lax");

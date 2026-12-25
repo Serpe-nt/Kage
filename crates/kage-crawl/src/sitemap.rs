@@ -19,11 +19,14 @@ use std::borrow::Cow;
 use encoding_rs::Encoding;
 use std::io::Read as _;
 
-use chrono::{DateTime, NaiveDate, Utc};
 use flate2::read::GzDecoder;
+use jiff::Timestamp;
+use kage_core::persona::place::utc_midnight;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use url::Url;
+
+use crate::written::{self, Written};
 
 /// How much of a sitemap is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +54,7 @@ pub struct Entry {
     /// The address.
     pub url: Url,
     /// When the site says it last changed.
-    pub lastmod: Option<DateTime<Utc>>,
+    pub lastmod: Option<Timestamp>,
 }
 
 /// What kind of file a sitemap is.
@@ -122,22 +125,18 @@ fn unpack(body: &[u8], limit: usize) -> Result<Vec<u8>, SitemapError> {
 /// A `lastmod` in the W3C datetime forms the protocol allows: a year, a
 /// year and month, a date, or a moment with its offset. A date without a
 /// time is its first moment in UTC.
-pub fn parse_lastmod(text: &str) -> Option<DateTime<Utc>> {
+pub fn parse_lastmod(text: &str) -> Option<Timestamp> {
     let text = text.trim();
-    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
-        return Some(moment.with_timezone(&Utc));
+    let whole = match text.len() {
+        4 => format!("{text}-01-01"),
+        7 => format!("{text}-01"),
+        _ => text.to_owned(),
+    };
+    match written::read(&whole)? {
+        Written::Date(date) => Some(utc_midnight(date)),
+        Written::Moment(moment) => Some(moment),
+        Written::Local(_) => None,
     }
-    // A moment written without seconds: `2026-10-05T08:30+00:00`.
-    if let Ok(moment) = DateTime::parse_from_str(text, "%Y-%m-%dT%H:%M%:z") {
-        return Some(moment.with_timezone(&Utc));
-    }
-    let date = match text.len() {
-        4 => NaiveDate::parse_from_str(&format!("{text}-01-01"), "%Y-%m-%d").ok(),
-        7 => NaiveDate::parse_from_str(&format!("{text}-01"), "%Y-%m-%d").ok(),
-        10 => NaiveDate::parse_from_str(text, "%Y-%m-%d").ok(),
-        _ => None,
-    }?;
-    Some(date.and_hms_opt(0, 0, 0)?.and_utc())
 }
 
 /// An absolute `http` or `https` address with a host.
@@ -438,9 +437,9 @@ pub fn parse_typed(
 mod tests {
     use std::io::Write as _;
 
-    use chrono::{TimeZone, Utc};
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    use jiff::{Timestamp, civil, tz::TimeZone};
 
     use super::{Kind, Limits, SitemapError, parse, parse_lastmod, parse_typed};
 
@@ -485,7 +484,7 @@ mod tests {
             .map(|entry| {
                 (
                     entry.url.as_str(),
-                    entry.lastmod.map(|moment| moment.to_rfc3339()),
+                    entry.lastmod.map(|moment| moment.to_string()),
                 )
             })
             .collect();
@@ -494,13 +493,13 @@ mod tests {
             [
                 (
                     "https://example.org/",
-                    Some("2026-10-01T00:00:00+00:00".to_owned())
+                    Some("2026-10-01T00:00:00Z".to_owned())
                 ),
                 // The entity is the ampersand it stands for, and the moment
                 // is told in UTC. The image inside the entry is no page.
                 (
                     "https://example.org/list?page=2&sort=new",
-                    Some("2026-10-05T06:30:00+00:00".to_owned())
+                    Some("2026-10-05T06:30:00Z".to_owned())
                 ),
                 ("https://example.org/a?b=1&c=2", None),
                 ("https://example.org/last", None),
@@ -529,7 +528,7 @@ mod tests {
         );
         assert_eq!(
             sitemap.entries[0].lastmod,
-            Some(Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap())
+            Some("2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap())
         );
         assert_eq!(sitemap.invalid, 0);
     }
@@ -753,7 +752,13 @@ mod tests {
 
     #[test]
     fn lastmod_is_read_in_every_form_of_the_protocol() {
-        let at = |y, mo, d, h, mi, s| Some(Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap());
+        let at = |y, mo, d, h, mi, s| {
+            Some(
+                TimeZone::UTC
+                    .to_timestamp(civil::date(y, mo, d).at(h, mi, s, 0))
+                    .unwrap(),
+            )
+        };
         assert_eq!(parse_lastmod("2026"), at(2026, 1, 1, 0, 0, 0));
         assert_eq!(parse_lastmod("2026-10"), at(2026, 10, 1, 0, 0, 0));
         assert_eq!(parse_lastmod(" 2026-10-05 "), at(2026, 10, 5, 0, 0, 0));
@@ -768,10 +773,11 @@ mod tests {
         assert_eq!(
             parse_lastmod("2026-10-05T08:30:45.25-05:00"),
             Some(
-                Utc.with_ymd_and_hms(2026, 10, 5, 13, 30, 45).unwrap()
-                    + chrono::Duration::milliseconds(250)
+                "2026-10-05T13:30:45Z".parse::<Timestamp>().unwrap()
+                    + jiff::SignedDuration::from_millis(250)
             )
         );
+        assert_eq!(parse_lastmod("9999-12-31T23:59:59Z"), Some(Timestamp::MAX));
         for odd in [
             "",
             "yesterday",
@@ -780,6 +786,8 @@ mod tests {
             "05.10.2026",
             "20261005",
             "2026-1",
+            // The protocol asks for an offset with a time.
+            "2026-10-05T08:30:45",
         ] {
             assert_eq!(parse_lastmod(odd), None, "{odd}");
         }

@@ -1,7 +1,7 @@
 //! Health events, self-test runs and per-domain circuit breakers
 //! (spec §7.4, §8.3, §18).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{Engine, Render};
@@ -32,7 +32,7 @@ pub struct HealthEvent {
     /// Identity.
     pub id: HealthEventId,
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What kind of thing it is about.
     pub subject_kind: SubjectKind,
     /// Which one, when the subject has an id.
@@ -57,9 +57,9 @@ pub struct SelftestRun {
     /// Which path was tested.
     pub render: Render,
     /// When the run started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the run finished.
-    pub finished_at: DateTime<Utc>,
+    pub finished_at: Timestamp,
     /// Whether every assertion held.
     pub passed: bool,
     /// Detection score for the run, when the test produces one.
@@ -106,22 +106,22 @@ pub struct DomainBreaker {
     /// Blocks over all personas in the current one-hour window.
     pub block_count_1h: u32,
     /// Start of the current window.
-    pub window_started_at: Option<DateTime<Utc>>,
+    pub window_started_at: Option<Timestamp>,
     /// End of the pause, when open.
-    pub paused_until: Option<DateTime<Utc>>,
+    pub paused_until: Option<Timestamp>,
     /// How often the breaker opened since the domain last answered well:
     /// every time doubles the next pause.
     pub trips: u32,
     /// When the one trial request after a pause was let through; `None`
     /// while none is under way.
-    pub trial_started_at: Option<DateTime<Utc>>,
+    pub trial_started_at: Option<Timestamp>,
     /// Last change.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl DomainBreaker {
     /// A closed breaker with no blocks counted.
-    pub fn closed(domain: impl Into<String>, now: DateTime<Utc>) -> Self {
+    pub fn closed(domain: impl Into<String>, now: Timestamp) -> Self {
         Self {
             domain: domain.into(),
             state: BreakerState::Closed,
@@ -137,14 +137,14 @@ impl DomainBreaker {
     /// Whether the pause of the domain still runs at `now`. An open breaker
     /// whose pause has run out is half open: one trial request decides
     /// whether it closes (`crate::schedule::breaker`).
-    pub fn is_open(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_open(&self, now: Timestamp) -> bool {
         self.state == BreakerState::Open && self.paused_until.is_none_or(|until| until > now)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
     use serde_json::json;
 
@@ -160,8 +160,8 @@ mod tests {
             persona_id: PersonaId::new(),
             engine: Engine::Firefox,
             render: Render::Browser,
-            started_at: Utc::now(),
-            finished_at: Utc::now(),
+            started_at: Timestamp::now(),
+            finished_at: Timestamp::now(),
             passed: false,
             score: Some(100.0),
             findings,
@@ -189,18 +189,18 @@ mod tests {
 
     #[test]
     fn an_open_breaker_closes_when_its_pause_ends() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut breaker = DomainBreaker::closed("example.org", now);
         assert!(!breaker.is_open(now));
 
         breaker.state = BreakerState::Open;
-        breaker.paused_until = Some(now + Duration::minutes(30));
+        breaker.paused_until = Some(now + SignedDuration::from_mins(30));
         assert!(breaker.is_open(now));
-        assert!(breaker.is_open(now + Duration::minutes(29)));
-        assert!(!breaker.is_open(now + Duration::minutes(30)));
+        assert!(breaker.is_open(now + SignedDuration::from_mins(29)));
+        assert!(!breaker.is_open(now + SignedDuration::from_mins(30)));
 
         // Open without a deadline stays open until someone closes it.
         breaker.paused_until = None;
-        assert!(breaker.is_open(now + Duration::days(1)));
+        assert!(breaker.is_open(now + SignedDuration::from_hours(24)));
     }
 }

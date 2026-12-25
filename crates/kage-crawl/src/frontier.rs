@@ -44,7 +44,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::urlnorm::{NormalizeOptions, UrlKey, normalize, request_url};
 use url::Url;
 
@@ -188,7 +188,7 @@ pub struct Entry {
     /// The page it says nearly the same as, and the bits between them.
     pub near_duplicate_of: Option<(EntryId, u32)>,
     /// When the site's sitemap says it last changed.
-    pub lastmod: Option<DateTime<Utc>>,
+    pub lastmod: Option<Timestamp>,
     /// The links of this page that spell their target otherwise than the
     /// crawl first met it (another campaign tag, another order of the
     /// query): the entry, and the address as this page has it. A reader
@@ -459,11 +459,7 @@ impl Frontier {
     /// Adds an address a sitemap named, judged by the scope like a link at
     /// the depth sitemap addresses have. One the crawl knows already keeps
     /// its place and takes the date.
-    pub fn add_from_sitemap(
-        &mut self,
-        url: &Url,
-        lastmod: Option<DateTime<Utc>>,
-    ) -> Option<EntryId> {
+    pub fn add_from_sitemap(&mut self, url: &Url, lastmod: Option<Timestamp>) -> Option<EntryId> {
         let depth = self.limits.sitemap_depth;
         let id = if let Some(known) = self.find(url) {
             self.lower(known, depth);

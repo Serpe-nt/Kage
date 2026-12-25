@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -112,11 +112,11 @@ pub struct Session {
     /// The pinned persona.
     pub persona_id: PersonaId,
     /// When the session was opened.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the session last served a request.
-    pub last_used_at: DateTime<Utc>,
+    pub last_used_at: Timestamp,
     /// When the session ends unless it is used again.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// The host the session was opened for (`domain` of `POST
     /// /v1/sessions`), normalized; `None` for a session opened for no
     /// host. While the session is open its persona is chosen as the
@@ -131,7 +131,7 @@ impl Session {
         id: SessionId,
         api_key_id: ApiKeyId,
         persona_id: PersonaId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         limits: SessionLimits,
     ) -> Self {
         let mut session = Self {
@@ -156,14 +156,14 @@ impl Session {
 
     /// Records a use at `now` and pushes the expiry out by the idle TTL,
     /// never past the maximum lifetime.
-    pub fn touch(&mut self, now: DateTime<Utc>, limits: SessionLimits) {
+    pub fn touch(&mut self, now: Timestamp, limits: SessionLimits) {
         self.last_used_at = now;
         self.expires_at =
             after(now, limits.idle_ttl).min(after(self.created_at, limits.max_lifetime));
     }
 
     /// Whether the session has ended at `now`.
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expired(&self, now: Timestamp) -> bool {
         now >= self.expires_at
     }
 }
@@ -172,7 +172,7 @@ impl Session {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
     use super::{InvalidSessionId, Session, SessionId, SessionLimits};
     use crate::ids::{ApiKeyId, PersonaId};
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn use_extends_the_session_up_to_its_maximum_lifetime() {
         let limits = SessionLimits::default();
-        let start = Utc::now();
+        let start = Timestamp::now();
         let mut session = Session::open(
             SessionId::mint(),
             ApiKeyId::new(),
@@ -257,7 +257,7 @@ mod tests {
             max_lifetime: Duration::from_hours(200_000_000 * 24),
             ..SessionLimits::default()
         };
-        let start = Utc::now();
+        let start = Timestamp::now();
         let session = Session::open(
             SessionId::mint(),
             ApiKeyId::new(),
@@ -265,7 +265,7 @@ mod tests {
             start,
             limits,
         );
-        assert_eq!(session.expires_at, DateTime::<Utc>::MAX_UTC);
+        assert_eq!(session.expires_at, Timestamp::MAX);
         assert!(!session.is_expired(start));
     }
 }

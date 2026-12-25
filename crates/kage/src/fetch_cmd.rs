@@ -591,7 +591,7 @@ fn write_report(out: &mut impl Write, report: &FetchReport, shown: &Shown) -> an
             Some(at) => writeln!(
                 out,
                 "reason: {reason}; worth asking again at {}",
-                at.format("%Y-%m-%d %H:%M:%S UTC")
+                at.strftime("%Y-%m-%d %H:%M:%S UTC")
             )?,
             None => writeln!(out, "reason: {reason}")?,
         }
@@ -648,7 +648,7 @@ fn write_report(out: &mut impl Write, report: &FetchReport, shown: &Shown) -> an
             Some(at) => writeln!(
                 out,
                 "cache: answered from the cache, fetched {}",
-                at.format("%Y-%m-%d %H:%M:%S UTC")
+                at.strftime("%Y-%m-%d %H:%M:%S UTC")
             )?,
             None => writeln!(out, "cache: answered from the cache")?,
         }
@@ -682,7 +682,7 @@ fn write_report(out: &mut impl Write, report: &FetchReport, shown: &Shown) -> an
 mod tests {
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::config::Config;
     use kage_core::domain::{ArtifactKind, ArtifactRef, FetchRecord};
     use kage_core::domain::{Attempt, Engine, Exit, Level, PersonaSummary, Render, Timing};
@@ -798,7 +798,7 @@ domains:
     fn report(outcome: Outcome) -> FetchReport {
         let request = RequestId::from_uuid(Uuid::from_u128(1));
         let persona = PersonaId::from_uuid(Uuid::from_u128(2));
-        let at = Utc.with_ymd_and_hms(2026, 10, 10, 12, 0, 0).unwrap();
+        let at = "2026-10-10T12:00:00Z".parse::<Timestamp>().unwrap();
         let blocked = outcome.is_block();
         let block = blocked.then(|| Block {
             vendor: Vendor::new("cloudflare").unwrap(),
@@ -1107,7 +1107,7 @@ domains:
         refused.attempts.clear();
         refused.last = None;
         refused.reason = Some("domain_paused".to_owned());
-        refused.retry_at = Some(Utc.with_ymd_and_hms(2026, 10, 10, 12, 30, 0).unwrap());
+        refused.retry_at = Some("2026-10-10T12:30:00Z".parse::<Timestamp>().unwrap());
         let mut out = Vec::new();
         write_report(&mut out, &refused, &shown()).unwrap();
         let text = String::from_utf8(out).unwrap();
@@ -1386,7 +1386,7 @@ domains:
             cache_ttl: Some(Duration::from_mins(10)),
             ..shown()
         };
-        let at = Utc.with_ymd_and_hms(2026, 10, 13, 9, 0, 0).unwrap();
+        let at = "2026-10-13T09:00:00Z".parse::<Timestamp>().unwrap();
         let mut hit = report(Outcome::Ok);
         let stored = ArtifactRef {
             kind: ArtifactKind::DomHtml,

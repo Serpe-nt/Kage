@@ -17,10 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, OnFlow, SITE, article};
 use common::{Api, Background, Held, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
+use jiff::Timestamp;
 use kage_api::jobs::webhook::retry_wait;
 use kage_api::{DirectTransport, WebhookSender};
 use kage_core::config::Config;
@@ -879,7 +879,9 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
 
     // The sender's clock is the test's: the schedule is observed by moving
     // it. The worker's is the machine's.
-    let clock = Arc::new(ManualClock::new(Utc::now() + chrono::Duration::minutes(1)));
+    let clock = Arc::new(ManualClock::new(
+        Timestamp::now() + jiff::SignedDuration::from_mins(1),
+    ));
     let key = api.lab.config.secrets.master_key_bytes().unwrap();
     let sender = WebhookSender::new(
         api.lab.store().clone(),
@@ -935,7 +937,7 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
                 hex_hmac(SECRET, &format!("{timestamp}.{body}"))
             )
         );
-        assert_eq!(timestamp.parse::<i64>().unwrap(), clock.now().timestamp());
+        assert_eq!(timestamp.parse::<i64>().unwrap(), clock.now().as_second());
         assert!(kage_api::jobs::webhook::verify(
             SECRET.as_bytes(),
             &timestamp,
@@ -988,12 +990,12 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
         assert_eq!(delivery["type"], "job.completed");
         assert_eq!(delivery["state"], "pending", "{delivery}");
         assert_eq!(delivery["last_status"], 500);
-        let next: DateTime<Utc> = delivery["next_attempt_at"]
+        let next: Timestamp = delivery["next_attempt_at"]
             .as_str()
             .unwrap()
             .parse()
             .unwrap();
-        let wait = (next - clock.now()).to_std().unwrap();
+        let wait = Duration::try_from(next - clock.now()).unwrap();
         // The event's own wait: the schedule moved by up to a fifth.
         let delivery_id: WebhookDeliveryId = delivery["id"].as_str().unwrap().parse().unwrap();
         let own = retry_wait(&api.lab.config.webhooks, delivery_id, retry, None);
@@ -1009,13 +1011,14 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
         // A second before it is due nothing is sent, however often the
         // sender looks.
         clock.advance(
-            chrono::Duration::from_std(wait.checked_sub(Duration::from_secs(1)).unwrap()).unwrap(),
+            jiff::SignedDuration::try_from(wait.checked_sub(Duration::from_secs(1)).unwrap())
+                .unwrap(),
         );
         sender.wake();
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(delivered(&receiver, "/down").await.len(), made);
         // When it is due, it is.
-        clock.advance(chrono::Duration::milliseconds(1001));
+        clock.advance(jiff::SignedDuration::from_millis(1001));
         sender.wake();
         let got = until_delivered(&receiver, "/down", made + 1).await;
         // The same event, signed anew at the time of the attempt.
@@ -1028,7 +1031,7 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
             hook_header(latest, "x-kage-timestamp")
                 .parse::<i64>()
                 .unwrap(),
-            clock.now().timestamp()
+            clock.now().as_second()
         );
         signatures.push(hook_header(latest, "x-kage-signature"));
     }
@@ -1042,7 +1045,7 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivery["attempts"], 6);
     assert_eq!(delivery["next_attempt_at"], Value::Null);
     assert_eq!(delivery["last_status"], 500);
-    clock.advance(chrono::Duration::hours(12));
+    clock.advance(jiff::SignedDuration::from_hours(12));
     sender.wake();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(delivered(&receiver, "/down").await.len(), 6);
@@ -1068,7 +1071,7 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivered(&receiver, "/moved").await.len(), 0);
     let job = api.get(&token, &format!("/v1/jobs/{moved}")).await.json();
     assert_eq!(delivery_of(&job)["attempts"], 0);
-    clock.advance(chrono::Duration::hours(3));
+    clock.advance(jiff::SignedDuration::from_hours(3));
     sender.wake();
     until_delivered(&receiver, "/moved", 1).await;
     // A redirect is a failure: nobody checked where it points.
@@ -1732,11 +1735,17 @@ async fn a_runner_whose_lease_was_taken_over_writes_nothing_of_the_job() {
     // The page is being read. Another worker claims the job as if the
     // runner's lease had run out (its own clock, ten minutes on).
     let store = api.lab.store();
-    let later = Utc::now() + chrono::Duration::minutes(11);
+    let later = Timestamp::now() + jiff::SignedDuration::from_mins(11);
     let other = uuid::Uuid::now_v7();
     let claimed = store
         .jobs()
-        .claim(other, later, later + chrono::Duration::minutes(10), 10, &[])
+        .claim(
+            other,
+            later,
+            later + jiff::SignedDuration::from_mins(10),
+            10,
+            &[],
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1824,7 +1833,7 @@ async fn written_meanwhile(with_result: bool, taken_up: bool) -> Meanwhile {
         .fetch_one(store.pool())
         .await
         .unwrap();
-    let now = Utc::now();
+    let now = Timestamp::now();
     store
         .attempts()
         .insert(&Attempt {
@@ -2213,13 +2222,10 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
     assert_eq!(paused["paused"]["reason"], "budget_exhausted");
-    let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+    let until: Timestamp = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
     assert_eq!(
         until,
-        (Utc::now().date_naive() + chrono::Days::new(1))
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
+        kage_core::persona::place::next_local_midnight(Timestamp::now(), "UTC")
     );
     assert_eq!(
         paused["items"],
@@ -2402,7 +2408,7 @@ async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
     api.post(
         &admin,
         "/v1/admin/purge",
-        &json!({ "key_id": mine.to_string(), "before": Utc::now() + chrono::Duration::hours(1) }),
+        &json!({ "key_id": mine.to_string(), "before": Timestamp::now() + jiff::SignedDuration::from_hours(1) }),
     )
     .await
     .problem(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed");
@@ -2412,9 +2418,9 @@ async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
     // inside Kage (`500`, "timestamp out of range" before); the earliest
     // itself is taken.
     for out_of_range in [
-        "-4713-11-24T23:59:59Z",
-        "-4713-11-24T00:00:00Z",
-        "-262143-01-01T00:00:00Z",
+        "-004713-11-24T23:59:59Z",
+        "-004713-11-24T00:00:00Z",
+        "-009999-01-03T00:00:00Z",
     ] {
         let refused = api
             .post(
@@ -2430,7 +2436,7 @@ async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
         .post(
             &admin,
             "/v1/admin/purge",
-            &json!({ "key_id": mine.to_string(), "before": "-4713-11-25T00:00:00Z" }),
+            &json!({ "key_id": mine.to_string(), "before": "-004713-11-25T00:00:00Z" }),
         )
         .await;
     assert_eq!(earliest.status, StatusCode::OK, "{:?}", earliest.json());
@@ -2439,7 +2445,7 @@ async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
         .post(
             &admin,
             "/v1/admin/purge",
-            &json!({ "key_id": mine.to_string(), "before": Utc::now() - chrono::Duration::hours(1) }),
+            &json!({ "key_id": mine.to_string(), "before": Timestamp::now() - jiff::SignedDuration::from_hours(1) }),
         )
         .await;
     assert_eq!(nothing.status, StatusCode::OK, "{:?}", nothing.json());
@@ -2508,12 +2514,12 @@ async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
     // The retention sweep: finished jobs older than `jobs.retention_days`
     // go with everything of theirs, and results that are no job's when
     // they are as old as the artifacts may get.
-    let soon = Utc::now() + chrono::Duration::days(1);
+    let soon = Timestamp::now() + jiff::SignedDuration::from_hours(24);
     assert_eq!(
         kage_api::jobs::sweep(&api.state, soon).await.unwrap(),
         (0, 0)
     );
-    let later = Utc::now() + chrono::Duration::days(15);
+    let later = Timestamp::now() + jiff::SignedDuration::from_hours(15 * 24);
     let (jobs, requests) = kage_api::jobs::sweep(&api.state, later).await.unwrap();
     assert_eq!((jobs, requests), (1, 3));
     assert_eq!(count(&api, "jobs").await, 0);
@@ -2656,10 +2662,10 @@ async fn a_retry_that_waits_by_itself_asks_again_when_its_visitor_leaves() {
     assert_ne!(first[0], first[1]);
     assert_eq!(first, second);
     assert_eq!(asked(&api, "/visit/1").await.len(), 2);
-    let ended_at: DateTime<Utc> = done["finished_at"].as_str().unwrap().parse().unwrap();
-    let created_at: DateTime<Utc> = done["created_at"].as_str().unwrap().parse().unwrap();
+    let ended_at: Timestamp = done["finished_at"].as_str().unwrap().parse().unwrap();
+    let created_at: Timestamp = done["created_at"].as_str().unwrap().parse().unwrap();
     assert!(
-        ended_at - created_at < chrono::Duration::minutes(2),
+        ended_at - created_at < jiff::SignedDuration::from_mins(2),
         "{done}"
     );
     work.stop().await;
@@ -2834,7 +2840,7 @@ async fn a_page_that_stopped_for_its_scout_does_not_hold_the_batch() {
         .set_scout(
             &kage_crawl::site::of_host(OTHER),
             visitor.parse().unwrap(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
         .unwrap();
@@ -2874,7 +2880,7 @@ async fn a_page_that_stopped_for_its_scout_does_not_hold_the_batch() {
 /// waits by itself for the visit's end, ten minutes ahead, and the third
 /// page for the key's day, whose two pages are spent. Returns the API, its
 /// worker, the key's token, the job and its midnight.
-async fn two_waits() -> (Api, Background, String, String, DateTime<Utc>) {
+async fn two_waits() -> (Api, Background, String, String, Timestamp) {
     let api = Api::start_with(2, 149, FAST, |config| {
         quick(config);
         config.scheduler.visit_idle = HumanDuration::new(Duration::from_mins(10));
@@ -2904,10 +2910,7 @@ async fn two_waits() -> (Api, Background, String, String, DateTime<Utc>) {
     });
     // The key's day is the one the job begins on.
     common::clear_of_midnight().await;
-    let midnight = (Utc::now().date_naive() + chrono::Days::new(1))
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_utc();
+    let midnight = kage_core::persona::place::next_local_midnight(Timestamp::now(), "UTC");
     let created = api.post(&token, "/v1/jobs", &batch).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
     let job = created.json()["id"].as_str().unwrap().to_owned();
@@ -2923,7 +2926,7 @@ async fn two_waits() -> (Api, Background, String, String, DateTime<Utc>) {
 }
 
 /// When an item may be taken up again.
-fn not_before(item: &Value) -> DateTime<Utc> {
+fn not_before(item: &Value) -> Timestamp {
     item["not_before"].as_str().unwrap().parse().unwrap()
 }
 
@@ -2945,7 +2948,7 @@ async fn claims(api: &Api, job: &str) -> Vec<i32> {
 async fn a_job_given_back_gives_the_reason_of_the_time_it_gives() {
     let (mut api, work, token, job, midnight) = two_waits().await;
     let paused = api.get(&token, &format!("/v1/jobs/{job}")).await.json();
-    let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+    let until: Timestamp = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
     let items = api.job_items(&token, &job).await;
     assert_eq!(not_before(&items[2]), midnight, "{items:?}");
     // In the day's last ten minutes the budget comes back first.
@@ -3489,7 +3492,7 @@ async fn a_carried_fetch_ends_at_its_jobs_deadline_unless_its_page_is_being_read
     let (_, job) = carried("/slow/1").await;
     let done = api.job_until(&token, &job, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
-    let moment = |name: &str| -> DateTime<Utc> { done[name].as_str().unwrap().parse().unwrap() };
+    let moment = |name: &str| -> Timestamp { done[name].as_str().unwrap().parse().unwrap() };
     assert!(moment("deadline") < moment("finished_at"), "{done}");
     assert_eq!(asked(&api, "/slow/").await.len(), 1);
 
@@ -3535,8 +3538,8 @@ async fn a_flow_that_waits_after_a_failed_run_is_cancelled_at_once() {
     let waits = |job: &Value| {
         let until = job["paused"]["until"].as_str().unwrap_or_default();
         until
-            .parse::<DateTime<Utc>>()
-            .is_ok_and(|until| until > Utc::now())
+            .parse::<Timestamp>()
+            .is_ok_and(|until| until > Timestamp::now())
     };
     let paused = api.job_until(&token, &job, waits).await;
     assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
@@ -3674,7 +3677,7 @@ async fn a_flow_that_acted_as_its_server_went_away_is_not_run_again() {
             domain: SITE.to_owned(),
             level: Level::Human,
             spec: ordering(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             finished_at: None,
             outcome: None,
         };
@@ -3773,12 +3776,7 @@ async fn a_flow_acts_only_while_its_job_is_held() {
 
 /// The stored attempt of a flow that `persona` ran from a second after
 /// `began` on, for eight seconds, to the page `last`.
-fn flow_attempt(
-    request: RequestId,
-    persona: PersonaId,
-    began: DateTime<Utc>,
-    last: String,
-) -> Attempt {
+fn flow_attempt(request: RequestId, persona: PersonaId, began: Timestamp, last: String) -> Attempt {
     Attempt {
         id: AttemptId::new(),
         request_id: request,
@@ -3787,8 +3785,8 @@ fn flow_attempt(
         engine: Some(Engine::Chromium),
         exit: None,
         render: Render::Browser,
-        started_at: began + chrono::Duration::seconds(1),
-        finished_at: began + chrono::Duration::seconds(9),
+        started_at: began + jiff::SignedDuration::from_secs(1),
+        finished_at: began + jiff::SignedDuration::from_secs(9),
         status: Some(200),
         final_url: Some(last),
         redirects: Vec::new(),
@@ -3825,7 +3823,7 @@ async fn a_flow_that_cannot_be_planned_any_more_has_its_request_ended() {
         ],
     });
     let persona = api.lab.personas[0].id;
-    let began = Utc::now() - chrono::Duration::seconds(20);
+    let began = Timestamp::now() - jiff::SignedDuration::from_secs(20);
     let backend = &api.lab.backend;
     backend
         .dispatched(persona, NAMED, None, began)
@@ -3968,7 +3966,7 @@ async fn flow_of_a_disabled_key(refused: &str) {
     // the request with its attempt, and the first item naming it.
     let persona = api.lab.personas[0].id;
     let request = RequestId::new();
-    let began = Utc::now() - chrono::Duration::seconds(20);
+    let began = Timestamp::now() - jiff::SignedDuration::from_secs(20);
     for host in [SITE, OTHER] {
         let backend = &api.lab.backend;
         backend
@@ -5834,7 +5832,7 @@ async fn a_proxy_failure_on_another_site_asks_a_waiting_retry_again() {
         .id;
     api.lab
         .backend
-        .set_scout(&kage_crawl::site::of_host(OTHER), other, Utc::now())
+        .set_scout(&kage_crawl::site::of_host(OTHER), other, Timestamp::now())
         .await
         .unwrap();
     work.stop().await;
@@ -6182,7 +6180,7 @@ async fn left_by_a_carrier(
     level: Level,
     spec: Value,
 ) -> (JobId, RequestId) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let request = RequestId::new();
     let job = JobId::new();
     store
@@ -6222,7 +6220,7 @@ async fn left_by_a_carrier(
         lost_leases: 0,
         cancel_requested: false,
         error: None,
-        deadline: Some(now + chrono::Duration::days(7)),
+        deadline: Some(now + jiff::SignedDuration::from_hours(7 * 24)),
         paused_until: None,
         paused_reason: None,
         created_at: now,
@@ -6254,7 +6252,7 @@ async fn left_by_a_carrier(
             &[item],
             now,
             uuid::Uuid::now_v7(),
-            now - chrono::Duration::seconds(1),
+            now - jiff::SignedDuration::from_secs(1),
         )
         .await
         .unwrap();
@@ -6448,11 +6446,11 @@ async fn a_carried_fetch_nobody_can_read_soon_says_paused_with_its_reason_and_mo
         .job_until(&token, &job, |job| job["state"] == "paused")
         .await;
     assert_eq!(paused["paused"]["reason"], "no_persona", "{paused}");
-    let until: DateTime<Utc> = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
+    let until: Timestamp = paused["paused"]["until"].as_str().unwrap().parse().unwrap();
     // The end of the cooldown, an hour on.
-    let ahead = until - Utc::now();
+    let ahead = until - Timestamp::now();
     assert!(
-        ahead > chrono::Duration::minutes(55) && ahead <= chrono::Duration::minutes(61),
+        ahead > jiff::SignedDuration::from_mins(55) && ahead <= jiff::SignedDuration::from_mins(61),
         "{paused}"
     );
     assert_eq!(asked(&api, "/cool/").await, Vec::<String>::new());
@@ -7071,7 +7069,7 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
         max_pause: Duration::from_hours(1),
         trial_timeout: Duration::from_mins(1),
     };
-    let at = Utc::now();
+    let at = Timestamp::now();
     backend.breaker_block(SITE, &rules, at).await.unwrap();
     backend.breaker_success(SITE, at).await.unwrap();
     backend.breaker_release(SITE, at, at).await.unwrap();
@@ -7397,19 +7395,20 @@ async fn a_job_whose_runner_panicked_is_taken_up_again() {
     let mut seen = asked(&api, "/two").await;
     seen.sort();
     assert_eq!(seen, ["/two/1", "/two/1", "/two/2"]);
-    let asked_again: DateTime<Utc> = sqlx::query_scalar(
+    let asked_again: jiff_sqlx::Timestamp = sqlx::query_scalar(
         "SELECT started_at FROM attempts JOIN requests ON requests.id = request_id
          WHERE url LIKE '%/two/1'",
     )
     .fetch_one(api.lab.db.store.pool())
     .await
     .unwrap();
-    let ended_first: DateTime<Utc> = sqlx::query_scalar("SELECT min(finished_at) FROM job_items")
-        .fetch_one(api.lab.db.store.pool())
-        .await
-        .unwrap();
+    let ended_first: jiff_sqlx::Timestamp =
+        sqlx::query_scalar("SELECT min(finished_at) FROM job_items")
+            .fetch_one(api.lab.db.store.pool())
+            .await
+            .unwrap();
     // The lease was renewed no earlier than a third of it before.
-    assert!(asked_again - ended_first >= chrono::Duration::seconds(1));
+    assert!(asked_again.to_jiff() - ended_first.to_jiff() >= jiff::SignedDuration::from_secs(1));
     work.stop().await;
     api.shut_down().await;
 }
@@ -7616,7 +7615,7 @@ async fn a_lock_on_attempts_keeps_no_persona_and_no_caller_waiting() {
     for _ in 0..8 {
         let store = api.lab.db.store.clone();
         let persona = api.lab.personas[0].id;
-        let attempt = flow_attempt(RequestId::new(), persona, Utc::now(), Api::url("/"));
+        let attempt = flow_attempt(RequestId::new(), persona, Timestamp::now(), Api::url("/"));
         others.spawn(async move { store.attempts().insert(&attempt).await });
     }
     let mut waiting = 0_i64;
@@ -8023,7 +8022,7 @@ async fn nobody_waits_for_a_job_that_waits_itself() {
         let done = api.job_until(&token, &jobs[1], ended).await;
         assert_eq!(done["state"], "succeeded", "{done}");
         if let Some(over) = over {
-            let ended: DateTime<Utc> = done["finished_at"].as_str().unwrap().parse().unwrap();
+            let ended: Timestamp = done["finished_at"].as_str().unwrap().parse().unwrap();
             assert!(ended < over, "{ended} is not before {over}");
         }
         let paused = api.get(&token, &format!("/v1/jobs/{}", jobs[0])).await;

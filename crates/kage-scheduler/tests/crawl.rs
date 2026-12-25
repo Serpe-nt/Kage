@@ -21,8 +21,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use chrono::{DateTime, Duration as Span, Utc};
 use common::{DEFAULT_DOMAINS, World, blocked};
+use jiff::{SignedDuration, Timestamp};
 use kage_core::config::DEFAULT_SKIPPED_EXTENSIONS;
 use kage_core::domain::{BreakerState, Level};
 use kage_core::ids::{JobId, PersonaId, RequestId};
@@ -105,7 +105,7 @@ struct Reader {
     /// Personas that never read a page of the crawl: its scouts.
     exclude: Vec<PersonaId>,
     /// Every wait the scheduler asked for, and why.
-    waits: Vec<(Refusal, Span)>,
+    waits: Vec<(Refusal, SignedDuration)>,
     /// How each page was to be reached, in order.
     ways: Vec<&'static str>,
 }
@@ -206,7 +206,7 @@ impl Reader {
                 JobFetch::Deferred(wait) => {
                     let back = wait.retry_at.unwrap();
                     self.waits.push((wait.reason, back - world.now()));
-                    tokio::time::sleep((back - world.now()).to_std().unwrap()).await;
+                    tokio::time::sleep(Duration::try_from(back - world.now()).unwrap()).await;
                 }
                 JobFetch::Stopped => panic!("nothing said stop"),
             }
@@ -215,7 +215,7 @@ impl Reader {
 }
 
 /// When every attempt the script saw began and ended, with its persona.
-fn spans(world: &World, took: Duration) -> Vec<(PersonaId, DateTime<Utc>, DateTime<Utc>)> {
+fn spans(world: &World, took: Duration) -> Vec<(PersonaId, Timestamp, Timestamp)> {
     world
         .script
         .seen()
@@ -224,7 +224,7 @@ fn spans(world: &World, took: Duration) -> Vec<(PersonaId, DateTime<Utc>, DateTi
             (
                 seen.job.persona.id,
                 seen.at,
-                seen.at + Span::from_std(took).unwrap(),
+                seen.at + SignedDuration::try_from(took).unwrap(),
             )
         })
         .collect()
@@ -256,7 +256,8 @@ async fn a_crawl_is_one_visitor_reading_at_a_readers_pace_and_resting_between_pa
         reader
             .waits
             .iter()
-            .any(|(reason, wait)| *reason == Refusal::NoPersona && *wait > Span::minutes(5)),
+            .any(|(reason, wait)| *reason == Refusal::NoPersona
+                && *wait > SignedDuration::from_mins(5)),
         "{:?}",
         reader.waits
     );
@@ -264,21 +265,23 @@ async fn a_crawl_is_one_visitor_reading_at_a_readers_pace_and_resting_between_pa
     // a time: no two of them overlap.
     let spans = spans(&world, took);
     assert_eq!(spans.len(), 40);
-    let rests: Vec<Span> = spans.windows(2).map(|pair| pair[1].1 - pair[0].2).collect();
+    let rests: Vec<SignedDuration> = spans.windows(2).map(|pair| pair[1].1 - pair[0].2).collect();
     // The rest between leaving a page and asking for the next (F43): the
     // profile's floor at the pace of the fastest persona, never nothing,
     // and never the same twice in a row.
     assert!(
-        rests.iter().all(|rest| *rest >= Span::milliseconds(560)),
+        rests
+            .iter()
+            .all(|rest| *rest >= SignedDuration::from_millis(560)),
         "{:?}",
         rests.iter().min()
     );
-    let distinct: BTreeSet<i64> = rests.iter().map(Span::num_milliseconds).collect();
+    let distinct: BTreeSet<i128> = rests.iter().map(SignedDuration::as_millis).collect();
     assert!(distinct.len() > 35, "{}", distinct.len());
     // Within a sitting the rest is seconds, not the gap of a timer.
     let short = rests
         .iter()
-        .filter(|rest| **rest < Span::seconds(30))
+        .filter(|rest| **rest < SignedDuration::from_secs(30))
         .count();
     assert!(short >= 25, "{short} of {}", rests.len());
 
@@ -358,11 +361,15 @@ async fn a_crawl_waits_out_a_paused_site_and_a_visitor_that_was_turned_away() {
         .expect("the crawl waited for the site");
     assert_eq!(reason, Refusal::DomainPaused);
     assert!(
-        wait > Span::minutes(25) && wait <= Span::minutes(31),
+        wait > SignedDuration::from_mins(25) && wait <= SignedDuration::from_mins(31),
         "{wait}"
     );
     let trial = &world.script.seen()[asked];
-    assert!(trial.at >= paused_at + Span::minutes(25), "{}", trial.at);
+    assert!(
+        trial.at >= paused_at + SignedDuration::from_mins(25),
+        "{}",
+        trial.at
+    );
     assert_eq!(world.script.seen().len(), asked + 1);
 
     // Neither of the two that were turned away comes back while it cools
@@ -380,7 +387,7 @@ async fn a_crawl_waits_out_a_paused_site_and_a_visitor_that_was_turned_away() {
     // The page after the change of hands was typed by the newcomer: it
     // has nothing open to click on.
     assert_eq!(trial.job.arrival, Some(Arrival::Typed));
-    assert!(world.now() < paused_at + Span::hours(20));
+    assert!(world.now() < paused_at + SignedDuration::from_hours(20));
     world.shut_down().await;
 }
 
@@ -426,7 +433,7 @@ async fn no_more_personas_read_a_site_at_once_than_its_pacing_allows() {
                     }
                     JobFetch::Deferred(wait) => {
                         let back = wait.retry_at.unwrap();
-                        let wait = (back - clock.now()).to_std().unwrap_or_default();
+                        let wait = kage_core::duration::between(clock.now(), back);
                         tokio::time::sleep(wait).await;
                     }
                     JobFetch::Stopped => panic!("nothing said stop"),

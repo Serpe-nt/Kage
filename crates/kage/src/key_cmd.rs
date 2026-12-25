@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use anyhow::{Context, bail};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_api::keys::{self, DEFAULT_LIMITS, NewKey};
 use kage_core::config::Config;
 use kage_core::domain::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope};
@@ -53,7 +53,7 @@ async fn open(config: &Config) -> anyhow::Result<Store> {
 async fn audit(store: &Store, action: &str, key: ApiKeyId, outcome: AuditOutcome, details: Value) {
     let event = AuditEvent {
         id: AuditEventId::new(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         actor: AuditActor::Cli,
         action: action.to_owned(),
         target: Some(key.to_string()),
@@ -142,7 +142,7 @@ pub(crate) async fn create(
             daily_page_budget: options.daily_page_budget,
         },
     };
-    let (key, token) = keys::mint(&new, Utc::now()).context("the key cannot be made")?;
+    let (key, token) = keys::mint(&new, Timestamp::now()).context("the key cannot be made")?;
     let store = open(config).await?;
     let stored = store.api_keys().insert(&key).await;
     if stored.is_ok() {
@@ -160,10 +160,10 @@ pub(crate) async fn create(
     write_token(out, &key, &token, options.json, "created")
 }
 
-fn time(at: Option<DateTime<Utc>>) -> String {
+fn time(at: Option<Timestamp>) -> String {
     at.map_or_else(
         || "-".to_owned(),
-        |at| at.format("%Y-%m-%d %H:%M").to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M").to_string(),
     )
 }
 
@@ -254,7 +254,7 @@ pub(crate) async fn revoke(
         };
         let was_active = key.is_active();
         if was_active {
-            let now = Utc::now();
+            let now = Timestamp::now();
             store
                 .api_keys()
                 .set_disabled(id, Some(now))
@@ -333,7 +333,7 @@ pub(crate) async fn rotate(
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_api::keys::{DEFAULT_LIMITS, NewKey, mint};
     use kage_core::domain::Scope;
 
@@ -346,7 +346,7 @@ mod tests {
             scopes: BTreeSet::from([Scope::Fetch, Scope::Sessions]),
             limits: DEFAULT_LIMITS,
         };
-        let (key, token) = mint(&new, Utc::now()).unwrap();
+        let (key, token) = mint(&new, Timestamp::now()).unwrap();
 
         let mut text = Vec::new();
         write_token(&mut text, &key, &token, false, "created").unwrap();

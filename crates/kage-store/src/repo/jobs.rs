@@ -31,7 +31,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{
     Attempt, FetchRecord, FrontierEntry, FrontierState, Job, JobItem, JobItemState, JobKind,
     JobState, Level, SessionId, WebhookDelivery,
@@ -72,7 +73,7 @@ struct JobRow {
     spec: serde_json::Value,
     idempotency_key: Option<String>,
     idempotency_hash: Option<Vec<u8>>,
-    idempotency_until: Option<DateTime<Utc>>,
+    idempotency_until: Option<jiff_sqlx::Timestamp>,
     origin: String,
     webhook_url: Option<String>,
     webhook_secret: Option<Vec<u8>>,
@@ -83,12 +84,12 @@ struct JobRow {
     lost_leases: i32,
     cancel_requested: bool,
     error: Option<String>,
-    deadline: Option<DateTime<Utc>>,
-    paused_until: Option<DateTime<Utc>>,
+    deadline: Option<jiff_sqlx::Timestamp>,
+    paused_until: Option<jiff_sqlx::Timestamp>,
     paused_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    finished_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    started_at: Option<jiff_sqlx::Timestamp>,
+    finished_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<JobRow> for Job {
@@ -114,7 +115,7 @@ impl TryFrom<JobRow> for Job {
             spec: row.spec,
             idempotency_key: row.idempotency_key,
             idempotency_hash,
-            idempotency_until: row.idempotency_until,
+            idempotency_until: row.idempotency_until.map(jiff_sqlx::Timestamp::to_jiff),
             origin: parse((TABLE, "origin"), &row.origin)?,
             webhook_url: row.webhook_url,
             webhook_secret: row.webhook_secret.map(SealedSecret::new),
@@ -125,12 +126,12 @@ impl TryFrom<JobRow> for Job {
             lost_leases: to_u32((TABLE, "lost_leases"), row.lost_leases)?,
             cancel_requested: row.cancel_requested,
             error: row.error,
-            deadline: row.deadline,
-            paused_until: row.paused_until,
+            deadline: row.deadline.map(jiff_sqlx::Timestamp::to_jiff),
+            paused_until: row.paused_until.map(jiff_sqlx::Timestamp::to_jiff),
             paused_reason: row.paused_reason,
             created_at: row.created_at,
-            started_at: row.started_at,
-            finished_at: row.finished_at,
+            started_at: row.started_at.map(jiff_sqlx::Timestamp::to_jiff),
+            finished_at: row.finished_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -152,7 +153,7 @@ pub enum Created {
 /// `<created_at in microseconds>_<id>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobCursor {
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     id: JobId,
 }
 
@@ -168,7 +169,7 @@ impl JobCursor {
 
 impl fmt::Display for JobCursor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}_{}", self.created_at.timestamp_micros(), self.id)
+        write!(f, "{}_{}", self.created_at.as_microsecond(), self.id)
     }
 }
 
@@ -188,7 +189,7 @@ impl FromStr for JobCursor {
             .parse::<u64>()
             .ok()
             .and_then(|micros| i64::try_from(micros).ok())
-            .and_then(DateTime::from_timestamp_micros)
+            .and_then(|micros| Timestamp::from_microsecond(micros).ok())
             .ok_or(NoJobCursor)?;
         let id = id.parse().map_err(|_| NoJobCursor)?;
         Ok(Self { created_at, id })
@@ -325,8 +326,8 @@ async fn insert_items(
             inputs.push(item.input.clone());
             sites.push(item.site.clone());
             requests.push(item.request_id.map(|id| id.as_uuid()));
-            created.push(item.created_at);
-            started.push(item.started_at);
+            created.push(item.created_at.to_sqlx());
+            started.push(item.started_at.map(Timestamp::to_sqlx));
         }
         sqlx::query!(
             "INSERT INTO job_items (id, job_id, seq, state, input, site, request_id,
@@ -343,7 +344,7 @@ async fn insert_items(
             &inputs,
             &sites as _,
             &requests as _,
-            &created,
+            &created as _,
             &started as _,
         )
         .execute(&mut *connection)
@@ -379,7 +380,7 @@ impl JobRepo<'_> {
         &self,
         job: &Job,
         items: &[JobItem],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Created, StoreError> {
         self.create_with(job, items, now, None).await
     }
@@ -400,9 +401,9 @@ impl JobRepo<'_> {
         &self,
         job: &Job,
         items: &[JobItem],
-        now: DateTime<Utc>,
+        now: Timestamp,
         token: Uuid,
-        lease_until: DateTime<Utc>,
+        lease_until: Timestamp,
     ) -> Result<Created, StoreError> {
         self.create_with(job, items, now, Some((token, lease_until)))
             .await
@@ -412,8 +413,8 @@ impl JobRepo<'_> {
         &self,
         job: &Job,
         items: &[JobItem],
-        now: DateTime<Utc>,
-        lease: Option<(Uuid, DateTime<Utc>)>,
+        now: Timestamp,
+        lease: Option<(Uuid, Timestamp)>,
     ) -> Result<Created, StoreError> {
         const TABLE: &str = "jobs";
         // A job under a lease is a fetch under way: its site may have been
@@ -431,7 +432,7 @@ impl JobRepo<'_> {
                    AND idempotency_until IS NOT NULL AND idempotency_until <= $3",
                 job.api_key_id.as_uuid(),
                 key,
-                now,
+                now.to_sqlx(),
             )
             .execute(&mut *transaction)
             .await?;
@@ -453,7 +454,7 @@ impl JobRepo<'_> {
             job.spec,
             job.idempotency_key,
             job.idempotency_hash.as_ref().map(<[u8; 32]>::as_slice),
-            job.idempotency_until,
+            job.idempotency_until.map(Timestamp::to_sqlx),
             job.origin.as_str(),
             job.webhook_url,
             job.webhook_secret.as_ref().map(SealedSecret::as_bytes),
@@ -463,14 +464,14 @@ impl JobRepo<'_> {
             to_i32((TABLE, "items_cancelled"), job.items_cancelled)?,
             job.cancel_requested,
             job.error,
-            job.deadline,
-            job.paused_until,
+            job.deadline.map(Timestamp::to_sqlx),
+            job.paused_until.map(Timestamp::to_sqlx),
             job.paused_reason,
-            job.created_at,
-            job.started_at,
-            job.finished_at,
+            job.created_at.to_sqlx(),
+            job.started_at.map(Timestamp::to_sqlx),
+            job.finished_at.map(Timestamp::to_sqlx),
             lease.map(|(worker, _)| worker),
-            lease.map(|(_, until)| until),
+            lease.map(|(_, until)| until.to_sqlx()),
         )
         .execute(&mut *transaction)
         .await?;
@@ -554,7 +555,7 @@ impl JobRepo<'_> {
              ORDER BY created_at DESC, id DESC
              LIMIT $4",
             api_key_id.as_uuid(),
-            before.map(|before| before.created_at),
+            before.map(|before| before.created_at.to_sqlx()),
             before.map_or(Uuid::max(), |before| before.id.as_uuid()),
             page_limit(limit),
         )
@@ -589,7 +590,7 @@ impl JobRepo<'_> {
              WHERE (created_at, id) < (COALESCE($1::timestamptz, 'infinity'), $2::uuid)
              ORDER BY created_at DESC, id DESC
              LIMIT $3",
-            before.map(|before| before.created_at),
+            before.map(|before| before.created_at.to_sqlx()),
             before.map_or(Uuid::max(), |before| before.id.as_uuid()),
             page_limit(limit),
         )
@@ -650,9 +651,9 @@ impl JobRepo<'_> {
             to_i32((TABLE, "items_cancelled"), job.items_cancelled)?,
             job.cancel_requested,
             job.error,
-            job.started_at,
-            job.finished_at,
-            job.paused_until,
+            job.started_at.map(Timestamp::to_sqlx),
+            job.finished_at.map(Timestamp::to_sqlx),
+            job.paused_until.map(Timestamp::to_sqlx),
             job.paused_reason,
         )
         .execute(self.pool)
@@ -700,8 +701,8 @@ impl JobRepo<'_> {
     pub async fn claim(
         &self,
         worker: Uuid,
-        now: DateTime<Utc>,
-        lease_until: DateTime<Utc>,
+        now: Timestamp,
+        lease_until: Timestamp,
         limit: u32,
         held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
@@ -750,8 +751,8 @@ impl JobRepo<'_> {
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at,
                        lost_leases",
                 worker,
-                now,
-                lease_until,
+                now.to_sqlx(),
+                lease_until.to_sqlx(),
                 page_limit(limit),
                 &held,
                 to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
@@ -815,7 +816,7 @@ impl JobRepo<'_> {
     /// Fails when the query fails or a count is out of range.
     pub async fn held_back(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         held: &[JobId],
     ) -> Result<Option<(JobId, u64)>, StoreError> {
         let held: Vec<Uuid> = held.iter().map(JobId::as_uuid).collect();
@@ -841,7 +842,7 @@ impl JobRepo<'_> {
                       count(*) FILTER (WHERE fallen.id <> first.id) AS "others!"
                FROM first JOIN fallen ON first.id IS NOT NULL
                GROUP BY first.id"#,
-            now,
+            now.to_sqlx(),
             &held,
             to_i32(("jobs", "lost_leases"), Job::LAST_CHANCE)?,
         )
@@ -871,8 +872,8 @@ impl JobRepo<'_> {
     pub async fn claim_over(
         &self,
         worker: Uuid,
-        now: DateTime<Utc>,
-        lease_until: DateTime<Utc>,
+        now: Timestamp,
+        lease_until: Timestamp,
         limit: u32,
         held: &[JobId],
     ) -> Result<Vec<Job>, StoreError> {
@@ -901,8 +902,8 @@ impl JobRepo<'_> {
                        deadline, paused_until, paused_reason, created_at, started_at, finished_at,
                        lost_leases",
                 worker,
-                now,
-                lease_until,
+                now.to_sqlx(),
+                lease_until.to_sqlx(),
                 page_limit(limit),
                 &held,
             )
@@ -954,8 +955,8 @@ impl JobRepo<'_> {
     pub async fn take(
         &self,
         lease: Lease,
-        now: DateTime<Utc>,
-        lease_until: DateTime<Utc>,
+        now: Timestamp,
+        lease_until: Timestamp,
     ) -> Result<(), StoreError> {
         let taken = sqlx::query!(
             "UPDATE jobs SET worker = $2, lease_until = $3, state = 'running',
@@ -964,8 +965,8 @@ impl JobRepo<'_> {
              WHERE id = $1 AND finished_at IS NULL",
             lease.job.as_uuid(),
             lease.token,
-            lease_until,
-            now,
+            lease_until.to_sqlx(),
+            now.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
@@ -990,7 +991,7 @@ impl JobRepo<'_> {
     pub async fn renew(
         &self,
         lease: Lease,
-        lease_until: DateTime<Utc>,
+        lease_until: Timestamp,
         patience: std::time::Duration,
     ) -> Result<Option<Job>, StoreError> {
         let (id, worker) = (lease.job, lease.token);
@@ -1006,7 +1007,7 @@ impl JobRepo<'_> {
                        lost_leases",
             id.as_uuid(),
             worker,
-            lease_until,
+            lease_until.to_sqlx(),
         )
         .fetch_optional(&mut *transaction)
         .await?
@@ -1028,7 +1029,7 @@ impl JobRepo<'_> {
     pub async fn release(
         &self,
         lease: Lease,
-        paused: Option<(DateTime<Utc>, &str)>,
+        paused: Option<(Timestamp, &str)>,
     ) -> Result<(), StoreError> {
         let (until, reason) = match paused {
             Some((until, reason)) => (Some(until), Some(reason)),
@@ -1042,7 +1043,7 @@ impl JobRepo<'_> {
              WHERE id = $1 AND worker = $2 AND finished_at IS NULL",
             lease.job.as_uuid(),
             lease.token,
-            until,
+            until.map(Timestamp::to_sqlx),
             reason,
         )
         .execute(&mut *transaction)
@@ -1064,7 +1065,7 @@ impl JobRepo<'_> {
     pub async fn set_paused(
         &self,
         lease: Lease,
-        paused: Option<(DateTime<Utc>, &str)>,
+        paused: Option<(Timestamp, &str)>,
     ) -> Result<(), StoreError> {
         let (until, reason) = match paused {
             Some((until, reason)) => (Some(until), Some(reason)),
@@ -1078,7 +1079,7 @@ impl JobRepo<'_> {
              WHERE id = $1 AND worker = $2 AND finished_at IS NULL",
             lease.job.as_uuid(),
             lease.token,
-            until,
+            until.map(Timestamp::to_sqlx),
             reason,
         )
         .execute(&mut *transaction)
@@ -1120,7 +1121,7 @@ impl JobRepo<'_> {
         lease: Lease,
         state: JobState,
         error: Option<&str>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Job, StoreError> {
         self.finish_and_tell(lease, state, error, at, |_| None)
             .await
@@ -1140,7 +1141,7 @@ impl JobRepo<'_> {
         lease: Lease,
         state: JobState,
         error: Option<&str>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         event: impl FnOnce(&Job) -> Option<WebhookDelivery> + Send,
     ) -> Result<Job, StoreError> {
         let mut transaction = begin_record(self.places).await?;
@@ -1159,7 +1160,7 @@ impl JobRepo<'_> {
             lease.token,
             state.as_str(),
             error,
-            at,
+            at.to_sqlx(),
         )
         .fetch_optional(&mut *transaction)
         .await?
@@ -1499,7 +1500,7 @@ impl JobRepo<'_> {
     /// Fails when a statement fails.
     pub async fn delete_finished(
         &self,
-        before: DateTime<Utc>,
+        before: Timestamp,
         api_key_id: Option<ApiKeyId>,
     ) -> Result<Deleted, StoreError> {
         let key = api_key_id.map(|id| id.as_uuid());
@@ -1513,7 +1514,7 @@ impl JobRepo<'_> {
                  ORDER BY finished_at
                  LIMIT $3
                  FOR UPDATE SKIP LOCKED",
-                before,
+                before.to_sqlx(),
                 key,
                 DELETE_CHUNK,
             )
@@ -1575,11 +1576,11 @@ struct JobItemRow {
     outcome: Option<String>,
     output: Option<serde_json::Value>,
     error: Option<String>,
-    not_before: Option<DateTime<Utc>>,
+    not_before: Option<jiff_sqlx::Timestamp>,
     claims: i32,
-    created_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    finished_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    started_at: Option<jiff_sqlx::Timestamp>,
+    finished_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<JobItemRow> for JobItem {
@@ -1598,11 +1599,11 @@ impl TryFrom<JobItemRow> for JobItem {
             outcome: parse_opt::<Outcome>((TABLE, "outcome"), row.outcome.as_deref())?,
             output: row.output,
             error: row.error,
-            not_before: row.not_before,
+            not_before: row.not_before.map(jiff_sqlx::Timestamp::to_jiff),
             claims: to_u32((TABLE, "claims"), row.claims)?,
             created_at: row.created_at,
-            started_at: row.started_at,
-            finished_at: row.finished_at,
+            started_at: row.started_at.map(jiff_sqlx::Timestamp::to_jiff),
+            finished_at: row.finished_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -1659,11 +1660,11 @@ impl JobItemRepo<'_> {
             item.outcome.map(Outcome::as_str),
             item.output,
             item.error,
-            item.not_before,
+            item.not_before.map(Timestamp::to_sqlx),
             to_i32((TABLE, "claims"), item.claims)?,
-            item.created_at,
-            item.started_at,
-            item.finished_at,
+            item.created_at.to_sqlx(),
+            item.started_at.map(Timestamp::to_sqlx),
+            item.finished_at.map(Timestamp::to_sqlx),
         )
         .execute(self.pool)
         .await?;
@@ -1703,11 +1704,11 @@ impl JobItemRepo<'_> {
             item.outcome.map(Outcome::as_str),
             item.output,
             item.error,
-            item.not_before,
+            item.not_before.map(Timestamp::to_sqlx),
             to_i32((TABLE, "claims"), item.claims)?,
-            item.created_at,
-            item.started_at,
-            item.finished_at,
+            item.created_at.to_sqlx(),
+            item.started_at.map(Timestamp::to_sqlx),
+            item.finished_at.map(Timestamp::to_sqlx),
             lease.token,
         )
         .fetch_optional(&mut *transaction)
@@ -1817,7 +1818,7 @@ impl JobItemRepo<'_> {
                         error: row.error,
                         not_before: row.not_before,
                         claims: row.claims,
-                        created_at: row.created_at,
+                        created_at: row.created_at.to_jiff(),
                         started_at: row.started_at,
                         finished_at: row.finished_at,
                     })?,
@@ -1887,7 +1888,7 @@ impl JobItemRepo<'_> {
         lease: Lease,
         id: JobItemId,
         request_id: Option<RequestId>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<bool, StoreError> {
         let mut transaction = begin_record(self.places).await?;
         let row = sqlx::query!(
@@ -1906,7 +1907,7 @@ impl JobItemRepo<'_> {
                       EXISTS (SELECT 1 FROM started) AS "done!""#,
             id.as_uuid(),
             request_id.map(|id| id.as_uuid()),
-            at,
+            at.to_sqlx(),
             lease.job.as_uuid(),
             lease.token,
         )
@@ -1932,7 +1933,7 @@ impl JobItemRepo<'_> {
         &self,
         lease: Lease,
         id: JobItemId,
-        not_before: Option<DateTime<Utc>>,
+        not_before: Option<Timestamp>,
         waits_for: Option<&str>,
     ) -> Result<bool, StoreError> {
         let mut transaction = begin_record(self.places).await?;
@@ -1948,7 +1949,7 @@ impl JobItemRepo<'_> {
                SELECT EXISTS (SELECT 1 FROM held) AS "held!",
                       EXISTS (SELECT 1 FROM deferred) AS "done!""#,
             id.as_uuid(),
-            not_before,
+            not_before.map(Timestamp::to_sqlx),
             lease.job.as_uuid(),
             lease.token,
             waits_for,
@@ -1998,11 +1999,11 @@ impl JobItemRepo<'_> {
             item.state.as_str(),
             item.request_id.map(|id| id.as_uuid()),
             item.error,
-            item.started_at,
-            item.finished_at,
+            item.started_at.map(Timestamp::to_sqlx),
+            item.finished_at.map(Timestamp::to_sqlx),
             item.outcome.map(Outcome::as_str),
             item.output,
-            item.not_before,
+            item.not_before.map(Timestamp::to_sqlx),
         )
         .execute(self.pool)
         .await?;
@@ -2054,8 +2055,8 @@ impl JobItemRepo<'_> {
                 item.state.as_str(),
                 item.request_id.map(|id| id.as_uuid()),
                 item.error,
-                item.started_at,
-                item.finished_at,
+                item.started_at.map(Timestamp::to_sqlx),
+                item.finished_at.map(Timestamp::to_sqlx),
                 item.outcome.map(Outcome::as_str),
                 item.output,
                 lease.job.as_uuid(),
@@ -2128,7 +2129,7 @@ impl JobItemRepo<'_> {
         state: JobItemState,
         error: Option<&str>,
         own: &HashMap<JobItemId, String>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Job, StoreError> {
         let job_id = lease.job;
         let (ids, errors): (Vec<Uuid>, Vec<String>) = own
@@ -2149,7 +2150,7 @@ impl JobItemRepo<'_> {
             job_id.as_uuid(),
             state.as_str(),
             error,
-            at,
+            at.to_sqlx(),
             &ids,
             &errors,
         )
@@ -2238,10 +2239,10 @@ struct FrontierRow {
     duplicate_of: Option<i64>,
     near_duplicate_of: Option<i64>,
     near_duplicate_bits: Option<i32>,
-    lastmod: Option<DateTime<Utc>>,
+    lastmod: Option<jiff_sqlx::Timestamp>,
     item_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
-    fetched_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    fetched_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<FrontierRow> for FrontierEntry {
@@ -2285,10 +2286,10 @@ impl TryFrom<FrontierRow> for FrontierEntry {
                 .map(|seq| to_u64((TABLE, "duplicate_of"), seq))
                 .transpose()?,
             near_duplicate_of: near,
-            lastmod: row.lastmod,
+            lastmod: row.lastmod.map(jiff_sqlx::Timestamp::to_jiff),
             item_id: row.item_id.map(JobItemId::from_uuid),
             created_at: row.created_at,
-            fetched_at: row.fetched_at,
+            fetched_at: row.fetched_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -2368,10 +2369,10 @@ impl FrontierRepo<'_> {
                     .transpose()?,
                 near.map(|(_, bits)| to_i32((TABLE, "near_duplicate_bits"), bits))
                     .transpose()?,
-                entry.lastmod,
+                entry.lastmod.map(Timestamp::to_sqlx),
                 entry.item_id.map(|id| id.as_uuid()),
-                entry.created_at,
-                entry.fetched_at,
+                entry.created_at.to_sqlx(),
+                entry.fetched_at.map(Timestamp::to_sqlx),
                 to_json((TABLE, "spellings"), &entry.spellings)?,
                 to_i32((TABLE, "text_links"), entry.text_links)?,
             )

@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::domain::{BandwidthUsage, Exit, hour_of};
 use kage_core::schedule::budget::{Budget, BudgetLevel, BudgetRules, assess};
@@ -43,9 +43,9 @@ const PROVIDER_EVERY: Duration = Duration::from_mins(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Term {
     /// Its start.
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// Its end.
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
 }
 
 /// Where the counts are kept and where the provider's own total comes
@@ -53,21 +53,21 @@ pub struct Term {
 #[async_trait]
 pub trait Ledger: Send + Sync + fmt::Debug {
     /// The term that contains `now`.
-    fn term(&self, now: DateTime<Utc>) -> Term;
+    fn term(&self, now: Timestamp) -> Term;
 
     /// Adds counted bytes to what is stored.
     async fn add(&self, usage: &[BandwidthUsage]) -> Result<(), SchedulerError>;
 
     /// Everything Kage counted through the pool from `since` on: what the
     /// host's own connection carries costs nothing of the budget.
-    async fn counted_since(&self, since: DateTime<Utc>) -> Result<u64, SchedulerError>;
+    async fn counted_since(&self, since: Timestamp) -> Result<u64, SchedulerError>;
 
     /// What the provider counted for the whole account from `since` on;
     /// `None` when it reports nothing.
-    async fn provider_since(&self, since: DateTime<Utc>) -> Result<Option<u64>, SchedulerError>;
+    async fn provider_since(&self, since: Timestamp) -> Result<Option<u64>, SchedulerError>;
 
     /// Whether an alert of this kind was already raised from `since` on.
-    async fn raised_since(&self, kind: &str, since: DateTime<Utc>) -> Result<bool, SchedulerError>;
+    async fn raised_since(&self, kind: &str, since: Timestamp) -> Result<bool, SchedulerError>;
 }
 
 /// The ledger over the store and the pool.
@@ -86,7 +86,7 @@ impl StoreLedger {
 
 #[async_trait]
 impl Ledger for StoreLedger {
-    fn term(&self, now: DateTime<Utc>) -> Term {
+    fn term(&self, now: Timestamp) -> Term {
         let (start, _) = self.pool.budget_window(now);
         Term {
             start,
@@ -98,7 +98,7 @@ impl Ledger for StoreLedger {
         Ok(self.store.bandwidth().add(usage).await?)
     }
 
-    async fn counted_since(&self, since: DateTime<Utc>) -> Result<u64, SchedulerError> {
+    async fn counted_since(&self, since: Timestamp) -> Result<u64, SchedulerError> {
         Ok(self
             .store
             .bandwidth()
@@ -107,11 +107,11 @@ impl Ledger for StoreLedger {
             .total())
     }
 
-    async fn provider_since(&self, since: DateTime<Utc>) -> Result<Option<u64>, SchedulerError> {
+    async fn provider_since(&self, since: Timestamp) -> Result<Option<u64>, SchedulerError> {
         Ok(self.pool.provider_traffic_since(since).await?)
     }
 
-    async fn raised_since(&self, kind: &str, since: DateTime<Utc>) -> Result<bool, SchedulerError> {
+    async fn raised_since(&self, kind: &str, since: Timestamp) -> Result<bool, SchedulerError> {
         Ok(self.store.health_events().exists_since(kind, since).await?)
     }
 }
@@ -119,12 +119,12 @@ impl Ledger for StoreLedger {
 #[derive(Debug, Default)]
 struct Memory {
     /// The provider's total, the term it is for, and when it was asked.
-    provider: Option<(DateTime<Utc>, Option<u64>, DateTime<Utc>)>,
+    provider: Option<(Timestamp, Option<u64>, Timestamp)>,
     /// Counts that could not be written yet.
     unwritten: Vec<Counted>,
     /// The terms whose alerts were raised, by kind.
-    warned: Option<DateTime<Utc>>,
-    exhausted: Option<DateTime<Utc>>,
+    warned: Option<Timestamp>,
+    exhausted: Option<Timestamp>,
     last: Option<Budget>,
 }
 
@@ -258,11 +258,11 @@ impl Bandwidth {
 
     /// The provider's own total for the term, asked at most every ten
     /// minutes.
-    async fn provider(&self, term: Term, now: DateTime<Utc>) -> Option<u64> {
+    async fn provider(&self, term: Term, now: Timestamp) -> Option<u64> {
         let cached = self.memory().provider;
         if let Some((for_term, bytes, asked)) = cached
             && for_term == term.start
-            && (now - asked).to_std().is_ok_and(|age| age < PROVIDER_EVERY)
+            && Duration::try_from(now - asked).is_ok_and(|age| age < PROVIDER_EVERY)
         {
             return bytes;
         }
@@ -305,7 +305,7 @@ impl Bandwidth {
                 |at| {
                     format!(
                         "at this rate the cap is reached on {}",
-                        at.format("%Y-%m-%d")
+                        at.strftime("%Y-%m-%d")
                     )
                 },
             );

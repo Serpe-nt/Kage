@@ -1,6 +1,7 @@
 //! The `requests`, `attempts` and `results` tables.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{Attempt, Engine, Exit, FetchRecord, Level, RequestRecord, SessionId};
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
@@ -30,8 +31,8 @@ struct RequestRow {
     domain: String,
     level: i16,
     spec: serde_json::Value,
-    created_at: DateTime<Utc>,
-    finished_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    finished_at: Option<jiff_sqlx::Timestamp>,
     outcome: Option<String>,
 }
 
@@ -63,7 +64,7 @@ impl TryFrom<RequestRow> for RequestRecord {
             level: level_of(row.level)?,
             spec: row.spec,
             created_at: row.created_at,
-            finished_at: row.finished_at,
+            finished_at: row.finished_at.map(jiff_sqlx::Timestamp::to_jiff),
             outcome: parse_opt::<Outcome>((TABLE, "outcome"), row.outcome.as_deref())?,
         })
     }
@@ -143,7 +144,7 @@ impl RequestRepo<'_> {
     pub async fn count_for_key_since(
         &self,
         api_key_id: ApiKeyId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<u64, StoreError> {
         let count = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM requests
@@ -151,7 +152,7 @@ impl RequestRepo<'_> {
                  AND NOT EXISTS (SELECT 1 FROM results
                                  WHERE results.request_id = requests.id AND results.cached)"#,
             api_key_id.as_uuid(),
-            since,
+            since.to_sqlx(),
         )
         .fetch_one(self.pool)
         .await?;
@@ -173,7 +174,7 @@ impl RequestRepo<'_> {
         &self,
         id: RequestId,
         lease: Option<Lease>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<bool, StoreError> {
         let row = sqlx::query!(
             r#"WITH held AS (
@@ -188,7 +189,7 @@ impl RequestRepo<'_> {
                SELECT EXISTS (SELECT 1 FROM held) AS "held!",
                       EXISTS (SELECT 1 FROM marked) AS "done!""#,
             id.as_uuid(),
-            at,
+            at.to_sqlx(),
             lease.map(|lease| lease.job.as_uuid()),
             lease.map(|lease| lease.token),
         )
@@ -212,7 +213,7 @@ impl RequestRepo<'_> {
         &self,
         id: RequestId,
         lease: Option<Lease>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), StoreError> {
         let row = sqlx::query!(
             r#"WITH held AS (
@@ -226,7 +227,7 @@ impl RequestRepo<'_> {
             id.as_uuid(),
             lease.map(|lease| lease.job.as_uuid()),
             lease.map(|lease| lease.token),
-            at,
+            at.to_sqlx(),
         )
         .fetch_one(self.pool)
         .await?;
@@ -242,12 +243,12 @@ impl RequestRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn acted_at(&self, id: RequestId) -> Result<Option<DateTime<Utc>>, StoreError> {
+    pub async fn acted_at(&self, id: RequestId) -> Result<Option<Timestamp>, StoreError> {
         let acted =
             sqlx::query_scalar!("SELECT acted_at FROM requests WHERE id = $1", id.as_uuid(),)
                 .fetch_optional(self.pool)
                 .await?;
-        Ok(acted.flatten())
+        Ok(acted.flatten().map(jiff_sqlx::Timestamp::to_jiff))
     }
 
     /// Makes a request that was accepted by itself part of a job: a
@@ -287,7 +288,7 @@ impl RequestRepo<'_> {
     /// Fails when a statement fails.
     pub async fn delete_before(
         &self,
-        before: DateTime<Utc>,
+        before: Timestamp,
         api_key_id: Option<ApiKeyId>,
         of_jobs: bool,
     ) -> Result<(u64, u64), StoreError> {
@@ -308,7 +309,7 @@ impl RequestRepo<'_> {
                  ORDER BY created_at
                  LIMIT 500
                  FOR UPDATE SKIP LOCKED",
-                before,
+                before.to_sqlx(),
                 key,
                 of_jobs,
             )
@@ -351,8 +352,8 @@ async fn insert_request<'e>(
         request.domain,
         i16::from(request.level.number()),
         request.spec,
-        request.created_at,
-        request.finished_at,
+        request.created_at.to_sqlx(),
+        request.finished_at.map(Timestamp::to_sqlx),
         request.outcome.map(Outcome::as_str),
     )
     .execute(executor)
@@ -375,8 +376,8 @@ pub(super) struct AttemptRow {
     engine: Option<String>,
     exit: Option<String>,
     render: String,
-    started_at: DateTime<Utc>,
-    finished_at: DateTime<Utc>,
+    started_at: Timestamp,
+    finished_at: Timestamp,
     status: Option<i32>,
     final_url: Option<String>,
     redirects: Vec<String>,
@@ -446,8 +447,8 @@ impl AttemptRepo<'_> {
             attempt.engine.map(Engine::as_str),
             attempt.exit.map(Exit::as_str),
             attempt.render.as_str(),
-            attempt.started_at,
-            attempt.finished_at,
+            attempt.started_at.to_sqlx(),
+            attempt.finished_at.to_sqlx(),
             attempt.status.map(i32::from),
             attempt.final_url,
             attempt.outcome.as_str(),
@@ -499,6 +500,14 @@ repository!(
     ResultRepo
 );
 
+/// The wrapper sqlx reads a moment into has no serde of its own.
+fn cached_at_of_json<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<jiff_sqlx::Timestamp>, D::Error> {
+    let at = Option::<Timestamp>::deserialize(from)?;
+    Ok(at.map(Timestamp::to_sqlx))
+}
+
 /// A row of `results`, as a query's columns or as `to_jsonb` writes it.
 #[derive(Deserialize)]
 pub(super) struct ResultRow {
@@ -517,10 +526,11 @@ pub(super) struct ResultRow {
     persona: Option<serde_json::Value>,
     block: Option<serde_json::Value>,
     cached: bool,
-    cached_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "cached_at_of_json")]
+    cached_at: Option<jiff_sqlx::Timestamp>,
     reason: Option<String>,
     visit: Option<serde_json::Value>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<ResultRow> for FetchRecord {
@@ -544,7 +554,7 @@ impl TryFrom<ResultRow> for FetchRecord {
             persona: from_json_opt((TABLE, "persona"), row.persona)?,
             block: from_json_opt((TABLE, "block"), row.block)?,
             cached: row.cached,
-            cached_at: row.cached_at,
+            cached_at: row.cached_at.map(jiff_sqlx::Timestamp::to_jiff),
             reason: row.reason,
             // A row stored before the column, or one that keeps nothing.
             visit: from_json_opt((TABLE, "visit"), row.visit)?.unwrap_or_default(),
@@ -567,7 +577,7 @@ impl ResultRepo<'_> {
             "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1",
             record.request_id.as_uuid(),
             record.outcome.as_str(),
-            record.created_at,
+            record.created_at.to_sqlx(),
         )
         .execute(&mut *transaction)
         .await?;
@@ -601,7 +611,7 @@ impl ResultRepo<'_> {
                AND api_key_id IS NOT DISTINCT FROM (SELECT api_key_id FROM jobs WHERE id = $4)",
             record.request_id.as_uuid(),
             record.outcome.as_str(),
-            record.created_at,
+            record.created_at.to_sqlx(),
             lease.job.as_uuid(),
         )
         .execute(&mut *transaction)
@@ -644,14 +654,14 @@ async fn insert_result(
         to_json_opt((TABLE, "persona"), record.persona.as_ref())?,
         to_json_opt((TABLE, "block"), record.block.as_ref())?,
         record.cached,
-        record.cached_at,
+        record.cached_at.map(Timestamp::to_sqlx),
         record.reason,
         to_json_opt(
             (TABLE, "visit"),
             Some(&record.visit).filter(|visit| !visit.is_empty()),
         )?,
         record.reading,
-        record.created_at,
+        record.created_at.to_sqlx(),
         record.truncated,
     )
     .execute(connection)

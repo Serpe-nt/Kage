@@ -14,8 +14,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use chrono::{DateTime, Utc};
 use common::lab::{FAST, Lab, MASTER_KEY, SITE, article};
+use jiff::Timestamp;
 use kage_core::domain::{AuditOutcome, Exit};
 use kage_core::ids::RequestId;
 use kage_core::outcome::Outcome;
@@ -119,7 +119,7 @@ async fn fetch_runs_one_request_through_the_whole_pipeline() {
     let dir = tempfile::tempdir().unwrap();
     let cli = Cli::new(&lab, dir.path());
     let url = format!("http://{SITE}/page");
-    let epoch = DateTime::<Utc>::UNIX_EPOCH;
+    let epoch = Timestamp::UNIX_EPOCH;
 
     // Level 1: one attempt on the http path, by a persona of the pool,
     // through the command's own forwarder.

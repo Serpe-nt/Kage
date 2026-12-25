@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::config::ResolvedProvider;
 use kage_core::domain::{CountryCode, Proxy, ProxyProviderKind};
 use kage_core::secret::Secret;
@@ -246,7 +246,7 @@ pub struct ReplacedProxy {
     /// Its country.
     pub new_country: Option<CountryCode>,
     /// When the replacement happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// The provider's settings that replace proxies without being asked.
@@ -374,9 +374,9 @@ pub struct AccountInfo {
     pub replacements_available: Option<u32>,
     /// Start of the paid term. The provider counts replacements per term,
     /// so Kage's own budget follows the term when both ends are known.
-    pub term_started_at: Option<DateTime<Utc>>,
+    pub term_started_at: Option<Timestamp>,
     /// End of the paid term.
-    pub term_ends_at: Option<DateTime<Utc>>,
+    pub term_ends_at: Option<Timestamp>,
     /// Whether the subscription renews by itself.
     pub renewals_enabled: Option<bool>,
     /// Whether the subscription is paused.
@@ -391,7 +391,7 @@ pub struct AccountInfo {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ProxyActivity {
     /// Start of the hour.
-    pub hour: DateTime<Utc>,
+    pub hour: Timestamp,
     /// Requests in the hour.
     pub requests_total: u64,
     /// Requests the provider counted as successful.
@@ -545,7 +545,7 @@ pub trait ProxyProvider: Send + Sync + std::fmt::Debug {
 
     /// The proxies the provider replaced at or after `since`, whoever asked
     /// for it. Optional ([`Operation::ReplacedLog`]).
-    async fn replaced(&self, _since: DateTime<Utc>) -> Result<Vec<ReplacedProxy>> {
+    async fn replaced(&self, _since: Timestamp) -> Result<Vec<ReplacedProxy>> {
         Err(ProviderError::unsupported(
             self.kind(),
             Operation::ReplacedLog,
@@ -559,7 +559,7 @@ pub trait ProxyProvider: Send + Sync + std::fmt::Debug {
     }
 
     /// Hourly traffic at or after `since`. Optional ([`Operation::Stats`]).
-    async fn stats(&self, _since: DateTime<Utc>) -> Result<Vec<ProxyActivity>> {
+    async fn stats(&self, _since: Timestamp) -> Result<Vec<ProxyActivity>> {
         Err(ProviderError::unsupported(self.kind(), Operation::Stats))
     }
 }

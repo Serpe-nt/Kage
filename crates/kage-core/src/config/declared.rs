@@ -7,10 +7,10 @@
 //! locale (BCP 47, `language-REGION` with the country as its region, which
 //! overrides the country's primary language) and a time zone (IANA). Each
 //! must be something a persona can be made from: a country the locale
-//! tables know, or a locale whose language they know; a zone chrono-tz
-//! knows. Anything else is refused, loudly, because an address in one
-//! country speaking another's language is a measurable tell and a
-//! declaration never falls back silently.
+//! tables know, or a locale whose language they know; a zone the time zone
+//! database compiled in knows. Anything else is refused, loudly, because an
+//! address in one country speaking another's language is a measurable tell
+//! and a declaration never falls back silently.
 
 use crate::domain::{CountryCode, Engine};
 use crate::persona::{locale, place};

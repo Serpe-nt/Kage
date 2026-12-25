@@ -13,8 +13,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# Times in metadata, as written and in UTC.
-chrono = { workspace = true }
 # Node ids of the tree scraper keeps a page in.
 ego-tree = { workspace = true }
 # The page reader: one tree per page, the same rules for what a reader sees.

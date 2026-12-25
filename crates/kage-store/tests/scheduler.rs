@@ -8,8 +8,8 @@ mod common;
 
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use common::{TestDb, now};
+use jiff::{SignedDuration, Timestamp, civil, tz::TimeZone};
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{
     BandwidthUsage, BreakerState, DomainBreaker, Exit, HealthEvent, IDLE_DOMAIN, SubjectKind,
@@ -36,9 +36,9 @@ async fn a_breaker_keeps_its_trips_and_its_trial() {
 
     let mut breaker = DomainBreaker::closed("example.org", at);
     breaker.state = BreakerState::Open;
-    breaker.paused_until = Some(at + Duration::hours(2));
+    breaker.paused_until = Some(at + SignedDuration::from_hours(2));
     breaker.trips = 3;
-    breaker.trial_started_at = Some(at + Duration::minutes(1));
+    breaker.trial_started_at = Some(at + SignedDuration::from_mins(1));
     breakers.upsert(&breaker).await.unwrap();
 
     assert_eq!(
@@ -95,10 +95,13 @@ async fn blocks_counted_at_the_same_moment_are_all_counted_and_one_request_is_th
     assert_eq!(stored.block_count_1h, 12);
     assert_eq!(stored.state, BreakerState::Open);
     assert_eq!(stored.trips, 1);
-    assert_eq!(stored.paused_until, Some(at + Duration::minutes(30)));
+    assert_eq!(
+        stored.paused_until,
+        Some(at + SignedDuration::from_mins(30))
+    );
 
     // The pause is over and eight requests ask at once: one is the trial.
-    let later = at + Duration::minutes(31);
+    let later = at + SignedDuration::from_mins(31);
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let store = db.store.clone();
@@ -121,7 +124,7 @@ async fn blocks_counted_at_the_same_moment_are_all_counted_and_one_request_is_th
         match task.await.unwrap() {
             Admission::Trial => trials += 1,
             Admission::Paused { until } => {
-                assert_eq!(until, Some(later + Duration::minutes(10)));
+                assert_eq!(until, Some(later + SignedDuration::from_mins(10)));
             }
             Admission::Flow => panic!("an open breaker let a request flow"),
         }
@@ -145,17 +148,13 @@ async fn blocks_counted_at_the_same_moment_are_all_counted_and_one_request_is_th
     assert_eq!(db.store.domain_breakers().list_open().await.unwrap(), []);
 }
 
-fn hour(day: u32, hour: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap()
+fn hour(day: i8, hour: i8) -> Timestamp {
+    TimeZone::UTC
+        .to_timestamp(civil::date(2026, 10, day).at(hour, 0, 0, 0))
+        .unwrap()
 }
 
-fn usage(
-    at: DateTime<Utc>,
-    persona: PersonaId,
-    domain: &str,
-    up: u64,
-    down: u64,
-) -> BandwidthUsage {
+fn usage(at: Timestamp, persona: PersonaId, domain: &str, up: u64, down: u64) -> BandwidthUsage {
     BandwidthUsage {
         hour: at,
         persona_id: Some(persona),
@@ -289,7 +288,7 @@ async fn bytes_are_only_counted_for_a_real_persona_and_a_whole_hour() {
     assert!(nobody.is_err());
     let mid_hour = bandwidth
         .add(&[usage(
-            hour(10, 9) + Duration::minutes(5),
+            hour(10, 9) + SignedDuration::from_mins(5),
             persona.id,
             "example.org",
             1,
@@ -303,7 +302,7 @@ async fn bytes_are_only_counted_for_a_real_persona_and_a_whole_hour() {
     );
 
     // `hour_of` gives the hour a moment belongs to.
-    let moment = hour(10, 9) + Duration::minutes(59);
+    let moment = hour(10, 9) + SignedDuration::from_mins(59);
     bandwidth
         .add(&[usage(hour_of(moment), persona.id, "example.org", 2, 3)])
         .await
@@ -416,7 +415,10 @@ async fn an_event_of_a_kind_is_found_from_a_moment_on() {
 
     assert!(
         events
-            .exists_since("bandwidth_budget_warning", at - Duration::days(1))
+            .exists_since(
+                "bandwidth_budget_warning",
+                at - SignedDuration::from_hours(24)
+            )
             .await
             .unwrap()
     );
@@ -429,13 +431,19 @@ async fn an_event_of_a_kind_is_found_from_a_moment_on() {
     );
     assert!(
         !events
-            .exists_since("bandwidth_budget_warning", at + Duration::microseconds(1))
+            .exists_since(
+                "bandwidth_budget_warning",
+                at + SignedDuration::from_micros(1)
+            )
             .await
             .unwrap()
     );
     assert!(
         !events
-            .exists_since("bandwidth_budget_exhausted", at - Duration::days(1))
+            .exists_since(
+                "bandwidth_budget_exhausted",
+                at - SignedDuration::from_hours(24)
+            )
             .await
             .unwrap()
     );

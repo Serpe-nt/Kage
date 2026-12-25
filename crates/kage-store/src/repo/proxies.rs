@@ -1,6 +1,7 @@
 //! The `proxies` table.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{HealthEvent, Proxy, ProxyProviderKind, ProxyReplacement, ProxyState};
 use kage_core::ids::ProxyId;
 use kage_core::secret::SealedSecret;
@@ -38,14 +39,14 @@ struct ProxyRow {
     state: String,
     consecutive_failures: i32,
     backoff_count: i32,
-    backoff_until: Option<DateTime<Utc>>,
-    failing_since: Option<DateTime<Utc>>,
-    replacement_requested_at: Option<DateTime<Utc>>,
+    backoff_until: Option<jiff_sqlx::Timestamp>,
+    failing_since: Option<jiff_sqlx::Timestamp>,
+    replacement_requested_at: Option<jiff_sqlx::Timestamp>,
     replacement_reason: Option<String>,
     replacement_ticket: Option<String>,
     last_health: Option<serde_json::Value>,
-    created_at: DateTime<Utc>,
-    retired_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    retired_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<ProxyRow> for Proxy {
@@ -55,7 +56,7 @@ impl TryFrom<ProxyRow> for Proxy {
         // The schema keeps the request time and the reason together.
         let replacement = match (row.replacement_requested_at, row.replacement_reason) {
             (Some(requested_at), Some(reason)) => Some(ProxyReplacement {
-                requested_at,
+                requested_at: requested_at.to_jiff(),
                 reason: parse(("proxies", "replacement_reason"), &reason)?,
                 ticket: row.replacement_ticket,
             }),
@@ -81,12 +82,12 @@ impl TryFrom<ProxyRow> for Proxy {
                 row.consecutive_failures,
             )?,
             backoff_count: to_u32(("proxies", "backoff_count"), row.backoff_count)?,
-            backoff_until: row.backoff_until,
-            failing_since: row.failing_since,
+            backoff_until: row.backoff_until.map(jiff_sqlx::Timestamp::to_jiff),
+            failing_since: row.failing_since.map(jiff_sqlx::Timestamp::to_jiff),
             replacement,
             last_health: from_json_opt(("proxies", "last_health"), row.last_health)?,
             created_at: row.created_at,
-            retired_at: row.retired_at,
+            retired_at: row.retired_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -297,7 +298,7 @@ impl ProxyRepo<'_> {
     pub async fn modify_counting_replacements<T>(
         &self,
         id: ProxyId,
-        since: DateTime<Utc>,
+        since: Timestamp,
         change: impl FnOnce(&mut Proxy, u32) -> (T, Vec<HealthEvent>),
     ) -> Result<Option<T>, StoreError> {
         let mut transaction = self.pool.begin().await?;
@@ -325,7 +326,7 @@ impl ProxyRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn replacements_since(&self, since: DateTime<Utc>) -> Result<u32, StoreError> {
+    pub async fn replacements_since(&self, since: Timestamp) -> Result<u32, StoreError> {
         let mut connection = self.pool.acquire().await?;
         count_replacements(&mut connection, since).await
     }
@@ -391,13 +392,13 @@ async fn write(connection: &mut PgConnection, proxy: &Proxy) -> Result<bool, Sto
             proxy.consecutive_failures
         )?,
         to_i32(("proxies", "backoff_count"), proxy.backoff_count)?,
-        proxy.backoff_until,
-        proxy.failing_since,
-        replacement.map(|replacement| replacement.requested_at),
+        proxy.backoff_until.map(Timestamp::to_sqlx),
+        proxy.failing_since.map(Timestamp::to_sqlx),
+        replacement.map(|replacement| replacement.requested_at.to_sqlx()),
         replacement.map(|replacement| replacement.reason.as_str()),
         replacement.and_then(|replacement| replacement.ticket.as_deref()),
         to_json_opt(("proxies", "last_health"), proxy.last_health.as_ref())?,
-        proxy.retired_at,
+        proxy.retired_at.map(Timestamp::to_sqlx),
         proxy.locale,
         proxy.timezone,
         proxy.provider.as_str(),
@@ -437,14 +438,14 @@ async fn insert_row(connection: &mut PgConnection, proxy: &Proxy) -> Result<(), 
             proxy.consecutive_failures
         )?,
         to_i32(("proxies", "backoff_count"), proxy.backoff_count)?,
-        proxy.backoff_until,
-        proxy.failing_since,
-        replacement.map(|replacement| replacement.requested_at),
+        proxy.backoff_until.map(Timestamp::to_sqlx),
+        proxy.failing_since.map(Timestamp::to_sqlx),
+        replacement.map(|replacement| replacement.requested_at.to_sqlx()),
         replacement.map(|replacement| replacement.reason.as_str()),
         replacement.and_then(|replacement| replacement.ticket.as_deref()),
         to_json_opt(("proxies", "last_health"), proxy.last_health.as_ref())?,
-        proxy.created_at,
-        proxy.retired_at,
+        proxy.created_at.to_sqlx(),
+        proxy.retired_at.map(Timestamp::to_sqlx),
         proxy.locale,
         proxy.timezone,
     )
@@ -455,11 +456,11 @@ async fn insert_row(connection: &mut PgConnection, proxy: &Proxy) -> Result<(), 
 
 async fn count_replacements(
     connection: &mut PgConnection,
-    since: DateTime<Utc>,
+    since: Timestamp,
 ) -> Result<u32, StoreError> {
     let row = sqlx::query!(
         r#"SELECT count(*) AS "requested!" FROM proxies WHERE replacement_requested_at >= $1"#,
-        since,
+        since.to_sqlx(),
     )
     .fetch_one(connection)
     .await?;

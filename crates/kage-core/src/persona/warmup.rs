@@ -24,7 +24,7 @@
 //! whenever the manager looks, and the persona's count of handled visits
 //! says how far it has come.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{WarmupConfig, WarmupSite, warmup_url};
 use crate::domain::CountryCode;
@@ -51,7 +51,7 @@ pub struct PlannedVisit {
     /// The page to load.
     pub url: url::Url,
     /// When it is due.
-    pub due_at: DateTime<Utc>,
+    pub due_at: Timestamp,
 }
 
 impl PlannedVisit {
@@ -68,7 +68,7 @@ pub struct WarmupSubject<'a> {
     /// The persona's seed.
     pub seed: &'a Seed,
     /// When the persona was generated.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Its IANA time zone.
     pub timezone: &'a str,
     /// The country of its address.
@@ -84,11 +84,11 @@ fn milliseconds(duration: std::time::Duration) -> f64 {
     value
 }
 
-fn span(milliseconds: f64) -> Duration {
+fn span(milliseconds: f64) -> SignedDuration {
     // Rounded and bounded: a gap is minutes or hours.
     #[allow(clippy::cast_possible_truncation)]
     let whole = milliseconds.round().clamp(0.0, 1e12) as i64;
-    Duration::milliseconds(whole)
+    SignedDuration::from_millis(whole)
 }
 
 /// The sites a persona may visit, each with its weight.
@@ -189,8 +189,8 @@ pub fn plan(subject: &WarmupSubject<'_>, config: &WarmupConfig) -> Vec<PlannedVi
 pub fn ready(
     planned: usize,
     handled: u32,
-    created_at: DateTime<Utc>,
-    now: DateTime<Utc>,
+    created_at: Timestamp,
+    now: Timestamp,
     config: &WarmupConfig,
 ) -> bool {
     if !config.enabled || planned == 0 {
@@ -198,8 +198,8 @@ pub fn ready(
     }
     let enough = handled >= config.min_visits
         || usize::try_from(handled).is_ok_and(|handled| handled >= planned);
-    let waited = Duration::from_std(config.max_wait.get())
-        .is_ok_and(|longest| now.signed_duration_since(created_at) >= longest);
+    let waited = SignedDuration::try_from(config.max_wait.get())
+        .is_ok_and(|longest| now.duration_since(created_at) >= longest);
     enough || waited
 }
 
@@ -207,7 +207,7 @@ pub fn ready(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp, civil};
 
     use super::{PlannedVisit, WarmupSubject, plan, ready};
     use crate::config::{WarmupConfig, WarmupSite};
@@ -217,11 +217,11 @@ mod tests {
     use crate::seed::Seed;
 
     /// Noon in Vienna.
-    fn generated() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).unwrap()
+    fn generated() -> Timestamp {
+        "2026-10-09T10:00:00Z".parse::<Timestamp>().unwrap()
     }
 
-    fn austrian(seed: &Seed, created_at: DateTime<Utc>) -> WarmupSubject<'_> {
+    fn austrian(seed: &Seed, created_at: Timestamp) -> WarmupSubject<'_> {
         WarmupSubject {
             seed,
             created_at,
@@ -267,22 +267,23 @@ mod tests {
 
     #[test]
     fn visits_are_spread_over_hours_and_never_at_night() {
-        let from = NaiveTime::from_hms_opt(7, 0, 0).unwrap();
-        let until = NaiveTime::from_hms_opt(23, 30, 0).unwrap();
+        let from = civil::time(7, 0, 0, 0);
+        let until = civil::time(23, 30, 0, 0);
         let mut gaps = Vec::new();
         for seed in 0..300_u64 {
             // Personas are generated at every hour of the day.
-            let created_at = generated() + Duration::minutes(i64::try_from(seed).unwrap() * 37);
+            let created_at =
+                generated() + SignedDuration::from_mins(i64::try_from(seed).unwrap() * 37);
             let seed = Seed::from_u64(seed);
             let visits = plan(&austrian(&seed, created_at), &WarmupConfig::default());
             let first = visits[0].due_at - created_at;
-            assert!(first >= Duration::minutes(3), "{first}");
+            assert!(first >= SignedDuration::from_mins(3), "{first}");
             for (index, visit) in visits.iter().enumerate() {
                 let time = local_time(visit.due_at, "Europe/Vienna").time();
                 assert!(time >= from && time < until, "visit at {time}");
                 if index > 0 {
                     let gap = visit.due_at - visits[index - 1].due_at;
-                    assert!(gap >= Duration::minutes(2), "{gap}");
+                    assert!(gap >= SignedDuration::from_mins(2), "{gap}");
                     gaps.push(gap);
                 }
             }
@@ -292,7 +293,7 @@ mod tests {
         for seed in 0..100 {
             let first = plan_of(seed)[0].due_at - generated();
             assert!(
-                first >= Duration::minutes(3) && first <= Duration::minutes(20),
+                first >= SignedDuration::from_mins(3) && first <= SignedDuration::from_mins(20),
                 "{first}"
             );
         }
@@ -300,8 +301,8 @@ mod tests {
         // night.
         let mut within_a_day: Vec<i64> = gaps
             .iter()
-            .filter(|gap| **gap < Duration::hours(6))
-            .map(Duration::num_minutes)
+            .filter(|gap| **gap < SignedDuration::from_hours(6))
+            .map(SignedDuration::as_mins)
             .collect();
         within_a_day.sort_unstable();
         let median = within_a_day[within_a_day.len() / 2];
@@ -322,7 +323,7 @@ mod tests {
             .collect();
         // Twenty personas, twenty walks through the same list.
         assert_eq!(orders.len(), 20);
-        let starts: BTreeSet<DateTime<Utc>> = (0..20).map(|seed| plan_of(seed)[0].due_at).collect();
+        let starts: BTreeSet<Timestamp> = (0..20).map(|seed| plan_of(seed)[0].due_at).collect();
         assert_eq!(starts.len(), 20);
     }
 
@@ -429,7 +430,7 @@ mod tests {
     fn a_persona_is_ready_after_three_visits_or_twelve_hours() {
         let config = WarmupConfig::default();
         let created = generated();
-        let soon = created + Duration::hours(1);
+        let soon = created + SignedDuration::from_hours(1);
 
         assert!(!ready(8, 0, created, soon, &config));
         assert!(!ready(8, 2, created, soon, &config));
@@ -440,10 +441,16 @@ mod tests {
             8,
             0,
             created,
-            created + Duration::hours(12) - Duration::seconds(1),
+            created + SignedDuration::from_hours(12) - SignedDuration::from_secs(1),
             &config
         ));
-        assert!(ready(8, 0, created, created + Duration::hours(12), &config));
+        assert!(ready(
+            8,
+            0,
+            created,
+            created + SignedDuration::from_hours(12),
+            &config
+        ));
         // A plan shorter than the minimum is done when it is done.
         let short = WarmupConfig {
             min_visits: 3,

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::Utc;
+use jiff::Timestamp;
 use kage_core::config::{HttpConfig, SubresourceScope};
 use kage_core::domain::{ClaimedOs, ProxyEndpoint};
 use kage_core::ids::{PersonaId, ProxyId};
@@ -463,7 +463,7 @@ impl ClientFactory {
                 let jar = Arc::new(CookieJar::from_stored(
                     stored.cookies,
                     stored.changes,
-                    Utc::now(),
+                    Timestamp::now(),
                     self.settings.session_cookie_idle,
                 ));
                 // Read when a fetch first wants assets, not here: every
@@ -695,7 +695,7 @@ impl HttpClient {
             return;
         }
         let mut unsaved = Unsaved(Some(&self.jar));
-        let jar = self.jar.stored(Utc::now());
+        let jar = self.jar.stored(Timestamp::now());
         let owner = JarOwner {
             proxy: self.proxy,
             persona: self.persona,

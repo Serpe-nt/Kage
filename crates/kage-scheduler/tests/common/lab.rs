@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::EXAMPLES_JSON;
 use kage_core::alert::{AlertSink, MemoryAlertSink};
 use kage_core::config::Config;
@@ -767,7 +767,7 @@ fn put_cookies(held: &mut Vec<Value>, cookies: Vec<Value>) {
         held.retain(|other| key(other) != key(&cookie));
         let gone = cookie["expires_at"]
             .as_str()
-            .is_some_and(|at| at.parse::<DateTime<Utc>>().unwrap() <= Utc::now());
+            .is_some_and(|at| at.parse::<Timestamp>().unwrap() <= Timestamp::now());
         if !gone {
             held.push(cookie);
         }
@@ -1309,14 +1309,14 @@ impl Lab {
             max_pause: Duration::from_hours(6),
             trial_timeout: Duration::from_mins(10),
         };
-        let opened = Utc::now() - chrono::Duration::hours(1);
+        let opened = Timestamp::now() - jiff::SignedDuration::from_hours(1);
         self.backend
             .breaker_block(domain, &rules, opened)
             .await
             .unwrap();
     }
 
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.pool.clock().now()
     }
 

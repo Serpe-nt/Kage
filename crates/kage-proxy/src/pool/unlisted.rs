@@ -9,7 +9,7 @@
 //! neither: its row goes over to the new provider and keeps its id, and with
 //! it its persona ([`Pool::to_carry_over`]).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{Proxy, ProxyProviderKind, ProxyState};
 use kage_core::ids::ProxyId;
 
@@ -233,7 +233,7 @@ impl Pool {
     pub(super) async fn end_former_replacements(
         &self,
         live: &[Proxy],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<ProxyId>, PoolError> {
         let mut ended = Vec::new();
         for proxy in live

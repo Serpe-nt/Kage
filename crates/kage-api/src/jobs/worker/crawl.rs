@@ -26,7 +26,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{EntryOutcome, NavigationErrorCode, PageResult};
 use kage_core::domain::{
     Attempt, FrontierEntry, FrontierSource, FrontierState, JobItem, JobItemState, JobState, Level,
@@ -516,11 +516,11 @@ struct Crawl {
     unsaved: Vec<EntryId>,
     /// The stored identity of every entry, by position: its id and when
     /// the crawl came to know it.
-    known: Vec<(FrontierId, DateTime<Utc>)>,
+    known: Vec<(FrontierId, Timestamp)>,
     /// The item of every page that was asked for.
     items: HashMap<EntryId, JobItemId>,
     /// When each page was read.
-    read_at: HashMap<EntryId, DateTime<Utc>>,
+    read_at: HashMap<EntryId, Timestamp>,
     kept: Kept,
     /// Pages whose item goes into the scheduler again: what was deferred,
     /// and what was under way when the crawl changed hands.
@@ -954,8 +954,8 @@ impl Crawl {
     /// When the first page that waits by itself may be sent, on a site
     /// that is not held otherwise, or only because its key's day is spent
     /// (F268), and what it waits for.
-    fn alone_until(&self, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &str)> {
-        let mut first: Option<(DateTime<Utc>, &str)> = None;
+    fn alone_until(&self, now: Timestamp) -> Option<(Timestamp, &str)> {
+        let mut first: Option<(Timestamp, &str)> = None;
         for (site, queue) in &self.again {
             let items = queue.iter().map(|(item, _)| item);
             let next = match self.held.get(site) {
@@ -1294,7 +1294,7 @@ impl Crawl {
         &mut self,
         runner: &Runner,
         set: &mut JoinSet<Back>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<bool>, WorkError> {
         let mut sites: Vec<String> = self.again.keys().cloned().collect();
         for site in self.frontier.sites_waiting() {
@@ -1393,7 +1393,7 @@ impl Crawl {
         &mut self,
         runner: &Runner,
         set: &mut JoinSet<Back>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, WorkError> {
         let waiting: Vec<(String, String)> = self
             .kept
@@ -1910,7 +1910,7 @@ impl Crawl {
         runner: &Runner,
         item: &JobItem,
         landed: Landed<'_>,
-        wait: Option<(DateTime<Utc>, &str)>,
+        wait: Option<(Timestamp, &str)>,
     ) -> Result<Vec<Attempt>, WorkError> {
         let attempts = runner.work.attempts_of(item.request_id).await?;
         if tried_in_a_browser(&attempts) {
@@ -2431,7 +2431,7 @@ impl Runner {
             let wake = if starved {
                 STARVED
             } else if let Some((until, _)) = next {
-                (until - now).to_std().unwrap_or(Duration::ZERO)
+                kage_core::duration::between(now, until)
             } else if set.is_empty() {
                 // Something is left and nothing holds it: looked at again
                 // at once, never slept on.
@@ -2485,7 +2485,7 @@ fn in_place<'a>(
 fn next_to_send(
     queue: &VecDeque<(JobItem, EntryId)>,
     alone: &Alone,
-    now: DateTime<Utc>,
+    now: Timestamp,
     free: impl Fn(&JobItem, EntryId) -> bool,
 ) -> Option<usize> {
     queue
@@ -2497,7 +2497,7 @@ fn next_to_send(
 mod tests {
     use std::cell::Cell;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_browser::contract::{EXAMPLES_JSON, PageResult};
     use kage_core::domain::{FrontierEntry, FrontierSource, FrontierState};
     use kage_core::ids::{FrontierId, JobId, JobItemId};
@@ -2624,7 +2624,7 @@ mod tests {
     fn a_page_to_send_again_waits_for_its_own_place_only() {
         use kage_core::domain::{JobItem, JobItemState};
         use std::collections::{HashMap, VecDeque};
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         let item = |seq: u64, not_before| JobItem {
             id: JobItemId::new(),
             job_id: JobId::new(),
@@ -2644,7 +2644,7 @@ mod tests {
         };
         // Entries 0 and 1 are read in place 0, entries 2 and 3 in place 1.
         let place = |entry: usize| entry / 2;
-        let later = Some(noon + chrono::Duration::minutes(10));
+        let later = Some(noon + jiff::SignedDuration::from_mins(10));
         let waiting = item(1, later);
         let mut alone = HashMap::new();
         alone.insert(
@@ -2671,7 +2671,7 @@ mod tests {
             next_to_send(
                 &queue,
                 &alone,
-                noon + chrono::Duration::minutes(11),
+                noon + jiff::SignedDuration::from_mins(11),
                 free(&[0])
             ),
             Some(0)
@@ -2745,7 +2745,7 @@ mod tests {
     }
 
     fn row() -> FrontierEntry {
-        let at = Utc.with_ymd_and_hms(2026, 10, 12, 9, 0, 0).unwrap();
+        let at = "2026-10-12T09:00:00Z".parse::<Timestamp>().unwrap();
         FrontierEntry {
             id: FrontierId::new(),
             job_id: JobId::new(),

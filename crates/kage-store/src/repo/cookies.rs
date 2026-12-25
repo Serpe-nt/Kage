@@ -5,7 +5,8 @@
 
 use std::net::Ipv6Addr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{CookieChange, CookieSameSite, HeldCookie, HttpCookie, OfferedCookie};
 use kage_core::ids::{PersonaId, ProxyId};
 use sqlx::PgConnection;
@@ -51,7 +52,9 @@ async fn insert_changes(
                 let state = of(change);
                 (
                     state.map(|state| state.value.as_str()),
-                    state.and_then(|state| state.expires_at),
+                    state
+                        .and_then(|state| state.expires_at)
+                        .map(Timestamp::to_sqlx),
                 )
             })
             .unzip()
@@ -107,9 +110,9 @@ struct CookieRow {
     secure: bool,
     http_only: bool,
     same_site: Option<String>,
-    expires_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    last_used_at: DateTime<Utc>,
+    expires_at: Option<jiff_sqlx::Timestamp>,
+    created_at: Timestamp,
+    last_used_at: Timestamp,
 }
 
 impl TryFrom<CookieRow> for HttpCookie {
@@ -125,7 +128,7 @@ impl TryFrom<CookieRow> for HttpCookie {
             secure: row.secure,
             http_only: row.http_only,
             same_site: parse_opt(("http_cookies", "same_site"), row.same_site.as_deref())?,
-            expires_at: row.expires_at,
+            expires_at: row.expires_at.map(jiff_sqlx::Timestamp::to_jiff),
             created_at: row.created_at,
             last_used_at: row.last_used_at,
         })
@@ -169,9 +172,9 @@ pub struct JarCookie {
     /// `SameSite`, as set.
     pub same_site: Option<CookieSameSite>,
     /// When it expires; `None` for a session cookie.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// When a request last carried it.
-    pub last_used_at: DateTime<Utc>,
+    pub last_used_at: Timestamp,
 }
 
 struct JarCookieRow {
@@ -186,8 +189,8 @@ struct JarCookieRow {
     secure: bool,
     http_only: bool,
     same_site: Option<String>,
-    expires_at: Option<DateTime<Utc>>,
-    last_used_at: DateTime<Utc>,
+    expires_at: Option<jiff_sqlx::Timestamp>,
+    last_used_at: Timestamp,
 }
 
 impl TryFrom<JarCookieRow> for JarCookie {
@@ -206,7 +209,7 @@ impl TryFrom<JarCookieRow> for JarCookie {
             secure: row.secure,
             http_only: row.http_only,
             same_site: parse_opt(("http_cookies", "same_site"), row.same_site.as_deref())?,
-            expires_at: row.expires_at,
+            expires_at: row.expires_at.map(jiff_sqlx::Timestamp::to_jiff),
             last_used_at: row.last_used_at,
         })
     }
@@ -294,13 +297,13 @@ impl HttpCookieRepo<'_> {
             secure: row.secure,
             held: row.held_value.map(|value| HeldCookie {
                 value,
-                expires_at: row.held_expires_at,
+                expires_at: row.held_expires_at.map(jiff_sqlx::Timestamp::to_jiff),
             }),
             offered: row.offered.then(|| match row.offered_value {
                 Some(value) => OfferedCookie::Cookie {
                     state: HeldCookie {
                         value,
-                        expires_at: row.offered_expires_at,
+                        expires_at: row.offered_expires_at.map(jiff_sqlx::Timestamp::to_jiff),
                     },
                     secure: row.offered_secure.unwrap_or_default(),
                 },
@@ -388,9 +391,9 @@ impl HttpCookieRepo<'_> {
                 cookie
                     .same_site
                     .map(|same_site| same_site.as_str().to_owned()),
-                cookie.expires_at,
-                cookie.created_at,
-                cookie.last_used_at,
+                cookie.expires_at.map(Timestamp::to_sqlx),
+                cookie.created_at.to_sqlx(),
+                cookie.last_used_at.to_sqlx(),
                 i32::try_from(ordinal).map_err(|_| StoreError::OutOfRange {
                     table: "http_cookies",
                     column: "ordinal",

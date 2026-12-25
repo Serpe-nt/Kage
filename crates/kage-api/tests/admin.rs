@@ -899,20 +899,23 @@ async fn the_audit_trail_is_swept_past_its_retention() {
     };
     let written = count().await;
     assert!(written >= 2, "{written}");
-    let (oldest, newest): (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) =
+    let (oldest, newest): (jiff_sqlx::Timestamp, jiff_sqlx::Timestamp) =
         sqlx::query_as("SELECT min(at), max(at) FROM audit_events")
             .fetch_one(api.lab.db.store.pool())
             .await
             .unwrap();
 
+    let (oldest, newest) = (oldest.to_jiff(), newest.to_jiff());
+
     // Within the retention nothing goes: the oldest event is exactly
     // `server.audit_retention_days` old, which is not older.
-    let edge = oldest + chrono::Duration::days(30);
+    let edge = oldest + jiff::SignedDuration::from_hours(30 * 24);
     assert_eq!(kage_api::sweep_audit(&api.state, edge).await.unwrap(), 0);
     assert_eq!(count().await, written);
 
     // Past it, every event older than the retention goes (F227).
-    let past = newest + chrono::Duration::days(30) + chrono::Duration::milliseconds(1);
+    let past =
+        newest + jiff::SignedDuration::from_hours(30 * 24) + jiff::SignedDuration::from_millis(1);
     let swept = kage_api::sweep_audit(&api.state, past).await.unwrap();
     assert_eq!(swept, u64::try_from(written).unwrap());
     assert_eq!(count().await, 0);

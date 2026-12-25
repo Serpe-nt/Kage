@@ -13,7 +13,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{
     Declaration, GeoRecord, Proxy, ProxyProviderKind, ProxyScheme, ProxyState,
@@ -137,7 +137,7 @@ impl Pool {
         &self,
         provider_ref: String,
         declared: Option<&Declaration>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), PoolError> {
         let country = declared.map(|declared| declared.country);
         let id = ProxyId::new();
@@ -208,7 +208,7 @@ impl Pool {
         id: ProxyId,
         ip: IpAddr,
         lookup: GeoLookup,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Option<Proxy>, PoolError> {
         let is_host = self
             .store

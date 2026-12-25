@@ -20,12 +20,13 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::domain::{BreakerState, DomainBreaker, same_moment};
+use crate::duration::after;
 
 /// The window blocks are counted in.
-const WINDOW: chrono::Duration = chrono::Duration::hours(1);
+const WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// When a breaker opens and for how long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,7 @@ pub enum Admission {
     Paused {
         /// When to ask again: the end of the pause, or of the wait for the
         /// trial that is under way. `None` for a pause without an end.
-        until: Option<DateTime<Utc>>,
+        until: Option<Timestamp>,
     },
 }
 
@@ -64,24 +65,20 @@ pub enum BreakerChange {
     /// The breaker opened: the domain is paused until then.
     Opened {
         /// End of the pause.
-        until: DateTime<Utc>,
+        until: Timestamp,
     },
     /// The breaker closed: the domain answers again.
     Closed,
 }
 
-fn chrono_of(duration: Duration) -> chrono::Duration {
-    chrono::Duration::from_std(duration).unwrap_or(chrono::Duration::MAX)
-}
-
 impl DomainBreaker {
     /// Whether the pause is over while the breaker is still stored open.
-    fn half_open(&self, now: DateTime<Utc>) -> bool {
+    fn half_open(&self, now: Timestamp) -> bool {
         self.state == BreakerState::Open && !self.is_open(now)
     }
 
     /// What the breaker says to a request at `now`.
-    pub fn admission(&self, now: DateTime<Utc>, rules: &BreakerRules) -> Admission {
+    pub fn admission(&self, now: Timestamp, rules: &BreakerRules) -> Admission {
         if self.state == BreakerState::Closed {
             return Admission::Flow;
         }
@@ -92,7 +89,7 @@ impl DomainBreaker {
         }
         let trial_ends = self
             .trial_started_at
-            .and_then(|started| started.checked_add_signed(chrono_of(rules.trial_timeout)));
+            .and_then(|started| started.checked_add(rules.trial_timeout).ok());
         match trial_ends {
             Some(ends) if ends > now => Admission::Paused { until: Some(ends) },
             _ => Admission::Trial,
@@ -100,7 +97,7 @@ impl DomainBreaker {
     }
 
     /// Notes that the trial request left at `now`.
-    pub fn begin_trial(&mut self, now: DateTime<Utc>) {
+    pub fn begin_trial(&mut self, now: Timestamp) {
         self.trial_started_at = Some(now);
         self.updated_at = now;
     }
@@ -108,7 +105,7 @@ impl DomainBreaker {
     /// Makes the request that leaves at `now` the trial when the breaker
     /// lets one through, and says what the breaker says to it: `Paused` when
     /// another request took the trial first.
-    pub fn take_trial(&mut self, now: DateTime<Utc>, rules: &BreakerRules) -> Admission {
+    pub fn take_trial(&mut self, now: Timestamp, rules: &BreakerRules) -> Admission {
         let admission = self.admission(now, rules);
         if admission == Admission::Trial {
             self.begin_trial(now);
@@ -127,10 +124,8 @@ impl DomainBreaker {
         doubled.min(rules.max_pause)
     }
 
-    fn open(&mut self, now: DateTime<Utc>, rules: &BreakerRules) -> BreakerChange {
-        let until = now
-            .checked_add_signed(chrono_of(self.next_pause(rules)))
-            .unwrap_or(DateTime::<Utc>::MAX_UTC);
+    fn open(&mut self, now: Timestamp, rules: &BreakerRules) -> BreakerChange {
+        let until = after(now, self.next_pause(rules));
         self.state = BreakerState::Open;
         self.paused_until = Some(until);
         self.trips = self.trips.saturating_add(1);
@@ -140,7 +135,7 @@ impl DomainBreaker {
     }
 
     /// Counts one blocked attempt at `now`.
-    pub fn record_block(&mut self, now: DateTime<Utc>, rules: &BreakerRules) -> BreakerChange {
+    pub fn record_block(&mut self, now: Timestamp, rules: &BreakerRules) -> BreakerChange {
         if self.half_open(now) {
             // The trial, or an attempt that left before the pause and came
             // back after it: the site still turns the pool away.
@@ -155,7 +150,7 @@ impl DomainBreaker {
         }
         let window_over = self
             .window_started_at
-            .is_none_or(|started| now.signed_duration_since(started) >= WINDOW);
+            .is_none_or(|started| now.duration_since(started) >= WINDOW);
         if window_over {
             self.window_started_at = Some(now);
             self.block_count_1h = 0;
@@ -169,7 +164,7 @@ impl DomainBreaker {
     }
 
     /// Notes one attempt that the site answered well at `now`.
-    pub fn record_success(&mut self, now: DateTime<Utc>) -> BreakerChange {
+    pub fn record_success(&mut self, now: Timestamp) -> BreakerChange {
         if self.half_open(now) {
             *self = Self::closed(std::mem::take(&mut self.domain), now);
             return BreakerChange::Closed;
@@ -186,7 +181,7 @@ impl DomainBreaker {
     /// trial's timeout; the pause and the counts stay as they are. A trial
     /// that began at another time is another request's, let through once this
     /// one's time was up, and stays (F440).
-    pub fn release_trial(&mut self, began: DateTime<Utc>, now: DateTime<Utc>) {
+    pub fn release_trial(&mut self, began: Timestamp, now: Timestamp) {
         if self
             .trial_started_at
             .is_some_and(|started| same_moment(started, began))
@@ -201,7 +196,7 @@ impl DomainBreaker {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use jiff::Timestamp;
 
     use super::{Admission, BreakerChange, BreakerRules};
     use crate::domain::{BreakerState, DomainBreaker};
@@ -215,12 +210,12 @@ mod tests {
         }
     }
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 10, 9, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        "2026-10-10T09:00:00Z".parse::<Timestamp>().unwrap()
     }
 
-    fn minutes(count: i64) -> chrono::Duration {
-        chrono::Duration::minutes(count)
+    fn minutes(count: i64) -> jiff::SignedDuration {
+        jiff::SignedDuration::from_mins(count)
     }
 
     /// A breaker that just opened for the first time at `start()`.
@@ -297,7 +292,7 @@ mod tests {
         for _ in 0..4 {
             breaker.record_block(start(), &rules);
         }
-        let just_inside = start() + minutes(60) - chrono::Duration::seconds(1);
+        let just_inside = start() + minutes(60) - jiff::SignedDuration::from_secs(1);
         assert!(matches!(
             breaker.record_block(just_inside, &rules),
             BreakerChange::Opened { .. }
@@ -325,7 +320,7 @@ mod tests {
         let over = start() + minutes(30);
 
         assert_eq!(
-            breaker.admission(over - chrono::Duration::seconds(1), &rules),
+            breaker.admission(over - jiff::SignedDuration::from_secs(1), &rules),
             Admission::Paused { until: Some(over) }
         );
         assert_eq!(breaker.admission(over, &rules), Admission::Trial);
@@ -389,7 +384,7 @@ mod tests {
         assert_eq!(breaker, held);
 
         // Its own, as a store gives it back: whole microseconds.
-        let exact = second + chrono::Duration::nanoseconds(789);
+        let exact = second + jiff::SignedDuration::from_nanos(789);
         breaker.release_trial(exact, second + minutes(1));
         assert_eq!(breaker.trial_started_at, None);
     }

@@ -1,7 +1,7 @@
 //! Who a site's scout is, and what keeps it from reading the site (spec
 //! §14, §25). The rules of the choice are [`crate::scout`]'s.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{Exit, Level};
 use kage_core::ids::PersonaId;
 use kage_core::policy::EffectivePolicy;
@@ -95,11 +95,8 @@ impl Pipeline {
     /// The moment after which a persona that read a site is its reader
     /// and may not scout it (`egress.scout_quarantine`): one that read it
     /// that long ago or longer may.
-    pub(super) fn lately(&self) -> DateTime<Utc> {
-        chrono::Duration::from_std(self.scouts.quarantine)
-            .ok()
-            .and_then(|quarantine| self.now().checked_sub_signed(quarantine))
-            .unwrap_or(DateTime::<Utc>::MIN_UTC)
+    pub(super) fn lately(&self) -> Timestamp {
+        kage_core::duration::before(self.now(), self.scouts.quarantine)
     }
 
     /// The scout of a site, when it has one: the persona that reads none
@@ -168,7 +165,7 @@ impl Pipeline {
         &self,
         scout: PersonaId,
         url: &Url,
-    ) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+    ) -> Result<Option<Timestamp>, SchedulerError> {
         let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
             return Ok(None);
         };

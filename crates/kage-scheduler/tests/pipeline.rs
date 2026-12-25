@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::{
     DEFAULT_DOMAINS, World, blocked, id, ok, page_with, persona, server_error, timed_out, unopened,
 };
+use jiff::SignedDuration;
 use kage_core::alert::AlertKind;
 use kage_core::domain::{BreakerState, Exit, Level, Render};
 use kage_core::ids::{ProxyId, RequestId};
@@ -47,8 +47,8 @@ fn at(level: Level, url: &str) -> FetchOrder {
     FetchOrder { level, ..get(url) }
 }
 
-fn span(duration: Duration) -> Span {
-    Span::from_std(duration).unwrap()
+fn span(duration: Duration) -> SignedDuration {
+    SignedDuration::try_from(duration).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -88,7 +88,7 @@ async fn a_page_is_fetched_by_one_persona_and_everything_about_it_is_stored() {
     assert_eq!(attempt.status, Some(200));
     assert_eq!(
         attempt.finished_at - attempt.started_at,
-        Span::milliseconds(800)
+        SignedDuration::from_millis(800)
     );
     // The seed of the attempt is the persona's, the request's and the
     // attempt's number: stored, so the attempt can be replayed.
@@ -217,8 +217,8 @@ async fn three_blocked_attempts_are_made_by_three_personas() {
     let seen = world.script.seen();
     for (before, after) in report.attempts.iter().zip(&seen[1..]) {
         let pause = after.at - before.finished_at;
-        assert!(pause >= Span::milliseconds(1600), "{pause}");
-        assert!(pause < Span::minutes(5), "{pause}");
+        assert!(pause >= SignedDuration::from_millis(1600), "{pause}");
+        assert!(pause < SignedDuration::from_mins(5), "{pause}");
     }
     // The pause counts as time the request waited.
     assert!(report.pacing.waited >= Duration::from_millis(3200));
@@ -324,7 +324,7 @@ async fn each_level_is_one_path_and_a_block_never_moves_a_request_up() {
     let personas = world.script.personas();
     assert_eq!(personas.iter().collect::<BTreeSet<_>>().len(), 3);
     let pause = seen[1].at - report.attempts[0].finished_at;
-    assert!(pause >= Span::milliseconds(1600), "{pause}");
+    assert!(pause >= SignedDuration::from_millis(1600), "{pause}");
     // Each blocked persona answers for its block at once.
     for persona in &personas[..2] {
         let state = world
@@ -451,7 +451,7 @@ async fn a_level_zero_failure_is_tried_again_from_the_same_exit_after_a_pause() 
             .all(|attempt| attempt.exit == Some(Exit::Pool) && attempt.persona_id.is_none())
     );
     let pause = seen[1].at - report.attempts[0].finished_at;
-    assert!(pause >= Span::milliseconds(1600), "{pause}");
+    assert!(pause >= SignedDuration::from_millis(1600), "{pause}");
     // The scout itself read nothing.
     assert!(world.script.seen().is_empty());
     world.shut_down().await;
@@ -603,9 +603,8 @@ async fn a_cooldown_is_the_policys_scaled_by_how_sure_the_signature_is() {
             .backend
             .domain_state(attempt.persona_id.unwrap(), &domain)
             .unwrap();
-        let cooldown = (state.cooldown_until.unwrap() - attempt.finished_at)
-            .to_std()
-            .unwrap();
+        let cooldown =
+            Duration::try_from(state.cooldown_until.unwrap() - attempt.finished_at).unwrap();
         // The scaled cooldown, moved by at most a tenth either way so that
         // personas blocked together do not come back together.
         assert!(
@@ -650,11 +649,11 @@ async fn server_errors_in_a_row_pause_the_domain_and_cool_nobody() {
     // The first retries come after their own pause; the third error in a
     // row leaves the site alone for half a minute.
     let pause = seen[3].at - report.attempts[2].finished_at;
-    assert!(pause >= Span::seconds(30), "{pause}");
-    assert!(pause < Span::seconds(60), "{pause}");
+    assert!(pause >= SignedDuration::from_secs(30), "{pause}");
+    assert!(pause < SignedDuration::from_secs(60), "{pause}");
     for pair in [(0, 1), (1, 2)] {
         let pause = seen[pair.1].at - report.attempts[pair.0].finished_at;
-        assert!(pause < Span::seconds(30), "{pause}");
+        assert!(pause < SignedDuration::from_secs(30), "{pause}");
     }
     // A server error says nothing about a persona or about bot defences.
     for persona in &personas {
@@ -676,7 +675,7 @@ async fn server_errors_in_a_row_pause_the_domain_and_cool_nobody() {
         .await
         .unwrap();
     assert_eq!(elsewhere.outcome, Outcome::Ok);
-    assert!(elsewhere.attempts[0].started_at - failed_at < Span::seconds(30));
+    assert!(elsewhere.attempts[0].started_at - failed_at < SignedDuration::from_secs(30));
 
     let again = world
         .pipeline
@@ -685,8 +684,8 @@ async fn server_errors_in_a_row_pause_the_domain_and_cool_nobody() {
         .unwrap();
     assert_eq!(again.outcome, Outcome::Ok);
     let waited = again.attempts[0].started_at - failed_at;
-    assert!(waited >= Span::seconds(60), "{waited}");
-    assert!(waited < Span::seconds(120), "{waited}");
+    assert!(waited >= SignedDuration::from_secs(60), "{waited}");
+    assert!(waited < SignedDuration::from_secs(120), "{waited}");
 
     // An answer ended the row: the site is asked again without a pause.
     let answered_at = again.attempts[0].finished_at;
@@ -695,7 +694,7 @@ async fn server_errors_in_a_row_pause_the_domain_and_cool_nobody() {
         .fetch(browser("https://down.example/c"))
         .await
         .unwrap();
-    assert!(after.attempts[0].started_at - answered_at < Span::seconds(30));
+    assert!(after.attempts[0].started_at - answered_at < SignedDuration::from_secs(30));
     world.shut_down().await;
 }
 
@@ -793,7 +792,10 @@ async fn a_domain_that_blocks_is_paused_and_one_trial_decides_whether_it_stays_p
     let breaker = world.backend.breaker("wall.example").unwrap();
     assert_eq!(breaker.state, BreakerState::Open);
     assert_eq!(breaker.trips, 1);
-    assert_eq!(breaker.paused_until, Some(opened_at + Span::minutes(30)));
+    assert_eq!(
+        breaker.paused_until,
+        Some(opened_at + SignedDuration::from_mins(30))
+    );
     assert_eq!(world.alerts.kinds(), [AlertKind::DomainPaused]);
     let alert = &world.alerts.alerts()[0];
     assert_eq!(alert.details["domain"], "wall.example");
@@ -835,7 +837,7 @@ async fn a_domain_that_blocks_is_paused_and_one_trial_decides_whether_it_stays_p
     assert_eq!(breaker.trips, 2);
     assert_eq!(
         breaker.paused_until,
-        Some(trial.attempts[0].finished_at + Span::hours(1))
+        Some(trial.attempts[0].finished_at + SignedDuration::from_hours(1))
     );
     assert_eq!(trial.retry_at, breaker.paused_until);
     assert_eq!(world.alerts.kinds(), [AlertKind::DomainPaused; 2]);
@@ -936,13 +938,14 @@ async fn a_synchronous_fetch_that_outlasts_its_wall_time_runs_on() {
 async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
     let rules = "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n";
     let page = || at(Level::Human, "https://shop.example/a");
-    let cooling = |world: &World, first: Span| {
+    let cooling = |world: &World, first: SignedDuration| {
         let back = world.now() + first;
         for number in 0..3 {
             world
                 .backend
                 .with_domain_state(id(number), "shop.example", |state| {
-                    state.cooldown_until = Some(back + Span::hours(i64::from(number)));
+                    state.cooldown_until =
+                        Some(back + SignedDuration::from_hours(i64::from(number)));
                 });
         }
         back
@@ -963,7 +966,7 @@ async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
 
     // Everyone cools until just after the wall time.
     let mut world = World::new(3, rules);
-    let back = cooling(&world, Span::seconds(181));
+    let back = cooling(&world, SignedDuration::from_secs(181));
     assert_eq!(refused(&world).await, Some(back));
     world.shut_down().await;
 
@@ -972,7 +975,7 @@ async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
     let chosen = world.now();
     let scout = world.backend.set_scout("shop.example", id(3), chosen).await;
     scout.unwrap();
-    let back = cooling(&world, Span::seconds(181));
+    let back = cooling(&world, SignedDuration::from_secs(181));
     assert_eq!(refused(&world).await, Some(back));
     world.shut_down().await;
 
@@ -997,7 +1000,7 @@ async fn a_synchronous_fetch_nobody_may_read_for_in_time_is_refused_at_once() {
         3,
         "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
     );
-    let back = cooling(&world, Span::seconds(178));
+    let back = cooling(&world, SignedDuration::from_secs(178));
     let answer = world.pipeline.fetch_sync(page()).await.unwrap();
     let Synchronous::Finished(report) = answer else {
         panic!("it is read within the wall time: {answer:?}");
@@ -1016,7 +1019,7 @@ async fn a_retry_nobody_may_make_in_time_is_not_refused_at_once() {
         2,
         "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
     );
-    let back = world.now() + Span::minutes(5);
+    let back = world.now() + SignedDuration::from_mins(5);
     world
         .backend
         .with_domain_state(id(1), "shop.example", |state| {
@@ -1048,7 +1051,7 @@ async fn a_jobs_page_nobody_may_read_yet_waits_as_before() {
         2,
         "defaults: { pacing: fast, active_hours: ignore }\ndomains: {}\n",
     );
-    let back = world.now() + Span::minutes(30);
+    let back = world.now() + SignedDuration::from_mins(30);
     for number in 0..2 {
         world
             .backend
@@ -1110,12 +1113,12 @@ async fn the_persona_of_a_session_is_never_replaced() {
 #[tokio::test(start_paused = true)]
 async fn a_request_can_ask_to_be_refused_instead_of_waiting() {
     let mut world = World::new(3, DEFAULT_DOMAINS);
-    let back_at = world.now() + Span::hours(2);
+    let back_at = world.now() + SignedDuration::from_hours(2);
     for number in 0..3 {
         world
             .backend
             .with_domain_state(id(number), "shop.example", |state| {
-                state.cooldown_until = Some(back_at + Span::minutes(i64::from(number)));
+                state.cooldown_until = Some(back_at + SignedDuration::from_mins(i64::from(number)));
             });
     }
 
@@ -1332,7 +1335,7 @@ async fn synchronous_fetches_that_wait_together_keep_to_the_domains_concurrency(
     for pair in seen.windows(2) {
         // The gap at the reader's own pace: 0.8 to 1.25 of 2 s.
         assert!(
-            pair[1].at - pair[0].at >= Span::milliseconds(1600),
+            pair[1].at - pair[0].at >= SignedDuration::from_millis(1600),
             "{} then {}",
             pair[0].at,
             pair[1].at
@@ -1379,7 +1382,7 @@ async fn a_proxy_that_fails_is_the_proxys_failure_and_never_the_sites() {
     let reader = world.script.seen().last().unwrap().job.persona.id;
     assert_ne!(reader, dead);
     assert!(
-        world.now() - asked < Span::seconds(5),
+        world.now() - asked < SignedDuration::from_secs(5),
         "waited {}",
         world.now() - asked
     );
@@ -1409,7 +1412,7 @@ async fn a_proxy_that_fails_is_the_proxys_failure_and_never_the_sites() {
         .fetch(sync_page("https://one.example/next"))
         .await
         .unwrap();
-    assert!(world.now() - asked >= Span::seconds(25));
+    assert!(world.now() - asked >= SignedDuration::from_secs(25));
     world.shut_down().await;
 }
 
@@ -1606,7 +1609,7 @@ async fn a_flows_later_site_is_booked_its_own_timeouts() {
     assert_eq!(shop.outcome, Outcome::Ok);
     let shop_at = world.script.seen().last().unwrap().at;
     assert!(
-        shop_at - paused_at < Span::seconds(30),
+        shop_at - paused_at < SignedDuration::from_secs(30),
         "{shop_at} {paused_at}"
     );
     // The next flow to the later site waits for the end of its pause.
@@ -1614,7 +1617,7 @@ async fn a_flows_later_site_is_booked_its_own_timeouts() {
     assert_eq!(onward.outcome, Outcome::Ok);
     let onward_at = world.script.seen().last().unwrap().at;
     assert!(
-        onward_at - paused_at >= Span::seconds(29),
+        onward_at - paused_at >= SignedDuration::from_secs(29),
         "{onward_at} {paused_at}"
     );
     world.shut_down().await;
@@ -1697,7 +1700,7 @@ async fn a_later_site_a_click_led_to_is_booked_its_own_timeouts() {
     assert_eq!(shop.outcome, Outcome::Ok);
     let shop_at = world.script.seen().last().unwrap().at;
     assert!(
-        shop_at - paused_at < Span::seconds(30),
+        shop_at - paused_at < SignedDuration::from_secs(30),
         "the shop waited: {shop_at} {paused_at}"
     );
     // The later site's next page waits for the end of its pause.
@@ -1709,7 +1712,7 @@ async fn a_later_site_a_click_led_to_is_booked_its_own_timeouts() {
     assert_eq!(later.outcome, Outcome::Ok);
     let later_at = world.script.seen().last().unwrap().at;
     assert!(
-        later_at - paused_at >= Span::seconds(29),
+        later_at - paused_at >= SignedDuration::from_secs(29),
         "{later_at} {paused_at}"
     );
     world.shut_down().await;
@@ -1731,9 +1734,15 @@ async fn a_page_that_is_itself_a_server_error_is_its_own_sites_though_its_click_
     }
     let paused_at = world.now();
     let later = next_page_waited(&mut world, "pay.example", paused_at).await;
-    assert!(later < Span::seconds(30), "the later site waited: {later}");
+    assert!(
+        later < SignedDuration::from_secs(30),
+        "the later site waited: {later}"
+    );
     let shop = next_page_waited(&mut world, "shop.example", paused_at).await;
-    assert!(shop >= Span::seconds(29), "the shop did not wait: {shop}");
+    assert!(
+        shop >= SignedDuration::from_secs(29),
+        "the shop did not wait: {shop}"
+    );
     world.shut_down().await;
 }
 
@@ -1753,10 +1762,13 @@ async fn a_goto_that_failed_behind_a_failed_page_is_the_later_sites() {
     }
     let paused_at = world.now();
     let shop = next_page_waited(&mut world, "shop.example", paused_at).await;
-    assert!(shop < Span::seconds(30), "the shop waited: {shop}");
+    assert!(
+        shop < SignedDuration::from_secs(30),
+        "the shop waited: {shop}"
+    );
     let later = next_page_waited(&mut world, "pay.example", paused_at).await;
     assert!(
-        later >= Span::seconds(29),
+        later >= SignedDuration::from_secs(29),
         "the later site did not wait: {later}"
     );
     world.shut_down().await;
@@ -1815,11 +1827,7 @@ fn redirect_to_a_later_site_timed_out() -> AttemptOutput {
 }
 
 /// When `site`'s next page went after `since`, fetched on its own.
-async fn next_page_waited(
-    world: &mut World,
-    site: &str,
-    since: chrono::DateTime<chrono::Utc>,
-) -> Span {
+async fn next_page_waited(world: &mut World, site: &str, since: jiff::Timestamp) -> SignedDuration {
     let report = world
         .pipeline
         .fetch(browser(&format!("https://{site}/page")))
@@ -1845,11 +1853,14 @@ async fn a_later_site_a_redirect_led_to_is_booked_its_own_timeouts() {
     let paused_at = world.now();
     for site in ["shop.example", "hop.example"] {
         let waited = next_page_waited(&mut world, site, paused_at).await;
-        assert!(waited < Span::seconds(30), "{site} waited {waited}");
+        assert!(
+            waited < SignedDuration::from_secs(30),
+            "{site} waited {waited}"
+        );
     }
     let waited = next_page_waited(&mut world, "pay.example", paused_at).await;
     assert!(
-        waited >= Span::seconds(29),
+        waited >= SignedDuration::from_secs(29),
         "the later site waited {waited}"
     );
     world.shut_down().await;
@@ -1904,11 +1915,14 @@ async fn a_shown_pages_own_server_error_is_its_site_wherever_it_sent_the_tab() {
     let paused_at = world.now();
     for site in ["shop.example", "silent.example"] {
         let waited = next_page_waited(&mut world, site, paused_at).await;
-        assert!(waited < Span::seconds(30), "{site} waited {waited}");
+        assert!(
+            waited < SignedDuration::from_secs(30),
+            "{site} waited {waited}"
+        );
     }
     let waited = next_page_waited(&mut world, "pay.example", paused_at).await;
     assert!(
-        waited >= Span::seconds(29),
+        waited >= SignedDuration::from_secs(29),
         "the erring site waited {waited}"
     );
     world.shut_down().await;
@@ -1946,13 +1960,13 @@ async fn a_failed_navigation_to_a_later_site_is_that_sites_as_a_timeout_is() {
         for site in ["shop.example", "hop.example"] {
             let waited = next_page_waited(&mut world, site, paused_at).await;
             assert!(
-                waited < Span::seconds(30),
+                waited < SignedDuration::from_secs(30),
                 "{reason}: {site} waited {waited}"
             );
         }
         let waited = next_page_waited(&mut world, "pay.example", paused_at).await;
         assert!(
-            waited >= Span::seconds(29),
+            waited >= SignedDuration::from_secs(29),
             "{reason}: the later site waited {waited}"
         );
         world.shut_down().await;
@@ -1977,11 +1991,14 @@ async fn an_unanswered_address_that_names_no_site_leaves_the_page_its_own() {
     let paused_at = world.now();
     for site in ["shop.example", "hop.example"] {
         let waited = next_page_waited(&mut world, site, paused_at).await;
-        assert!(waited < Span::seconds(30), "{site} waited {waited}");
+        assert!(
+            waited < SignedDuration::from_secs(30),
+            "{site} waited {waited}"
+        );
     }
     let waited = next_page_waited(&mut world, "pay.example", paused_at).await;
     assert!(
-        waited >= Span::seconds(29),
+        waited >= SignedDuration::from_secs(29),
         "the shown page's site waited {waited}"
     );
     world.shut_down().await;
@@ -2070,7 +2087,7 @@ async fn an_attempt_a_busy_context_refused_is_no_page_and_spends_no_retry() {
     // Waited for once, after the fourth refusal only.
     assert_eq!(world.script.settled(), [persona]);
     assert!(
-        next.attempts[0].started_at - ended >= Span::seconds(90),
+        next.attempts[0].started_at - ended >= SignedDuration::from_secs(90),
         "{:?}",
         next.attempts[0].started_at - ended
     );

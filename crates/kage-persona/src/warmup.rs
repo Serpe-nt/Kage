@@ -33,7 +33,7 @@
 //! `personas.warmup.min_visits` visits or `personas.warmup.max_wait`,
 //! whichever is first, and makes the rest of its plan afterwards.
 
-use chrono::Duration;
+use jiff::SignedDuration;
 use kage_browser::Navigation;
 use kage_browser::contract::{
     BehaviorMode, BehaviorOptions, CaptureOptions, ConsentOptions, DwellMode, NavigateRequest,
@@ -210,7 +210,7 @@ impl PersonaManager {
                 Err(error) => {
                     tracing::warn!(persona = %persona.id, %error, "a warm-up visit could not be made");
                     if matches!(&error, PersonaError::Browser(error) if error.is_invalid_request())
-                        && let Ok(gap) = Duration::from_std(config.gap.median.get())
+                        && let Ok(gap) = SignedDuration::try_from(config.gap.median.get())
                     {
                         // The next try is refused as well until someone
                         // changes something: not one a sweep.
@@ -421,7 +421,7 @@ impl PersonaManager {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_browser::Navigation;
     use kage_browser::contract::{
         DwellMode, EXAMPLES_JSON, NavigationError, NavigationErrorCode, PageResult,
@@ -518,7 +518,7 @@ mod tests {
             url: "https://de.wikipedia.org/wiki/Special:Random"
                 .parse()
                 .unwrap(),
-            due_at: Utc::now(),
+            due_at: Timestamp::now(),
         };
 
         let patience = PatienceConfig::default();

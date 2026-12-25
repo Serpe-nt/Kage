@@ -14,8 +14,8 @@ mod common;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::{Harness, capital, geo, tally};
+use jiff::SignedDuration;
 use kage_core::alert::AlertKind;
 use kage_core::config::{Config, EgressMode, WarmupSite};
 use kage_core::domain::{
@@ -177,7 +177,7 @@ async fn a_proxy_that_never_answered_gets_no_persona_when_its_backoff_ends() {
     let until = failed.backoff_until.unwrap();
     harness
         .clock
-        .advance(until - harness.clock.now() + Span::seconds(1));
+        .advance(until - harness.clock.now() + SignedDuration::from_secs(1));
     let tick = harness.pool.tick().await.unwrap();
     assert_eq!(tick.expired, [proxy.id]);
     let expired = harness.pool.get(proxy.id).await.unwrap().unwrap();
@@ -615,7 +615,7 @@ async fn a_persona_cools_with_its_proxy_and_follows_its_geo_record() {
 
     // The lookup moves the address to Munich: same country, same zone;
     // the position follows and nothing else does.
-    harness.clock.advance(Span::hours(25));
+    harness.clock.advance(SignedDuration::from_hours(25));
     let now = harness.clock.now();
     harness
         .probe_ok(
@@ -646,7 +646,7 @@ async fn a_persona_cools_with_its_proxy_and_follows_its_geo_record() {
     // The lookup moves it across a border: time zone, position, locale
     // and languages follow, the event is a warning, and the persona cools
     // until a self-test passes. What makes the persona never changes.
-    harness.clock.advance(Span::hours(25));
+    harness.clock.advance(SignedDuration::from_hours(25));
     let now = harness.clock.now();
     harness
         .probe_ok(
@@ -731,7 +731,7 @@ fn remembered(url: &str) -> HttpAsset {
         fresh_until: None,
         policy: String::new(),
         varied_by: None,
-        stored_at: chrono::Utc::now(),
+        stored_at: jiff::Timestamp::now(),
     }
 }
 
@@ -804,7 +804,7 @@ async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_
     client.jar().store(
         &"https://shop.example/".parse().unwrap(),
         "sid=old-persona; Path=/; Max-Age=86400",
-        chrono::Utc::now(),
+        jiff::Timestamp::now(),
     );
     client.persist().await;
     let cookies = harness.store().http_cookies();
@@ -906,10 +906,10 @@ async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_
     // The profile stays where it is while a browser may still have it
     // open, and is archived ten minutes after the retirement.
     assert_eq!(harness.manager.archive_due().await.unwrap(), (0, 0));
-    harness.clock.advance(Span::minutes(9));
+    harness.clock.advance(SignedDuration::from_mins(9));
     assert_eq!(harness.manager.archive_due().await.unwrap(), (0, 0));
     assert!(profile.exists());
-    harness.clock.advance(Span::minutes(2));
+    harness.clock.advance(SignedDuration::from_mins(2));
     assert_eq!(harness.manager.archive_due().await.unwrap(), (1, 0));
     let archive = harness.in_volume(&persona::archive_dir(old.id));
     assert!(!profile.exists());
@@ -935,10 +935,12 @@ async fn replacing_a_proxy_retires_its_persona_and_its_profile_is_archived_then_
     assert_eq!(harness.manager.archive_due().await.unwrap(), (0, 0));
 
     // The archive is kept for the retention and then removed whole.
-    harness.clock.advance(Span::days(6));
+    harness.clock.advance(SignedDuration::from_hours(6 * 24));
     assert_eq!(harness.manager.archive_due().await.unwrap(), (0, 0));
     assert!(archive.exists());
-    harness.clock.advance(Span::days(1) + Span::minutes(1));
+    harness
+        .clock
+        .advance(SignedDuration::from_hours(24) + SignedDuration::from_mins(1));
     assert_eq!(harness.manager.archive_due().await.unwrap(), (0, 1));
     assert!(!archive.exists());
     let deleted = harness.reload(&old).await;
@@ -1065,14 +1067,14 @@ async fn an_operator_retires_and_regenerates_and_the_sweep_catches_what_events_m
     assert!(never_opened.profile_archived_at.is_some());
     assert_eq!(never_opened.profile_archive, None);
     std::fs::remove_dir_all(harness.volume.path()).unwrap();
-    harness.clock.advance(Span::minutes(11));
+    harness.clock.advance(SignedDuration::from_mins(11));
     let report = harness.manager.sweep().await;
     assert_eq!((report.archived, report.deleted), (0, 0));
     let unarchived = harness.reload(&fourth).await;
     assert_eq!(unarchived.profile_archived_at, Some(harness.clock.now()));
     assert_eq!(unarchived.profile_archive, None);
     assert_eq!(unarchived.profile_deleted_at, None);
-    harness.clock.advance(Span::days(8));
+    harness.clock.advance(SignedDuration::from_hours(8 * 24));
     let report = harness.manager.sweep().await;
     assert_eq!((report.archived, report.deleted), (0, 0));
     assert_eq!(
@@ -1429,7 +1431,7 @@ async fn a_corrected_persona_keeps_its_generator_whatever_is_set() {
             .personas()
             .modify(stranger.id, |stored| {
                 stored.state = PersonaState::Retired;
-                stored.retired_at = Some(chrono::Utc::now() + chrono::Duration::days(1));
+                stored.retired_at = Some(jiff::Timestamp::now() + SignedDuration::from_hours(24));
                 stored.retire_reason = Some("declaration_changed".to_owned());
             })
             .await
@@ -1565,7 +1567,7 @@ async fn a_declared_list_makes_personas_of_what_it_declares() {
     for _ in 0..2 {
         let at = harness.clock.now();
         harness.probe_ok(proxy.id, Some(capital("FR", at))).await;
-        harness.clock.advance(Span::days(2));
+        harness.clock.advance(SignedDuration::from_hours(2 * 24));
     }
     let degraded = harness.pool.get(proxy.id).await.unwrap().unwrap();
     assert_eq!(degraded.state, ProxyState::Degraded);

@@ -26,7 +26,7 @@ use std::future::Future;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::alert::{AlertKind, AlertSeverity};
 use kage_core::config::Config;
 use kage_core::domain::{GeoRecord, Proxy, ProxyProviderKind, ProxyState};
@@ -47,18 +47,18 @@ use crate::pool::{Pool, PoolError};
 /// After a geo lookup that did not answer, the next one waits this long, so
 /// a lookup service that is down or rate limiting is not asked at every
 /// probe.
-const GEO_RETRY: chrono::Duration = chrono::Duration::hours(1);
+const GEO_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// After a failed reputation lookup, the next one for that proxy waits this
 /// long.
-const REPUTATION_RETRY: chrono::Duration = chrono::Duration::hours(1);
+const REPUTATION_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// Longest pause after the reputation provider says the allowance is used
 /// up or refuses the key.
-const REPUTATION_PAUSE: chrono::Duration = chrono::Duration::hours(24);
+const REPUTATION_PAUSE: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
 /// A failed read of the host address is tried again after this long.
-const HOST_IP_RETRY: chrono::Duration = chrono::Duration::minutes(1);
+const HOST_IP_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_mins(1);
 
 /// Real traffic postpones a proxy's probe, but never beyond this many
 /// intervals after the last one: the exit address and the leak check still
@@ -83,22 +83,22 @@ pub enum HealthSetupError {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HealthSettings {
     /// Time between two probes of one proxy, before jitter.
-    pub interval: chrono::Duration,
+    pub interval: jiff::SignedDuration,
     /// Each wait is the interval times a factor from `1 - jitter` to
     /// `1 + jitter`.
     pub jitter: f64,
     /// Most probes in flight at once.
     pub max_concurrent: usize,
     /// The first probes after a start are spread over this long.
-    pub startup_spread: chrono::Duration,
+    pub startup_spread: jiff::SignedDuration,
     /// Whether probes include geo lookups at all.
     pub geo: bool,
     /// Time between two geo lookups of one proxy, before jitter.
-    pub geo_interval: chrono::Duration,
+    pub geo_interval: jiff::SignedDuration,
     /// Time between two reputation lookups of one proxy, before jitter.
-    pub reputation_interval: chrono::Duration,
+    pub reputation_interval: jiff::SignedDuration,
     /// How often the host's own address is read again.
-    pub host_ip_refresh: chrono::Duration,
+    pub host_ip_refresh: jiff::SignedDuration,
     /// How often the checker looks for due probes.
     pub tick: std::time::Duration,
 }
@@ -106,9 +106,7 @@ pub struct HealthSettings {
 impl HealthSettings {
     /// The settings in the configuration.
     pub fn from_config(config: &Config) -> Self {
-        let duration = |value: std::time::Duration| {
-            chrono::Duration::from_std(value).unwrap_or(chrono::Duration::MAX)
-        };
+        let duration = kage_core::duration::signed;
         let health = &config.proxies.health;
         Self {
             interval: duration(health.interval.get()),
@@ -127,23 +125,23 @@ impl HealthSettings {
 /// One proxy's place in the schedule.
 #[derive(Debug, Clone, Copy)]
 struct Slot {
-    next_probe: DateTime<Utc>,
-    last_probe: Option<DateTime<Utc>>,
+    next_probe: Timestamp,
+    last_probe: Option<Timestamp>,
     /// Probes so far; part of the seed of the next wait.
     probes: u64,
     /// The checker last saw the proxy in backoff. When it sees it out of
     /// backoff, the proxy is probed at once: it is usable again, and
     /// nothing has verified it since it failed.
     parked: bool,
-    geo_retry_at: Option<DateTime<Utc>>,
-    next_reputation: Option<DateTime<Utc>>,
+    geo_retry_at: Option<Timestamp>,
+    next_reputation: Option<Timestamp>,
 }
 
 #[derive(Debug, Default)]
 struct Memory {
     schedule: HashMap<ProxyId, Slot>,
-    reputation_paused_until: Option<DateTime<Utc>>,
-    host_ip_tried_at: Option<DateTime<Utc>>,
+    reputation_paused_until: Option<Timestamp>,
+    host_ip_tried_at: Option<Timestamp>,
 }
 
 /// One finished check of one proxy.
@@ -254,7 +252,7 @@ impl HealthChecker {
     }
 
     /// The wait before a proxy's next probe.
-    fn wait(&self, proxy: ProxyId, probes: u64) -> chrono::Duration {
+    fn wait(&self, proxy: ProxyId, probes: u64) -> jiff::SignedDuration {
         scale(
             self.settings.interval,
             self.spread(
@@ -265,7 +263,7 @@ impl HealthChecker {
     }
 
     /// Where a proxy the checker has not scheduled yet starts.
-    fn first_slot(&self, proxy: &Proxy, now: DateTime<Utc>) -> Slot {
+    fn first_slot(&self, proxy: &Proxy, now: Timestamp) -> Slot {
         let last_probe = proxy.last_health.as_ref().map(|health| health.checked_at);
         // Never checked, or overdue after a restart: somewhere in the
         // startup spread, so a pool does not wake up as one.
@@ -296,7 +294,7 @@ impl HealthChecker {
     /// When a scheduled proxy is due, with real traffic taken into account.
     /// Real traffic that failed at the proxy since its last probe makes it
     /// due at once (F108).
-    fn due_at(&self, proxy: &Proxy, slot: &Slot) -> DateTime<Utc> {
+    fn due_at(&self, proxy: &Proxy, slot: &Slot) -> Timestamp {
         if let Some(failed) = self.pool.last_traffic_failure(proxy.id)
             && slot.last_probe.is_none_or(|last| failed > last)
         {
@@ -317,13 +315,13 @@ impl HealthChecker {
             self.settings
                 .interval
                 .checked_mul(LONGEST_POSTPONEMENT)
-                .unwrap_or(chrono::Duration::MAX),
+                .unwrap_or(jiff::SignedDuration::MAX),
         );
         slot.next_probe.max(postponed.min(ceiling))
     }
 
     /// Whether this probe should look the exit address up.
-    fn geo_policy(&self, proxy: &Proxy, now: DateTime<Utc>) -> GeoPolicy {
+    fn geo_policy(&self, proxy: &Proxy, now: Timestamp) -> GeoPolicy {
         if !self.settings.geo {
             return GeoPolicy::Never;
         }
@@ -344,11 +342,11 @@ impl HealthChecker {
                         "geo-wait",
                         &[
                             proxy.id.as_uuid().as_bytes(),
-                            &geo.checked_at.timestamp_millis().to_le_bytes(),
+                            &geo.checked_at.as_millisecond().to_le_bytes(),
                         ],
                     ),
                 );
-                if now.signed_duration_since(geo.checked_at) >= wait {
+                if now.duration_since(geo.checked_at) >= wait {
                     GeoPolicy::Always
                 } else {
                     GeoPolicy::OnChange { known: geo.ip }
@@ -516,11 +514,11 @@ impl HealthChecker {
     }
 
     /// Reads the host address when it is unknown or due for a refresh.
-    async fn refresh_host_ip(&self, now: DateTime<Utc>) {
+    async fn refresh_host_ip(&self, now: Timestamp) {
         let fresh = self
             .host_ip
             .learned_at()
-            .is_some_and(|at| now.signed_duration_since(at) < self.settings.host_ip_refresh);
+            .is_some_and(|at| now.duration_since(at) < self.settings.host_ip_refresh);
         if fresh {
             return;
         }
@@ -528,7 +526,7 @@ impl HealthChecker {
             let mut memory = self.memory();
             if memory
                 .host_ip_tried_at
-                .is_some_and(|at| now.signed_duration_since(at) < HOST_IP_RETRY)
+                .is_some_and(|at| now.duration_since(at) < HOST_IP_RETRY)
             {
                 return;
             }
@@ -566,7 +564,7 @@ impl HealthChecker {
         self.refresh_host_ip(now).await;
         let live = self.probed().await?;
 
-        let mut due: Vec<(DateTime<Utc>, &Proxy)> = Vec::new();
+        let mut due: Vec<(Timestamp, &Proxy)> = Vec::new();
         {
             let mut memory = self.memory();
             memory
@@ -637,7 +635,7 @@ impl HealthChecker {
     }
 
     /// Looks up the reputation of at most one proxy that is due.
-    async fn reputation_pass(&self, live: &[Proxy], now: DateTime<Utc>) -> Result<(), PoolError> {
+    async fn reputation_pass(&self, live: &[Proxy], now: Timestamp) -> Result<(), PoolError> {
         let Some(provider) = &self.reputation else {
             return Ok(());
         };
@@ -649,7 +647,7 @@ impl HealthChecker {
             {
                 return Ok(());
             }
-            let mut candidate: Option<(DateTime<Utc>, ProxyId, IpAddr)> = None;
+            let mut candidate: Option<(Timestamp, ProxyId, IpAddr)> = None;
             for proxy in live {
                 if !matches!(
                     proxy.state,
@@ -682,7 +680,7 @@ impl HealthChecker {
                             scale(
                                 self.settings
                                     .reputation_interval
-                                    .min(chrono::Duration::hours(1)),
+                                    .min(jiff::SignedDuration::from_hours(1)),
                                 self.pool
                                     .unit("reputation-start", &[proxy.id.as_uuid().as_bytes()]),
                             ),
@@ -717,7 +715,7 @@ impl HealthChecker {
                 let pause = match &error {
                     ReputationError::RateLimited { retry_after } => Some(
                         retry_after
-                            .and_then(|wait| chrono::Duration::from_std(wait).ok())
+                            .and_then(|wait| jiff::SignedDuration::try_from(wait).ok())
                             .unwrap_or(REPUTATION_RETRY)
                             .min(REPUTATION_PAUSE),
                     ),
@@ -741,14 +739,14 @@ impl HealthChecker {
         Ok(())
     }
 
-    fn reputation_wait(&self, proxy: ProxyId, since: DateTime<Utc>) -> chrono::Duration {
+    fn reputation_wait(&self, proxy: ProxyId, since: Timestamp) -> jiff::SignedDuration {
         scale(
             self.settings.reputation_interval,
             self.spread(
                 "reputation-wait",
                 &[
                     proxy.as_uuid().as_bytes(),
-                    &since.timestamp_millis().to_le_bytes(),
+                    &since.as_millisecond().to_le_bytes(),
                 ],
             ),
         )
@@ -771,7 +769,7 @@ impl HealthChecker {
 }
 
 /// A duration times a factor, in whole milliseconds.
-fn scale(duration: chrono::Duration, factor: f64) -> chrono::Duration {
+fn scale(duration: jiff::SignedDuration, factor: f64) -> jiff::SignedDuration {
     let factor = if factor.is_finite() {
         factor.max(0.0)
     } else {
@@ -779,52 +777,57 @@ fn scale(duration: chrono::Duration, factor: f64) -> chrono::Duration {
     };
     // Intervals are far below 2^53 milliseconds.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let millis = (duration.num_milliseconds() as f64 * factor) as i64;
-    chrono::Duration::try_milliseconds(millis).unwrap_or(chrono::Duration::MAX)
+    let millis = (duration.as_millis() as f64 * factor) as i64;
+    jiff::SignedDuration::from_millis(millis)
 }
 
 /// `at` plus `span`, held at the latest date there is instead of
 /// overflowing (F194): a configured span far beyond any real one waits
 /// "forever", never panics.
-fn later(at: DateTime<Utc>, span: chrono::Duration) -> DateTime<Utc> {
-    at.checked_add_signed(span)
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+fn later(at: Timestamp, span: jiff::SignedDuration) -> Timestamp {
+    at.checked_add(span).unwrap_or(Timestamp::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::config::Config;
 
     use super::{HealthSettings, later, scale};
 
     #[test]
     fn a_span_past_the_last_date_saturates_instead_of_overflowing() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 7, 12, 0, 0).unwrap();
+        let now = "2026-11-07T12:00:00Z".parse::<Timestamp>().unwrap();
         assert_eq!(
-            later(now, chrono::Duration::minutes(5)),
-            Utc.with_ymd_and_hms(2026, 11, 7, 12, 5, 0).unwrap()
+            later(now, jiff::SignedDuration::from_mins(5)),
+            "2026-11-07T12:05:00Z".parse::<Timestamp>().unwrap()
         );
-        assert_eq!(later(now, chrono::Duration::MAX), DateTime::<Utc>::MAX_UTC);
+        assert_eq!(later(now, jiff::SignedDuration::MAX), Timestamp::MAX);
         assert_eq!(
-            later(DateTime::<Utc>::MAX_UTC, chrono::Duration::seconds(1)),
-            DateTime::<Utc>::MAX_UTC
+            later(Timestamp::MAX, jiff::SignedDuration::from_secs(1)),
+            Timestamp::MAX
         );
     }
 
     #[test]
     fn durations_scale_by_a_factor() {
-        let five_minutes = chrono::Duration::minutes(5);
+        let five_minutes = jiff::SignedDuration::from_mins(5);
 
         assert_eq!(scale(five_minutes, 1.0), five_minutes);
-        assert_eq!(scale(five_minutes, 0.75), chrono::Duration::seconds(225));
-        assert_eq!(scale(five_minutes, 1.25), chrono::Duration::seconds(375));
-        assert_eq!(scale(five_minutes, 0.0), chrono::Duration::zero());
+        assert_eq!(
+            scale(five_minutes, 0.75),
+            jiff::SignedDuration::from_secs(225)
+        );
+        assert_eq!(
+            scale(five_minutes, 1.25),
+            jiff::SignedDuration::from_secs(375)
+        );
+        assert_eq!(scale(five_minutes, 0.0), jiff::SignedDuration::ZERO);
         // A factor that is not a number, or negative, never yields a
         // negative or absurd wait.
-        assert_eq!(scale(five_minutes, -3.0), chrono::Duration::zero());
+        assert_eq!(scale(five_minutes, -3.0), jiff::SignedDuration::ZERO);
         assert_eq!(scale(five_minutes, f64::NAN), five_minutes);
         assert_eq!(scale(five_minutes, f64::INFINITY), five_minutes);
     }
@@ -848,14 +851,20 @@ mod tests {
         };
 
         let defaults = HealthSettings::from_config(&Config::load(None, env(&[])).unwrap());
-        assert_eq!(defaults.interval, chrono::Duration::minutes(5));
+        assert_eq!(defaults.interval, jiff::SignedDuration::from_mins(5));
         assert!((defaults.jitter - 0.25).abs() < f64::EPSILON);
         assert_eq!(defaults.max_concurrent, 3);
-        assert_eq!(defaults.startup_spread, chrono::Duration::minutes(2));
+        assert_eq!(defaults.startup_spread, jiff::SignedDuration::from_mins(2));
         assert!(defaults.geo);
-        assert_eq!(defaults.geo_interval, chrono::Duration::hours(24));
-        assert_eq!(defaults.reputation_interval, chrono::Duration::hours(24));
-        assert_eq!(defaults.host_ip_refresh, chrono::Duration::hours(1));
+        assert_eq!(defaults.geo_interval, jiff::SignedDuration::from_hours(24));
+        assert_eq!(
+            defaults.reputation_interval,
+            jiff::SignedDuration::from_hours(24)
+        );
+        assert_eq!(
+            defaults.host_ip_refresh,
+            jiff::SignedDuration::from_hours(1)
+        );
         assert_eq!(defaults.tick, Duration::from_secs(5));
 
         let tuned = HealthSettings::from_config(
@@ -869,10 +878,13 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(tuned.interval, chrono::Duration::seconds(2));
+        assert_eq!(tuned.interval, jiff::SignedDuration::from_secs(2));
         // The checker never looks less often than a proxy is due.
         assert_eq!(tuned.tick, Duration::from_secs(2));
         assert_eq!(tuned.max_concurrent, 7);
-        assert_eq!(tuned.reputation_interval, chrono::Duration::days(2));
+        assert_eq!(
+            tuned.reputation_interval,
+            jiff::SignedDuration::from_hours(2 * 24)
+        );
     }
 }

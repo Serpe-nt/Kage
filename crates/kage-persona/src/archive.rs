@@ -69,12 +69,7 @@ impl PersonaManager {
         let root = self.config.personas.dir.clone();
         // A span too long for a date reaches back before anything was
         // retired: nothing is due, and nothing panics (F137).
-        let since = |span: std::time::Duration| {
-            chrono::Duration::from_std(span)
-                .ok()
-                .and_then(|span| now.checked_sub_signed(span))
-                .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)
-        };
+        let since = |span: std::time::Duration| kage_core::duration::before(now, span);
 
         let mut archived = 0;
         let due = self

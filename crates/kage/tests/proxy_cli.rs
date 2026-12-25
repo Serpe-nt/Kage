@@ -524,7 +524,7 @@ fn persona(proxy: ProxyId, engine: Engine) -> Persona {
         cooling_reason: None,
         warmup_visits: 0,
         warmed_at: None,
-        created_at: chrono::Utc::now(),
+        created_at: jiff::Timestamp::now(),
         retired_at: None,
         retire_reason: None,
         profile_archived_at: None,

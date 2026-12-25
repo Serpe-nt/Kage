@@ -20,7 +20,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::classifier::Classification;
 use crate::domain::{Level, Render};
@@ -328,13 +328,13 @@ pub struct CooldownRules {
 
 /// The seed of the jitter of one cooldown: the persona, the domain and the
 /// moment of the block, so the cooldown can be explained afterwards.
-pub fn cooldown_seed(persona: &Seed, domain: &str, at: DateTime<Utc>) -> Seed {
+pub fn cooldown_seed(persona: &Seed, domain: &str, at: Timestamp) -> Seed {
     Seed::derive(
         "cooldown",
         &[
             persona.as_bytes(),
             domain.as_bytes(),
-            &at.timestamp_millis().to_le_bytes(),
+            &at.as_millisecond().to_le_bytes(),
         ],
     )
 }
@@ -380,7 +380,7 @@ pub fn retry_pause(pause: &Lognormal, factor: f64, seed: &Seed) -> Duration {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
 
     use super::{
         AttemptVerdict, CooldownRules, MAX_UNMADE, RequestProgress, Ruling, Step, Unmade,
@@ -834,7 +834,7 @@ mod tests {
             jitter: 0.1,
         };
         let block = AttemptVerdict::plain(Outcome::RateLimited);
-        let moment = Utc.with_ymd_and_hms(2026, 10, 10, 12, 0, 0).unwrap();
+        let moment = "2026-10-10T12:00:00Z".parse::<Timestamp>().unwrap();
 
         let mut seconds: Vec<u64> = (0..200_u64)
             .map(|persona| {
@@ -860,7 +860,11 @@ mod tests {
         assert_ne!(same, seed(1, "example.net", moment));
         assert_ne!(
             same,
-            seed(1, "example.org", moment + chrono::Duration::milliseconds(1))
+            seed(
+                1,
+                "example.org",
+                moment + jiff::SignedDuration::from_millis(1)
+            )
         );
         // A jitter that is no number moves nothing; one above 1 is 1.
         let broken = CooldownRules {

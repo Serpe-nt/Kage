@@ -19,9 +19,9 @@ use std::sync::Once;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use chrono::Utc;
 use common::sched::lab::FAST;
 use common::{Api, Reply, ask, request};
+use jiff::Timestamp;
 use kage_core::config::Config;
 use kage_core::domain::{
     Attempt, Engine, FetchRecord, JobItemState, Level, Render, RequestRecord, Scope, SessionId,
@@ -309,7 +309,7 @@ async fn paging_is_stable_while_jobs_are_added() {
 /// Gives an item of a job a request with a result after two attempts.
 async fn read_item(api: &Api, item: &kage_core::domain::JobItem, key: ApiKeyId) -> RequestId {
     let store = api.lab.store();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let id = RequestId::new();
     store
         .requests()
@@ -417,7 +417,7 @@ async fn a_page_takes_as_many_queries_however_long_it_is() {
     failed.state = JobItemState::Failed;
     failed.request_id = Some(RequestId::new());
     failed.error = Some("interrupted".to_owned());
-    failed.finished_at = Some(Utc::now());
+    failed.finished_at = Some(Timestamp::now());
     assert!(api.lab.store().job_items().update(&failed).await.unwrap());
 
     let at = format!("/v1/jobs/{job}/items");

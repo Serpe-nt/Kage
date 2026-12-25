@@ -89,7 +89,7 @@ async fn a_page_that_is_being_read_when_the_server_stops_is_finished_and_asked_f
         }
     );
     // It took what was left of the page, not the whole wait.
-    let waited = (world.now() - stopped_at).to_std().unwrap();
+    let waited = Duration::try_from(world.now() - stopped_at).unwrap();
     assert!(
         waited > Duration::from_secs(50) && waited < Duration::from_secs(56),
         "{waited:?}"
@@ -135,7 +135,10 @@ async fn a_wind_down_under_way_is_cut_at_once_when_it_is_hurried() {
             cut: 1
         }
     );
-    assert_eq!((world.now() - stopped_at).to_std().unwrap(), hurried_after);
+    assert_eq!(
+        Duration::try_from(world.now() - stopped_at).unwrap(),
+        hurried_after
+    );
     assert_eq!(world.pipeline.attempts_under_way(), 0);
     assert!(matches!(
         running.wait().await.unwrap(),
@@ -166,7 +169,7 @@ async fn a_page_that_outlasts_the_wait_is_cut_and_written_down_as_cut() {
             cut: 1
         }
     );
-    assert_eq!((world.now() - stopped_at).to_std().unwrap(), WAIT);
+    assert_eq!(Duration::try_from(world.now() - stopped_at).unwrap(), WAIT);
     assert_eq!(world.pipeline.attempts_under_way(), 0);
 
     // The fetch is a job's: it is not ended, it is given back for whoever

@@ -8,8 +8,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use chrono::{Duration as Span, Utc};
 use common::{Harness, Log, selftest_answer};
+use jiff::{SignedDuration, Timestamp};
 use kage_core::alert::AlertKind;
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
@@ -21,6 +21,7 @@ use kage_core::domain::{
 use kage_core::duration::HumanDuration;
 use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
+use kage_core::persona::place::utc_day;
 use kage_http::HttpClient;
 use kage_http::cookies::CookieContext;
 use kage_persona::handoff::Handoff;
@@ -94,9 +95,9 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     assert_eq!(opened.session.created_at, harness.clock.now());
     assert_eq!(
         opened.session.expires_at,
-        harness.clock.now() + Span::minutes(10)
+        harness.clock.now() + SignedDuration::from_mins(10)
     );
-    harness.clock.advance(Span::minutes(4));
+    harness.clock.advance(SignedDuration::from_mins(4));
     let again = sessions
         .open(alice, Some(id("checkout")), everyone)
         .await
@@ -106,7 +107,7 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     // Its idle time started again.
     assert_eq!(
         again.session.expires_at,
-        harness.clock.now() + Span::minutes(10)
+        harness.clock.now() + SignedDuration::from_mins(10)
     );
 
     // Ids are unique per key: another key's `checkout` is another
@@ -141,7 +142,7 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     ));
 
     // Ten minutes without use end a session; the id then names a new one.
-    harness.clock.advance(Span::minutes(10));
+    harness.clock.advance(SignedDuration::from_mins(10));
     assert_eq!(
         sessions.resolve(alice, &id("checkout")).await.unwrap(),
         None
@@ -156,16 +157,16 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     // A busy session still ends six hours after it was opened.
     let born = harness.clock.now();
     for _ in 0..71 {
-        harness.clock.advance(Span::minutes(5));
+        harness.clock.advance(SignedDuration::from_mins(5));
         let used = sessions
             .resolve(alice, &id("checkout"))
             .await
             .unwrap()
             .expect("used every five minutes");
-        assert!(used.session.expires_at <= born + Span::hours(6));
+        assert!(used.session.expires_at <= born + SignedDuration::from_hours(6));
     }
-    assert_eq!(harness.clock.now(), born + Span::minutes(355));
-    harness.clock.advance(Span::minutes(5));
+    assert_eq!(harness.clock.now(), born + SignedDuration::from_mins(355));
+    harness.clock.advance(SignedDuration::from_mins(5));
     assert_eq!(
         sessions.resolve(alice, &id("checkout")).await.unwrap(),
         None
@@ -180,9 +181,9 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
         .open(alice, Some(id("stale")), everyone)
         .await
         .unwrap();
-    harness.clock.advance(Span::minutes(6));
+    harness.clock.advance(SignedDuration::from_mins(6));
     sessions.resolve(alice, &id("kept")).await.unwrap().unwrap();
-    harness.clock.advance(Span::minutes(6));
+    harness.clock.advance(SignedDuration::from_mins(6));
     assert!(harness.manager.sweep().await.sessions_ended >= 1);
     assert!(
         sessions
@@ -297,7 +298,7 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
         Eligibility::Eligible
     );
     // Noon UTC is two in the afternoon in Berlin, in October.
-    let today = harness.clock.now().date_naive();
+    let today = utc_day(harness.clock.now());
     for expected in 1..=3 {
         let state = domains.record_request(&persona, domain).await.unwrap();
         assert_eq!(state.requests_today, expected);
@@ -312,7 +313,7 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
     assert_eq!(
         capped,
         Eligibility::CapReached {
-            until: harness.clock.now() + Span::hours(10)
+            until: harness.clock.now() + SignedDuration::from_hours(10)
         }
     );
     // Another domain, and a domain without a cap, are not affected.
@@ -330,7 +331,7 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
             .unwrap()
             .is_eligible()
     );
-    harness.clock.advance(Span::hours(10));
+    harness.clock.advance(SignedDuration::from_hours(10));
     assert!(
         domains
             .eligibility(&persona, domain, Some(3))
@@ -340,7 +341,7 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
     );
     let state = domains.record_request(&persona, domain).await.unwrap();
     assert_eq!(state.requests_today, 1);
-    assert_eq!(state.counter_day, Some(today.succ_opt().unwrap()));
+    assert_eq!(state.counter_day, Some(today.tomorrow().unwrap()));
 
     // A block cools the domain for this persona and counts.
     let blocked_at = harness.clock.now();
@@ -361,12 +362,12 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
             .await
             .unwrap(),
         Eligibility::CoolingDown {
-            until: blocked_at + Span::hours(2)
+            until: blocked_at + SignedDuration::from_hours(2)
         }
     );
     // A success does not end it; a second block counts and never
     // shortens it.
-    harness.clock.advance(Span::minutes(30));
+    harness.clock.advance(SignedDuration::from_mins(30));
     domains
         .record_outcome(&persona, domain, Outcome::Ok, None)
         .await
@@ -381,8 +382,11 @@ async fn a_persona_counts_its_requests_per_domain_on_its_own_calendar() {
         .await
         .unwrap();
     assert_eq!(state.block_count_24h, 2);
-    assert_eq!(state.cooldown_until, Some(blocked_at + Span::hours(2)));
-    harness.clock.advance(Span::minutes(91));
+    assert_eq!(
+        state.cooldown_until,
+        Some(blocked_at + SignedDuration::from_hours(2))
+    );
+    harness.clock.advance(SignedDuration::from_mins(91));
     assert!(
         domains
             .eligibility(&persona, domain, Some(3))
@@ -424,9 +428,9 @@ fn stored_cookie(domain: &str, name: &str) -> HttpCookie {
         secure: true,
         http_only: false,
         same_site: Some(CookieSameSite::Lax),
-        expires_at: Some(Utc::now() + Span::days(30)),
-        created_at: Utc::now(),
-        last_used_at: Utc::now(),
+        expires_at: Some(Timestamp::now() + SignedDuration::from_hours(30 * 24)),
+        created_at: Timestamp::now(),
+        last_used_at: Timestamp::now(),
     }
 }
 
@@ -436,7 +440,7 @@ fn held(domain: &str, name: &str, value: &str) -> Value {
     json!({
         "domain": domain, "host_only": false, "path": "/", "name": name, "value": value,
         "secure": true, "http_only": false, "same_site": "lax",
-        "expires_at": (Utc::now() + Span::days(30)).to_rfc3339(),
+        "expires_at": (Timestamp::now() + SignedDuration::from_hours(30 * 24)).to_string(),
     })
 }
 
@@ -516,7 +520,7 @@ impl Shop {
         let client = self.client().await;
         client
             .jar()
-            .store(&from.parse().unwrap(), header, Utc::now());
+            .store(&from.parse().unwrap(), header, Timestamp::now());
         client.persist().await;
     }
 
@@ -524,7 +528,7 @@ impl Shop {
         let client = self.client().await;
         client
             .jar()
-            .snapshot(Utc::now())
+            .snapshot(Timestamp::now())
             .into_iter()
             .map(|cookie| (cookie.name, cookie.value))
             .collect()
@@ -880,7 +884,7 @@ async fn the_cookies_of_an_ipv6_host_move_both_ways() {
     let sent = shop.client().await.jar().matching(
         &site.parse().unwrap(),
         CookieContext::DIRECT,
-        Utc::now(),
+        Timestamp::now(),
     );
     assert_eq!(sent, [("sid".to_owned(), "v1".to_owned())]);
 
@@ -1037,7 +1041,7 @@ async fn a_cookie_the_browser_lost_before_it_would_run_out_stays_lost() {
     let shop = Shop::after_a_page_with(&[]).await;
     shop.harness.firefox.with(|state| {
         let mut short = held("shop.example", "sid", "v1");
-        short["expires_at"] = json!((Utc::now() + Span::hours(1)).to_rfc3339());
+        short["expires_at"] = json!((Timestamp::now() + SignedDuration::from_hours(1)).to_string());
         state.export_cookies = json!([short]);
     });
     shop.page_read().await.unwrap();
@@ -1047,7 +1051,7 @@ async fn a_cookie_the_browser_lost_before_it_would_run_out_stays_lost() {
     shop.browser_loses("sid");
     // Two hours on, as the persona's clock tells it.
     let clock = &shop.harness.clock;
-    clock.advance(Utc::now() + Span::hours(2) - clock.now());
+    clock.advance(Timestamp::now() + SignedDuration::from_hours(2) - clock.now());
     assert_eq!(shop.next_page().await.unwrap().moved, 0);
     assert_eq!(shop.browser(), pairs(&[]));
 }
@@ -1149,7 +1153,7 @@ async fn the_order_of_the_cookies_moves_with_them() {
         order(
             &client
                 .jar()
-                .matching(&page, CookieContext::DIRECT, Utc::now()),
+                .matching(&page, CookieContext::DIRECT, Timestamp::now()),
         )
     };
     assert_eq!(level_one().await, "bac");
@@ -1237,7 +1241,7 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
     assert_eq!(persona.wreq_profile.as_deref(), Some("chrome_149"));
     let context = Uuid::now_v7();
     let origin = "https://www.shop.example";
-    let expires = (Utc::now() + Span::days(30)).to_rfc3339();
+    let expires = (Timestamp::now() + SignedDuration::from_hours(30 * 24)).to_string();
 
     // Browser to http: the cookies of the origin arrive in the persona's
     // own jar and in the store, under the persona.
@@ -1294,7 +1298,7 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
 
     // Http to browser: what the http path stored for the origin goes into
     // the context, and nothing of another site.
-    let now = Utc::now();
+    let now = Timestamp::now();
     for (from, header) in [
         (origin, "cart=1; Domain=shop.example; Path=/; Secure"),
         ("https://elsewhere.example", "other=1; Path=/; Secure"),
@@ -1366,7 +1370,7 @@ async fn cookies_move_between_the_browser_and_the_http_jar_only_on_the_same_majo
     // The schedule asks the operator's own echo, a few minutes after the
     // persona was generated and then not again for hours.
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
-    harness.clock.advance(Span::hours(3));
+    harness.clock.advance(SignedDuration::from_hours(3));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
 
@@ -1481,11 +1485,8 @@ async fn a_new_persona_warms_up_in_its_own_browser_before_it_is_ready() {
     let plan = harness.manager.warmup_plan(&persona);
     assert_eq!(plan.len(), 5);
     assert_eq!(plan, harness.manager.warmup_plan(&persona));
-    let first_after = plan[0].due_at.signed_duration_since(persona.created_at);
-    assert!(
-        (3..=20).contains(&first_after.num_minutes()),
-        "{first_after}"
-    );
+    let first_after = plan[0].due_at.duration_since(persona.created_at);
+    assert!((3..=20).contains(&first_after.as_mins()), "{first_after}");
     for visit in &plan {
         assert!(
             ["de.encyclopedia.example", "news.example"].contains(&visit.domain()),
@@ -1575,7 +1576,7 @@ async fn a_new_persona_warms_up_in_its_own_browser_before_it_is_ready() {
     assert_eq!(state.block_count_24h, 1);
     assert_eq!(
         state.cooldown_until,
-        Some(harness.clock.now() + Span::hours(24))
+        Some(harness.clock.now() + SignedDuration::from_hours(24))
     );
     let ready = harness.reload(&persona).await;
     assert_eq!(ready.warmup_visits, 2);
@@ -1624,7 +1625,7 @@ async fn a_new_persona_warms_up_in_its_own_browser_before_it_is_ready() {
         5 - made
     );
     // The plan is over: nothing more is ever visited.
-    harness.clock.advance(Span::days(2));
+    harness.clock.advance(SignedDuration::from_hours(2 * 24));
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
 
     // A persona whose warm-up cannot run is ready after the longest wait.
@@ -1638,10 +1639,10 @@ async fn a_new_persona_warms_up_in_its_own_browser_before_it_is_ready() {
         })
         .await
         .unwrap();
-    harness.clock.advance(Span::hours(11));
+    harness.clock.advance(SignedDuration::from_hours(11));
     harness.manager.warm_up_due().await.unwrap();
     assert_eq!(harness.reload(&waiting).await.warmed_at, None);
-    harness.clock.advance(Span::hours(1));
+    harness.clock.advance(SignedDuration::from_hours(1));
     harness.manager.warm_up_due().await.unwrap();
     let waited = harness.reload(&waiting).await;
     assert_eq!(waited.warmed_at, Some(harness.clock.now()));
@@ -1679,7 +1680,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
 
     // The first run comes a few minutes after the persona was generated.
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
-    harness.clock.advance(Span::minutes(31));
+    harness.clock.advance(SignedDuration::from_mins(31));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
 
@@ -1725,9 +1726,9 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     assert_eq!(stored[0].finished_at, harness.clock.now());
 
     // A day later, give or take a quarter: the next one.
-    harness.clock.advance(Span::hours(17));
+    harness.clock.advance(SignedDuration::from_hours(17));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
-    harness.clock.advance(Span::hours(14));
+    harness.clock.advance(SignedDuration::from_hours(14));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
 
     // A test site that cannot be read is no verdict: nothing changes.
@@ -1735,7 +1736,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     outage["complete"] = json!(false);
     outage["findings"][0]["status"] = json!("unknown");
     harness.firefox.with(|state| state.selftest = outage);
-    harness.clock.advance(Span::hours(31));
+    harness.clock.advance(SignedDuration::from_hours(31));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(harness.reload(&persona).await.state, PersonaState::Active);
     assert_eq!(runs().await[0].findings["verdict"], json!("inconclusive"));
@@ -1749,7 +1750,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
     harness
         .firefox
         .with(|state| state.selftest = selftest_answer(false));
-    harness.clock.advance(Span::hours(3));
+    harness.clock.advance(SignedDuration::from_hours(3));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     let cooling = harness.reload(&persona).await;
     assert_eq!(cooling.state, PersonaState::Cooling);
@@ -1781,9 +1782,9 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
 
     // It is tested again after two hours, not after a day. Still
     // failing: still cooling, and the alert is not raised again.
-    harness.clock.advance(Span::minutes(80));
+    harness.clock.advance(SignedDuration::from_mins(80));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
-    harness.clock.advance(Span::minutes(80));
+    harness.clock.advance(SignedDuration::from_mins(80));
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 1);
     assert_eq!(failures().len(), 1);
 
@@ -1882,7 +1883,7 @@ async fn scheduled_self_tests_load_only_the_operators_pages_and_cool_a_failing_p
             .await,
         Err(PersonaError::ProxyNotUsable { .. })
     ));
-    harness.clock.advance(Span::days(3));
+    harness.clock.advance(SignedDuration::from_hours(3 * 24));
     let before = harness.firefox.with(|state| state.selftested.len());
     assert_eq!(harness.manager.selftests_due().await.unwrap(), 0);
     assert_eq!(harness.firefox.with(|state| state.selftested.len()), before);
@@ -2508,13 +2509,13 @@ async fn a_move_to_another_major_than_the_configuration_names_is_refused() {
 async fn the_copies_kept_before_an_upgrade_go_after_the_backup_window() {
     let harness = Harness::start().await;
     let copies = harness.volume.path().join(".upgrade");
-    let copy = |name: &str, note: Option<chrono::DateTime<Utc>>| {
+    let copy = |name: &str, note: Option<Timestamp>| {
         let dir = copies.join(name);
         std::fs::create_dir_all(dir.join("profile")).unwrap();
         std::fs::write(dir.join("profile").join("cookies.sqlite"), b"kept").unwrap();
         if let Some(at) = note {
             let note =
-                json!({ "persona_id": name, "from_major": 152, "copied_at": at.to_rfc3339() });
+                json!({ "persona_id": name, "from_major": 152, "copied_at": at.to_string() });
             std::fs::write(dir.join("upgrade.json"), note.to_string()).unwrap();
         }
         dir
@@ -2525,11 +2526,11 @@ async fn the_copies_kept_before_an_upgrade_go_after_the_backup_window() {
     let now = harness.clock.now();
     let old = copy(
         "0199c1f2-0000-7000-8000-000000000001",
-        Some(now - Span::days(8)),
+        Some(now - SignedDuration::from_hours(8 * 24)),
     );
     let young = copy(
         "0199c1f2-0000-7000-8000-000000000002",
-        Some(now - Span::days(6)),
+        Some(now - SignedDuration::from_hours(6 * 24)),
     );
     // A copy without a note, and one that was never finished, are as old
     // as their last change: today, by the wall clock.
@@ -2542,14 +2543,16 @@ async fn the_copies_kept_before_an_upgrade_go_after_the_backup_window() {
     assert!(young.exists() && unnoted.exists() && partial.exists());
 
     // A week and more after their last change, by the manager's clock.
-    harness.clock.set(Utc::now() + Span::days(8));
+    harness
+        .clock
+        .set(Timestamp::now() + SignedDuration::from_hours(8 * 24));
     assert_eq!(harness.manager.sweep_upgrade_copies().await.unwrap(), 3);
     assert!(!young.exists() && !unnoted.exists() && !partial.exists());
     assert!(copies.join("stray.txt").exists());
     // The manager's sweep does it as well.
     copy(
         "0199c1f2-0000-7000-8000-000000000005",
-        Some(harness.clock.now() - Span::days(30)),
+        Some(harness.clock.now() - SignedDuration::from_hours(30 * 24)),
     );
     assert_eq!(harness.manager.sweep().await.upgrade_copies_deleted, 1);
 }

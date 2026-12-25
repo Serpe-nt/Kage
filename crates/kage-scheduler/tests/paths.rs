@@ -245,7 +245,7 @@ async fn the_http_path_leaves_through_the_forwarder_and_the_personas_own_proxy()
     // Its own pace: not before the shortest gap of the profile at the
     // pace of the fastest persona.
     let gap = next.attempts[0].started_at - attempt.started_at;
-    assert!(gap >= chrono::Duration::milliseconds(240), "{gap}");
+    assert!(gap >= jiff::SignedDuration::from_millis(240), "{gap}");
     lab.shut_down().await;
 }
 
@@ -869,12 +869,13 @@ async fn a_block_in_the_browser_closes_it_and_another_persona_comes() {
     assert_eq!(exported.len(), 1);
     assert_eq!(lab.manager.contexts().open(), [served.persona_id.unwrap()]);
     let facts = lab.backend.facts(SITE).await.unwrap();
-    let cooldown = (facts.states[&blocked.persona_id.unwrap()]
-        .cooldown_until
-        .unwrap()
-        - blocked.finished_at)
-        .to_std()
-        .unwrap();
+    let cooldown = Duration::try_from(
+        facts.states[&blocked.persona_id.unwrap()]
+            .cooldown_until
+            .unwrap()
+            - blocked.finished_at,
+    )
+    .unwrap();
     let expected = Duration::from_secs_f64(24.0 * 3600.0 * f64::from(block.confidence));
     assert!(
         cooldown >= expected.mul_f64(0.89) && cooldown <= expected.mul_f64(1.11),
@@ -1764,7 +1765,7 @@ async fn a_plain_clients_hop_to_another_site_leaves_from_that_sites_own_exit() {
     serve(&lab, "/home", page("The shop")).await;
     // Each site has a scout of its own, and so an exit of its own.
     let (first, second) = (lab.personas[0].clone(), lab.personas[1].clone());
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let own_site = kage_crawl::site::of_host(SITE);
     lab.backend
         .set_scout(&own_site, first.id, now)
@@ -1929,7 +1930,7 @@ async fn a_domain_that_blocks_is_paused_in_the_store() {
     assert_eq!(breaker.state, BreakerState::Open);
     assert_eq!(breaker.trips, 1);
     let pause = breaker.paused_until.unwrap() - report.attempts[1].finished_at;
-    assert_eq!(pause.num_minutes(), 30);
+    assert_eq!(pause.as_mins(), 30);
     assert!(lab.alerts.kinds().contains(&AlertKind::DomainPaused));
 
     // What a restart would read: the next request is answered at once.
@@ -1948,8 +1949,8 @@ async fn a_request_taken_back_in_the_store_was_never_made() {
     let mut lab = Lab::start(1, 149, FAST).await;
     let persona = lab.personas[0].id;
     // A clock reads nanoseconds, the store keeps microseconds.
-    let first = lab.now() + chrono::Duration::nanoseconds(1);
-    let second = first + chrono::Duration::seconds(5);
+    let first = lab.now() + jiff::SignedDuration::from_nanos(1);
+    let second = first + jiff::SignedDuration::from_secs(5);
     let state = async || {
         let states = lab.store().persona_domain_state();
         states.get(persona, SITE).await.unwrap().unwrap()
@@ -2006,8 +2007,8 @@ async fn the_store_makes_one_request_the_trial_of_a_paused_site() {
     let trial = breaker().await.trial_started_at;
     assert!(trial.is_some());
 
-    let later = began + chrono::Duration::seconds(1);
-    let until = trial.map(|trial| trial + chrono::Duration::minutes(10));
+    let later = began + jiff::SignedDuration::from_secs(1);
+    let until = trial.map(|trial| trial + jiff::SignedDuration::from_mins(10));
     let paused = asks(second, Some(rules), later).await;
     assert_eq!(paused, Some(Admission::Paused { until }));
     assert_eq!(breaker().await.trial_started_at, trial);
@@ -2018,7 +2019,7 @@ async fn the_store_makes_one_request_the_trial_of_a_paused_site() {
     let paused = asks(second, Some(rules), later).await;
     assert_eq!(paused, Some(Admission::Paused { until }));
 
-    let over = later + chrono::Duration::hours(2);
+    let over = later + jiff::SignedDuration::from_hours(2);
     backend.breaker_success(SITE, over).await.unwrap();
     let goes = asks(second, Some(rules), over).await;
     assert_eq!(goes, Some(Admission::Flow));
@@ -2085,7 +2086,7 @@ async fn of_two_requests_that_wait_for_the_breaker_one_is_the_trial() {
         said.push(asked.await.unwrap().unwrap().admission.unwrap());
     }
     let breaker = lab.store().domain_breakers().get(SITE).await.unwrap();
-    let until = breaker.unwrap().trial_started_at.unwrap() + chrono::Duration::minutes(10);
+    let until = breaker.unwrap().trial_started_at.unwrap() + jiff::SignedDuration::from_mins(10);
     let paused = Admission::Paused { until: Some(until) };
     assert_eq!(said.iter().filter(|said| **said == paused).count(), 1);
     assert!(said.contains(&Admission::Trial), "{said:?}");
@@ -2135,13 +2136,13 @@ async fn a_page_an_attempt_was_led_to_is_counted_once_in_the_store() {
     let mut lab = Lab::start(1, 149, FAST).await;
     let persona = lab.personas[0].id;
     let read = lab.now();
-    let later = read + chrono::Duration::seconds(3);
+    let later = read + jiff::SignedDuration::from_secs(3);
     let counted = async || {
         let states = lab.store().persona_domain_state();
         let state = states.get(persona, SITE).await.unwrap().unwrap();
         (
             state.requests_today,
-            state.last_request_at.unwrap().timestamp_millis(),
+            state.last_request_at.unwrap().as_millisecond(),
         )
     };
     let (first, second) = (AttemptId::new(), AttemptId::new());
@@ -2149,12 +2150,12 @@ async fn a_page_an_attempt_was_led_to_is_counted_once_in_the_store() {
     let (one, other) = tokio::join!(count(first, read), count(first, read));
     one.unwrap();
     other.unwrap();
-    assert_eq!(counted().await, (1, read.timestamp_millis()));
+    assert_eq!(counted().await, (1, read.as_millisecond()));
     count(second, later).await.unwrap();
-    assert_eq!(counted().await, (2, later.timestamp_millis()));
+    assert_eq!(counted().await, (2, later.as_millisecond()));
     // The worker that lost the job counts after the one that took it over.
     count(first, read).await.unwrap();
-    assert_eq!(counted().await, (2, later.timestamp_millis()));
+    assert_eq!(counted().await, (2, later.as_millisecond()));
     lab.shut_down().await;
 }
 
@@ -2223,7 +2224,7 @@ async fn work_that_waits_for_every_proxys_backoff_is_told_when_the_first_one_end
             if after.state == ProxyState::Backoff {
                 break;
             }
-            at += chrono::Duration::seconds(30);
+            at += jiff::SignedDuration::from_secs(30);
         }
     }
     let live = lab.pool.live().await.unwrap();
@@ -2364,7 +2365,7 @@ async fn work_that_waits_for_every_proxys_backoff_is_told_when_the_first_one_end
         if state.is_usable() {
             break;
         }
-        at += chrono::Duration::seconds(30);
+        at += jiff::SignedDuration::from_secs(30);
     }
     assert!(state.is_usable(), "{state:?}");
     lab.manager

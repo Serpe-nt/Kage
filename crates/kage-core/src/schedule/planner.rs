@@ -78,7 +78,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::breaker::{Admission, BreakerRules};
 use super::day::{self, DayBook, DayRules};
@@ -87,6 +87,7 @@ use super::queue::{Priority, Ticket, WorkQueue};
 use super::retry::retry_pause;
 use super::selection::{self, Candidate, Network};
 use crate::domain::{CountryCode, DomainBreaker, Engine, PersonaDomainState, Render};
+use crate::duration::signed;
 use crate::ids::PersonaId;
 use crate::macros::string_enum;
 use crate::pacing::{Lognormal, PacingProfile, PacingSampler};
@@ -95,37 +96,37 @@ use crate::policy::ActiveHoursMode;
 use crate::seed::{Seed, SeededRng};
 
 /// How far back a persona's dispatches count as its load.
-const LOAD_WINDOW: Duration = Duration::minutes(10);
+const LOAD_WINDOW: SignedDuration = SignedDuration::from_mins(10);
 
 /// The window of a domain's requests per minute.
-const RPM_WINDOW: Duration = Duration::minutes(1);
+const RPM_WINDOW: SignedDuration = SignedDuration::from_mins(1);
 
 /// How long a site that a domain's fetch was redirected to is remembered
 /// as one the domain's next fetch may end on (F219): a persona that cools
 /// on that site is held from the domain while it does, and no longer than
 /// this after the last such fetch.
-const REDIRECT_MEMORY: Duration = Duration::days(1);
+const REDIRECT_MEMORY: SignedDuration = SignedDuration::from_hours(24);
 
 /// The most sites remembered per domain as ones its fetches ended on
 /// ([`REDIRECT_MEMORY`]); the one seen longest ago goes first.
 const MAX_REDIRECTS: usize = 8;
 
 /// How far back a visit to a domain counts for the score (spec §8.2).
-const FRESH_WINDOW: Duration = Duration::hours(1);
+const FRESH_WINDOW: SignedDuration = SignedDuration::from_hours(1);
 
 /// A page that starts within this long of its persona's slot opening is
 /// timed by that slot, not by whatever arrived.
-const PACED_TOLERANCE: Duration = Duration::milliseconds(250);
+const PACED_TOLERANCE: SignedDuration = SignedDuration::from_millis(250);
 
 /// When work that nobody ready could take is worth asking about again:
 /// the first backoff of a proxy (spec §7.3).
-pub const UNREADY_RECHECK: Duration = Duration::minutes(1);
+pub const UNREADY_RECHECK: SignedDuration = SignedDuration::from_mins(1);
 
 /// How long a persona whose attempt failed at its proxy is set aside for
 /// another persona that could start before then: the interval of the pool's
 /// health probes (spec §7.4), by which time a probe has said whether the
 /// proxy answers.
-pub const PROXY_SUSPICION: Duration = Duration::minutes(5);
+pub const PROXY_SUSPICION: SignedDuration = SignedDuration::from_mins(5);
 
 string_enum! {
     /// Why a request is answered without an attempt. The names are the
@@ -215,7 +216,7 @@ pub struct PersonaView {
     /// When one that is not ready may be again, when that is known: the
     /// end of its proxy's backoff (F156). `None` when it is ready, or when
     /// nobody knows (a warm-up, a proxy held by a suspected outage).
-    pub ready_at: Option<DateTime<Utc>>,
+    pub ready_at: Option<Timestamp>,
     /// Whether it has an http path, now or once it is moved to the browser
     /// its engine runs, which happens before its first request there (ADR
     /// 0024).
@@ -303,16 +304,16 @@ pub struct Work {
     /// persona.
     pub retry_pause: Option<RetryPause>,
     /// Not before this moment, whoever takes it.
-    pub not_before: Option<DateTime<Utc>>,
+    pub not_before: Option<Timestamp>,
     /// Refuse instead of waiting past this moment.
-    pub give_up_at: Option<DateTime<Utc>>,
+    pub give_up_at: Option<Timestamp>,
     /// When the caller of a synchronous fetch stops waiting for its page
     /// (the end of its wall time). While every persona that may take the
     /// work is kept from a site of it (it cools there, or has reached its
     /// daily cap) until after this, the work is refused at once with the
     /// moment the first of them may read (F285). Nothing else is refused
     /// for it: not a night, a break, a gap or a full site.
-    pub wall_ends: Option<DateTime<Utc>>,
+    pub wall_ends: Option<Timestamp>,
     /// A plain client's attempt (level 0, spec §25): no persona makes it,
     /// so nothing of a persona's applies (no gap, no visit, no night, no
     /// daily cap). The site's own gates hold it as they hold everybody: a
@@ -377,7 +378,7 @@ pub struct Dispatch {
     pub grant: GrantId,
     /// When it leaves: what it is counted at, and when the trials it takes
     /// of half-open breakers begin (F440).
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// The persona that makes it.
     pub persona: PersonaId,
     /// The domain.
@@ -385,7 +386,7 @@ pub struct Dispatch {
     /// The path.
     pub render: Render,
     /// How long the work waited in the queue.
-    pub waited: Duration,
+    pub waited: SignedDuration,
     /// Whether this page starts a visit of the persona to the domain.
     pub starts_visit: bool,
     /// Which page of the visit this is, from 1.
@@ -397,7 +398,7 @@ pub struct Dispatch {
     /// the domain afterwards.
     pub ends_visit: bool,
     /// When the persona's next page on the domain may start.
-    pub next_slot: DateTime<Utc>,
+    pub next_slot: Timestamp,
     /// Whether this is the one trial request of a half-open breaker.
     pub trial: bool,
     /// Whether the persona was asleep and woken for this one page.
@@ -422,7 +423,7 @@ pub struct PlainDispatch {
     /// The domain.
     pub domain: String,
     /// How long the work waited in the queue.
-    pub waited: Duration,
+    pub waited: SignedDuration,
 }
 
 /// What the planner decided about one waiting request.
@@ -439,7 +440,7 @@ pub enum Decision {
         /// Why.
         reason: Refusal,
         /// When it would be worth asking again, when that is known.
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     },
 }
 
@@ -491,10 +492,10 @@ pub enum Held {
 struct PersonaRun {
     busy: Option<GrantId>,
     /// Dispatch times within [`LOAD_WINDOW`].
-    recent: VecDeque<DateTime<Utc>>,
+    recent: VecDeque<Timestamp>,
     /// When an attempt of the persona last failed at its proxy, until an
     /// attempt of it is answered again.
-    proxy_failed_at: Option<DateTime<Utc>>,
+    proxy_failed_at: Option<Timestamp>,
 }
 
 /// How one persona paces itself on one domain.
@@ -505,12 +506,12 @@ struct Cadence {
     /// The profile the sampler was made for, before the persona's pace.
     profile: PacingProfile,
     /// When the next page may start.
-    next_at: DateTime<Utc>,
+    next_at: Timestamp,
     /// Whether the wait that runs is a break.
     on_break: bool,
     /// Whether the persona is visiting.
     visiting: bool,
-    last_start: DateTime<Utc>,
+    last_start: Timestamp,
     pages: u32,
 }
 
@@ -518,16 +519,16 @@ struct Cadence {
 struct DomainRun {
     in_flight: u32,
     /// Dispatch times within [`RPM_WINDOW`].
-    starts: VecDeque<DateTime<Utc>>,
+    starts: VecDeque<Timestamp>,
     errors: ServerErrors,
     /// The other sites a fetch of the domain ended on (a redirect, F187),
     /// with when it last did ([`REDIRECT_MEMORY`], F219).
-    redirects: Vec<(String, DateTime<Utc>)>,
+    redirects: Vec<(String, Timestamp)>,
 }
 
 impl DomainRun {
     /// Notes that a fetch of the domain ended on `site` at `now`.
-    fn redirected_to(&mut self, site: &str, now: DateTime<Utc>) {
+    fn redirected_to(&mut self, site: &str, now: Timestamp) {
         self.redirects.retain(|(known, _)| known != site);
         self.redirects.push((site.to_owned(), now));
         if self.redirects.len() > MAX_REDIRECTS {
@@ -550,7 +551,7 @@ struct Grant {
 #[derive(Debug)]
 struct Queued {
     work: Work,
-    since: DateTime<Utc>,
+    since: Timestamp,
 }
 
 /// What looking at one waiting request came to.
@@ -567,8 +568,8 @@ enum Looked {
     /// A plain client's attempt leaves.
     GoPlain,
     /// Wait; until the moment given, or for something in flight to end.
-    Wait(Option<DateTime<Utc>>),
-    Refuse(Refusal, Option<DateTime<Utc>>),
+    Wait(Option<Timestamp>),
+    Refuse(Refusal, Option<Timestamp>),
 }
 
 /// What is known about an attempt at the moment it leaves.
@@ -583,19 +584,19 @@ struct Flags {
 /// What holds a site's work by the site's own limits.
 enum SiteHold {
     /// The pause after server errors in a row, until then.
-    ErrorPause(DateTime<Utc>),
+    ErrorPause(Timestamp),
     /// As many attempts in flight as `domain_concurrency` allows.
     Full,
     /// As many starts in the last minute as `domain_rpm` allows: until the
     /// oldest of them is a minute old.
-    Rpm(Option<DateTime<Utc>>),
+    Rpm(Option<Timestamp>),
 }
 
 /// What booking a page on a site's pacing came to.
 struct Booked {
     starts_visit: bool,
     page_of_visit: u32,
-    next_slot: DateTime<Utc>,
+    next_slot: Timestamp,
     pacing_seed: Seed,
     ends_burst: bool,
     ends_visit: bool,
@@ -607,12 +608,12 @@ struct Booked {
 struct Possible<'a> {
     view: &'a PersonaView,
     /// When it could start; `None` while that hangs on something in flight.
-    at: Option<DateTime<Utc>>,
+    at: Option<Timestamp>,
     /// When it could start once what is in flight lets it: `at` when
     /// nothing does. For one in the middle of a page that is the end of
     /// the page and the rest after it, which nobody knows before the page
     /// ends, and never earlier than this.
-    after: DateTime<Utc>,
+    after: Timestamp,
     awake: bool,
     /// Whether it is visiting the domain and nothing but its own pacing
     /// stands between it and its next page.
@@ -624,11 +625,11 @@ struct Possible<'a> {
     /// Until when it is kept from the domain, when it is for now: it cools
     /// after a block, or reached its daily cap. A job's visitor that is
     /// barred is no longer one the job waits for.
-    barred: Option<DateTime<Utc>>,
+    barred: Option<Timestamp>,
     /// While an attempt of it failed at its proxy a moment ago, when that
     /// suspicion ends: until then it is set aside for another persona that
     /// could start before (`set_suspects_aside`).
-    suspect_until: Option<DateTime<Utc>>,
+    suspect_until: Option<Timestamp>,
     /// Whether the pause before a retry, at its own pace, is all that keeps
     /// it from starting: after a block it competes with those whose pause
     /// is over (F168).
@@ -640,7 +641,7 @@ enum Seat {
     /// It is visiting the site, or fewer than `domain_concurrency` are.
     Open,
     /// Not before this moment, when enough of the other visits are over.
-    At(DateTime<Utc>),
+    At(Timestamp),
     /// Not before a visitor of the site ends the attempt it is making.
     Unknown,
 }
@@ -662,25 +663,21 @@ pub struct Planner {
     per_engine: HashMap<Engine, u32>,
     /// No start of another persona that its own pacing did not time
     /// leaves before this.
-    next_free_start: Option<DateTime<Utc>>,
+    next_free_start: Option<Timestamp>,
     last_spaced: Option<PersonaId>,
     stop: Option<Refusal>,
-    wake: Option<DateTime<Utc>>,
+    wake: Option<Timestamp>,
     next_grant: u64,
     /// Who is awake at the moment being planned, and when the others get
     /// up; filled once per plan, and only when some waiting work asks.
-    awake: HashMap<PersonaId, (bool, DateTime<Utc>)>,
+    awake: HashMap<PersonaId, (bool, Timestamp)>,
     /// Per domain, the personas that cool on a site a fetch of the domain
     /// was redirected to, and until when (F219); filled once per plan.
-    redirect_cools: HashMap<String, Vec<(PersonaId, DateTime<Utc>)>>,
+    redirect_cools: HashMap<String, Vec<(PersonaId, Timestamp)>>,
     days: DayBook,
 }
 
-fn chrono_of(duration: StdDuration) -> Duration {
-    Duration::from_std(duration).unwrap_or(Duration::MAX)
-}
-
-fn earlier(a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+fn earlier(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -692,7 +689,7 @@ fn earlier(a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>) -> Option<DateTim
 /// a block or waiting for its hours is no such other, and the suspect
 /// stays. Returns who remains, and when the work should look again: the
 /// end of the suspicion of the ones set aside.
-fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option<DateTime<Utc>>) {
+fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option<Timestamp>) {
     let Some(cleared) = possible.iter().filter_map(|one| one.suspect_until).min() else {
         return (possible, None);
     };
@@ -717,7 +714,7 @@ fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option
 fn keep_off_blocked_subnets<'a>(
     work: &Work,
     possible: Vec<Possible<'a>>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Vec<Possible<'a>> {
     if work.avoid.is_empty() {
         return possible;
@@ -778,10 +775,10 @@ fn hours_matter(work: &Work) -> bool {
             .any(|leg| leg.active_hours != ActiveHoursMode::Ignore)
 }
 
-fn prune(times: &mut VecDeque<DateTime<Utc>>, now: DateTime<Utc>, window: Duration) {
+fn prune(times: &mut VecDeque<Timestamp>, now: Timestamp, window: SignedDuration) {
     while times
         .front()
-        .is_some_and(|at| now.signed_duration_since(*at) >= window)
+        .is_some_and(|at| now.duration_since(*at) >= window)
     {
         times.pop_front();
     }
@@ -851,7 +848,7 @@ impl Planner {
     }
 
     /// Queues one attempt at `now`.
-    pub fn submit(&mut self, work: Work, now: DateTime<Utc>) -> Ticket {
+    pub fn submit(&mut self, work: Work, now: Timestamp) -> Ticket {
         let priority = work.priority;
         self.queue.push(priority, Queued { work, since: now })
     }
@@ -904,7 +901,7 @@ impl Planner {
     }
 
     /// How many personas are visiting a domain at `now`.
-    pub fn visitors(&self, domain: &str, now: DateTime<Utc>) -> usize {
+    pub fn visitors(&self, domain: &str, now: Timestamp) -> usize {
         self.cadences
             .iter()
             .filter(|((persona, on), cadence)| {
@@ -915,7 +912,7 @@ impl Planner {
 
     /// When to plan again if nothing else happens; `None` when only an
     /// attempt's end or new work can change anything.
-    pub const fn wake_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn wake_at(&self) -> Option<Timestamp> {
         self.wake
     }
 
@@ -933,11 +930,11 @@ impl Planner {
     /// `visit_idle` after its last page started, and through its own wait
     /// however long that is: a break that outlasts the idle limit is still
     /// the visit's break, and the persona is its visitor when it returns.
-    fn is_visiting(&self, persona: PersonaId, cadence: &Cadence, now: DateTime<Utc>) -> bool {
+    fn is_visiting(&self, persona: PersonaId, cadence: &Cadence, now: Timestamp) -> bool {
         cadence.visiting
             && (self.busy(persona)
-                || now.signed_duration_since(cadence.last_start) < chrono_of(self.rules.visit_idle)
-                || now <= cadence.next_at + chrono_of(self.rules.visitor_wait))
+                || now.duration_since(cadence.last_start) < signed(self.rules.visit_idle)
+                || now <= cadence.next_at + signed(self.rules.visitor_wait))
     }
 
     fn breaker_rules(&self, work: &Work) -> BreakerRules {
@@ -960,12 +957,7 @@ impl Planner {
 
     /// What holds work of a site by the site's own limits now: the pause
     /// after server errors, its concurrency and its requests per minute.
-    fn site_hold(
-        &self,
-        now: DateTime<Utc>,
-        domain: &str,
-        pacing: &PacingProfile,
-    ) -> Option<SiteHold> {
+    fn site_hold(&self, now: Timestamp, domain: &str, pacing: &PacingProfile) -> Option<SiteHold> {
         let run = self.domains.get(domain);
         if let Some(until) = run.and_then(|run| run.errors.paused_until(now)) {
             return Some(SiteHold::ErrorPause(until));
@@ -973,10 +965,10 @@ impl Planner {
         if run.is_some_and(|run| run.in_flight >= pacing.domain_concurrency) {
             return Some(SiteHold::Full);
         }
-        let recent: Vec<DateTime<Utc>> = run.map_or_else(Vec::new, |run| {
+        let recent: Vec<Timestamp> = run.map_or_else(Vec::new, |run| {
             run.starts
                 .iter()
-                .filter(|at| now.signed_duration_since(**at) < RPM_WINDOW)
+                .filter(|at| now.duration_since(**at) < RPM_WINDOW)
                 .copied()
                 .collect()
         });
@@ -990,13 +982,9 @@ impl Planner {
     /// what is refused. `facts` holds what is stored about every domain
     /// with waiting work; work of a domain that is missing waits for the
     /// next call. Dispatched and refused work is out of the queue.
-    pub fn plan(
-        &mut self,
-        now: DateTime<Utc>,
-        facts: &HashMap<String, DomainFacts>,
-    ) -> Vec<Decision> {
+    pub fn plan(&mut self, now: Timestamp, facts: &HashMap<String, DomainFacts>) -> Vec<Decision> {
         let mut decisions = Vec::new();
-        let mut wake: Option<DateTime<Utc>> = None;
+        let mut wake: Option<Timestamp> = None;
         // Domains whose own limits hold their work: later work of the same
         // domain does not overtake.
         let mut held: HashSet<String> = HashSet::new();
@@ -1088,7 +1076,7 @@ impl Planner {
 
     /// Whether each persona is awake, and when it is up next, where a site
     /// looks at the hour.
-    fn note_days(&mut self, now: DateTime<Utc>, matter: bool) {
+    fn note_days(&mut self, now: Timestamp, matter: bool) {
         self.awake.clear();
         if !matter {
             return;
@@ -1108,10 +1096,10 @@ impl Planner {
     /// when its proxy is. `None` too when nobody is ready (F107).
     fn barred_past_wall(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         queued: &Queued,
         (facts, legs): (&DomainFacts, &[&DomainFacts]),
-    ) -> Option<DateTime<Utc>> {
+    ) -> Option<Timestamp> {
         let work = &queued.work;
         // Once it is over nobody waits: the fetch is about to be a job's.
         let wall = work.wall_ends.filter(|wall| !work.plain && *wall > now)?;
@@ -1138,7 +1126,7 @@ impl Planner {
     /// When a persona that is let back to the work's sites at `free` reads
     /// for a synchronous fetch: it is woken for one, except where the hour
     /// is enforced.
-    fn reads_from(&self, view: &PersonaView, work: &Work, free: DateTime<Utc>) -> DateTime<Utc> {
+    fn reads_from(&self, view: &PersonaView, work: &Work, free: Timestamp) -> Timestamp {
         let legs = work.legs.iter().map(|leg| leg.active_hours);
         if legs
             .chain([work.active_hours])
@@ -1154,7 +1142,7 @@ impl Planner {
     #[allow(clippy::too_many_lines)] // One request against every rule, in order.
     fn look(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         queued: &Queued,
         (facts, legs): (&DomainFacts, &[&DomainFacts]),
         claimed: &mut HashSet<PersonaId>,
@@ -1225,7 +1213,7 @@ impl Planner {
         let in_minute = run.map_or(0, |run| {
             run.starts
                 .iter()
-                .filter(|at| now.signed_duration_since(**at) < RPM_WINDOW)
+                .filter(|at| now.duration_since(**at) < RPM_WINDOW)
                 .count()
         });
         if in_minute >= usize::try_from(work.pacing.domain_rpm).unwrap_or(usize::MAX) {
@@ -1233,7 +1221,7 @@ impl Planner {
             let oldest = run.and_then(|run| {
                 run.starts
                     .iter()
-                    .find(|at| now.signed_duration_since(**at) < RPM_WINDOW)
+                    .find(|at| now.duration_since(**at) < RPM_WINDOW)
             });
             return Looked::Wait(oldest.map(|at| *at + RPM_WINDOW));
         }
@@ -1312,7 +1300,7 @@ impl Planner {
     #[allow(clippy::too_many_lines)] // Every way a persona may take it, in order.
     fn choose(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         work: &Work,
         possible: &[Possible<'_>],
         claimed: &mut HashSet<PersonaId>,
@@ -1364,7 +1352,7 @@ impl Planner {
             return self.go(now, visitor, trials, work);
         }
         // One whose slot opens soon is waited for: the work is its.
-        let patience = chrono_of(self.rules.visitor_wait);
+        let patience = signed(self.rules.visitor_wait);
         let soon = possible
             .iter()
             .filter(|one| one.visiting && !claimed.contains(&one.view.id))
@@ -1431,7 +1419,7 @@ impl Planner {
                             .collect(),
                         self.seed
                             .child("tie")
-                            .child(&format!("{}:{}", work.domain, now.timestamp_millis()))
+                            .child(&format!("{}:{}", work.domain, now.as_millisecond()))
                             .rng(),
                     ),
                 };
@@ -1501,7 +1489,7 @@ impl Planner {
     /// When the first visit of the domain ends by itself ([`Self::visit_end`]).
     /// `None` when none does: a visitor that is making an attempt plans
     /// again when the attempt ends.
-    fn first_visit_end(&self, domain: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    fn first_visit_end(&self, domain: &str, now: Timestamp) -> Option<Timestamp> {
         self.cadences
             .iter()
             .filter(|((persona, on), cadence)| {
@@ -1515,7 +1503,7 @@ impl Planner {
     /// When a persona has to wait because another persona's start left a
     /// moment ago; `None` when it may start: its own slot times it, or the
     /// last such start was its own.
-    fn spaced(&self, now: DateTime<Utc>, one: &Possible<'_>) -> Option<DateTime<Utc>> {
+    fn spaced(&self, now: Timestamp, one: &Possible<'_>) -> Option<Timestamp> {
         if one.paced || self.last_spaced == Some(one.view.id) {
             return None;
         }
@@ -1529,7 +1517,7 @@ impl Planner {
     /// again, the end of its proxy's backoff, else [`UNREADY_RECHECK`] from
     /// now (F156: a backoff may last an hour, and the work was looked at
     /// every minute of it). `None` when nobody could ever take it.
-    fn ready_again(&self, work: &Work, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    fn ready_again(&self, work: &Work, now: Timestamp) -> Option<Timestamp> {
         self.personas
             .values()
             .filter(|view| !view.ready && fits(work, view))
@@ -1569,12 +1557,7 @@ impl Planner {
     /// than wait that long: then with `reason`, what holds it (a persona
     /// it waits for, the site's own pause).
     #[allow(clippy::unused_self)]
-    fn wait_or_give_up(
-        &self,
-        work: &Work,
-        until: Option<DateTime<Utc>>,
-        reason: Refusal,
-    ) -> Looked {
+    fn wait_or_give_up(&self, work: &Work, until: Option<Timestamp>, reason: Refusal) -> Looked {
         match (until, work.give_up_at) {
             (Some(until), Some(limit)) if until > limit => Looked::Refuse(reason, Some(until)),
             _ => Looked::Wait(until),
@@ -1584,7 +1567,7 @@ impl Planner {
     #[allow(clippy::unused_self)]
     fn go(
         &self,
-        _now: DateTime<Utc>,
+        _now: Timestamp,
         one: &Possible<'_>,
         (trial, leg_trials): (bool, &[bool]),
         work: &Work,
@@ -1604,11 +1587,11 @@ impl Planner {
     /// there.
     fn barred_until(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         view: &PersonaView,
         work: &Work,
         (facts, legs): (&DomainFacts, &[&DomainFacts]),
-    ) -> Option<DateTime<Utc>> {
+    ) -> Option<Timestamp> {
         let own = (facts, &work.pacing);
         let later = legs.iter().zip(&work.legs);
         let sites = std::iter::once(own).chain(later.map(|(known, leg)| (*known, &leg.pacing)));
@@ -1642,7 +1625,7 @@ impl Planner {
     #[allow(clippy::too_many_lines)] // One persona against every rule of every site.
     fn possible<'a>(
         &'a self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         queued: &Queued,
         (facts, legs): (&DomainFacts, &[&DomainFacts]),
     ) -> Vec<Possible<'a>> {
@@ -1691,7 +1674,7 @@ impl Planner {
                 // A retry leaves a pause after the block, at the pace of
                 // the persona that makes it.
                 let pause = retry_pause(&retry.pause, pacing_factor(&view.seed), &retry.seed);
-                let until = queued.since + chrono_of(pause);
+                let until = queued.since + signed(pause);
                 pause_until = Some(until);
                 at = at.max(until);
             }
@@ -1714,8 +1697,8 @@ impl Planner {
                     && cadence.is_some_and(|cadence| self.is_visiting(view.id, cadence, now)),
                 on_break: cadence.is_some_and(|cadence| cadence.on_break),
                 paced: cadence.is_some_and(|cadence| {
-                    let open_for = now.signed_duration_since(cadence.next_at);
-                    open_for >= Duration::zero() && open_for < PACED_TOLERANCE
+                    let open_for = now.duration_since(cadence.next_at);
+                    open_for >= SignedDuration::ZERO && open_for < PACED_TOLERANCE
                 }),
                 barred,
                 suspect_until: self
@@ -1739,13 +1722,7 @@ impl Planner {
     /// the persona waits for one of their visits to end, and a visitor of
     /// the site is the one that can take the flow now. A synchronous
     /// request goes past the seats for a break only, as on its own domain.
-    fn leg_seat(
-        &self,
-        now: DateTime<Utc>,
-        persona: PersonaId,
-        leg: &Leg,
-        priority: Priority,
-    ) -> Seat {
+    fn leg_seat(&self, now: Timestamp, persona: PersonaId, leg: &Leg, priority: Priority) -> Seat {
         let own = self
             .cadences
             .get(&(persona, leg.domain.clone()))
@@ -1765,7 +1742,7 @@ impl Planner {
         if others.len() < seats {
             return Seat::Open;
         }
-        let patience = chrono_of(self.rules.visitor_wait);
+        let patience = signed(self.rules.visitor_wait);
         if priority == Priority::Sync
             && others.iter().all(|(visitor, cadence)| {
                 !self.busy(*visitor) && cadence.on_break && cadence.next_at > now + patience
@@ -1777,7 +1754,7 @@ impl Planner {
         // that many visits after the first. One whose visitor is making an
         // attempt ends with that attempt at the earliest, which nobody
         // knows before it comes.
-        let mut ends: Vec<Option<DateTime<Utc>>> = others
+        let mut ends: Vec<Option<Timestamp>> = others
             .iter()
             .map(|(visitor, cadence)| self.visit_end(*visitor, cadence))
             .collect();
@@ -1791,18 +1768,19 @@ impl Planner {
     /// When a visit is over if its persona takes no other page of it, as
     /// [`Self::is_visiting`] counts it; `None` while the persona is making
     /// an attempt.
-    fn visit_end(&self, persona: PersonaId, cadence: &Cadence) -> Option<DateTime<Utc>> {
+    fn visit_end(&self, persona: PersonaId, cadence: &Cadence) -> Option<Timestamp> {
         if self.busy(persona) {
             return None;
         }
-        let idle = cadence.last_start + chrono_of(self.rules.visit_idle);
-        let wait = cadence.next_at + chrono_of(self.rules.visitor_wait) + Duration::milliseconds(1);
+        let idle = cadence.last_start + signed(self.rules.visit_idle);
+        let wait =
+            cadence.next_at + signed(self.rules.visitor_wait) + SignedDuration::from_millis(1);
         Some(idle.max(wait))
     }
 
     fn candidate(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         one: &Possible<'_>,
         work: &Work,
         facts: &DomainFacts,
@@ -1811,7 +1789,7 @@ impl Planner {
         let recent_load = self.runs.get(&one.view.id).map_or(0, |run| {
             run.recent
                 .iter()
-                .filter(|at| now.signed_duration_since(**at) < LOAD_WINDOW)
+                .filter(|at| now.duration_since(**at) < LOAD_WINDOW)
                 .count()
         });
         Candidate {
@@ -1822,7 +1800,7 @@ impl Planner {
                 .is_some_and(|country| work.prefer_countries.contains(&country)),
             visited_last_hour: state
                 .and_then(|state| state.last_request_at)
-                .is_some_and(|at| now.signed_duration_since(at) < FRESH_WINDOW),
+                .is_some_and(|at| now.duration_since(at) < FRESH_WINDOW),
             recent_load: u32::try_from(recent_load).unwrap_or(u32::MAX),
             previous_ok: state
                 .and_then(|state| state.last_outcome)
@@ -1843,7 +1821,7 @@ impl Planner {
     #[allow(clippy::too_many_lines)] // Every counter an attempt moves, in one place.
     fn dispatch(
         &mut self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ticket: Ticket,
         queued: &Queued,
         persona: PersonaId,
@@ -1912,7 +1890,7 @@ impl Planner {
                 .sample(&mut self.rng);
             // Whole milliseconds, like every other wait.
             #[allow(clippy::cast_possible_truncation)]
-            let spacing = Duration::milliseconds(spacing.max(0.0).round() as i64);
+            let spacing = SignedDuration::from_millis(spacing.max(0.0).round() as i64);
             self.next_free_start = Some(now + spacing);
             self.last_spaced = Some(persona);
         }
@@ -1952,7 +1930,7 @@ impl Planner {
             persona,
             domain: work.domain.clone(),
             render: work.render,
-            waited: now.signed_duration_since(queued.since),
+            waited: now.duration_since(queued.since),
             starts_visit,
             page_of_visit,
             ends_burst,
@@ -1970,7 +1948,7 @@ impl Planner {
     /// page there is drawn, and whether the page starts, or ends, its visit.
     fn book(
         &mut self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         (persona, persona_seed, factor): (PersonaId, &Seed, f64),
         (domain, pacing): (&str, PacingProfile),
         woken: bool,
@@ -1982,7 +1960,7 @@ impl Planner {
                 &[
                     persona_seed.as_bytes(),
                     domain.as_bytes(),
-                    &now.timestamp_millis().to_le_bytes(),
+                    &now.as_millisecond().to_le_bytes(),
                 ],
             );
             Cadence {
@@ -2010,7 +1988,7 @@ impl Planner {
             cadence.pages = 0;
         }
         let gap = cadence.sampler.next_gap();
-        cadence.next_at = now + chrono_of(gap.wait);
+        cadence.next_at = now + signed(gap.wait);
         cadence.on_break = gap.after_burst;
         cadence.visiting = !(gap.after_visit || woken);
         cadence.pages = cadence.pages.saturating_add(1);
@@ -2027,12 +2005,7 @@ impl Planner {
 
     /// Books a plain client's attempt that leaves now: the domain's counts
     /// and the http path's, nothing of a persona's.
-    fn dispatch_plain(
-        &mut self,
-        now: DateTime<Utc>,
-        ticket: Ticket,
-        queued: &Queued,
-    ) -> PlainDispatch {
+    fn dispatch_plain(&mut self, now: Timestamp, ticket: Ticket, queued: &Queued) -> PlainDispatch {
         let work = &queued.work;
         let grant = GrantId(self.next_grant);
         self.next_grant += 1;
@@ -2056,7 +2029,7 @@ impl Planner {
             work: ticket,
             grant,
             domain: work.domain.clone(),
-            waited: now.signed_duration_since(queued.since),
+            waited: now.duration_since(queued.since),
         }
     }
 
@@ -2135,19 +2108,17 @@ impl Planner {
     /// redirected to, by domain, and until when that holds them from the
     /// domain: the end of the cooldown, or [`REDIRECT_MEMORY`] after the
     /// last fetch that ended there, whichever comes first (F219).
-    fn note_redirect_cools(&mut self, now: DateTime<Utc>, facts: &HashMap<String, DomainFacts>) {
+    fn note_redirect_cools(&mut self, now: Timestamp, facts: &HashMap<String, DomainFacts>) {
         self.redirect_cools.clear();
         for (name, run) in &mut self.domains {
             run.redirects
-                .retain(|(_, at)| now.signed_duration_since(*at) < REDIRECT_MEMORY);
+                .retain(|(_, at)| now.duration_since(*at) < REDIRECT_MEMORY);
             let mut cools = Vec::new();
             for (site, at) in &run.redirects {
                 let Some(known) = facts.get(site) else {
                     continue;
                 };
-                let forgotten = at
-                    .checked_add_signed(REDIRECT_MEMORY)
-                    .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                let forgotten = at.checked_add(REDIRECT_MEMORY).unwrap_or(Timestamp::MAX);
                 cools.extend(known.states.iter().filter_map(|(persona, state)| {
                     state
                         .cooldown_until
@@ -2172,7 +2143,7 @@ impl Planner {
 
     /// Reports that an attempt ended at `now`. `false` for a grant the
     /// planner does not hold: it is reported once.
-    pub fn complete(&mut self, grant: GrantId, now: DateTime<Utc>, completion: Completion) -> bool {
+    pub fn complete(&mut self, grant: GrantId, now: Timestamp, completion: Completion) -> bool {
         self.complete_on(grant, now, completion, None)
     }
 
@@ -2187,7 +2158,7 @@ impl Planner {
     pub fn complete_on(
         &mut self,
         grant: GrantId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         completion: Completion,
         shown_by: Option<&str>,
     ) -> bool {
@@ -2256,7 +2227,7 @@ impl Planner {
                 .and_then(|persona| self.cadences.get_mut(&(persona, leg.clone())))
             {
                 let rest = cadence.sampler.next_rest();
-                cadence.next_at = cadence.next_at.max(now + chrono_of(rest));
+                cadence.next_at = cadence.next_at.max(now + signed(rest));
             }
         }
         let Some(name) = grant.domain else {
@@ -2290,7 +2261,7 @@ impl Planner {
                 // same instant. The gap counted from the page's start and
                 // may be long past: the rest counts from its end.
                 let rest = cadence.sampler.next_rest();
-                cadence.next_at = cadence.next_at.max(now + chrono_of(rest));
+                cadence.next_at = cadence.next_at.max(now + signed(rest));
             }
         }
         true
@@ -2298,7 +2269,7 @@ impl Planner {
 
     /// When a domain may be asked again after server errors in a row;
     /// `None` when it may be now.
-    pub fn server_error_pause(&self, domain: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn server_error_pause(&self, domain: &str, now: Timestamp) -> Option<Timestamp> {
         self.domains
             .get(domain)
             .and_then(|run| run.errors.paused_until(now))

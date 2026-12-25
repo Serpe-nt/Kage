@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::ids::{PersonaId, ProxyId};
 
 use super::{begin_unbounded, repository};
@@ -46,7 +47,7 @@ pub struct HttpAsset {
     /// The `Last-Modified` it came with.
     pub last_modified: Option<String>,
     /// Until when it is not asked for again; `None`: revalidated every time.
-    pub fresh_until: Option<DateTime<Utc>>,
+    pub fresh_until: Option<Timestamp>,
     /// The header lines of the response its freshness comes from: a `304`
     /// replaces only those it carries.
     pub policy: String,
@@ -54,7 +55,34 @@ pub struct HttpAsset {
     /// the request carried, as `kage-http` writes them.
     pub varied_by: Option<String>,
     /// When the site last answered for it.
-    pub stored_at: DateTime<Utc>,
+    pub stored_at: Timestamp,
+}
+
+/// A row of `http_assets`.
+struct AssetRow {
+    url: String,
+    host: String,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    fresh_until: Option<jiff_sqlx::Timestamp>,
+    policy: String,
+    varied_by: Option<String>,
+    stored_at: Timestamp,
+}
+
+impl From<AssetRow> for HttpAsset {
+    fn from(row: AssetRow) -> Self {
+        Self {
+            url: row.url,
+            host: row.host,
+            etag: row.etag,
+            last_modified: row.last_modified,
+            fresh_until: row.fresh_until.map(jiff_sqlx::Timestamp::to_jiff),
+            policy: row.policy,
+            varied_by: row.varied_by,
+            stored_at: row.stored_at,
+        }
+    }
 }
 
 impl fmt::Debug for HttpAsset {
@@ -82,7 +110,7 @@ impl HttpAssetRepo<'_> {
         proxy: ProxyId,
     ) -> Result<Vec<HttpAsset>, StoreError> {
         Ok(sqlx::query_as!(
-            HttpAsset,
+            AssetRow,
             "SELECT asset.url, asset.host, asset.etag, asset.last_modified, asset.fresh_until,
                     asset.policy, asset.varied_by, asset.stored_at
              FROM http_assets asset
@@ -96,7 +124,10 @@ impl HttpAssetRepo<'_> {
             i64::try_from(MAX_ASSETS).unwrap_or(i64::MAX),
         )
         .fetch_all(self.pool)
-        .await?)
+        .await?
+        .into_iter()
+        .map(HttpAsset::from)
+        .collect())
     }
 
     /// Writes what changed since the last save: `kept` is added or
@@ -151,9 +182,11 @@ impl HttpAssetRepo<'_> {
             let modified: Vec<Option<String>> = column(|asset| asset.last_modified.clone());
             let varied: Vec<Option<String>> = column(|asset| asset.varied_by.clone());
             let policies: Vec<String> = kept.iter().map(|asset| asset.policy.clone()).collect();
-            let fresh: Vec<Option<DateTime<Utc>>> =
-                kept.iter().map(|asset| asset.fresh_until).collect();
-            let stored: Vec<DateTime<Utc>> = kept.iter().map(|asset| asset.stored_at).collect();
+            let fresh: Vec<_> = kept
+                .iter()
+                .map(|asset| asset.fresh_until.map(Timestamp::to_sqlx))
+                .collect();
+            let stored: Vec<_> = kept.iter().map(|asset| asset.stored_at.to_sqlx()).collect();
             sqlx::query!(
                 "INSERT INTO http_assets (persona_id, url, host, etag, last_modified,
                                           fresh_until, policy, varied_by, stored_at)
@@ -177,7 +210,7 @@ impl HttpAssetRepo<'_> {
                 &fresh as _,
                 &policies,
                 &varied as _,
-                &stored,
+                &stored as _,
             )
             .execute(&mut *transaction)
             .await?;
@@ -258,7 +291,7 @@ impl HttpAssetRepo<'_> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::HttpAsset;
 
@@ -272,7 +305,7 @@ mod tests {
             fresh_until: None,
             policy: String::new(),
             varied_by: None,
-            stored_at: Utc::now(),
+            stored_at: Timestamp::now(),
         };
         let shown = format!("{asset:?}");
         assert!(shown.contains("www.example.org"), "{shown}");

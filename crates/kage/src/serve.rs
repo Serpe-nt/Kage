@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use axum::Router;
-use chrono::Utc;
+use jiff::Timestamp;
 use kage_api::metrics::{MetricsHandle, UPKEEP_EVERY};
 use kage_api::serve::ServeSettings;
 use kage_api::{ApiParts, ApiState, DirectTransport, EngineParts};
@@ -256,7 +256,7 @@ pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Res
     let metrics = match kage_api::metrics::install() {
         Ok(handle) => {
             // Taken above; the keeper says so from here on (lock-02).
-            kage_api::metrics::server_lock(true, Utc::now());
+            kage_api::metrics::server_lock(true, Timestamp::now());
             Some(handle)
         }
         Err(error) => {
@@ -693,7 +693,7 @@ async fn keep_the_lock(mut lock: impl HeldLock, lost: watch::Sender<Option<LockL
             match tokio::time::timeout_at(deadline, lock.held()).await {
                 Ok(Ok(true)) => {
                     confirmed = tokio::time::Instant::now();
-                    kage_api::metrics::server_lock(true, Utc::now());
+                    kage_api::metrics::server_lock(true, Timestamp::now());
                     continue;
                 }
                 Ok(Ok(false)) => {
@@ -708,7 +708,7 @@ async fn keep_the_lock(mut lock: impl HeldLock, lost: watch::Sender<Option<LockL
                     tracing::warn!("the database's server lock did not answer");
                 }
             }
-            kage_api::metrics::server_lock(false, Utc::now());
+            kage_api::metrics::server_lock(false, Timestamp::now());
         }
         if take {
             match tokio::time::timeout_at(deadline, lock.take_again()).await {
@@ -716,7 +716,7 @@ async fn keep_the_lock(mut lock: impl HeldLock, lost: watch::Sender<Option<LockL
                     tracing::warn!("the database's server lock is held again, on a new connection");
                     stuck = false;
                     confirmed = tokio::time::Instant::now();
-                    kage_api::metrics::server_lock(true, Utc::now());
+                    kage_api::metrics::server_lock(true, Timestamp::now());
                     continue;
                 }
                 Ok(Ok(false)) => {
@@ -726,7 +726,7 @@ async fn keep_the_lock(mut lock: impl HeldLock, lost: watch::Sender<Option<LockL
                          connection was lost: this server stopped writing to the database and \
                          stops (ADR 0005)"
                     );
-                    kage_api::metrics::server_lock(false, Utc::now());
+                    kage_api::metrics::server_lock(false, Timestamp::now());
                     let _ = lost.send(Some(LockLoss::Taken));
                     return;
                 }
@@ -750,7 +750,7 @@ async fn keep_the_lock(mut lock: impl HeldLock, lost: watch::Sender<Option<LockL
                  writing to the database, stops at once and cuts the pages under way \
                  (ADR 0005)"
             );
-            kage_api::metrics::server_lock(false, Utc::now());
+            kage_api::metrics::server_lock(false, Timestamp::now());
             let _ = lost.send(Some(LockLoss::Unconfirmed { after: unconfirmed }));
             return;
         }
@@ -1432,7 +1432,7 @@ async fn run_retention(artifacts: ArtifactStore, interval: Duration) {
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
         if let Err(error) = artifacts.sweep(now).await {
             tracing::error!(%error, "artifact retention sweep failed");
         }
@@ -1456,7 +1456,7 @@ async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::
             () = &mut stop => break,
             _ = ticker.tick() => {}
         }
-        match kage_api::jobs::sweep(&state, Utc::now()).await {
+        match kage_api::jobs::sweep(&state, Timestamp::now()).await {
             Ok((0, 0)) => {}
             Ok((jobs, requests)) => {
                 tracing::info!(
@@ -1471,7 +1471,7 @@ async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::
         // batches, and a stop does not wait for the rest of them.
         let swept = tokio::select! {
             () = &mut stop => break,
-            swept = kage_api::sweep_audit(&state, Utc::now()) => swept,
+            swept = kage_api::sweep_audit(&state, Timestamp::now()) => swept,
         };
         match swept {
             Ok(0) => {}

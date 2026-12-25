@@ -3,7 +3,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::Scope;
 use kage_core::pacing::PacingProfile;
 use kage_core::policy::{EffectivePolicy, is_host_name, normalize_host};
@@ -38,7 +38,8 @@ pub(crate) struct PolicyPreview {
     /// Until when the host is paused because too many requests to it were
     /// blocked; null when it is not. A request made before then ends as
     /// `provider_error` with reason `domain_paused`.
-    pub(crate) paused_until: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) paused_until: Option<Timestamp>,
 }
 
 /// The host a path names, normalized, when it is one: a host name (no

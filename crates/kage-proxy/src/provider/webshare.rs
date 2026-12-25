@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use kage_core::config::WebshareConfig;
 use kage_core::domain::{CountryCode, Proxy, ProxyProviderKind};
 use kage_core::secret::Secret;
@@ -68,7 +68,7 @@ const USER_AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
 const MAX_PAGES: u32 = 200;
 
 /// Webshare keeps statistics for this long.
-const STATS_HISTORY: chrono::Duration = chrono::Duration::days(90);
+const STATS_HISTORY: jiff::SignedDuration = jiff::SignedDuration::from_hours(90 * 24);
 
 /// First wait before a read is retried; it doubles with every try.
 const RETRY_BASE: Duration = Duration::from_millis(500);
@@ -442,7 +442,7 @@ impl ProxyProvider for WebshareProvider {
         Ok(replacement.state())
     }
 
-    async fn replaced(&self, since: DateTime<Utc>) -> Result<Vec<ReplacedProxy>> {
+    async fn replaced(&self, since: Timestamp) -> Result<Vec<ReplacedProxy>> {
         let page_size = self.page_size.to_string();
         let entries: Vec<ReplacedEntry> = self
             .pages(
@@ -531,20 +531,14 @@ impl ProxyProvider for WebshareProvider {
         Ok(account)
     }
 
-    async fn stats(&self, since: DateTime<Utc>) -> Result<Vec<ProxyActivity>> {
-        let now = Utc::now();
+    async fn stats(&self, since: Timestamp) -> Result<Vec<ProxyActivity>> {
+        let now = Timestamp::now();
         // Webshare refuses a start more than 90 days back.
-        let since = since.max(now - STATS_HISTORY + chrono::Duration::minutes(5));
+        let since = since.max(now - STATS_HISTORY + jiff::SignedDuration::from_mins(5));
         let call = self.for_configured_plan(
             Call::get("v2/stats/", Limit::General)
-                .query(
-                    "timestamp__gte",
-                    since.to_rfc3339_opts(SecondsFormat::Secs, true),
-                )
-                .query(
-                    "timestamp__lte",
-                    now.to_rfc3339_opts(SecondsFormat::Secs, true),
-                ),
+                .query("timestamp__gte", format!("{since:.0}"))
+                .query("timestamp__lte", format!("{now:.0}")),
         );
         let hours: Vec<HourlyStats> = self.send(call).await?;
         Ok(hours
@@ -790,7 +784,7 @@ struct ReplacedEntry {
     replaced_with_port: Option<u16>,
     #[serde(default)]
     replaced_with_country_code: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<ReplacedEntry> for ReplacedProxy {
@@ -812,9 +806,9 @@ struct Subscription {
     #[serde(default)]
     plan: Option<Id>,
     #[serde(default)]
-    start_date: Option<DateTime<Utc>>,
+    start_date: Option<Timestamp>,
     #[serde(default)]
-    end_date: Option<DateTime<Utc>>,
+    end_date: Option<Timestamp>,
     #[serde(default)]
     renewals_enabled: Option<bool>,
     #[serde(default)]
@@ -886,7 +880,7 @@ struct ListStats {
 
 #[derive(Deserialize)]
 struct HourlyStats {
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     #[serde(default)]
     is_projected: bool,
     #[serde(default, deserialize_with = "count")]
@@ -1176,7 +1170,7 @@ mod tests {
 
         let activity = ProxyActivity::from(hour);
 
-        assert_eq!(activity.hour.to_rfc3339(), "2022-08-12T00:00:00+00:00");
+        assert_eq!(activity.hour.to_string(), "2022-08-12T00:00:00Z");
         assert_eq!(activity.bytes, 5000);
         assert_eq!(activity.requests_total, 5);
         assert_eq!(activity.requests_successful, 4);

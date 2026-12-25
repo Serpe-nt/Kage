@@ -1,7 +1,8 @@
 //! The `bandwidth_usage` table: bytes through the forwarder per hour,
 //! persona and domain (decision D5).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{BandwidthUsage, Exit};
 use kage_core::ids::PersonaId;
 use uuid::Uuid;
@@ -60,7 +61,7 @@ impl BandwidthRepo<'_> {
                  ON CONFLICT (hour, persona_id, domain, egress) DO UPDATE
                  SET bytes_up = bandwidth_usage.bytes_up + EXCLUDED.bytes_up,
                      bytes_down = bandwidth_usage.bytes_down + EXCLUDED.bytes_down",
-                usage.hour,
+                usage.hour.to_sqlx(),
                 usage.persona_id.map(|id| id.as_uuid()),
                 usage.domain,
                 usage.egress.as_str(),
@@ -80,16 +81,12 @@ impl BandwidthRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn total_since(
-        &self,
-        since: DateTime<Utc>,
-        egress: Exit,
-    ) -> Result<Traffic, StoreError> {
+    pub async fn total_since(&self, since: Timestamp, egress: Exit) -> Result<Traffic, StoreError> {
         let row = sqlx::query!(
             r#"SELECT COALESCE(SUM(bytes_up), 0)::bigint AS "up!",
                       COALESCE(SUM(bytes_down), 0)::bigint AS "down!"
                FROM bandwidth_usage WHERE hour >= $1 AND egress = $2"#,
-            since,
+            since.to_sqlx(),
             egress.as_str(),
         )
         .fetch_one(self.pool)
@@ -105,7 +102,7 @@ impl BandwidthRepo<'_> {
     /// Fails when the query fails.
     pub async fn by_persona_since(
         &self,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<(PersonaId, Traffic)>, StoreError> {
         struct Row {
             persona_id: Option<Uuid>,
@@ -120,7 +117,7 @@ impl BandwidthRepo<'_> {
                FROM bandwidth_usage WHERE hour >= $1 AND persona_id IS NOT NULL
                GROUP BY persona_id
                ORDER BY SUM(bytes_up) + SUM(bytes_down) DESC, persona_id"#,
-            since,
+            since.to_sqlx(),
         )
         .fetch_all(self.pool)
         .await?
@@ -140,7 +137,7 @@ impl BandwidthRepo<'_> {
     /// Fails when the query fails.
     pub async fn by_domain_since(
         &self,
-        since: DateTime<Utc>,
+        since: Timestamp,
         limit: u32,
     ) -> Result<Vec<(String, Traffic)>, StoreError> {
         struct Row {
@@ -157,7 +154,7 @@ impl BandwidthRepo<'_> {
                GROUP BY domain
                ORDER BY SUM(bytes_up) + SUM(bytes_down) DESC, domain
                LIMIT $2"#,
-            since,
+            since.to_sqlx(),
             page_limit(limit),
         )
         .fetch_all(self.pool)

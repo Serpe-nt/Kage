@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use common::{MASTER_KEY, MASTER_KEY_BYTES, TestDb};
+use jiff::Timestamp;
 use kage_core::alert::{AlertKind, MemoryAlertSink};
 use kage_core::config::{Config, ReputationConfig, StaticProxy};
 use kage_core::domain::ProxyState;
@@ -33,8 +33,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const KEY: &str = "abuse-key-93bd";
 
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
+fn start() -> Timestamp {
+    "2026-10-15T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 /// What the mock says about addresses, and what it was asked.
@@ -332,17 +332,23 @@ async fn rig(reputation: Option<Arc<dyn ReputationProvider>>) -> Rig {
     let checker = Arc::new(HealthChecker::new(
         Arc::clone(&pool),
         Arc::new(EveryProxyAnswers),
-        Arc::new(HostIp::fixed(ip("192.0.2.77"), start() + chrono::Duration::days(365)).unwrap()),
+        Arc::new(
+            HostIp::fixed(
+                ip("192.0.2.77"),
+                start() + jiff::SignedDuration::from_hours(365 * 24),
+            )
+            .unwrap(),
+        ),
         reputation,
         HealthSettings {
-            interval: chrono::Duration::minutes(5),
+            interval: jiff::SignedDuration::from_mins(5),
             jitter: 0.25,
             max_concurrent: 3,
-            startup_spread: chrono::Duration::zero(),
+            startup_spread: jiff::SignedDuration::ZERO,
             geo: false,
-            geo_interval: chrono::Duration::hours(24),
-            reputation_interval: chrono::Duration::hours(24),
-            host_ip_refresh: chrono::Duration::days(3650),
+            geo_interval: jiff::SignedDuration::from_hours(24),
+            reputation_interval: jiff::SignedDuration::from_hours(24),
+            host_ip_refresh: jiff::SignedDuration::from_hours(3650 * 24),
             tick: Duration::from_secs(5),
         },
     ));
@@ -357,11 +363,11 @@ async fn rig(reputation: Option<Arc<dyn ReputationProvider>>) -> Rig {
 
 impl Rig {
     /// Runs passes every five minutes for the given time.
-    async fn run_for(&self, time: chrono::Duration) {
+    async fn run_for(&self, time: jiff::SignedDuration) {
         let until = self.pool.clock().now() + time;
         while self.pool.clock().now() < until {
             self.checker.tick().await.unwrap();
-            self.clock.advance(chrono::Duration::minutes(5));
+            self.clock.advance(jiff::SignedDuration::from_mins(5));
         }
     }
 
@@ -370,7 +376,7 @@ impl Rig {
     async fn watch_for(
         &self,
         mock: &MockAbuse,
-        time: chrono::Duration,
+        time: jiff::SignedDuration,
         seen: &mut Vec<(i64, String)>,
     ) {
         let until = self.pool.clock().now() + time;
@@ -380,10 +386,11 @@ impl Rig {
             let asked = mock.asked();
             assert!(asked.len() <= before + 1, "a pass sent {asked:?}");
             if let Some(address) = asked.get(before) {
-                let minute = (self.pool.clock().now() - start()).num_minutes();
+                let minute = (self.pool.clock().now() - start()).as_mins();
                 seen.push((minute, address.clone()));
             }
-            self.clock.advance(chrono::Duration::minutes(PASS_MINUTES));
+            self.clock
+                .advance(jiff::SignedDuration::from_mins(PASS_MINUTES));
         }
     }
 
@@ -420,7 +427,8 @@ async fn every_proxy_is_looked_up_once_a_day_and_never_all_at_once() {
     assert_eq!(rig.state_of(ADDRESSES[0]).await, ProxyState::Healthy);
     let mut seen_after = Vec::new();
     for _ in 0..FIRST_LOOKUPS_WITHIN / PASS_MINUTES {
-        rig.clock.advance(chrono::Duration::minutes(PASS_MINUTES));
+        rig.clock
+            .advance(jiff::SignedDuration::from_mins(PASS_MINUTES));
         rig.checker.tick().await.unwrap();
         seen_after.push(mock.asked().len());
     }
@@ -454,13 +462,13 @@ async fn every_proxy_is_looked_up_once_a_day_and_never_all_at_once() {
 
     // Nothing more for the rest of the day: the next lookup of a proxy is
     // 18 to 30 hours after its first (a day, give or take the jitter).
-    rig.run_for(chrono::Duration::hours(16)).await;
+    rig.run_for(jiff::SignedDuration::from_hours(16)).await;
     assert_eq!(mock.asked().len(), 3);
 
     // The next day each one is looked up again: the bad one is confirmed.
     // By now 32 hours and a quarter have passed: more than the 30 hours
     // after the last first lookup, less than 18 hours after a second one.
-    rig.run_for(chrono::Duration::hours(15)).await;
+    rig.run_for(jiff::SignedDuration::from_hours(15)).await;
     assert_eq!(mock.asked().len(), 6);
     assert_eq!(rig.alerts_of(AlertKind::ProxyReputationBad), 1);
     assert_eq!(rig.alerts_of(AlertKind::ReputationUsageTypeSuspicious), 1);
@@ -485,17 +493,17 @@ async fn a_provider_that_says_stop_is_left_alone_for_as_long_as_it_says() {
 
     // The first lookup that is due is refused. The earliest of the three is
     // due 65 minutes in at the latest; one pass more than that is run.
-    rig.run_for(chrono::Duration::minutes(70)).await;
+    rig.run_for(jiff::SignedDuration::from_mins(70)).await;
     assert_eq!(mock.asked().len(), 1);
 
     // Nothing is asked for the two hours it named, though all three are due.
-    rig.run_for(chrono::Duration::minutes(50)).await;
+    rig.run_for(jiff::SignedDuration::from_mins(50)).await;
     assert_eq!(mock.asked().len(), 1);
 
     // Then the lookups resume, one per pass. (The pause began with the
     // first lookup, some time in the first hour.)
     mock.fail(None);
-    rig.run_for(chrono::Duration::minutes(100)).await;
+    rig.run_for(jiff::SignedDuration::from_mins(100)).await;
     assert_eq!(mock.asked().len(), 4);
     assert_eq!(mock.asked()[1..].iter().collect::<BTreeSet<_>>().len(), 3);
     for proxy in rig.pool.live().await.unwrap() {
@@ -504,10 +512,10 @@ async fn a_provider_that_says_stop_is_left_alone_for_as_long_as_it_says() {
 
     // A refused key stops the lookups for a day.
     mock.fail(Some((401, None)));
-    rig.run_for(chrono::Duration::hours(31)).await;
+    rig.run_for(jiff::SignedDuration::from_hours(31)).await;
     let after_refusal = mock.asked().len();
     assert_eq!(after_refusal, 5);
-    rig.run_for(chrono::Duration::hours(9)).await;
+    rig.run_for(jiff::SignedDuration::from_hours(9)).await;
     assert_eq!(mock.asked().len(), after_refusal);
     assert_eq!(rig.alerts.alerts(), []);
 }
@@ -520,7 +528,7 @@ async fn a_lookup_that_fails_is_tried_again_an_hour_later() {
     let mut seen = Vec::new();
 
     // Long enough for every first lookup, and one pass more.
-    let first = chrono::Duration::minutes(FIRST_LOOKUPS_WITHIN + PASS_MINUTES);
+    let first = jiff::SignedDuration::from_mins(FIRST_LOOKUPS_WITHIN + PASS_MINUTES);
     rig.watch_for(&mock, first, &mut seen).await;
     // A failure for one proxy does not stop the lookups for the others.
     let failed: BTreeSet<&str> = seen.iter().map(|(_, address)| address.as_str()).collect();
@@ -530,7 +538,7 @@ async fn a_lookup_that_fails_is_tried_again_an_hour_later() {
     // above is tried again an hour after it, and the other two may be due
     // in the same pass: an hour and two passes cover every retry.
     mock.fail(None);
-    let retries = chrono::Duration::minutes(60 + 2 * PASS_MINUTES);
+    let retries = jiff::SignedDuration::from_mins(60 + 2 * PASS_MINUTES);
     rig.watch_for(&mock, retries, &mut seen).await;
 
     for address in ADDRESSES {
@@ -570,7 +578,7 @@ async fn without_a_key_nothing_is_ever_looked_up() {
     assert!(provider.is_none());
     let rig = rig(provider).await;
 
-    rig.run_for(chrono::Duration::days(3)).await;
+    rig.run_for(jiff::SignedDuration::from_hours(3 * 24)).await;
 
     assert_eq!(mock.asked(), Vec::<String>::new());
     for proxy in rig.pool.live().await.unwrap() {
