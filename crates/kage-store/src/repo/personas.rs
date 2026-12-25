@@ -752,7 +752,7 @@ async fn write_state(
         &state
             .led_by
             .iter()
-            .map(|id| id.as_uuid())
+            .map(AttemptId::as_uuid)
             .collect::<Vec<_>>(),
     )
     .execute(connection)

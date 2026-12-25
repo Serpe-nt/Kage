@@ -458,7 +458,9 @@ mod tests {
     use axum::response::IntoResponse;
     use http_body_util::BodyExt;
 
-    use super::{Checks, ReadyReport, ReadyStatus, healthz, method_not_allowed, not_found};
+    use super::{
+        Checks, MismatchedSidecar, ReadyReport, ReadyStatus, healthz, method_not_allowed, not_found,
+    };
     use crate::error::ErrorCode;
     use crate::fetch::request::EngineField;
 

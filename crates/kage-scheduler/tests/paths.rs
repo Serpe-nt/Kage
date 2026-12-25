@@ -117,7 +117,7 @@ async fn referer_at(lab: &Lab, at: &str) -> Option<String> {
 }
 
 /// A page a Cloudflare WAF answers with.
-fn waf_block() -> serde_json::Value {
+fn waf_block() -> Value {
     json!({
         "status": 403,
         "title": "Attention Required! | Cloudflare",
@@ -257,8 +257,8 @@ async fn the_http_path_leaves_through_the_forwarder_and_the_personas_own_proxy()
 async fn a_scripts_preflight_decides_what_becomes_of_its_attempt() {
     let mut lab = Box::pin(Lab::start_with(1, 155, FAST, |config| {
         config.personas.mix = vec![kage_core::persona::mix::MixEntry {
-            engine: kage_core::domain::Engine::Firefox,
-            os: kage_core::domain::ClaimedOs::Windows,
+            engine: Engine::Firefox,
+            os: ClaimedOs::Windows,
             weight: 1,
         }];
     }))
@@ -284,7 +284,7 @@ async fn a_scripts_preflight_decides_what_becomes_of_its_attempt() {
             ("Referer".to_owned(), "http://www.kage.test/list".to_owned()),
             ("X-Requested-With".to_owned(), "XMLHttpRequest".to_owned()),
         ],
-        engines: vec![kage_core::domain::Engine::Firefox],
+        engines: vec![Engine::Firefox],
         max_retries: Some(0),
         ..http(at)
     };
@@ -1664,7 +1664,7 @@ async fn a_callers_small_limit_does_not_hide_a_wall_from_the_verdict() {
     let report = lab.pipeline.fetch(raw).await.unwrap();
     assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
     let asked = lab.chromium.with(|sidecar| {
-        let asked = |page: &serde_json::Value| page["max_body_bytes"].clone();
+        let asked = |page: &Value| page["max_body_bytes"].clone();
         sidecar.navigated.iter().map(asked).collect::<Vec<_>>()
     });
     assert_eq!(asked, [10_000_000, 10_000_000, 10_000_000, 60]);
@@ -1716,7 +1716,7 @@ async fn a_file_is_cut_at_the_callers_limit_though_a_document_is_judged_whole() 
         assert_eq!(last.body_cut(), kept < 500, "{most:?} {raw}");
     }
     let asked = lab.chromium.with(|sidecar| {
-        let asked = |page: &serde_json::Value| {
+        let asked = |page: &Value| {
             (
                 page["max_body_bytes"].as_u64(),
                 page["max_file_bytes"].as_u64(),
@@ -2900,7 +2900,7 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     // No recogniser configured: nothing is asked and nothing is reported.
     let before = lab.pipeline.fetch(get("/before")).await.unwrap();
     assert_eq!(before.outcome, Outcome::Ok, "{:?}", before.reason);
-    assert_eq!(consent_asked(0), serde_json::Value::Null);
+    assert_eq!(consent_asked(0), Value::Null);
     assert_eq!(before.visit.behavior.clone().unwrap().consent, None);
 
     // The shipped recognisers, reloaded: the next page refuses.
@@ -2985,7 +2985,7 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     .unwrap();
     lab.policies.reload().unwrap();
     lab.pipeline.fetch(get("/nowhere")).await.unwrap();
-    assert_eq!(consent_asked(4), serde_json::Value::Null);
+    assert_eq!(consent_asked(4), Value::Null);
     assert_eq!(lab.gate.consent(), None);
 
     // A still visit (level 2) sends no input, so it answers nothing.
@@ -2994,7 +2994,7 @@ async fn a_human_visit_answers_a_consent_dialog_as_the_sites_policy_says() {
     let still = lab.pipeline.fetch(at(Level::Fast, "/still")).await.unwrap();
     assert_eq!(still.outcome, Outcome::Ok, "{:?}", still.reason);
     let last = lab.chromium.with(|sidecar| sidecar.navigated.len()) - 1;
-    assert_eq!(consent_asked(last), serde_json::Value::Null);
+    assert_eq!(consent_asked(last), Value::Null);
     assert_eq!(
         lab.chromium
             .with(|sidecar| sidecar.navigated[last]["behavior"]["mode"].clone()),

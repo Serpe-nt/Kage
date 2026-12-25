@@ -4564,7 +4564,7 @@ mod tests {
         .unwrap();
         let refusing = super::consent_options(&shipped, &SiteConsents::default()).unwrap();
         assert_eq!(refusing.answer, ConsentSetting::Reject);
-        assert!(refusing.sites.is_empty());
+        assert_eq!(refusing.sites.len(), 0);
         assert_eq!(refusing.look_ms, Some(0));
         assert_eq!(refusing.platforms.len(), shipped.platforms.len());
         let usercentrics = refusing

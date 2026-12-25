@@ -421,7 +421,7 @@ describe('operations on a context', () => {
       (JSON.parse(body.split('\n')[line] ?? '') as { permit: string }).permit;
     const permit = async (value: string, context = id) => {
       const answer = await post(app, `/v1/contexts/${context}/flow/permit`, { permit: value });
-      return answer.statusCode === 200 ? answer.json<{ taken: boolean }>().taken : answer.json();
+      return answer.statusCode === 200 ? answer.json<{ taken: boolean }>().taken : answer.json<unknown>();
     };
     let gaveUp = new AbortController();
     let acted = 0;
