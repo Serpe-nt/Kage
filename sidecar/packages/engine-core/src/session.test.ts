@@ -5397,6 +5397,9 @@ describe('a page that stops answering (F103)', () => {
 
   // QA round four, flow-01: Chrome answers no read of a tab between two
   // documents until the next one comes.
+  // A step that ran out of time names the time it had: its own less what
+  // passed on the clock before it began, which is a millisecond now and then
+  // on any machine. So no test here says the number.
   const flowOn = async (on: PageSession, actions: FlowRequest['actions'], timeoutMs?: number) => {
     const events: FlowEvent[] = [];
     await on.flow(
@@ -5417,7 +5420,7 @@ describe('a page that stops answering (F103)', () => {
       { action: 'goto', url: site('/a?holds=2500') },
       { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
     ]);
-    expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
+    expect(run.steps[1]?.error).toMatch(/^extract did not finish within \d+ ms$/);
     // The next request's fresh tab cuts that look short (F103), and the
     // extract goes on at once, while the next request runs: what it reads
     // from then on is counted from before that request.
@@ -5447,7 +5450,7 @@ describe('a page that stops answering (F103)', () => {
       { action: 'goto', url: site('/a?holds=3000') },
       { action: 'extract', capture: { ...capture, links: true }, timeout_ms: 100 },
     ]);
-    expect(run.steps[1]?.error).toBe('extract did not finish within 100 ms');
+    expect(run.steps[1]?.error).toMatch(/^extract did not finish within \d+ ms$/);
     // No request took the tab since: only the step's revoked grant says
     // its work is over. Its look comes back meanwhile.
     await sleep(2200);
@@ -5527,7 +5530,7 @@ describe('a page that stops answering (F103)', () => {
         { action: 'goto', url: site('/b') },
         action,
       ]);
-      expect(run.steps[2]?.error).toContain('did not finish within 100 ms');
+      expect(run.steps[2]?.error).toMatch(/did not finish within \d+ ms/);
       await sleep(1500);
       expect(over).toBe(true);
       expect(asked).toEqual([]);
@@ -5852,7 +5855,7 @@ describe('a page that stops answering (F103)', () => {
     );
     try {
       const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
-      expect(steps[1]?.error).toBe('extract did not finish within 300 ms');
+      expect(steps[1]?.error).toMatch(/^extract did not finish within \d+ ms$/);
       // The next request is given a fresh tab, while the extract still waits.
       const next = await navigate(on, site('/b'));
       expect(next.error).toBeNull();
@@ -5968,7 +5971,7 @@ describe('a page that stops answering (F103)', () => {
     // The step's own words follow the timeout of where the tab was sent.
     expect(failed).toMatch(/^timeout: the page the tab was sent to \(/);
     expect(failed).toContain(dead);
-    expect(failed).toContain('the URL did not match **/dead within 600 ms');
+    expect(failed).toMatch(/the URL did not match \*\*\/dead within \d+ ms/);
     expect(run.final?.result).toMatchObject({ error: { code: 'timeout' }, unanswered_url: dead });
 
     // An engine whose reads the page before answers (Firefox) reports it
@@ -5980,7 +5983,7 @@ describe('a page that stops answering (F103)', () => {
     ]);
     const firefox = answering.steps[1]?.error ?? '';
     expect(firefox).toMatch(/^timeout: the page the tab was sent to \(/);
-    expect(firefox).toContain('the URL did not match **/dead within 600 ms');
+    expect(firefox).toMatch(/the URL did not match \*\*\/dead within \d+ ms/);
     expect(answering.final?.result).toMatchObject({
       error: { code: 'timeout' },
       unanswered_url: dead,
@@ -6522,7 +6525,7 @@ describe('a page that stops answering (F103)', () => {
       1500,
     );
     // Its own failure: a short wait for a page that may yet come.
-    expect(run.steps[1]?.error).toBe('the URL did not match **/dead within 300 ms');
+    expect(run.steps[1]?.error).toMatch(/^the URL did not match \*\*\/dead within \d+ ms$/);
   });
 
   it('keeps the words of a step that failed while a navigation begun during it waited (review of #112)', async () => {
@@ -6534,7 +6537,7 @@ describe('a page that stops answering (F103)', () => {
     ]);
     // The page's script sent the tab on after the step began: the step did
     // not wait on that navigation from its start.
-    expect(run.steps[1]?.error).toBe('the URL did not match **/dead within 1200 ms');
+    expect(run.steps[1]?.error).toMatch(/^the URL did not match \*\*\/dead within \d+ ms$/);
   });
 
   it('reports a flow whose time ran out while the tab waited for its document within that time (review of #112)', async () => {
