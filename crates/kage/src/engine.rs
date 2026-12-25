@@ -373,7 +373,10 @@ impl Engine {
         let _ = self.signals.shutdown.send(true);
         for task in self.tasks.drain(..) {
             if let Err(error) = task.await {
-                tracing::warn!(%error, "a task of the engine ended badly");
+                tracing::warn!(
+                    panicked = error.is_panic(),
+                    "a task of the engine ended badly"
+                );
             }
         }
         let closed = self.personas.contexts().close_all().await;
