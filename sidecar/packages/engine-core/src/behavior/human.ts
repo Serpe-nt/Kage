@@ -27,6 +27,7 @@ import {
 import { InputRevoked, currentGrant } from './input-gate.js';
 import type { MotorProfile } from './profile.js';
 import { ASSUMED_NOTCH_PX, drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
+import { TAB_LEFT, TAB_LOOK_AFTER_MS, leftByTab } from './tab-left.js';
 import {
   REPRESS_MS,
   drawHandTravel,
@@ -59,7 +60,12 @@ export class BehaviorError extends Error {
 
   constructor(
     readonly reason:
-      'element_not_found' | 'element_not_reachable' | 'stopped' | 'unheard' | 'window_stays',
+      | 'element_not_found'
+      | 'element_not_reachable'
+      | 'stopped'
+      | 'tab_left'
+      | 'unheard'
+      | 'window_stays',
     message: string,
     /** What the hand saw when it gave up, for the log: numbers only, never the page's address. */
     readonly seen: readonly RevealStep[] = [],
@@ -787,10 +793,30 @@ export class Human {
    * which keys it was given, and the text goes on from the first one it was
    * not (F282).
    *
-   * @throws {BehaviorError} `stopped` when the signal stopped it before its last key; `unheard`
-   *   when keys may have been lost and nobody can tell which, or the page would be left with a wrong text.
+   * A `Tab` past the page's last field takes the focus out of the page: the
+   * hand types no more of the text then, and goes back to the page.
+   *
+   * @throws {BehaviorError} `stopped` when the signal stopped it before its last key; `tab_left`
+   *   when a `Tab` of the text left the page; `unheard` when keys may have been lost and nobody can
+   *   tell which, or the page would be left with a wrong text.
    */
   async type(
+    text: string,
+    options: { readonly typos: boolean; readonly signal?: AbortSignal },
+  ): Promise<void> {
+    try {
+      await this.typeKeys(text, options);
+    } catch (thrown) {
+      if (thrown instanceof BehaviorError && thrown.reason === 'tab_left') {
+        // Every key is up by now, and the keys lent for the text are given back.
+        await this.backByTab();
+      }
+      throw thrown;
+    }
+  }
+
+  /** {@link Human.type}, up to the `Tab` that left the page. */
+  private async typeKeys(
     text: string,
     options: { readonly typos: boolean; readonly signal?: AbortSignal },
   ): Promise<void> {
@@ -820,6 +846,8 @@ export class Human {
     // A dead key waits for its letter: a stop between the two would leave
     // the browser composing, so the letter still comes, on its own time.
     let composing = false;
+    // When a `Tab` went down that nobody has looked after yet.
+    let tabbed: number | null = null;
     let hearing: Hearing | undefined;
     try {
       // Keys the layout lacks are lent before the plan's clock starts, so
@@ -863,10 +891,46 @@ export class Human {
         started = this.clock.now() - (plan.actions[from]?.t ?? 0);
         return from;
       };
+      /** Lets a key of the text up, where it is still down. */
+      const release = async (key: string) => {
+        if (!down.includes(key)) {
+          return;
+        }
+        await device.keyUp(key);
+        if (last !== null && last.key === key) {
+          last.upAt = this.clock.now();
+        }
+        if (key === 'Shift' || key === 'AltGraph') {
+          modifierUps.set(key, this.clock.now());
+        } else {
+          keyUps.set(this.physicalOf(key), this.clock.now());
+        }
+        const at = down.lastIndexOf(key);
+        if (at >= 0) {
+          down.splice(at, 1);
+        }
+      };
+      /** Sees that the page still has the keys after a `Tab`, before the next one goes out. */
+      const stillThere = async () => {
+        if (tabbed === null || cover?.elsewhere === undefined) {
+          return;
+        }
+        const from = this.clock.now();
+        const at = tabbed;
+        tabbed = null;
+        await this.clock.sleep(Math.max(0, at + TAB_LOOK_AFTER_MS - from));
+        // Not held while it is looked: the keyboard would repeat it.
+        await release('Tab');
+        if (await this.tabLeft(at, interrupted)) {
+          throw new BehaviorError('tab_left', TAB_LEFT);
+        }
+        started += this.clock.now() - from;
+      };
       for (let place = 0; ; place += 1) {
         const action = plan.actions[place];
         if (action === undefined) {
           await device.flush();
+          await stillThere();
           const lost = await this.lostAtEnd(hearing, sent, watched, true);
           if (lost === null) {
             break;
@@ -887,6 +951,7 @@ export class Human {
           throw new BehaviorError('stopped', 'typing was stopped before its last key');
         }
         if (action.action === 'down') {
+          await stillThere();
           const press = async (key: string) => {
             // The plan keeps `Shift` and `AltGraph` up a moment before they go
             // down again; a release the machine sent late keeps it too.
@@ -979,21 +1044,10 @@ export class Human {
             composing = action.key.startsWith('Dead:');
             const now = this.clock.now();
             last = { key: action.key, downAt: now, upAt: now };
+            tabbed = action.key === 'Tab' ? now : tabbed;
           }
-        } else if (down.includes(action.key)) {
-          await device.keyUp(action.key);
-          if (last !== null && last.key === action.key) {
-            last.upAt = this.clock.now();
-          }
-          if (action.key === 'Shift' || action.key === 'AltGraph') {
-            modifierUps.set(action.key, this.clock.now());
-          } else {
-            keyUps.set(this.physicalOf(action.key), this.clock.now());
-          }
-          const at = down.lastIndexOf(action.key);
-          if (at >= 0) {
-            down.splice(at, 1);
-          }
+        } else {
+          await release(action.key);
         }
       }
       this.counts.typos += plan.typos;
@@ -1019,6 +1073,38 @@ export class Human {
         await device.unprepare(lending);
       }
     }
+  }
+
+  /**
+   * Whether the `Tab` that went down at `at` took the focus out of the page.
+   *
+   * @param interrupted whether something came in front of the page: that is seen to elsewhere.
+   */
+  private async tabLeft(at: number, interrupted: () => boolean): Promise<boolean> {
+    const { cover } = this.parts;
+    if (cover?.elsewhere === undefined) {
+      return false;
+    }
+    await this.clock.sleep(Math.max(0, at + TAB_LOOK_AFTER_MS - this.clock.now()));
+    return leftByTab(
+      async () => (await cover.elsewhere?.()) === true,
+      interrupted,
+      (ms) => this.clock.sleep(ms),
+    );
+  }
+
+  /**
+   * Goes back to the page a `Tab` left, as a person does who went one field
+   * too far: with the same key the other way. The step has failed by then,
+   * so what comes of it fails nothing more.
+   *
+   * @param forwards whether the page was left before its first field, by `Shift+Tab`.
+   */
+  async backByTab(forwards = false): Promise<void> {
+    const listen = () => Promise.resolve();
+    await this.pressChord(forwards ? [] : ['Shift'], 'Tab', this.stream, [], listen).catch(
+      () => undefined,
+    );
   }
 
   /** How many windows began to come in front so far. */
@@ -1314,7 +1400,12 @@ export class Human {
     }
   }
 
-  /** Presses a key while holding others, as for a keyboard shortcut. */
+  /**
+   * Presses a key while holding others, as for a keyboard shortcut.
+   *
+   * @throws {BehaviorError} `tab_left` when it was a `Tab` that left the page; `unheard` when the
+   *   page was not given the key.
+   */
   async chord(modifiers: readonly string[], key: string): Promise<void> {
     const { cover } = this.parts;
     let random = this.stream;
@@ -1326,6 +1417,11 @@ export class Human {
         const watched = await this.pressChord(modifiers, key, random, sent, async () => {
           hearing = await this.parts.ear?.begin();
         });
+        const { at } = sent.at(-1) ?? { at: 0 };
+        if (key === 'Tab' && (await this.tabLeft(at, () => this.interrupted(watched)))) {
+          await this.backByTab(modifiers.includes('Shift'));
+          throw new BehaviorError('tab_left', TAB_LEFT);
+        }
         watched.behind = lost;
         if ((await this.lostAtEnd(hearing, sent, watched, false)) === null) {
           return;
