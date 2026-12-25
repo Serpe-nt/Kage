@@ -64,6 +64,7 @@ use kage_core::seed::Seed;
 use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy, Target, check_resolved_with};
 use tokio::time::Instant;
 use url::Url;
+use wreq::http2::{StreamDependency, StreamId};
 
 use crate::client::{HopResolver, HttpClient};
 use crate::cookies::{CookieContext, HopCookies};
@@ -1235,6 +1236,7 @@ impl HttpClient {
             .with_credentials(false);
         let mut request = wreq::Request::new(Method::OPTIONS, uri_of(url)?);
         *request.headers_mut() = headers;
+        self.weigh(&mut request, kind, Markup::default());
         let incoming = self
             .transmit(url, request, order, (cookies, follows), (started, deadline))
             .await?;
@@ -1315,12 +1317,23 @@ impl HttpClient {
         HopCookies::new(jar, url.clone(), context, self.identity.family())
     }
 
+    /// Gives a request the HTTP/2 priority of its kind, where the browser has
+    /// one that is not its connection's (ADR 0022).
+    fn weigh(&self, request: &mut wreq::Request, kind: RequestKind, markup: Markup) {
+        if let Some(weight) = self.identity.weight(kind, markup) {
+            // Kage's patch: the published http2 has no `attach`.
+            StreamDependency::new(StreamId::zero(), weight, false).attach(request.extensions_mut());
+        }
+    }
+
     /// Sends one request with the headers and cookies the client's browser
     /// would give it, and waits for the response headers.
     pub(crate) async fn send(&self, outgoing: Outgoing<'_>) -> Result<Incoming, HttpError> {
         let (headers, order) = self.headers_of(&outgoing)?;
         let cookies = outgoing.cookies();
         let Outgoing {
+            kind,
+            markup,
             method,
             url,
             credentials,
@@ -1332,6 +1345,7 @@ impl HttpClient {
         } = outgoing;
         let mut request = wreq::Request::new(method.clone(), uri_of(url)?);
         *request.headers_mut() = headers;
+        self.weigh(&mut request, kind, markup);
         if let Some(body) = body {
             *request.body_mut() = Some(wreq::Body::from(body));
         }

@@ -387,6 +387,11 @@ version's date is the day, in UTC, its tag was made.
   the database for good. It ends as `provider_error` with the reason
   `interrupted` now, before the site is asked again. The persona that asked for
   the file is not counted as a reader of a site it was redirected to.
+- **Level 1 gives each HTTP/2 request the weight Firefox gives it (F493).**
+  Every request of a connection had the weight of a navigation. This needs a
+  patch of the HTTP/2 library, which a build outside `just` has to derive
+  first with `scripts/http2-source.sh`. `just boringssl` is now
+  `just patched-crates` and derives both patched crates.
 - **The request of a sitemap that waited ends with it (F491).** Where nobody
   asked for the file any more (its address was refused by then, no scout was
   left, or the crawl was cancelled or expired), the request stayed open in the

@@ -50,16 +50,18 @@ ENV SQLX_OFFLINE=true
 # BoringSSL is built from the tree scripts/boringssl-source.sh derives: the
 # btls-sys tarball Cargo.lock pins, checked against its sha256, its own
 # patches and Kage's (ADR 0022). `.cargo/config.toml` points btls-sys at it,
-# and kage-http's build script refuses a build without it.
+# and kage-http's build script refuses a build without it. http2 is derived in
+# the same way by scripts/http2-source.sh, and cargo fails without it.
 COPY .cargo/config.toml ./.cargo/config.toml
 COPY patches ./patches
-COPY scripts/boringssl-source.sh ./scripts/boringssl-source.sh
+COPY scripts/boringssl-source.sh scripts/http2-source.sh ./scripts/
 
 # Build outputs live in a cache mount, so the binary is copied out in the
 # same step.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
     cargo fetch --locked \
+    && scripts/http2-source.sh \
     && scripts/boringssl-source.sh \
     && cargo auditable build --release --locked --package kage \
     && install -D --mode 0755 target/release/kage /out/usr/local/bin/kage \

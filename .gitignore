@@ -44,3 +44,6 @@ deploy/echo-tls/
 
 # BoringSSL derived by scripts/boringssl-source.sh (ADR 0022)
 /.boringssl/
+
+# http2 derived by scripts/http2-source.sh (ADR 0022)
+/.http2/

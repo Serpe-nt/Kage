@@ -57,8 +57,8 @@
 //! and `Priority` depends on the element, its `fetchpriority` and its place.
 //! The headers are those the pinned Camoufox was captured sending
 //! (`tests/fixtures/http-assets/`, `scripts/capture-browser-assets.sh`); the
-//! tests here replay the capture. They compare no HTTP/2 priority (ADR 0017,
-//! known limits) and no connections. A `media` with a condition
+//! tests here replay the capture, and the HTTP/2 priority with them. They
+//! compare no connections. A `media` with a condition
 //! (`(max-width: 600px)`) is taken to hold: the client has no window to
 //! measure.
 
@@ -814,7 +814,7 @@ mod tests {
     use url::Url;
 
     use super::{Asset, AssetRun, Discovered, Link, is_for_the_screen, is_permitted, plan, scan};
-    use crate::client::{ClientFactory, ClientSpec, HttpSettings};
+    use crate::client::{ClientFactory, ClientSpec, HttpClient, HttpSettings};
     use crate::fetch::{Chain, Guard};
     use crate::headers::{CallerHeaders, Cors, FetchSite, Hint, Load, Markup, RequestKind};
     use crate::profile::ProfileChoice;
@@ -1044,7 +1044,58 @@ mod tests {
         /// Host, path and query.
         asset: String,
         http: String,
+        /// The priority in its `HEADERS` frame; `None` over HTTP/1.1.
+        frame: Option<CapturedPriority>,
         headers: Vec<String>,
+    }
+
+    impl Capture {
+        fn read() -> Self {
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/http-assets/firefox-156.json"
+            );
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        }
+
+        /// The visits to the page whose script asks another site, or those to
+        /// the others.
+        fn visits(&self, asks: bool) -> Vec<&CapturedVisit> {
+            let of = |visit: &&CapturedVisit| (visit.page == "asks") == asks;
+            self.visits.iter().filter(of).collect()
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+    struct CapturedPriority {
+        exclusive: bool,
+        depends_on: u32,
+        weight: u16,
+    }
+
+    /// A new client as the captured browser, whose proxy nobody is.
+    fn client() -> HttpClient {
+        let factory = ClientFactory::in_memory(HttpSettings::default());
+        let spec =
+            ClientSpec::new(ProfileChoice::named("firefox_156", ClaimedOs::Windows).unwrap());
+        let nobody = ProxyEndpoint {
+            id: ProxyId::new(),
+            host: "127.0.0.1".to_owned(),
+            port: 9,
+            username: Secret::new(""),
+            password: Secret::new(""),
+            scheme: ProxyScheme::Http,
+        };
+        factory.ephemeral(&spec, &nobody).unwrap()
+    }
+
+    /// The priority level 1 gives a request that is no navigation.
+    fn priority(client: &HttpClient, kind: RequestKind, markup: Markup) -> CapturedPriority {
+        CapturedPriority {
+            exclusive: false,
+            depends_on: 0,
+            weight: u16::from(client.identity().weight(kind, markup).unwrap()) + 1,
+        }
     }
 
     impl CapturedRequest {
@@ -1149,29 +1200,14 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)] // One capture, read from front to back.
     async fn assets_are_asked_for_as_the_captured_browser_did() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/http-assets/firefox-156.json"
-        );
-        let capture: Capture =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let factory = ClientFactory::in_memory(HttpSettings::default());
-        let spec =
-            ClientSpec::new(ProfileChoice::named("firefox_156", ClaimedOs::Windows).unwrap());
-        let nobody = ProxyEndpoint {
-            id: ProxyId::new(),
-            host: "127.0.0.1".to_owned(),
-            port: 9,
-            username: Secret::new(""),
-            password: Secret::new(""),
-            scheme: ProxyScheme::Http,
-        };
+        let capture = Capture::read();
+        let visits = capture.visits(false);
         let caller = CallerHeaders::none();
         let (budget, requests) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let mut differ = Vec::new();
         let mut compared = 0;
 
-        for visit in &capture.visits {
+        for visit in &visits {
             let (scheme, host, cookie) = match visit.site.as_str() {
                 "bare" => ("https", "bare.test", false),
                 "cookie" => ("https", "kage.test", true),
@@ -1182,7 +1218,7 @@ mod tests {
             let own = format!("{scheme}://www.{host}");
             let near = format!("{scheme}://static.{host}");
             let document = url(&format!("{own}/{}", visit.page));
-            let client = factory.ephemeral(&spec, &nobody).unwrap();
+            let client = client();
             if cookie {
                 client
                     .jar()
@@ -1250,11 +1286,13 @@ mod tests {
                         })
                         .collect();
                     compared += 1;
-                    if !(seen.iter().zip(&sent))
-                        .any(|(seen, sent)| seen.lines(&capture.usual) == *sent)
-                    {
+                    let priority = priority(&client, asset.kind, asset.markup);
+                    if !(seen.iter().zip(&sent)).any(|(seen, sent)| {
+                        seen.lines(&capture.usual) == *sent
+                            && (seen.http != "2.0" || seen.frame.as_ref() == Some(&priority))
+                    }) {
                         differ.push(format!(
-                            "{} {} again={} {named}:\n  {sent:?}, not\n  {:?}",
+                            "{} {} again={} {named} {priority:?}:\n  {sent:?}, not\n  {:?}",
                             visit.site,
                             visit.page,
                             visit.again,
@@ -1298,8 +1336,37 @@ mod tests {
             }
         }
         assert!(differ.is_empty(), "{}", differ.join("\n"));
-        assert_eq!(capture.visits.len(), 16);
+        assert_eq!(visits.len(), 16);
         assert_eq!(compared, 504);
+    }
+
+    /// Of what a page's own script asks another site for, and of the
+    /// preflights: level 1 runs no script, and has the same requests of a
+    /// caller's. Their headers are replayed from `tests/fixtures/http-preflight/`.
+    #[tokio::test]
+    async fn a_script_and_its_preflight_have_the_captured_weight() {
+        let capture = Capture::read();
+        let client = client();
+        let mut compared = 0;
+        for visit in capture.visits(true) {
+            for seen in visit.requests.iter().chain(&visit.differs) {
+                let kind = if seen.asset.ends_with("_xhr.json") {
+                    RequestKind::Xhr
+                } else {
+                    RequestKind::Fetch
+                };
+                let Some(frame) = &seen.frame else {
+                    assert_eq!(seen.http, "1.1", "{}", seen.asset);
+                    continue;
+                };
+                let sent = priority(&client, kind, Markup::default());
+                assert_eq!(*frame, sent, "{}", seen.asset);
+                compared += 1;
+            }
+        }
+        // The preflight and the request of a `fetch()` and of an XHR, to two
+        // sites, twice.
+        assert_eq!(compared, 16);
     }
 
     #[test]

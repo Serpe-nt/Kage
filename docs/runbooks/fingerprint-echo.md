@@ -178,7 +178,7 @@ a new profile, or with a change of the header tables that a browser capture
 justifies.
 
 ```bash
-just boringssl    # the BoringSSL tree every build needs (ADR 0022)
+just patched-crates    # http2 and the BoringSSL tree every build needs (ADR 0022)
 KAGE_RECORD_FINGERPRINTS=1 cargo test -p kage-http --test fingerprints
 ```
 
@@ -303,7 +303,28 @@ moves btls-sys:
    `chrome_149` must still vary, and
    `only_firefox_profiles_send_ech_grease_without_grease` must hold.
 
-When the Firefox major moves, check the length again, too. The patch holds
+### Moving http2 or wreq: the http2 patch
+
+Kage builds http2 with a patch as well (ADR 0022, amendment). When a bump
+moves http2:
+
+1. Run `scripts/http2-source.sh`. If the patch no longer applies, it fails:
+   rebase `patches/http2/request-priority.patch` on `send_request` in the new
+   `src/proto/streams/streams.rs`. If wreq has gained a priority per request,
+   use that and drop the patch.
+2. Check that wreq-proto still hands a request's extensions on to http2 in
+   `src/proto/http2/client.rs`.
+3. Put the path `scripts/http2-source.sh --path` prints into
+   `.cargo/config.toml`, and the version and both sha256 into
+   `docs/versions.md`.
+4. Run `just deny`, `just test-scripts` and the fingerprint gate
+   (`a_request_carries_the_priority_of_its_kind`), and the test of the
+   frames themselves (`cargo test -p kage-http --test frames`). Its Chrome
+   fixture is recorded again only where a profile changed on purpose.
+
+### When the Firefox major moves
+
+Check the length of the GREASE ECH payload again, too. The patch holds
 one number that depends on Firefox's `ClientHello`: 108, for 15 cipher
 suites and 10 extensions that TLS 1.3 keeps (ADR 0022). A cipher suite more
 is 2 bytes, an extension more is 2. The test above computes the length from

@@ -1,3 +1,9 @@
+# http2 is built from the crate scripts/http2-source.sh derives: the tarball
+# Cargo.lock pins with Kage's patch (patches/http2/, ADR 0022). Cargo fails
+# without it. The directory's name carries the hash of the script and the
+# patches (`scripts/http2-source.sh --path`).
+paths = [".http2/http2-0.5.20-314e55c99e766d65"]
+
 # BoringSSL is built from the tree scripts/boringssl-source.sh derives: the
 # btls-sys tarball Cargo.lock pins, its own patches, and Kage's
 # (patches/boringssl/, ADR 0022). btls-sys builds that tree as it is
