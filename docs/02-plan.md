@@ -3696,7 +3696,7 @@ What the lanes found beside their work (2026-12-23):
 
 ## After 2.0.0
 
-2.2.0 (2026-12-23) is the version to run. The field campaign's first round
+2.2.1 (2026-12-25) is the version to run. The field campaign's first round
 is done (M13 above), and QA rounds one to four are reported and fixed
 (their sections above) but for what is listed below.
 

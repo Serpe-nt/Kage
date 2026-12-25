@@ -881,6 +881,62 @@ version's date is the day, in UTC, its tag was made.
   both went. The one that comes second is refused `domain_paused` now, with
   the moment to ask again, and a job's item waits for it.
 
+## [2.2.1] - 2026-12-25
+
+2.2.1 is a patch of 2.2.0, and everyone who runs 2.2.0 should take it. A page
+with very large bodies takes far less memory in the sidecars. What a
+result lacks because of that is listed below. There is no migration and no new
+setting. The sidecars, the Firefox image among them, are built or pulled again
+together with `kage`.
+
+### Fixed
+
+- **A Firefox persona's page with a very large body no longer takes
+  gigabytes of memory.** A response that is small as sent and large once
+  unpacked was unpacked whole, inside the browser, before it was cut: 100 MB
+  took 2.7 GB, and could end every browser of the sidecar. It is now read
+  from the browser's cache, no further than `max_body_bytes` or
+  `xhr.max_bytes`. What is lost: a body above 16 MB unpacked, or of a size
+  the browser does not tell for certain (a worker's request is one), that
+  the cache does not hold, as the answer to a `POST` or one with
+  `Cache-Control: no-store`, or holds in an entry that may be another
+  answer's; and one whose size or turn did not come in time. It was in the
+  result before, cut where it was too long, and now is not
+  (`raw_body: null`, or `bytes: null` for a script's answer); the
+  sidecar's log says so. The page and everything else of the result are as
+  before.
+- **A Firefox persona's result has the beginning of a body of more than 10
+  MiB as sent (F334).** It was null and nothing said so. It is now read from
+  the browser's cache and cut at the request's limit. It stays null, with a
+  warning in the sidecar's log, where the cache does not hold it: the answer
+  to a `POST`, one with `Cache-Control: no-store`, one of more than some 45
+  MB. For a Chrome persona a page's body above some 16 MB unpacked, and a
+  script's answer above some 20 MB, stay null; the API's description says so.
+- **One browser cannot take the memory of the others while it reads a body
+  (Firefox).** A browser that takes over 1 GB more than the body it reads
+  can need is ended. Its running request fails with `provider_error`; one with
+  a retry left is tried again by another persona, which gets the page, without
+  that body where its size is not certain. A flow that was in one of its steps
+  is not tried again, as before. No other browser is touched, and neither the
+  site nor the persona is blamed.
+- **Large messages of several browsers at the same time no longer add up
+  without end.** One message was limited to 192 MiB, but every browser of a
+  sidecar could have one under way. Once they have 192 MB together, only the
+  longest is read on, in either engine, and the others wait for it; nothing
+  is lost.
+- **A page gets no file of the Chromium sidecar's container.** While a
+  persona clicked on a page, in a flow or to answer a consent dialog by
+  hand, the page could be given a file from the container, which holds the
+  personas' profiles and the token shared with Kage. The browser's window
+  for choosing a file is now closed as a person closes it, and the flow goes
+  on. Firefox personas were not affected.
+- **The Chromium sidecar's image starts no other program for a link.** A
+  page could have a second, plain browser started in the container, without
+  the persona's proxy.
+
+The last two were left out of the changelog of the tag itself, and are named
+in the release's notes.
+
 ## [2.2.0] - 2026-12-23
 
 2.2.0 adds level 1 for Firefox personas, a persona's answer to a site's
@@ -5171,7 +5227,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...v2.1.0
 [2.0.4]: https://github.com/Serpe-nt/Kage/compare/v2.0.3...v2.0.4
