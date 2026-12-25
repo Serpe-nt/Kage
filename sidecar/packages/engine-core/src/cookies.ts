@@ -47,6 +47,12 @@ const SAME_SITE_IN: Readonly<Record<string, SameSite>> = {
 };
 const SAME_SITE_OUT = { strict: 'Strict', lax: 'Lax', none: 'None' } as const;
 
+/**
+ * The last second Kage can say of a cookie that ends "never": its
+ * timestamps end in the last days of the year 9999.
+ */
+const LAST_MOMENT_MS = Date.parse('9999-12-30T22:00:00Z');
+
 /** A browser's cookie in contract form. */
 export function toContractCookie(cookie: BrowserCookie): Cookie {
   const session = cookie.session === true || cookie.expires === undefined || cookie.expires < 0;
@@ -59,7 +65,9 @@ export function toContractCookie(cookie: BrowserCookie): Cookie {
     secure: cookie.secure,
     http_only: cookie.httpOnly,
     same_site: SAME_SITE_IN[cookie.sameSite?.toLowerCase() ?? ''] ?? null,
-    expires_at: session ? null : new Date(Math.round((cookie.expires ?? 0) * 1000)).toISOString(),
+    expires_at: session
+      ? null
+      : new Date(Math.min(Math.round((cookie.expires ?? 0) * 1000), LAST_MOMENT_MS)).toISOString(),
   };
 }
 

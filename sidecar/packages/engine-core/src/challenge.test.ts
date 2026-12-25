@@ -265,6 +265,10 @@ describe('cookies', () => {
     };
     expect(toContractCookie({ ...base, session: true, expires: 99 }).expires_at).toBeNull();
     expect(toContractCookie(base).expires_at).toBeNull();
+    // "Never", as sites write it, is the last second Kage can say.
+    expect(toContractCookie({ ...base, expires: 253_402_300_799 }).expires_at).toBe(
+      '9999-12-30T22:00:00.000Z',
+    );
     expect(toContractCookie({ ...base, sameSite: 'None' }).same_site).toBe('none');
     expect(toContractCookie({ ...base, sameSite: 'Strict' }).same_site).toBe('strict');
     expect(toContractCookie({ ...base, sameSite: 'Unspecified' }).same_site).toBeNull();
