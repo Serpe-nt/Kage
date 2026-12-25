@@ -163,8 +163,8 @@ export function paperPreferences(paper: PaperFormat): Record<string, string | nu
  *   Firefox never gives its input method the focus, and a dead key and
  *   the letter after it arrived apart (`´`, `e` as `e`): Camoufox
  *   personas typed such letters on lent keys, which no keyboard has (the
- *   review of #115). The engine gives the window the display's keyboard
- *   focus when it starts, as a window manager does.
+ *   review of #115). The engine gives every window the display's keyboard
+ *   focus as it is shown, as a window manager does.
  * - Firefox's bar that offers to open the tabs of the session before
  *   (`browser.startup.couldRestoreSession.count`) is never shown. Firefox
  *   shows it once, on the second start of a profile that has a session to
