@@ -162,7 +162,7 @@ if [ "$(uname -s)" != "Linux" ] || ! command -v apt-get > /dev/null; then
     echo "error: the sidecar's browser tests need Linux with apt (a CI runner, WSL2 or a devcontainer)" >&2
     exit 1
 fi
-if [ -e "${dir}" ] && [ ! -e "${camoufox}" ] && [ -n "$(ls -A "${dir}" 2> /dev/null)" ]; then
+if [ -e "${dir}" ] && [ ! -e "${camoufox}" ] && [ ! -e "${dir}/.kage-unpacking" ] && [ -n "$(ls -A "${dir}" 2> /dev/null)" ]; then
     echo "error: ${dir} exists and holds no Camoufox build; it is not replaced. Name another place in KAGE_CAMOUFOX_DIR." >&2
     exit 1
 fi
@@ -210,6 +210,9 @@ if [ -z "${unpacked}" ]; then
     # not mix.
     ${sudo} rm -rf "${dir}"
     ${sudo} install --directory "${dir}"
+    # A run that is stopped in the middle leaves a folder that is no build:
+    # the next one knows it by this for its own.
+    ${sudo} touch "${dir}/.kage-unpacking"
     # unzip exits 1 for warnings with every file extracted (Debian's warns
     # that the 156 archive's Hiragino font names differ between the local
     # and the central header, and takes the central one); above 1 is an
@@ -217,6 +220,7 @@ if [ -z "${unpacked}" ]; then
     ${sudo} unzip -q "${archive}" -d "${dir}" || [ "$?" -eq 1 ]
     ${sudo} chmod -R a+rX,go-w "${dir}"
     printf '%s\n' "${stamp}" | ${sudo} tee "${dir}/version.json" > /dev/null
+    ${sudo} rm -f "${dir}/.kage-unpacking"
 fi
 
 if ! changed; then
