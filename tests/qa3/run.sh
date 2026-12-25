@@ -22,8 +22,10 @@ as_try() {
 }
 header() { sed --quiet --regexp-extended "1,20s~^(#|//) $2: *(.*)$~\2~p" "$1" | tr -d '\r' | sed 's/ *$//' | head -n 1; }
 
-# Everything Docker has, and it is all the try's: the logs, then away with it.
+# What the try left running, a browser for one, and everything Docker has,
+# which is all the try's: the logs, then away with it.
 clean() {
+    sudo pkill -KILL -G qa3 || true
     local logs="$1/logs" run name id
     mkdir -p "${logs}"
     docker ps --quiet --filter status=paused | xargs --no-run-if-empty docker unpause > /dev/null

@@ -34,6 +34,9 @@ stack)
         # from the tag, like everybody's. Its folder has our secrets, so that
         # a world can go from the one release to the other.
         old=/target/qa/v2.2.1
+        # Two releases' images: room for them, of what no try needs.
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+        df --human-readable /
         mkdir -p "${old}"
         git archive v2.2.1 | tar --extract --directory "${old}"
         cp deploy/.env "${old}/deploy/.env"
@@ -56,6 +59,7 @@ rust)
     for number in ${TRIES}; do
         file="tests/qa3/${LANE}/${number}.rs"
         crate="$(header "${file}" crate)"
+        mkdir -p "crates/${crate}/tests"
         cp "${file}" "crates/${crate}/tests/qa3_${number}.rs"
     done
     # Each by itself: one that does not compile is that one's fault.

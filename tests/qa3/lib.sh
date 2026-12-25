@@ -30,8 +30,7 @@ pass() { HELD=true; _held=$((_held + 1)); echo "PASS $1"; }
 fail() {
     HELD=false; _failed=$((_failed + 1)); touch "${OUT}/.failed"
     echo "FAIL $1"
-    [ -z "${2:-}" ] || printf '%s' "$2" | head -c 3000 | sed 's/^/     | /'
-    [ -z "${2:-}" ] || echo
+    if [ -n "${2:-}" ]; then sed 's/^/     | /' <<< "${2:0:3000}"; fi
 }
 # not_met <what>: the moment the try was after did not come: neither held nor not.
 not_met() { HELD=false; _unmet=$((_unmet + 1)); echo "NOT MET $1"; }

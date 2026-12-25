@@ -8,7 +8,8 @@
 //   "never":true                        the request is taken and never answered
 //   "cut":N                             the whole length is announced, the connection breaks after N bytes
 //   "drip":{"bytes":N,"every_ms":M}     the body comes in pieces
-//   "raw":"HTTP/1.1 200 OK\r\n..."      these bytes and nothing else, then the connection closes
+//   "raw":"HTTP/1.1 200 OK\r\n..."      these bytes, then the connection closes; a proxy of
+//                                       the world answers 502 for what is no HTTP
 // GET /__log returns every request received; POST /__reset forgets everything.
 // An unknown path answers 404.
 import http from 'node:http';

@@ -22,6 +22,7 @@ check "the page that never answers is no page" '.outcome != "ok"'
 equal "and the site was asked for it" "$(asked /never)" 1
 fetch "${PAGES}/cut" 0 '"max_retries":0'
 check "nor is the one that broke off" '.outcome != "ok"'
+equal "and that is known at once" "$(awk -v took="${TOOK}" 'BEGIN { print (took < 15) }')" 1
 
 echo "==> a server of my own, by a name of its own"
 cat > "${OUT}/site.mjs" <<'JS'

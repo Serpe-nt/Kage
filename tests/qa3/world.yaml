@@ -4,14 +4,22 @@
 #   page-a.test .. page-f.test, port 8091        the programmable responder too
 #   try-a.test .. try-f.test, ports 80, 443, 8080  nobody, until a try starts a
 #                                                server of its own there (`serve`)
+#
+# The proxies are tests/qa/proxy.mjs: an answer that breaks off does so for Kage.
 services:
   responder:
     networks:
       default:
         aliases: [qa.kage.test, other.qa.test, page-a.test, page-b.test, page-c.test, page-d.test, page-e.test, page-f.test]
   proxy-a:
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-a, --pass, e2e-only-a, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]
+    volumes:
+      - /scripts/qa:/qa:ro
+    command: [/qa/proxy.mjs, --port, "3128", --user, provider-a, --pass, e2e-only-a, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]
   proxy-b:
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-b, --pass, e2e-only-b, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]
+    volumes:
+      - /scripts/qa:/qa:ro
+    command: [/qa/proxy.mjs, --port, "3128", --user, provider-b, --pass, e2e-only-b, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]
   proxy-c:
-    command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-c, --pass, e2e-only-c, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]
+    volumes:
+      - /scripts/qa:/qa:ro
+    command: [/qa/proxy.mjs, --port, "3128", --user, provider-c, --pass, e2e-only-c, --allow, "fixture.kage.test:8088,lenient.kage.test:8088,rules.kage.test:8088,wall.field.test:8088,world.kage.test:8089,echo.kage.test:8443,qa.kage.test:8091,other.qa.test:8091,page-a.test:8091,page-b.test:8091,page-c.test:8091,page-d.test:8091,page-e.test:8091,page-f.test:8091,try-a.test:80,try-a.test:443,try-a.test:8080,try-b.test:80,try-b.test:443,try-b.test:8080,try-c.test:80,try-c.test:443,try-c.test:8080,try-d.test:80,try-d.test:443,try-d.test:8080,try-e.test:80,try-e.test:443,try-e.test:8080,try-f.test:80,try-f.test:443,try-f.test:8080"]

@@ -25,13 +25,17 @@ sudo iptables --insert DOCKER-USER --destination "${resolver}" --jump REJECT
 sudo iptables --insert OUTPUT --destination "${resolver}" --jump REJECT
 for tables in iptables ip6tables; do
     sudo "${tables}" --insert OUTPUT --out-interface "${out}" --match owner --gid-owner qa3 --jump DROP
+    # The machine's own resolver would ask on its behalf.
+    for protocol in udp tcp; do
+        sudo "${tables}" --insert OUTPUT --protocol "${protocol}" --dport 53 --match owner --gid-owner qa3 --jump REJECT
+    done
 done
 
 # Closed? GitHub's own address is the one that is there for certain.
 github="$(getent ahostsv4 api.github.com | head -n 1 | cut -d ' ' -f 1)"
 [ -n "${github}" ] || { echo "::error::GitHub's address is not known, so nothing can be shown" >&2; exit 1; }
 if sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
-    curl --silent --output /dev/null --max-time 5 https://api.github.com; then
+    curl --silent --output /dev/null --max-time 5 --resolve "api.github.com:443:${github}" https://api.github.com; then
     echo "::error::a try could reach the network" >&2
     exit 1
 fi
