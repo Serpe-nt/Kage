@@ -7102,6 +7102,11 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
 /// A batch of one page that is under way: its answer waits for the test. The
 /// job, the key's token, and the test's side of the answer.
 async fn page_under_way(api: &Api) -> (String, String, Held) {
+    under_way(api, &batch_of(&[Api::url("/held/1")])).await
+}
+
+/// The same for a job whose first page is `/held/1`.
+async fn under_way(api: &Api, order: &Value) -> (String, String, Held) {
     let (hold, mut answer) = hold_back();
     let hold = std::sync::Mutex::new(Some(hold));
     Mock::given(method("GET"))
@@ -7116,8 +7121,7 @@ async fn page_under_way(api: &Api) -> (String, String, Held) {
         .mount(&api.lab.site)
         .await;
     let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
-    let order = batch_of(&[Api::url("/held/1")]);
-    let reply = api.post(&token, "/v1/jobs", &order).await;
+    let reply = api.post(&token, "/v1/jobs", order).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id = reply.json()["id"].as_str().unwrap().to_owned();
     answer.asked().await;
@@ -7281,6 +7285,121 @@ async fn a_lock_on_jobs_longer_than_the_lease_gives_no_job_to_a_second_worker() 
         .unwrap();
     read_once(&api, &token, &id, answer).await;
     work.stop().await;
+    api.shut_down().await;
+}
+
+/// F504: a server that stops while a renewal of the job's lease is with the
+/// database cuts the page under way, and does not ask for it again itself:
+/// the item waits for the next worker, with the one attempt.
+#[tokio::test]
+async fn a_server_that_stops_does_not_ask_again_for_the_page_it_cut() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.jobs.wind_down = HumanDuration::new(Duration::ZERO);
+    })
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/cut/1"))
+        .respond_with(page("Late").set_delay(Duration::from_mins(1)))
+        .up_to_n_times(1)
+        .mount(&api.lab.site)
+        .await;
+    pages(&api, "/cut", page("One")).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let order = json!({
+        "type": "batch", "urls": [Api::url("/cut/1")], "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    for _ in 0..600 {
+        if !asked(&api, "/cut").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    api.hold_renewals().await;
+    work.stop().await;
+    assert_eq!(asked(&api, "/cut").await, ["/cut/1"]);
+    assert_eq!(claim_of(&api, &id).await, None);
+    assert_eq!(count(&api, "attempts").await, 1);
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items[0]["state"], "queued", "{items:?}");
+    api.shut_down().await;
+}
+
+/// F504: the server stops while a claim of its worker waits for the database.
+/// The runners hear of it all the same: the page under way is finished, and
+/// the next of the job is not asked for.
+#[tokio::test]
+async fn a_runner_hears_the_stop_while_a_claim_waits() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    pages(&api, "/after", page("Two")).await;
+    let order = json!({
+        "type": "batch", "urls": [Api::url("/held/1"), Api::url("/after/1")],
+        "defaults": { "level": 0 },
+    });
+    let work = api.work();
+    let (id, token, answer) = under_way(&api, &order).await;
+    api.hold("%turn AS (%").await;
+    let stopping = tokio::spawn(work.stop());
+    // Both ran as far as they could once the database has answered.
+    assert!(claim_of(&api, &id).await.is_some());
+    answer.go();
+    for _ in 0..600 {
+        if claim_of(&api, &id).await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(asked(&api, "/after").await, [""; 0]);
+    assert_eq!(claim_of(&api, &id).await, None);
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(items[0]["state"], "succeeded", "{items:?}");
+    assert_eq!(items[1]["state"], "queued", "{items:?}");
+    api.fail_held().await;
+    stopping.await.unwrap();
+    api.shut_down().await;
+}
+
+/// F504: a runner that sleeps while its site waits gives its job back when the
+/// server stops, though a renewal of the lease is with the database: no worker
+/// is counted as lost.
+#[tokio::test]
+async fn a_runner_that_sleeps_gives_its_job_back_when_the_server_stops() {
+    let [_, _, flow] = paced_jobs();
+    for order in [batch_of(&[Api::url("/later/1")]), flow] {
+        let mut api = Api::start_with(1, 149, FAST, quick).await;
+        let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+        let reply = api.post(&token, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        put_off(&api, &id, 0, "domain_paused", 25.0).await;
+        let work = api.work();
+        api.job_until(&token, &id, |job| !job["started_at"].is_null())
+            .await;
+        api.hold_renewals().await;
+        work.stop().await;
+        assert_eq!(claim_of(&api, &id).await, None, "{order}");
+        api.shut_down().await;
+    }
+}
+
+/// F504: a worker that is told to stop claims nothing more, whatever else
+/// happened by then.
+#[tokio::test]
+async fn a_worker_that_is_told_to_stop_claims_no_job() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let order = batch_of(&[Api::url("/never/1")]);
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    kage_api::run_worker(api.state.clone(), std::future::ready(())).await;
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let job = api.get(&token, &format!("/v1/jobs/{id}")).await.json();
+    assert_eq!(job["state"], "queued", "{job}");
+    assert_eq!(job["started_at"], Value::Null, "{job}");
     api.shut_down().await;
 }
 

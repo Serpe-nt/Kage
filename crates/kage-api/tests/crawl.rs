@@ -21,7 +21,7 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, HIDDEN, OnFlow};
 use common::sched::proxy::TestProxy;
-use common::{Api, SITE, request};
+use common::{Api, Background, SITE, request};
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
@@ -3505,9 +3505,9 @@ async fn sitemap_requests(api: &Api) -> Vec<(bool, i64, Option<String>, Option<S
     .unwrap()
 }
 
-/// A crawl of a site whose sitemap was being read when its server stopped,
-/// and the key that asked for it.
-async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
+/// A crawl of a site whose sitemap is being read, the server that reads it,
+/// which cuts it when it stops, and the key that asked for it.
+async fn at_its_sitemap() -> (Api, Background, ApiKeyId, String, String) {
     let api = Api::start_with(3, 149, FAST, |config| {
         quick(config);
         config.jobs.wind_down = HumanDuration::new(Duration::ZERO);
@@ -3533,10 +3533,28 @@ async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    (api, work, key, token, id)
+}
+
+/// The same once its server has stopped.
+async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
+    let (api, work, key, token, id) = at_its_sitemap().await;
     work.stop().await;
     // The attempt that was cut is on the record, and its request is open.
     assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
     (api, key, token, id)
+}
+
+/// F504: the server stops while a renewal of the crawl's lease is with the
+/// database. It does not ask again itself for the sitemap it cut.
+#[tokio::test]
+async fn a_server_that_stops_does_not_ask_again_for_the_sitemap_it_cut() {
+    let (mut api, work, ..) = at_its_sitemap().await;
+    api.hold_renewals().await;
+    work.stop().await;
+    assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    api.shut_down().await;
 }
 
 /// F468: a sitemap whose fetch was cut with its server is asked for anew: the

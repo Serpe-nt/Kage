@@ -534,6 +534,53 @@ impl Api {
         );
     }
 
+    /// Holds back the renewals of the jobs' leases: see [`Self::hold`].
+    pub async fn hold_renewals(&self) {
+        self.hold("UPDATE jobs SET lease_until%").await;
+    }
+
+    /// Holds back the updates of `jobs` that read like `statement` from now
+    /// on, each for longer than a worker takes to stop, and returns once one
+    /// is held. It has locked no row yet: every other write goes on.
+    pub async fn hold(&self, statement: &str) {
+        let pool = self.lab.db.store.pool();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                 IF current_query() LIKE '{statement}' THEN
+                     PERFORM pg_sleep(60);
+                 END IF; RETURN NULL; END $$;
+             CREATE TRIGGER held BEFORE UPDATE ON jobs EXECUTE FUNCTION held();"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
+        for _ in 0..600 {
+            let held: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event = 'PgSleep')",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if held {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("nothing like `{statement}` was held");
+    }
+
+    /// Fails what [`Self::hold`] holds now.
+    pub async fn fail_held(&self) {
+        sqlx::query(
+            "SELECT pg_cancel_backend(pid) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event = 'PgSleep'",
+        )
+        .execute(self.lab.db.store.pool())
+        .await
+        .unwrap();
+    }
+
     /// Every item of a job, page by page.
     pub async fn job_items(&self, token: &str, id: &str) -> Vec<Value> {
         let mut items = Vec::new();

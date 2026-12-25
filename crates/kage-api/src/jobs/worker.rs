@@ -1635,18 +1635,27 @@ struct Runner {
     work: Work,
     job: Job,
     signal: watch::Receiver<Signal>,
+    /// Whether the server is stopping. `signal` says so as well, but only once
+    /// a renewal of the lease that is under way has ended (F504). Never said
+    /// for a fetch that is carried on.
+    stopping: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
     /// A write of the job was refused: its lease is another claim's (F249).
     lost: std::sync::atomic::AtomicBool,
 }
 
 impl Runner {
-    fn new(work: Work, job: Job, signal: watch::Receiver<Signal>) -> Self {
+    fn new(
+        work: Work,
+        job: Job,
+        (signal, stopping): (watch::Receiver<Signal>, watch::Receiver<bool>),
+    ) -> Self {
         let (stop, _) = watch::channel(false);
         Self {
             work,
             job,
             signal,
+            stopping,
             stop,
             lost: std::sync::atomic::AtomicBool::new(false),
         }
@@ -1696,6 +1705,16 @@ impl Runner {
         self.work.state.jobs()
     }
 
+    /// Waits until the job may be over: [`Self::ending`] says whether it is.
+    async fn told(&mut self) {
+        tokio::select! {
+            Ok(()) = self.signal.changed() => {}
+            Ok(()) = self.stopping.changed() => {}
+            // Nobody is left to say anything.
+            else => std::future::pending().await,
+        }
+    }
+
     /// Whether the job goes on, and if not, why.
     fn ending(&self) -> Option<Ending> {
         if self.store().fenced() || self.is_lost() {
@@ -1708,6 +1727,9 @@ impl Runner {
         }
         match *self.signal.borrow() {
             Signal::Lost => Some(Ending::Lost),
+            // Set before the pages under way are cut: the runner of one that
+            // was cut never takes it for a page to ask for again (F504).
+            _ if *self.stopping.borrow() => Some(Ending::Shutdown),
             Signal::Shutdown | Signal::Yield => Some(Ending::Shutdown),
             Signal::Cancel => Some(Ending::Cancelled),
             Signal::Run => self
@@ -1970,7 +1992,7 @@ impl Runner {
         let wait = self.or_deadline(wait);
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
-            _ = self.signal.changed() => {}
+            () = self.told() => {}
         }
     }
 
@@ -2294,7 +2316,7 @@ impl Runner {
                         return self.end_batch(ending, set, &mut visitors, most, own).await;
                     }
                 }
-                _ = self.signal.changed() => {}
+                () = self.told() => {}
                 () = tokio::time::sleep(wake) => {}
             }
         }
@@ -2662,7 +2684,7 @@ impl Runner {
                         over = true;
                         let _ = self.stop.send(true);
                     }
-                    _ = self.signal.changed() => {
+                    () = self.told() => {
                         if let Some(ending) = self.ending() {
                             // What waits for a persona comes back.
                             let _ = self.stop.send(true);
@@ -3082,8 +3104,8 @@ async fn run_job(
         }
         None
     };
-    let lease = hold_lease(&work, signal_tx, &worked, stopping);
-    let mut runner = Runner::new(work, job, signal);
+    let lease = hold_lease(&work, signal_tx, &worked, stopping.clone());
+    let mut runner = Runner::new(work, job, (signal, stopping));
     if let Some(reason) = over {
         let ended = runner.fail_all(reason).await;
         if let Err(error) = runner.kept(ended) {
@@ -3134,22 +3156,19 @@ impl Fallen {
     }
 }
 
-/// Runs the job worker until `shutdown` resolves: claims jobs nobody
-/// works and gives each to a runner. Without a fetch engine (no proxy
-/// pool) nothing is claimed.
-pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Send) {
-    let Some(engine) = state.engine().cloned() else {
-        shutdown.await;
-        return;
-    };
+/// Claims jobs nobody works, and gives each to one of `runners`, until
+/// `stopping` says so.
+async fn claim_jobs(
+    state: &ApiState,
+    engine: &EngineParts,
+    stopping: &watch::Receiver<bool>,
+    runners: &mut JoinSet<()>,
+) {
     let config = state.config().jobs;
     let most = usize::try_from(config.max_running).unwrap_or(usize::MAX);
-    let (stopping_tx, stopping) = watch::channel(false);
-    let mut runners: JoinSet<()> = JoinSet::new();
     let mut fallen = Fallen::default();
-    tokio::pin!(shutdown);
-    tracing::info!(worker = %state.jobs().worker, "the job worker is running");
-    loop {
+    let mut told = stopping.clone();
+    while !*stopping.borrow() {
         while runners.try_join_next().is_some() {}
         // A server that may no longer hold its database's lock claims
         // nothing (QA round four lock-01).
@@ -3180,7 +3199,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
                         if job.lost_leases > 0 {
                             fallen.worked.push(job.id);
                         }
-                        taken_up.push(take_up((&state, &engine), (job, token), &stopping));
+                        taken_up.push(take_up((state, engine), (job, token), stopping));
                     }
                 }
                 Err(error) => tracing::warn!(%error, "jobs could not be claimed"),
@@ -3188,7 +3207,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
         }
         // Said before the first of them asks for a page, but none waits long
         // for that: `jobs` may be locked.
-        let _ = tokio::time::timeout(LOOK, fallen.look(&state)).await;
+        let _ = tokio::time::timeout(LOOK, fallen.look(state)).await;
         for run in taken_up {
             runners.spawn(run);
         }
@@ -3198,7 +3217,7 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
         // not to wait for a slot that a job of hours holds (F109, F321).
         let now = state.clock().now();
         let token = Uuid::now_v7();
-        let over = if fenced {
+        let over = if fenced || *stopping.borrow() {
             Ok(Vec::new())
         } else {
             state
@@ -3217,18 +3236,41 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
             Ok(jobs) => {
                 for job in jobs {
                     tracing::debug!(job = %job.id, kind = job.kind.as_str(), "a job that is over is taken up to end it");
-                    runners.spawn(take_up((&state, &engine), (job, token), &stopping));
+                    runners.spawn(take_up((state, engine), (job, token), stopping));
                 }
             }
             Err(error) => tracing::warn!(%error, "jobs that are over could not be claimed"),
         }
         tokio::select! {
-            () = &mut shutdown => break,
+            Ok(()) = told.changed() => {}
             () = state.jobs().work.notified() => {}
             () = tokio::time::sleep(config.poll_interval.get()) => {}
             Some(_) = runners.join_next(), if !runners.is_empty() => {}
         }
     }
+}
+
+/// Runs the job worker until `shutdown` resolves: claims jobs nobody
+/// works and gives each to a runner. Without a fetch engine (no proxy
+/// pool) nothing is claimed.
+pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Send) {
+    let Some(engine) = state.engine().cloned() else {
+        shutdown.await;
+        return;
+    };
+    let (stopping_tx, stopping) = watch::channel(false);
+    let mut runners: JoinSet<()> = JoinSet::new();
+    tracing::info!(worker = %state.jobs().worker, "the job worker is running");
+    tokio::join!(
+        biased;
+        // The runners are told as the signal comes, not once a claim that
+        // waits for the database has come back (F504).
+        async {
+            shutdown.await;
+            let _ = stopping_tx.send(true);
+        },
+        claim_jobs(&state, &engine, &stopping, &mut runners),
+    );
     // The runners take what waits out of the scheduler. The pages that
     // are being read are finished first, whoever they are for (an item, a
     // page of a crawl, a fetch that is carried on, a caller that still
@@ -3237,11 +3279,10 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
     // written down as cut (follow-up F39).
     // A server that may have lost its database's lock cuts them at once
     // (lock-02).
-    let _ = stopping_tx.send(true);
     let bound = if state.stops_at_once() {
         Duration::ZERO
     } else {
-        config.wind_down.get()
+        state.config().jobs.wind_down.get()
     };
     engine.pipeline.wind_down(bound).await;
     // Then the runners and the carried fetches write back what they came
@@ -3428,9 +3469,9 @@ async fn carried(
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
-    let lease = hold_lease(&work, signal_tx, &worked, stopping);
+    let lease = hold_lease(&work, signal_tx, &worked, stopping.clone());
     let told = signal.clone();
-    let runner = Runner::new(work, job, signal);
+    let runner = Runner::new(work, job, (signal, stopping));
     let left = runner.or_deadline(Duration::MAX);
     let canceller = running.canceller();
     let fetched = wait_or_cancel(running.wait(), || canceller.cancel(), told, left).await;

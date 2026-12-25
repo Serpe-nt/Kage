@@ -2455,7 +2455,7 @@ impl Runner {
                         return crawl.end(self, (Ending::Shutdown, self.first_of(None, error)), set).await;
                     }
                 }
-                _ = self.signal.changed() => {}
+                () = self.told() => {}
                 () = tokio::time::sleep(wake) => {}
             }
         }
