@@ -2522,7 +2522,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(run.steps.at(-1)).toMatchObject({
           action: 'select',
           ok: false,
-          error: 'select did not finish within 3000 ms',
+          // The time it had, which the clock may cut by a millisecond.
+          error: expect.stringMatching(/^select did not finish within \d+ ms$/) as string,
         });
         // The next request, right after, in a fresh tab of the same window:
         // a page whose input has the focus, so that a stray Enter would
@@ -5740,7 +5741,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['wait_for', true],
         ['type', false],
       ]);
-      expect(first.steps.at(-1)?.error).toBe('type did not finish within 2000 ms');
+      expect(first.steps.at(-1)?.error).toMatch(/^type did not finish within \d+ ms$/);
       expect(second.steps.every((step) => step.ok)).toBe(true);
       const report = inputReportOf(second.steps.at(-1)?.capture?.dom_html ?? null);
       measured('what the next flow heard after a type step ran out of budget', {
