@@ -28,7 +28,7 @@ use std::path::{Component, Path, PathBuf};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{ArtifactRef as SidecarFile, BodyEncoding, CapturedBody, PageResult};
 use kage_core::domain::{ArtifactKind, ArtifactRef, ContentHash, Header};
 use kage_core::ids::RequestId;
@@ -99,7 +99,7 @@ pub trait Archive: Send + Sync + fmt::Debug {
         request: RequestId,
         keep: Keep,
         output: &AttemptOutput,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Archived;
 
     /// A reference of `request` to a body that is already stored: what a
@@ -109,7 +109,7 @@ pub trait Archive: Send + Sync + fmt::Debug {
         &self,
         request: RequestId,
         artifact: ArtifactRef,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<ArtifactRef>;
 }
 
@@ -244,7 +244,7 @@ impl StoreArchive {
         kind: ArtifactKind,
         content_type: &str,
         bytes: &[u8],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<ArtifactRef> {
         let new = NewArtifact {
             kind,
@@ -270,7 +270,7 @@ impl StoreArchive {
         request: RequestId,
         kind: ArtifactKind,
         file: &SidecarFile,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<ArtifactRef> {
         let Some(path) = below(self.store.root(), &file.path) else {
             tracing::warn!(%request, kind = kind.as_str(), "a sidecar named a file outside its part of the artifacts directory");
@@ -307,7 +307,7 @@ impl StoreArchive {
         request: RequestId,
         keep: Keep,
         page: &PageResult,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Archived {
         let mut archived = Archived::default();
         if keep.dom
@@ -403,7 +403,7 @@ impl StoreArchive {
         request: RequestId,
         keep: Keep,
         fetched: &Fetched,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Archived {
         let mut archived = Archived::default();
         // The http path has no document but the body, and runs no script.
@@ -432,7 +432,7 @@ impl Archive for StoreArchive {
         request: RequestId,
         keep: Keep,
         output: &AttemptOutput,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Archived {
         // Nothing read from a hop the guard refused is kept (spec §19).
         if keep.is_nothing() || output.outcome() == Outcome::SsrfDenied {
@@ -457,7 +457,7 @@ impl Archive for StoreArchive {
         &self,
         request: RequestId,
         artifact: ArtifactRef,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<ArtifactRef> {
         match self.store.link(artifact.id, request, now).await {
             Ok(linked) => linked.map(|linked| ArtifactRef {

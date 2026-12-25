@@ -24,7 +24,7 @@ use std::io::Write;
 use std::net::Ipv6Addr;
 
 use anyhow::{Context, bail};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::config::Config;
 use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, CookieSameSite};
 use kage_core::ids::{AuditEventId, ProxyId};
@@ -124,7 +124,7 @@ async fn known(store: &Store, proxy: Option<ProxyId>) -> anyhow::Result<()> {
 async fn audit(store: &Store, action: &str, proxy: Option<ProxyId>, details: Value) {
     let event = AuditEvent {
         id: AuditEventId::new(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         actor: AuditActor::Cli,
         action: action.to_owned(),
         target: proxy.map(|proxy| proxy.to_string()),
@@ -137,10 +137,10 @@ async fn audit(store: &Store, action: &str, proxy: Option<ProxyId>, details: Val
     }
 }
 
-fn time(at: Option<DateTime<Utc>>) -> String {
+fn time(at: Option<Timestamp>) -> String {
     at.map_or_else(
         || "-".to_owned(),
-        |at| at.format("%Y-%m-%d %H:%M").to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M").to_string(),
     )
 }
 

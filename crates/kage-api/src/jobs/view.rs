@@ -5,7 +5,7 @@
 //! it (a per-key persona handle, no proxy, no address, no seed, cookie
 //! values redacted), and of its webhook only the receiver's host.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{
     DeliveryState, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, WebhookAttempt,
     WebhookDelivery, WebhookEvent,
@@ -137,7 +137,8 @@ pub(crate) struct PausedView {
     #[schema(example = "domain_paused")]
     pub(crate) reason: String,
     /// When the job looks again.
-    pub(crate) until: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) until: Option<Timestamp>,
 }
 
 /// One event on its way to the job's webhook: one row per event, with how
@@ -159,7 +160,8 @@ pub(crate) struct DeliveryView {
     /// Attempts made so far.
     pub(crate) attempts: u32,
     /// When the next attempt is due, while pending.
-    pub(crate) next_attempt_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) next_attempt_at: Option<Timestamp>,
     /// The status of the last attempt, when the receiver answered.
     pub(crate) last_status: Option<u16>,
     /// Why the last attempt failed when the receiver did not answer:
@@ -167,7 +169,8 @@ pub(crate) struct DeliveryView {
     /// `unresolved`, `address_denied`, …
     pub(crate) last_error: Option<String>,
     /// When the event happened.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
 }
 
 impl DeliveryView {
@@ -234,14 +237,18 @@ pub(crate) struct JobView {
     /// The job's webhook.
     pub(crate) webhook: Option<WebhookView>,
     /// When the job was accepted.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// When work on it began.
-    pub(crate) started_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) started_at: Option<Timestamp>,
     /// When it ended.
-    pub(crate) finished_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) finished_at: Option<Timestamp>,
     /// When it stops waiting for what holds its items: the items left then
     /// fail with what they were waiting for.
-    pub(crate) deadline: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) deadline: Option<Timestamp>,
     /// Where its items are read, page by page.
     #[schema(example = "/v1/jobs/0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e/items")]
     pub(crate) items_url: String,
@@ -366,7 +373,8 @@ pub(crate) struct JobItemView {
     /// own error.
     pub(crate) error: Option<String>,
     /// Not taken up before this moment: what it waits for is not over.
-    pub(crate) not_before: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) not_before: Option<Timestamp>,
     /// The id its result is stored under: `GET /v1/results/{id}` returns
     /// it with the document and the body.
     #[schema(value_type = Option<String>, format = Uuid)]
@@ -376,9 +384,11 @@ pub(crate) struct JobItemView {
     /// when the page was asked for with `results=false`.
     pub(crate) result: Option<FetchResult>,
     /// When it was first taken up.
-    pub(crate) started_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) started_at: Option<Timestamp>,
     /// When it ended.
-    pub(crate) finished_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) finished_at: Option<Timestamp>,
 }
 
 impl JobItemView {
@@ -460,7 +470,7 @@ pub(crate) struct Purged {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::domain::{
         DeliveryState, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, WebhookAttempt,
         WebhookDelivery, WebhookEvent,
@@ -473,7 +483,7 @@ mod tests {
     use super::{CrawlView, DeliveryView, ItemStateField, JobItemView, JobStateField, JobView};
 
     fn job() -> Job {
-        let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let at = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         Job {
             id: JobId::new(),
             api_key_id: ApiKeyId::new(),
@@ -588,7 +598,7 @@ mod tests {
 
     #[test]
     fn an_item_is_a_page_of_a_batch_or_a_step_of_a_flow() {
-        let at = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let at = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         let request = RequestId::new();
         let page = JobItem {
             id: JobItemId::new(),

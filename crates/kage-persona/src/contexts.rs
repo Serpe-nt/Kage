@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{ConsentOptions, ExportStateRequest};
 use kage_browser::{BrowserError, Navigation, SidecarClient};
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
@@ -188,7 +188,7 @@ pub enum Held {
     /// The site's circuit breaker is open.
     DomainPaused {
         /// When to ask again, when that is known.
-        until: Option<DateTime<Utc>>,
+        until: Option<Timestamp>,
     },
 }
 
@@ -269,7 +269,7 @@ pub trait BrowserGate: Send + Sync + fmt::Debug {
 struct Open {
     context: Uuid,
     engine: Engine,
-    last_used: DateTime<Utc>,
+    last_used: Timestamp,
     /// Whether the persona is in the middle of a visit.
     visiting: bool,
     held: bool,
@@ -583,7 +583,7 @@ impl Contexts {
 
     /// Closes every context nobody holds that was not used since `before`.
     /// Returns how many.
-    pub async fn close_idle(&self, before: DateTime<Utc>) -> usize {
+    pub async fn close_idle(&self, before: Timestamp) -> usize {
         let idle: Vec<(PersonaId, Engine, Uuid)> = self
             .state()
             .open
@@ -600,6 +600,6 @@ impl Contexts {
     /// Closes every context nobody holds: at the hard stop and at
     /// shutdown. Returns how many.
     pub async fn close_all(&self) -> usize {
-        self.close_idle(DateTime::<Utc>::MAX_UTC).await
+        self.close_idle(Timestamp::MAX).await
     }
 }

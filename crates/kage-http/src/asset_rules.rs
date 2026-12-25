@@ -8,9 +8,9 @@
 //! replay). Only Firefox personas have an http path; an engine with other
 //! rules gets its own beside these.
 
-use chrono::{DateTime, Utc};
 use http::StatusCode;
 use http::header::HeaderMap;
+use jiff::Timestamp;
 
 use crate::cookies::parse_http_date;
 
@@ -107,8 +107,8 @@ impl Policy {
         &self,
         status: StatusCode,
         last_modified: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
+        now: Timestamp,
+    ) -> Option<Timestamp> {
         let no_cache = |text: &str| text.trim().eq_ignore_ascii_case("no-cache");
         if self.directives().any(|directive| no_cache(&directive))
             || self
@@ -118,8 +118,8 @@ impl Policy {
             return None;
         }
         // Whole seconds, as the headers have them.
-        let now = now.timestamp();
-        let seconds = |text: &str| parse_http_date(text).map(|date| date.timestamp());
+        let now = now.as_second();
+        let seconds = |text: &str| parse_http_date(text).map(Timestamp::as_second);
         let date = self.get(DATE).and_then(seconds).unwrap_or(now);
         let max_age = self.directives().find_map(|directive| {
             let value = directive.strip_prefix("max-age=")?.trim_matches('"');
@@ -146,7 +146,8 @@ impl Policy {
         if left <= 0 {
             return None;
         }
-        DateTime::from_timestamp(now.saturating_add(left), 0)
+        // Past the last moment there is, an asset is fresh for good.
+        Some(Timestamp::new(now.saturating_add(left), 0).unwrap_or(Timestamp::MAX))
     }
 }
 
@@ -162,14 +163,14 @@ pub(crate) fn joined(headers: &HeaderMap, name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, TimeZone, Utc};
     use http::StatusCode;
     use http::header::{HeaderMap, HeaderName, HeaderValue};
+    use jiff::{SignedDuration, Timestamp};
 
     use super::Policy;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 14, 8, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-10-14T08:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn policy(pairs: &[(&'static str, &'static str)]) -> Policy {
@@ -185,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_lifetime_is_max_age_then_expires_then_a_tenth_of_the_age() {
-        let hours = |hours| Some(now() + Duration::hours(hours));
+        let hours = |hours| Some(now() + SignedDuration::from_hours(hours));
         let modified = Some("Tue, 13 Oct 2026 22:00:00 GMT");
         let expires = ("expires", "Wed, 14 Oct 2026 11:00:00 GMT");
         for (pairs, expected) in [
@@ -218,6 +219,11 @@ mod tests {
                 None,
             ),
             (vec![("cache-control", "max-age=7200, immutable")], hours(2)),
+            // "Never", as sites write it.
+            (
+                vec![("expires", "Fri, 31 Dec 9999 23:59:59 GMT")],
+                Some("9999-12-30T22:00:00Z".parse::<Timestamp>().unwrap()),
+            ),
         ] {
             assert_eq!(
                 policy(&pairs).fresh_until(StatusCode::OK, modified, now()),
@@ -229,7 +235,7 @@ mod tests {
         // A tenth of three years is more than the week it may be.
         assert_eq!(
             policy(&[]).fresh_until(StatusCode::OK, Some("Sat, 14 Oct 2023 08:00:00 GMT"), now()),
-            Some(now() + Duration::days(7))
+            Some(now() + SignedDuration::from_hours(7 * 24))
         );
         // Nonsense is no lifetime, and no overflow.
         assert_eq!(
@@ -247,12 +253,12 @@ mod tests {
         let until = |pairs: &[(&'static str, &'static str)]| {
             policy(pairs).fresh_until(StatusCode::GONE, None, now())
         };
-        let centuries_later = now() + Duration::days(36_500);
+        let centuries_later = now() + SignedDuration::from_hours(36_500 * 24);
         assert!(until(&[]).unwrap() > centuries_later);
         assert!(until(&[("cache-control", "public"), ("age", "7200")]).unwrap() > centuries_later);
         assert_eq!(
             until(&[("cache-control", "max-age=60")]),
-            Some(now() + Duration::seconds(60))
+            Some(now() + SignedDuration::from_secs(60))
         );
         assert_eq!(until(&[("expires", "0")]), None);
         assert_eq!(until(&[("cache-control", "no-cache")]), None);

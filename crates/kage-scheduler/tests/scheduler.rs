@@ -8,8 +8,8 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, id, network, persona};
+use jiff::SignedDuration;
 use kage_browser::contract::{EXAMPLES_JSON, PageResult};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{BreakerState, DomainBreaker, IDLE_DOMAIN, Render};
@@ -311,7 +311,7 @@ async fn a_request_whose_trial_another_server_took_does_not_leave() {
         counting.notify_one();
         (caller.await.unwrap(), other)
     };
-    let timeout = Span::from_std(rules.trial_timeout).unwrap();
+    let timeout = SignedDuration::try_from(rules.trial_timeout).unwrap();
 
     // Two flows that cross take the sites' trials in one order, so that
     // they cannot each keep the other from its second one.
@@ -434,7 +434,7 @@ async fn comes_back_while_the_facts_are_read(dropped: bool) {
     let looking = Arc::new(Notify::new());
     world.backend.hold_looking(Some(Arc::clone(&looking)));
     let next = Work {
-        wall_ends: Some(world.now() + Span::minutes(3)),
+        wall_ends: Some(world.now() + SignedDuration::from_mins(3)),
         ..work
     };
     let scheduler = Arc::clone(&world.scheduler);
@@ -492,7 +492,7 @@ async fn a_turn_that_nobody_used_begins_no_visit() {
         let grant = world.scheduler.acquire(next).await.unwrap();
         // The site's own spacing of requests, and no gap of a visit.
         let waited = world.now() - asked;
-        assert!(waited < Span::seconds(5), "{site}: {waited}");
+        assert!(waited < SignedDuration::from_secs(5), "{site}: {waited}");
         assert_ne!(grant.dispatch().persona, first, "{site}");
         drop(grant);
     }
@@ -763,7 +763,7 @@ async fn a_warm_up_visit_waits_while_its_site_is_paused_and_is_never_the_trial()
         domain: "news.example",
     };
     settle().await;
-    let until = world.now() + Span::minutes(30);
+    let until = world.now() + SignedDuration::from_mins(30);
     world.backend.put_breaker(DomainBreaker {
         state: BreakerState::Open,
         paused_until: Some(until),

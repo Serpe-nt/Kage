@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::alert::{AlertSink, MemoryAlertSink, TracingAlertSink};
 use kage_core::config::{Config, EgressMode};
 use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, Proxy, ProxyState, ReplaceReason};
@@ -106,7 +106,7 @@ impl Session {
     ) {
         let event = AuditEvent {
             id: AuditEventId::new(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             actor: AuditActor::Cli,
             action: action.to_owned(),
             target,
@@ -130,10 +130,10 @@ impl Session {
     }
 }
 
-fn time(at: Option<DateTime<Utc>>) -> String {
+fn time(at: Option<Timestamp>) -> String {
     at.map_or_else(
         || "-".to_owned(),
-        |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M:%S").to_string(),
     )
 }
 
@@ -312,7 +312,7 @@ fn summary_line(summary: &PoolSummary) -> String {
     let window = match summary.budget_window {
         BudgetWindow::Term => format!(
             "term (since {})",
-            summary.budget_window_start.format("%Y-%m-%d")
+            summary.budget_window_start.strftime("%Y-%m-%d")
         ),
         BudgetWindow::Month => "month".to_owned(),
     };
@@ -943,7 +943,7 @@ async fn egress_in(
 mod tests {
     use std::collections::BTreeMap;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::domain::{
         GeoRecord, HealthFailure, Proxy, ProxyHealth, ProxyProviderKind, ProxyReplacement,
         ProxyScheme, ProxyState, ReplaceReason,
@@ -956,7 +956,7 @@ mod tests {
     use super::{country, proxy_json, summary_line, table, time, verdict};
 
     fn proxy() -> Proxy {
-        let at = Utc.with_ymd_and_hms(2026, 10, 9, 10, 11, 12).unwrap();
+        let at = "2026-10-09T10:11:12Z".parse::<Timestamp>().unwrap();
         Proxy {
             id: ProxyId::new(),
             provider: ProxyProviderKind::Webshare,
@@ -1060,7 +1060,7 @@ mod tests {
         // is a plain exit (ADR 0013).
         proxy.provider = ProxyProviderKind::Static;
         proxy.country = Some("AT".parse().unwrap());
-        proxy.last_health = Some(ProxyHealth::new(Utc::now(), true));
+        proxy.last_health = Some(ProxyHealth::new(Timestamp::now(), true));
         assert_eq!(country(&proxy), "AT declared");
         observed(&mut proxy, "FR");
         assert_eq!(country(&proxy), "AT declared (observed FR)");
@@ -1113,7 +1113,7 @@ mod tests {
             egress_unsafe: false,
             replacements_this_month: 2,
             replacements_per_month: 5,
-            budget_window_start: Utc.with_ymd_and_hms(2026, 10, 9, 12, 20, 0).unwrap(),
+            budget_window_start: "2026-10-09T12:20:00Z".parse::<Timestamp>().unwrap(),
             budget_window: BudgetWindow::Term,
         };
 
@@ -1140,7 +1140,7 @@ mod tests {
             egress_unsafe: false,
             replacements_this_month: 0,
             replacements_per_month: 5,
-            budget_window_start: Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap(),
+            budget_window_start: "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap(),
             budget_window: BudgetWindow::Month,
         };
         let line = summary_line(&empty);
@@ -1150,7 +1150,7 @@ mod tests {
 
     #[test]
     fn a_probe_is_summed_up_in_one_word() {
-        let at = Utc::now();
+        let at = Timestamp::now();
         let result = |exit, leak| CheckResult {
             proxy: proxy(),
             report: ProbeReport {
@@ -1184,7 +1184,7 @@ mod tests {
     fn times_are_printed_in_utc_or_as_a_dash() {
         assert_eq!(time(None), "-");
         assert_eq!(
-            time(Some(Utc.with_ymd_and_hms(2026, 10, 9, 10, 11, 12).unwrap())),
+            time(Some("2026-10-09T10:11:12Z".parse::<Timestamp>().unwrap())),
             "2026-10-09 10:11:12"
         );
     }

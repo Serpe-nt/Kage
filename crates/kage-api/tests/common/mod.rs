@@ -38,8 +38,8 @@ use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
-use chrono::Utc;
 use http_body_util::BodyExt;
+use jiff::Timestamp;
 use kage_api::keys::{NewKey, mint};
 use kage_api::serve::{ServeSettings, serve};
 use kage_api::{ApiParts, ApiState, DirectTransport, EngineParts, Transport};
@@ -106,14 +106,12 @@ pub fn hold_back() -> (impl FnOnce() + Send + 'static, Held) {
 /// it). Two minutes are more than the 30 s waits such a test makes
 /// between its job's start and its last look at the budget.
 pub async fn clear_of_midnight() {
-    let now = Utc::now();
-    let midnight = (now.date_naive() + chrono::Days::new(1))
-        .and_hms_opt(0, 0, 1)
-        .unwrap()
-        .and_utc();
+    let now = Timestamp::now();
+    let midnight = kage_core::persona::place::next_local_midnight(now, "UTC")
+        + jiff::SignedDuration::from_secs(1);
     let left = midnight - now;
-    if left < chrono::Duration::minutes(2) {
-        tokio::time::sleep(left.to_std().unwrap()).await;
+    if left < jiff::SignedDuration::from_mins(2) {
+        tokio::time::sleep(Duration::try_from(left).unwrap()).await;
     }
 }
 
@@ -573,7 +571,7 @@ impl Api {
             scopes: scopes.iter().copied().collect::<BTreeSet<_>>(),
             limits,
         };
-        let (key, token) = mint(&new, Utc::now()).unwrap();
+        let (key, token) = mint(&new, Timestamp::now()).unwrap();
         self.lab.db.store.api_keys().insert(&key).await.unwrap();
         (key.id, token.reveal().to_owned())
     }

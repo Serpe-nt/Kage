@@ -30,10 +30,11 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{PersonaSummary, UpgradePersonaRequest};
 use kage_core::alert::AlertSeverity;
 use kage_core::domain::{Persona, ProxyEndpoint};
+use kage_core::duration::signed;
 use kage_core::ids::PersonaId;
 use kage_http::ClientSpec;
 use kage_store::repo::{BrowserUpgrade, Upgraded};
@@ -327,8 +328,7 @@ impl PersonaManager {
     pub async fn sweep_upgrade_copies(&self) -> Result<u32, PersonaError> {
         let root = self.config.personas.dir.join(UPGRADE_DIR);
         let now = self.now();
-        let window = chrono::Duration::from_std(self.config.personas.upgrade_backup())
-            .unwrap_or(chrono::Duration::MAX);
+        let window = signed(self.config.personas.upgrade_backup());
         let mut entries = match tokio::fs::read_dir(&root).await {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
@@ -358,7 +358,7 @@ impl PersonaManager {
             let Some(taken) = taken_at(&path).await else {
                 continue;
             };
-            if now.signed_duration_since(taken) < window {
+            if now.duration_since(taken) < window {
                 continue;
             }
             match tokio::fs::remove_dir_all(&path).await {
@@ -383,7 +383,7 @@ impl PersonaManager {
 
 /// When a copy was taken: the note's time for a finished copy, the
 /// directory's last change otherwise.
-async fn taken_at(path: &Path) -> Option<DateTime<Utc>> {
+async fn taken_at(path: &Path) -> Option<Timestamp> {
     let finished = !path
         .file_name()
         .is_some_and(|name| name.to_string_lossy().ends_with(PARTIAL));
@@ -394,16 +394,14 @@ async fn taken_at(path: &Path) -> Option<DateTime<Utc>> {
         return Some(copied_at);
     }
     let changed: SystemTime = tokio::fs::metadata(path).await.ok()?.modified().ok()?;
-    Some(DateTime::<Utc>::from(changed))
+    Timestamp::try_from(changed).ok()
 }
 
 /// The time a copy's note gives, when it gives one.
-fn copied_at(note: &str) -> Option<DateTime<Utc>> {
+fn copied_at(note: &str) -> Option<Timestamp> {
     let note: serde_json::Value = serde_json::from_str(note).ok()?;
     let at = note.get("copied_at")?.as_str()?;
-    DateTime::parse_from_rfc3339(at)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
+    at.parse().ok()
 }
 
 /// Checks the sidecar's move of a persona: the same engine, system, seed,
@@ -457,7 +455,7 @@ fn verify_move(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_browser::contract::{self, EngineName, PersonaSummary};
     use kage_core::domain::{ClaimedOs, Engine};
 
@@ -518,7 +516,7 @@ mod tests {
     fn a_copys_age_is_the_time_its_note_gives() {
         assert_eq!(
             copied_at(r#"{"persona_id":"x","copied_at":"2026-10-18T09:30:00.000Z"}"#),
-            Some(Utc.with_ymd_and_hms(2026, 10, 18, 9, 30, 0).unwrap())
+            Some("2026-10-18T09:30:00Z".parse::<Timestamp>().unwrap())
         );
         for unreadable in [
             "",

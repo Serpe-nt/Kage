@@ -29,7 +29,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::BrowserError;
 use kage_browser::contract::{CONTRACT_VERSION, GeneratePersonaRequest, PersonaSummary};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
@@ -159,7 +159,7 @@ pub(crate) struct Memory {
     other_majors: HashMap<Engine, u32>,
     /// Until when a persona's warm-up waits because its sidecar refused the
     /// visit as an invalid request (F310).
-    pub(crate) warmup_waits: HashMap<PersonaId, DateTime<Utc>>,
+    pub(crate) warmup_waits: HashMap<PersonaId, Timestamp>,
 }
 
 /// The persona manager. See the module documentation.
@@ -318,7 +318,7 @@ impl PersonaManager {
         &self.clock
     }
 
-    pub(crate) fn now(&self) -> DateTime<Utc> {
+    pub(crate) fn now(&self) -> Timestamp {
         self.clock.now()
     }
 

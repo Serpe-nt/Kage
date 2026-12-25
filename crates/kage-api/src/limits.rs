@@ -26,11 +26,12 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, NaiveDate, Utc};
 use governor::clock::{Clock as _, DefaultClock};
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
+use jiff::{Timestamp, civil};
 use kage_core::domain::{ApiKey, KeyLimits};
 use kage_core::ids::ApiKeyId;
+use kage_core::persona::place;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{ApiError, ErrorCode};
@@ -47,7 +48,7 @@ const FORGET_AFTER: Duration = Duration::from_secs(120);
 /// The pages a key has fetched on one day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DayCount {
-    day: NaiveDate,
+    day: civil::Date,
     pages: u64,
 }
 
@@ -191,17 +192,17 @@ impl Limits {
     pub(crate) async fn spend_page<F>(
         &self,
         key: &ApiKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
         stored: F,
     ) -> Result<(), ApiError>
     where
-        F: AsyncFnOnce(DateTime<Utc>) -> Result<u64, ApiError>,
+        F: AsyncFnOnce(Timestamp) -> Result<u64, ApiError>,
     {
         let Some(budget) = key.limits.daily_page_budget else {
             return Ok(());
         };
         let state = self.state(key);
-        let today = now.date_naive();
+        let today = place::utc_day(now);
         let known = state
             .day
             .lock()
@@ -210,10 +211,7 @@ impl Limits {
         let before = if let Some(count) = known {
             count.pages
         } else {
-            let midnight = today
-                .and_hms_opt(0, 0, 0)
-                .map_or(now, |midnight| midnight.and_utc());
-            stored(midnight).await?
+            stored(place::utc_midnight(today)).await?
         };
         let mut day = state.day.lock().unwrap_or_else(PoisonError::into_inner);
         // Another request of the key may have counted meanwhile.
@@ -223,11 +221,8 @@ impl Limits {
         if pages >= u64::from(budget) {
             *day = Some(DayCount { day: today, pages });
             drop(day);
-            let tomorrow = today
-                .succ_opt()
-                .and_then(|day| day.and_hms_opt(0, 0, 0))
-                .map_or(now, |midnight| midnight.and_utc());
-            let wait = (tomorrow - now).to_std().unwrap_or(Duration::from_secs(1));
+            let tomorrow = place::next_local_midnight(now, "UTC");
+            let wait = kage_core::duration::between(now, tomorrow);
             return Err(ApiError::new(
                 ErrorCode::BudgetExhausted,
                 format!("the key has fetched its {budget} pages of today (UTC)"),
@@ -253,7 +248,7 @@ impl Limits {
     /// read from the store when it comes back.
     pub(crate) fn forget_idle(&self) {
         self.forget_idle_at(Instant::now());
-        self.tally.forget_spent(Utc::now());
+        self.tally.forget_spent(Timestamp::now());
     }
 
     fn forget_idle_at(&self, now: Instant) {
@@ -275,7 +270,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Instant;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::domain::{ApiKey, KeyLimits, Scope};
     use kage_core::ids::ApiKeyId;
 
@@ -290,7 +285,7 @@ mod tests {
             scopes: BTreeSet::from([Scope::Fetch]),
             limits,
             disabled_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             last_used_at: None,
         }
     }
@@ -363,11 +358,11 @@ mod tests {
     async fn a_days_pages_are_counted_from_the_store_once_and_end_at_the_budget() {
         let all = Limits::new(0);
         let key = key(limits(1000, 10, Some(5)));
-        let noon = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
         let asked = AtomicU64::new(0);
         // Three pages were fetched before this process started.
-        let stored = async |since: chrono::DateTime<Utc>| -> Result<u64, ApiError> {
-            assert_eq!(since, Utc.with_ymd_and_hms(2026, 10, 11, 0, 0, 0).unwrap());
+        let stored = async |since: Timestamp| -> Result<u64, ApiError> {
+            assert_eq!(since, "2026-10-11T00:00:00Z".parse::<Timestamp>().unwrap());
             asked.fetch_add(1, Ordering::Relaxed);
             Ok(3)
         };
@@ -383,13 +378,13 @@ mod tests {
         assert_eq!(refused.problem().extensions["retry_after_s"], 12 * 3600);
 
         // The next day starts at what the store says then.
-        let next_day = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 1).unwrap();
-        let fresh = async |_: chrono::DateTime<Utc>| -> Result<u64, ApiError> { Ok(0) };
+        let next_day = "2026-10-12T00:00:01Z".parse::<Timestamp>().unwrap();
+        let fresh = async |_: Timestamp| -> Result<u64, ApiError> { Ok(0) };
         all.spend_page(&key, next_day, fresh).await.unwrap();
 
         // A key without a budget is never asked about.
         let unlimited = self::key(limits(1000, 10, None));
-        let never = async |_: chrono::DateTime<Utc>| -> Result<u64, ApiError> {
+        let never = async |_: Timestamp| -> Result<u64, ApiError> {
             Err(ApiError::new(ErrorCode::Internal, "must not be asked"))
         };
         all.spend_page(&unlimited, noon, never).await.unwrap();

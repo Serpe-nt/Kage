@@ -1,0 +1,5 @@
+# Times are jiff's (ADR 0028). The query macros know only chrono and `time`
+# by themselves, and say no more than one type per column of the database.
+[macros.type-overrides]
+'TIMESTAMPTZ' = "::jiff_sqlx::Timestamp"
+'DATE' = "::jiff_sqlx::Date"

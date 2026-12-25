@@ -16,7 +16,7 @@
 //! | a strict object | a struct; a property that is not required is an `Option` left out when `None` |
 //! | `oneOf` of objects sharing a constant property | an enum tagged with that property |
 //! | `anyOf` of a schema and `null`, or a type list with `"null"` | `Option` |
-//! | `string`, with `format: uuid` or `date-time` | `String`, `uuid::Uuid`, `chrono::DateTime<Utc>` |
+//! | `string`, with `format: uuid` or `date-time` | `String`, `uuid::Uuid`, `jiff::Timestamp` |
 //! | `integer`, with a minimum of zero or more | `i64`, `u64` |
 //! | `number`, `boolean`, `array` | `f64`, `bool`, `Vec` |
 //! | an object with `additionalProperties` | `serde_json::Map` |
@@ -136,7 +136,7 @@ impl Generator<'_> {
         let rust = match kind {
             "string" => match schema.get("format").and_then(Value::as_str) {
                 Some("uuid") => "uuid::Uuid".to_owned(),
-                Some("date-time") => "chrono::DateTime<chrono::Utc>".to_owned(),
+                Some("date-time") => "jiff::Timestamp".to_owned(),
                 _ => "String".to_owned(),
             },
             "integer" => {

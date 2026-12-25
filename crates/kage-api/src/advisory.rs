@@ -13,10 +13,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::config::{Config, EgressMode};
+use kage_core::duration::unsigned;
 use kage_core::ids::ApiKeyId;
-use kage_core::persona::place::{instant_of, local_day, next_local_midnight};
+use kage_core::persona::place::{
+    instant_of, local_day, next_local_midnight, utc_day, utc_midnight,
+};
 use kage_core::policy::{ActiveHoursMode, EffectivePolicy, PacingRequest, PolicySet};
 use kage_core::schedule::reading::{Paced, days_of_reading, unread_after};
 use kage_core::urlnorm::normal_url;
@@ -79,7 +82,8 @@ pub(crate) struct EndsFirst {
     /// When, at the latest. A session ends sooner when it is not used for
     /// `sessions.idle_ttl`, which a job waiting for its persona's next day
     /// does not do.
-    pub(crate) at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) at: Timestamp,
     /// The fewest of the pages of the site, those of this request and those
     /// counted before it, that are not read by then.
     #[schema(example = 600)]
@@ -178,7 +182,7 @@ pub(crate) struct Horizon {
     /// What it is.
     pub(crate) by: EndsBy,
     /// When.
-    pub(crate) at: DateTime<Utc>,
+    pub(crate) at: Timestamp,
     /// How many days of a persona's there are from now until then, today
     /// among them.
     pub(crate) days: u64,
@@ -187,7 +191,7 @@ pub(crate) struct Horizon {
 impl Horizon {
     /// The last moment of a session, whose persona's days turn at its
     /// local midnight in `timezone`.
-    pub(crate) fn session(now: DateTime<Utc>, last: DateTime<Utc>, timezone: &str) -> Self {
+    pub(crate) fn session(now: Timestamp, last: Timestamp, timezone: &str) -> Self {
         let mut days = 1;
         let mut midnight = next_local_midnight(now, timezone);
         while midnight < last && days < MOST_DAYS {
@@ -204,8 +208,8 @@ impl Horizon {
     /// A job's deadline. Its personas may be anywhere: each has a day
     /// begun now, and one more for each midnight of its own until then,
     /// at most a day more than whole days fit.
-    pub(crate) fn deadline(now: DateTime<Utc>, deadline: DateTime<Utc>) -> Self {
-        let seconds = u64::try_from((deadline - now).num_seconds()).unwrap_or(0);
+    pub(crate) fn deadline(now: Timestamp, deadline: Timestamp) -> Self {
+        let seconds = u64::try_from((deadline - now).as_secs()).unwrap_or(0);
         Self {
             by: EndsBy::Deadline,
             at: deadline,
@@ -262,7 +266,7 @@ impl<'a> Volumes<'a> {
             A_DAY
         } else {
             let day = self.config.scheduler.active_hours.rules().usual_day();
-            day.to_std().unwrap_or(A_DAY)
+            unsigned(day)
         };
         let pace = (
             decision.profile.pages_in_a_day(awake),
@@ -407,9 +411,7 @@ pub(crate) async fn before_on(
         Counting::Key => (midnight_utc(now), None, None),
         Counting::Session(pinned) => {
             let zone = &pinned.persona.timezone;
-            let midnight = local_day(now, zone)
-                .and_hms_opt(0, 0, 0)
-                .map_or(now, |midnight| instant_of(midnight, zone));
+            let midnight = instant_of(local_day(now, zone).at(0, 0, 0, 0), zone);
             (
                 midnight,
                 Some(pinned.persona.id),
@@ -470,10 +472,8 @@ pub(crate) async fn before_on(
 }
 
 /// The midnight UTC that began the day of `now`.
-fn midnight_utc(now: DateTime<Utc>) -> DateTime<Utc> {
-    now.date_naive()
-        .and_hms_opt(0, 0, 0)
-        .map_or(now, |midnight| midnight.and_utc())
+fn midnight_utc(now: Timestamp) -> Timestamp {
+    utc_midnight(utc_day(now))
 }
 
 /// The site of an address as the pacing and the daily cap know it: its
@@ -488,7 +488,7 @@ pub(crate) fn site_of(url: &Url) -> Option<String> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use chrono::{DateTime, Duration, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use kage_core::config::{Config, EgressMode};
     use kage_core::pacing::PacingProfiles;
     use kage_core::policy::{DomainPolicies, PacingRequest, PolicySet};
@@ -550,8 +550,8 @@ mod tests {
         PacingRequest::Profile(name.to_owned())
     }
 
-    fn noon() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap()
+    fn noon() -> Timestamp {
+        "2026-12-20T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     /// `pages` of one site under these policies, asked by `readers` after
@@ -751,14 +751,17 @@ mod tests {
         let now = noon();
         // A session that ends at 18:00 UTC, its persona in Berlin, whose
         // next day begins at 23:00 UTC: one day of the persona's.
-        let session = Horizon::session(now, now + Duration::hours(6), "Europe/Berlin");
+        let session = Horizon::session(now, now + SignedDuration::from_hours(6), "Europe/Berlin");
         assert_eq!((session.by, session.days), (EndsBy::Session, 1));
         // In Tokyo the persona's next day begins at 15:00 UTC.
-        let tokyo = Horizon::session(now, now + Duration::hours(6), "Asia/Tokyo");
+        let tokyo = Horizon::session(now, now + SignedDuration::from_hours(6), "Asia/Tokyo");
         assert_eq!(tokyo.days, 2);
-        let deadline = Horizon::deadline(now, now + Duration::days(7));
+        let deadline = Horizon::deadline(now, now + SignedDuration::from_hours(7 * 24));
         assert_eq!((deadline.by, deadline.days), (EndsBy::Deadline, 8));
-        assert_eq!(Horizon::deadline(now, now - Duration::days(1)).days, 1);
+        assert_eq!(
+            Horizon::deadline(now, now - SignedDuration::from_hours(24)).days,
+            1
+        );
 
         let read = |pages, readers, horizons: &[Horizon]| {
             let mut volumes = Volumes::new(&config, &policies);

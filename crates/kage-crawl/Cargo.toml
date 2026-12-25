@@ -13,7 +13,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-chrono = { workspace = true }
 # The tree scraper keeps a page in: its own walk over the nodes, which is a
 # loop and not a call per level of nesting (F97).
 ego-tree = { workspace = true }
@@ -22,6 +21,7 @@ ego-tree = { workspace = true }
 encoding_rs = { workspace = true }
 # The parser of a page, fed in slices so that its time is bounded (F147).
 html5ever = { workspace = true }
+jiff = { workspace = true }
 kage-core = { workspace = true }
 # Gzipped sitemaps.
 flate2 = { workspace = true }

@@ -16,7 +16,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{CountryCode, Engine, Persona, Scope, Session, SessionId};
 use kage_core::ids::PersonaId;
 use kage_core::policy::{EffectivePolicy, normalize_host};
@@ -64,13 +64,16 @@ pub(crate) struct SessionView {
     /// The persona every request of the session is made by.
     pub(crate) persona: PersonaView,
     /// When the session was opened.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// When it last served a request.
-    pub(crate) last_used_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) last_used_at: Timestamp,
     /// When it ends unless it is used before: ten idle minutes, and six
     /// hours after it was opened at the latest (`sessions.idle_ttl`,
     /// `sessions.max_lifetime`).
-    pub(crate) expires_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) expires_at: Timestamp,
 }
 
 fn view(session: &Session, persona: &Persona, viewer: &Viewer<'_>) -> SessionView {

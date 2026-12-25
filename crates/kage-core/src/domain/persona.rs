@@ -1,7 +1,7 @@
 //! Personas: long-lived synthetic household users bound 1:1 to a proxy
 //! (spec §5, §6).
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use jiff::{SignedDuration, Timestamp, civil};
 use serde::{Deserialize, Serialize};
 
 use super::{ClaimedOs, CountryCode, Engine};
@@ -129,22 +129,22 @@ pub struct Persona {
     pub warmup_visits: u32,
     /// When the persona became ready for real work (spec §6.1 step 5).
     /// `None` while it warms up: the scheduler does not use it yet.
-    pub warmed_at: Option<DateTime<Utc>>,
+    pub warmed_at: Option<Timestamp>,
     /// When the persona was generated.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the persona was retired.
-    pub retired_at: Option<DateTime<Utc>>,
+    pub retired_at: Option<Timestamp>,
     /// Why it was retired, for example `proxy_retired` or `operator`.
     pub retire_reason: Option<String>,
     /// When the profile directory of the retired persona was archived, or
     /// found to be out of reach.
-    pub profile_archived_at: Option<DateTime<Utc>>,
+    pub profile_archived_at: Option<Timestamp>,
     /// Where the archive is, relative to the personas volume. `None` after
     /// `profile_archived_at` means nothing was archived: there was no
     /// directory within reach.
     pub profile_archive: Option<String>,
     /// When the archive was deleted, after its retention.
-    pub profile_deleted_at: Option<DateTime<Utc>>,
+    pub profile_deleted_at: Option<Timestamp>,
 }
 
 impl Persona {
@@ -166,7 +166,7 @@ impl Persona {
 }
 
 /// How long the window of [`PersonaDomainState::block_count_24h`] is.
-const BLOCK_WINDOW: Duration = Duration::hours(24);
+const BLOCK_WINDOW: SignedDuration = SignedDuration::from_hours(24);
 
 /// How many of the attempts that led a persona to a domain
 /// [`PersonaDomainState::led_by`] names. One is counted a second time within
@@ -181,21 +181,21 @@ pub struct PersonaDomainState {
     /// The domain (host) the counters refer to.
     pub domain: String,
     /// Set on a block; the persona is ineligible for the domain until then.
-    pub cooldown_until: Option<DateTime<Utc>>,
+    pub cooldown_until: Option<Timestamp>,
     /// Requests made on `counter_day`.
     pub requests_today: u32,
     /// The calendar day, in the persona's time zone, that `requests_today`
     /// counts. The daily cap resets at the persona's local midnight.
-    pub counter_day: Option<NaiveDate>,
+    pub counter_day: Option<civil::Date>,
     /// When the persona last requested this domain.
-    pub last_request_at: Option<DateTime<Utc>>,
+    pub last_request_at: Option<Timestamp>,
     /// Outcome of the most recent attempt.
     pub last_outcome: Option<Outcome>,
     /// Blocks in the 24 hours that began at `block_window_started_at`.
     pub block_count_24h: u32,
     /// When the window of `block_count_24h` began: the first block after
     /// 24 hours without the count moving on.
-    pub block_window_started_at: Option<DateTime<Utc>>,
+    pub block_window_started_at: Option<Timestamp>,
     /// The last attempts that led the persona here from another site's page
     /// and were counted for it, newest last (F396).
     pub led_by: Vec<AttemptId>,
@@ -219,12 +219,12 @@ impl PersonaDomainState {
     }
 
     /// Whether the persona is cooling down for this domain at `now`.
-    pub fn is_cooling(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_cooling(&self, now: Timestamp) -> bool {
         self.cooldown_until.is_some_and(|until| until > now)
     }
 
     /// Requests counted for `day`; zero when the counter is for another day.
-    pub fn requests_on(&self, day: NaiveDate) -> u32 {
+    pub fn requests_on(&self, day: civil::Date) -> u32 {
         if self.counter_day == Some(day) {
             self.requests_today
         } else {
@@ -235,16 +235,14 @@ impl PersonaDomainState {
     /// Whether the persona has used up its daily cap for this domain on
     /// `day`, the calendar day in its own time zone. It is eligible again
     /// at its local midnight (spec §6.3).
-    pub fn cap_reached(&self, day: NaiveDate, daily_cap: u32) -> bool {
+    pub fn cap_reached(&self, day: civil::Date, daily_cap: u32) -> bool {
         self.requests_on(day) >= daily_cap
     }
 
     /// Blocks in the 24 hours up to `now`; zero when the window is over.
-    pub fn blocks_in_window(&self, now: DateTime<Utc>) -> u32 {
+    pub fn blocks_in_window(&self, now: Timestamp) -> u32 {
         match self.block_window_started_at {
-            Some(started) if now.signed_duration_since(started) < BLOCK_WINDOW => {
-                self.block_count_24h
-            }
+            Some(started) if now.duration_since(started) < BLOCK_WINDOW => self.block_count_24h,
             _ => 0,
         }
     }
@@ -259,9 +257,9 @@ impl PersonaDomainState {
     /// was counted meanwhile.
     pub fn take_back_request(
         &mut self,
-        at: DateTime<Utc>,
-        day: NaiveDate,
-        before: Option<DateTime<Utc>>,
+        at: Timestamp,
+        day: civil::Date,
+        before: Option<Timestamp>,
     ) {
         if self.counter_day == Some(day) {
             self.requests_today = self.requests_today.saturating_sub(1);
@@ -276,7 +274,7 @@ impl PersonaDomainState {
 
     /// Counts one request at `now`, on `day` of the persona's own time
     /// zone. A request on a new day starts the count again.
-    pub fn record_request(&mut self, now: DateTime<Utc>, day: NaiveDate) {
+    pub fn record_request(&mut self, now: Timestamp, day: civil::Date) {
         self.requests_today = self.requests_on(day).saturating_add(1);
         self.counter_day = Some(day);
         self.last_request_at = Some(now);
@@ -286,7 +284,7 @@ impl PersonaDomainState {
     /// at `at`, on `day` of the persona's own time zone: once for each
     /// attempt, whoever counts it and however late (F396). A page of a day
     /// before the one that is counted now is no page of this one.
-    pub fn record_led(&mut self, attempt: AttemptId, at: DateTime<Utc>, day: NaiveDate) {
+    pub fn record_led(&mut self, attempt: AttemptId, at: Timestamp, day: civil::Date) {
         if self.led_by.contains(&attempt) {
             return;
         }
@@ -308,8 +306,8 @@ impl PersonaDomainState {
     pub fn record_outcome(
         &mut self,
         outcome: Outcome,
-        now: DateTime<Utc>,
-        cooldown: Option<Duration>,
+        now: Timestamp,
+        cooldown: Option<SignedDuration>,
     ) {
         self.last_outcome = Some(outcome);
         if !outcome.is_block() {
@@ -330,7 +328,7 @@ impl PersonaDomainState {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, NaiveDate, Utc};
+    use jiff::{SignedDuration, Timestamp, civil};
 
     use super::{CoolingReason, Geolocation, Persona, PersonaDomainState, PersonaState, Screen};
     use crate::domain::{ClaimedOs, Engine};
@@ -380,7 +378,7 @@ mod tests {
             cooling_reason: None,
             warmup_visits: 0,
             warmed_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             retired_at: None,
             retire_reason: None,
             profile_archived_at: None,
@@ -419,7 +417,7 @@ mod tests {
         // Generated a moment ago: still warming up.
         assert!(!persona.is_ready());
 
-        persona.warmed_at = Some(Utc::now());
+        persona.warmed_at = Some(Timestamp::now());
         assert!(persona.is_ready());
 
         persona.state = PersonaState::Cooling;
@@ -452,20 +450,20 @@ mod tests {
 
     #[test]
     fn cooldown_ends_at_its_deadline() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
 
         assert!(!state.is_cooling(now));
 
-        state.cooldown_until = Some(now + Duration::hours(2));
+        state.cooldown_until = Some(now + SignedDuration::from_hours(2));
         assert!(state.is_cooling(now));
-        assert!(state.is_cooling(now + Duration::minutes(119)));
-        assert!(!state.is_cooling(now + Duration::hours(2)));
+        assert!(state.is_cooling(now + SignedDuration::from_mins(119)));
+        assert!(!state.is_cooling(now + SignedDuration::from_hours(2)));
     }
 
     #[test]
     fn daily_counter_only_counts_its_own_day() {
-        let today = NaiveDate::from_ymd_opt(2026, 10, 8).unwrap();
+        let today = civil::date(2026, 10, 8);
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
 
         assert_eq!(state.requests_on(today), 0);
@@ -473,14 +471,14 @@ mod tests {
         state.requests_today = 17;
         state.counter_day = Some(today);
         assert_eq!(state.requests_on(today), 17);
-        assert_eq!(state.requests_on(today.succ_opt().unwrap()), 0);
+        assert_eq!(state.requests_on(today.tomorrow().unwrap()), 0);
     }
 
     #[test]
     fn requests_count_per_local_day_up_to_the_cap() {
-        let today = NaiveDate::from_ymd_opt(2026, 10, 8).unwrap();
-        let tomorrow = today.succ_opt().unwrap();
-        let now = Utc::now();
+        let today = civil::date(2026, 10, 8);
+        let tomorrow = today.tomorrow().unwrap();
+        let now = Timestamp::now();
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
 
         for _ in 0..3 {
@@ -492,7 +490,7 @@ mod tests {
         assert!(state.cap_reached(today, 3));
         // Local midnight: the persona is eligible again and counts anew.
         assert!(!state.cap_reached(tomorrow, 3));
-        let later = now + Duration::hours(9);
+        let later = now + SignedDuration::from_hours(9);
         state.record_request(later, tomorrow);
         assert_eq!(state.requests_on(tomorrow), 1);
         assert_eq!(state.requests_on(today), 0);
@@ -502,11 +500,11 @@ mod tests {
     #[test]
     fn a_request_that_was_never_made_is_taken_back_on_its_own_day() {
         // QA round three, flows-01: an attempt a busy context refused.
-        let today = NaiveDate::from_ymd_opt(2026, 11, 7).unwrap();
-        let tomorrow = today.succ_opt().unwrap();
+        let today = civil::date(2026, 11, 7);
+        let tomorrow = today.tomorrow().unwrap();
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
-        let first = Utc::now();
-        let second = first + Duration::minutes(3);
+        let first = Timestamp::now();
+        let second = first + SignedDuration::from_mins(3);
         state.record_request(first, today);
         state.record_request(second, today);
         state.take_back_request(second, today, Some(first));
@@ -526,10 +524,10 @@ mod tests {
     /// the one that took the job over, and after the persona went on.
     #[test]
     fn a_page_an_attempt_led_to_is_counted_once_however_late() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
-        let yesterday = today.pred_opt().unwrap();
-        let read = Utc::now();
-        let since = read + Duration::minutes(5);
+        let today = civil::date(2026, 12, 24);
+        let yesterday = today.yesterday().unwrap();
+        let read = Timestamp::now();
+        let since = read + SignedDuration::from_mins(5);
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
         let attempt = AttemptId::new();
         state.record_led(attempt, read, today);
@@ -542,7 +540,11 @@ mod tests {
         assert_eq!(state.requests_on(today), 3);
         assert_eq!(state.last_request_at, Some(since));
         // Yesterday's page is not one of today's, whose count stays.
-        state.record_led(AttemptId::new(), read - Duration::days(1), yesterday);
+        state.record_led(
+            AttemptId::new(),
+            read - SignedDuration::from_hours(24),
+            yesterday,
+        );
         assert_eq!(state.requests_on(today), 3);
         assert_eq!(state.last_request_at, Some(since));
         // Only the last few are kept.
@@ -556,9 +558,9 @@ mod tests {
 
     #[test]
     fn a_request_taken_back_leaves_when_a_later_one_was_made() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
-        let counted = chrono::DateTime::from_timestamp(1_798_000_000, 123_456_789).unwrap();
-        let later = counted + Duration::microseconds(1);
+        let today = civil::date(2026, 12, 23);
+        let counted = Timestamp::new(1_798_000_000, 123_456_789).unwrap();
+        let later = counted + SignedDuration::from_micros(1);
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
         state.record_request(counted, today);
         state.record_request(later, today);
@@ -566,14 +568,14 @@ mod tests {
         assert_eq!(state.last_request_at, Some(later));
         assert_eq!(state.requests_on(today), 1);
         // As a store gives it back: whole microseconds.
-        state.last_request_at = chrono::DateTime::from_timestamp(1_798_000_000, 123_456_000);
+        state.last_request_at = Timestamp::new(1_798_000_000, 123_456_000).ok();
         state.take_back_request(counted, today, None);
         assert_eq!(state.last_request_at, None);
     }
 
     #[test]
     fn a_block_cools_the_persona_and_counts_for_a_day() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut state = PersonaDomainState::new(PersonaId::new(), "example.org");
 
         // A page that loaded changes nothing but the last outcome.
@@ -582,26 +584,47 @@ mod tests {
         assert_eq!(state.blocks_in_window(now), 0);
         assert!(!state.is_cooling(now));
 
-        state.record_outcome(Outcome::RateLimited, now, Some(Duration::hours(2)));
+        state.record_outcome(
+            Outcome::RateLimited,
+            now,
+            Some(SignedDuration::from_hours(2)),
+        );
         assert_eq!(state.block_count_24h, 1);
         assert_eq!(state.block_window_started_at, Some(now));
-        assert_eq!(state.cooldown_until, Some(now + Duration::hours(2)));
+        assert_eq!(
+            state.cooldown_until,
+            Some(now + SignedDuration::from_hours(2))
+        );
 
         // A second, worse block an hour later: counted, and the longer
         // cooldown wins.
-        let hour = now + Duration::hours(1);
-        state.record_outcome(Outcome::Forbidden, hour, Some(Duration::hours(24)));
+        let hour = now + SignedDuration::from_hours(1);
+        state.record_outcome(
+            Outcome::Forbidden,
+            hour,
+            Some(SignedDuration::from_hours(24)),
+        );
         assert_eq!(state.blocks_in_window(hour), 2);
         assert_eq!(state.block_window_started_at, Some(now));
-        assert_eq!(state.cooldown_until, Some(hour + Duration::hours(24)));
+        assert_eq!(
+            state.cooldown_until,
+            Some(hour + SignedDuration::from_hours(24))
+        );
 
         // A shorter cooldown never shortens a running one, and a block
         // without a cooldown still counts.
-        let two = now + Duration::hours(2);
-        state.record_outcome(Outcome::RateLimited, two, Some(Duration::minutes(30)));
+        let two = now + SignedDuration::from_hours(2);
+        state.record_outcome(
+            Outcome::RateLimited,
+            two,
+            Some(SignedDuration::from_mins(30)),
+        );
         state.record_outcome(Outcome::SoftBlock, two, None);
         assert_eq!(state.blocks_in_window(two), 4);
-        assert_eq!(state.cooldown_until, Some(hour + Duration::hours(24)));
+        assert_eq!(
+            state.cooldown_until,
+            Some(hour + SignedDuration::from_hours(24))
+        );
 
         // A success in between does not end the cooldown.
         state.record_outcome(Outcome::Ok, two, None);
@@ -610,9 +633,13 @@ mod tests {
 
         // A day after the window began it is over; the next block opens a
         // new one.
-        let next_day = now + Duration::hours(24);
+        let next_day = now + SignedDuration::from_hours(24);
         assert_eq!(state.blocks_in_window(next_day), 0);
-        state.record_outcome(Outcome::Captcha, next_day, Some(Duration::hours(24)));
+        state.record_outcome(
+            Outcome::Captcha,
+            next_day,
+            Some(SignedDuration::from_hours(24)),
+        );
         assert_eq!(state.block_count_24h, 1);
         assert_eq!(state.block_window_started_at, Some(next_day));
     }

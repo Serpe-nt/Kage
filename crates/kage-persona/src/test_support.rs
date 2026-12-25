@@ -1,6 +1,6 @@
 //! Fixtures for this crate's unit tests.
 
-use chrono::Utc;
+use jiff::Timestamp;
 use kage_core::domain::{
     ClaimedOs, Engine, Geolocation, Persona, PersonaState, Proxy, ProxyEndpoint, ProxyProviderKind,
     ProxyScheme, ProxyState, Screen,
@@ -65,7 +65,7 @@ pub(crate) fn persona(engine: Engine, major: u32) -> Persona {
         cooling_reason: None,
         warmup_visits: 0,
         warmed_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         retired_at: None,
         retire_reason: None,
         profile_archived_at: None,
@@ -111,7 +111,7 @@ pub(crate) fn proxy(country: &str) -> Proxy {
         failing_since: None,
         replacement: None,
         last_health: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         retired_at: None,
     }
 }

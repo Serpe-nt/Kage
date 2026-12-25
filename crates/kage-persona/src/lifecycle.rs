@@ -15,7 +15,7 @@
 //! `proxy_backoff`: a persona whose self-test failed does not come back
 //! just because its proxy did.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{
     CoolingReason, CountryCode, Declaration, Engine, Geolocation, Persona, PersonaState, Proxy,
     ProxyState,
@@ -95,7 +95,7 @@ pub fn selftest_passed(persona: &mut Persona, proxy_usable: bool) -> Option<Tran
 
 /// Retires a persona. Returns the transition, or `None` when it was
 /// retired already.
-pub fn retire(persona: &mut Persona, now: DateTime<Utc>, reason: &str) -> Option<Transition> {
+pub fn retire(persona: &mut Persona, now: Timestamp, reason: &str) -> Option<Transition> {
     if persona.state == PersonaState::Retired {
         return None;
     }
@@ -262,7 +262,7 @@ pub fn follow_geo(persona: &mut Persona, place: &Place) -> GeoChange {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_core::domain::{
         CoolingReason, Engine, GeoRecord, PersonaState, Proxy, ProxyHealth, ProxyState,
     };
@@ -285,9 +285,9 @@ mod tests {
                 timezone: Some(zone.to_owned()),
                 loc: Some(loc.to_owned()),
                 ip: "203.0.113.9".parse().unwrap(),
-                checked_at: Utc::now(),
+                checked_at: Timestamp::now(),
             }),
-            ..ProxyHealth::new(Utc::now(), true)
+            ..ProxyHealth::new(Timestamp::now(), true)
         });
     }
 
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn retirement_is_final() {
         let mut persona = persona(Engine::Chromium, 155);
-        let now = Utc::now();
+        let now = Timestamp::now();
         follow_proxy(&mut persona, ProxyState::Backoff);
 
         assert_eq!(

@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{SubsecRound, Utc};
 use common::{TestProxy, spec};
 use db::TestDb;
 use futures_util::future::join_all;
+use jiff::Timestamp;
 use kage_core::domain::{ClaimedOs, CookieSameSite, HttpCookie, ProxyState};
 use kage_core::ids::PersonaId;
 use kage_core::ssrf::SsrfPolicy;
@@ -262,7 +262,7 @@ async fn a_jar_that_was_not_saved_is_saved_the_next_time() {
     for (saved, cancelled) in [(1, false), (2, true)] {
         client
             .jar()
-            .store(&site, &format!("c{saved}=v; Path=/"), Utc::now());
+            .store(&site, &format!("c{saved}=v; Path=/"), Timestamp::now());
         backend.to(Answer::Never);
         let since = Instant::now();
         let patience = if cancelled {
@@ -501,7 +501,7 @@ async fn the_jar_of_a_retired_or_unknown_proxy_is_never_loaded_or_saved() {
     let unknown = TestProxy::start().await;
     db.adopt(retired.id, ProxyState::Retired).await;
     // Cookies left over from the proxy's life.
-    let now = Utc::now().trunc_subsecs(6);
+    let now = kage_core::duration::whole_micros(Timestamp::now());
     db.store
         .http_cookies()
         .replace(

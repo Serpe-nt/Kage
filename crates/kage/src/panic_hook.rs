@@ -8,7 +8,7 @@
 use std::io::Write as _;
 use std::panic::PanicHookInfo;
 
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 
 /// Puts the hook in place of Rust's own, for every thread of the process.
 pub(crate) fn install() {
@@ -37,7 +37,7 @@ fn write_line(info: &PanicHookInfo<'_>) {
     // No subscriber yet, or a `RUST_LOG` that names other crates only: the
     // same line on standard error, where Rust writes a panic.
     let said = serde_json::json!({
-        "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true),
+        "timestamp": format!("{:.6}", Timestamp::now()),
         "level": "ERROR",
         "fields": {
             "message": format!("panicked at {file}:{line}:{column}"),

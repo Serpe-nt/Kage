@@ -98,18 +98,18 @@ pub struct PersonaDayConfig {
     pub drift: HumanDuration,
 }
 
-const fn clock(hour: u32, minute: u32) -> ClockTime {
+fn clock(hour: i8, minute: i8) -> ClockTime {
     ClockTime::new_or_midnight(hour, minute)
 }
 
-const fn default_up() -> ClockRange {
+fn default_up() -> ClockRange {
     ClockRange {
         from: clock(6, 30),
         until: clock(8, 30),
     }
 }
 
-const fn default_to_bed() -> ClockRange {
+fn default_to_bed() -> ClockRange {
     ClockRange {
         from: clock(22, 30),
         until: clock(0, 30),
@@ -148,14 +148,14 @@ impl PersonaDayConfig {
             return Err("scheduler.active_hours.drift must be at most 2h".to_owned());
         }
         let rules = self.rules();
-        if rules.shortest_day() < chrono::Duration::hours(4) {
+        if rules.shortest_day() < jiff::SignedDuration::from_hours(4) {
             return Err(
                 "scheduler.active_hours: a persona must be awake for at least four hours; \
                  to_bed has to come after up"
                     .to_owned(),
             );
         }
-        if rules.longest_day() > chrono::Duration::hours(23) {
+        if rules.longest_day() > jiff::SignedDuration::from_hours(23) {
             return Err(
                 "scheduler.active_hours: a persona must sleep for at least an hour".to_owned(),
             );

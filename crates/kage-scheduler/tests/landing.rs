@@ -1295,7 +1295,7 @@ async fn kages_own_client_never_leads_a_persona_to_the_site_whose_scout_it_is() 
     let site = kage_crawl::site::of_host(OTHER);
     let scout = lab.personas[0].id;
     lab.backend
-        .set_scout(&site, scout, chrono::Utc::now())
+        .set_scout(&site, scout, jiff::Timestamp::now())
         .await
         .unwrap();
     let url = format!("http://{SITE}/to-open");
@@ -1375,7 +1375,7 @@ async fn an_attempt_stopped_at_a_hop_gives_back_the_breakers_trial_and_counts_as
     assert!(
         // The pause before another persona tries is drawn, and may pass a
         // minute; a trial that was kept is held for ten.
-        world.now() - began < chrono::Duration::minutes(5),
+        world.now() - began < jiff::SignedDuration::from_mins(5),
         "the next attempt waited for a trial nobody held: {}",
         world.now() - began
     );
@@ -1435,7 +1435,7 @@ async fn what_is_written_for_a_page_led_elsewhere_has_the_longer_limit() {
     let site = kage_crawl::site::of_host(OTHER);
     let reader = lab.personas[0].id;
     lab.backend
-        .set_scout(&site, reader, chrono::Utc::now())
+        .set_scout(&site, reader, jiff::Timestamp::now())
         .await
         .unwrap();
     lab.limit_statements().await;

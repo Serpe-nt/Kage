@@ -9,8 +9,8 @@ mod common;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
 use common::{MockWebshare, PROXY_PASS, PROXY_USER, WEBSHARE_TOKEN};
+use jiff::Timestamp;
 use kage_core::config::WebshareConfig;
 use kage_core::domain::{Proxy, ProxyProviderKind, ProxyScheme, ProxyState};
 use kage_core::duration::HumanDuration;
@@ -60,7 +60,7 @@ fn stored(ip: &str) -> Proxy {
         failing_since: None,
         replacement: None,
         last_health: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         retired_at: None,
     }
 }
@@ -173,7 +173,7 @@ async fn a_replacement_runs_from_request_to_done() {
     let mock = MockWebshare::start().await;
     let ips = mock.with(|state| state.add_proxies(3, "DE"));
     let provider = provider(&mock);
-    let before = Utc::now() - chrono::Duration::minutes(1);
+    let before = Timestamp::now() - jiff::SignedDuration::from_mins(1);
 
     let ticket = provider.replace(&stored(&ips[1]), germany()).await.unwrap();
 
@@ -247,7 +247,7 @@ async fn a_replacement_runs_from_request_to_done() {
     // Nothing that old is of interest to a later reader.
     assert_eq!(
         provider
-            .replaced(Utc::now() + chrono::Duration::minutes(1))
+            .replaced(Timestamp::now() + jiff::SignedDuration::from_mins(1))
             .await
             .unwrap(),
         []
@@ -392,8 +392,8 @@ async fn the_account_combines_subscription_plan_settings_and_stock() {
     assert_eq!(account.replacements_used, Some(3));
     assert_eq!(account.replacements_available, Some(7));
     assert_eq!(
-        account.term_ends_at.unwrap().to_rfc3339(),
-        "2026-10-31T18:19:14.489461+00:00"
+        account.term_ends_at.unwrap().to_string(),
+        "2026-10-31T18:19:14.489461Z"
     );
     assert_eq!(account.renewals_enabled, Some(true));
     assert_eq!(account.paused, Some(false));
@@ -490,12 +490,12 @@ async fn hourly_stats_are_read_for_a_window_without_projections() {
     let provider = provider(&mock);
 
     let stats = provider
-        .stats(Utc::now() - chrono::Duration::days(2))
+        .stats(Timestamp::now() - jiff::SignedDuration::from_hours(2 * 24))
         .await
         .unwrap();
 
     assert_eq!(stats.len(), 1);
-    assert_eq!(stats[0].hour.to_rfc3339(), "2026-10-08T17:00:00+00:00");
+    assert_eq!(stats[0].hour.to_string(), "2026-10-08T17:00:00Z");
     assert_eq!(stats[0].requests_total, 5);
     assert_eq!(stats[0].requests_successful, 4);
     assert_eq!(stats[0].requests_failed, 1);
@@ -505,7 +505,7 @@ async fn hourly_stats_are_read_for_a_window_without_projections() {
 
     // A start further back than Webshare keeps is moved up, not refused.
     provider
-        .stats(Utc::now() - chrono::Duration::days(400))
+        .stats(Timestamp::now() - jiff::SignedDuration::from_hours(400 * 24))
         .await
         .unwrap();
     mock.with(|state| {
@@ -515,10 +515,10 @@ async fn hourly_stats_are_read_for_a_window_without_projections() {
             .find_map(|pair| pair.strip_prefix("timestamp__gte="))
             .unwrap()
             .replace("%3A", ":");
-        let since: chrono::DateTime<Utc> = since.parse().unwrap();
-        let age = Utc::now() - since;
-        assert!(age < chrono::Duration::days(90), "{age}");
-        assert!(age > chrono::Duration::days(89), "{age}");
+        let since: Timestamp = since.parse().unwrap();
+        let age = Timestamp::now() - since;
+        assert!(age < jiff::SignedDuration::from_hours(90 * 24), "{age}");
+        assert!(age > jiff::SignedDuration::from_hours(89 * 24), "{age}");
         assert!(query.contains("timestamp__lte="), "{query}");
     });
 }

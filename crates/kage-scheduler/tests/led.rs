@@ -160,7 +160,7 @@ async fn a_page_that_was_counted_is_not_counted_again_when_it_is_taken_up() {
 async fn a_page_is_counted_once_whatever_was_read_after_it() {
     let attempt = stored().await;
     let mut world = world(2).await;
-    let later = attempt.finished_at + chrono::Duration::seconds(5);
+    let later = attempt.finished_at + jiff::SignedDuration::from_secs(5);
     let dispatched = world.backend.dispatched(id(0), OTHER, None, later).await;
     dispatched.unwrap();
     for _ in 0..2 {
@@ -337,7 +337,7 @@ async fn an_address_an_attempt_did_not_read_costs_no_scout_its_role() {
 async fn a_page_read_before_the_quarantine_costs_no_scout_its_role() {
     let read = stored().await;
     let mut world = world(2).await;
-    let long_ago = world.now() - chrono::Duration::days(31);
+    let long_ago = world.now() - jiff::SignedDuration::from_hours(31 * 24);
     let attempt = Attempt {
         started_at: long_ago,
         finished_at: long_ago,
@@ -517,7 +517,7 @@ async fn next_visit_after(output: AttemptOutput, away: bool) -> impl PartialEq +
     let left = world.script.seen().get(1).map(|seen| seen.at);
     // A page is not asked for in the moment the one before it is over.
     assert_eq!(left.is_some(), served);
-    assert!(left.is_none_or(|left| left - ended > chrono::Duration::milliseconds(500)));
+    assert!(left.is_none_or(|left| left - ended > jiff::SignedDuration::from_millis(500)));
 
     world.backend.hold_saving(None);
     let release = async {

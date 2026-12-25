@@ -10,10 +10,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use common::{
     MASTER_KEY, MASTER_KEY_BYTES, MockWebshare, PROXY_PASS, PROXY_USER, TestDb, WEBSHARE_TOKEN,
 };
+use jiff::Timestamp;
 use kage_core::alert::{AlertKind, AlertSeverity, MemoryAlertSink};
 use kage_core::config::{Config, StaticProxy, WebshareConfig};
 use kage_core::domain::{
@@ -34,8 +34,8 @@ use serde_json::json;
 
 /// Mid-month, so a test that moves a few days stays inside one calendar
 /// month unless it means to leave it.
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
+fn start() -> Timestamp {
+    "2026-10-15T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 struct Harness {
@@ -96,12 +96,12 @@ async fn harness(proxies: u32) -> Harness {
 }
 
 impl Harness {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.pool.clock().now()
     }
 
     /// Moves the pool's clock and the mock's clock together.
-    fn advance(&self, by: chrono::Duration) {
+    fn advance(&self, by: jiff::SignedDuration) {
         self.clock.advance(by);
         let now = self.now();
         self.mock.with(|state| state.now = now);
@@ -190,7 +190,7 @@ impl Harness {
 
     /// Puts a proxy where a sustained outage would have put it: in backoff
     /// after several cycles, failing since the given time.
-    async fn make_due(&self, proxy: &Proxy, failing_since: DateTime<Utc>) {
+    async fn make_due(&self, proxy: &Proxy, failing_since: Timestamp) {
         let now = self.now();
         self.db
             .store
@@ -199,7 +199,7 @@ impl Harness {
                 stored.state = ProxyState::Backoff;
                 stored.consecutive_failures = 9;
                 stored.backoff_count = 6;
-                stored.backoff_until = Some(now + chrono::Duration::minutes(45));
+                stored.backoff_until = Some(now + jiff::SignedDuration::from_mins(45));
                 stored.failing_since = Some(failing_since);
                 stored.last_health = Some(ProxyHealth {
                     failure: Some(HealthFailure::Unreachable),
@@ -215,7 +215,7 @@ impl Harness {
     /// three status reads, and the pool asks at most every fifteen seconds.
     async fn finish_replacement(&self) {
         for _ in 0..3 {
-            self.advance(chrono::Duration::seconds(20));
+            self.advance(jiff::SignedDuration::from_secs(20));
             self.pool.tick().await.unwrap();
         }
     }
@@ -522,7 +522,7 @@ async fn a_proxy_missing_from_the_list_is_retired_only_after_three_syncs() {
         assert_eq!(harness.pool.reconcile().await.unwrap().retired, []);
     }
 
-    harness.advance(chrono::Duration::minutes(30));
+    harness.advance(jiff::SignedDuration::from_mins(30));
     let report = harness.pool.reconcile().await.unwrap();
 
     assert_eq!(
@@ -549,7 +549,7 @@ async fn a_proxy_the_provider_replaced_by_itself_is_retired_at_once_with_an_aler
     let harness = harness(4).await;
     let proxies = harness.healthy_pool().await;
     let replaced = proxies[2].clone();
-    harness.advance(chrono::Duration::hours(3));
+    harness.advance(jiff::SignedDuration::from_hours(3));
     let now = harness.now();
     // A setting the operator did not accept did it.
     let new_ip = harness
@@ -591,7 +591,7 @@ async fn a_swap_by_an_accepted_provider_setting_is_noted_and_takes_the_same_path
     let harness = harness(4).await;
     let proxies = harness.healthy_pool().await;
     let replaced = proxies[1].clone();
-    harness.advance(chrono::Duration::hours(3));
+    harness.advance(jiff::SignedDuration::from_hours(3));
     let now = harness.now();
     let mut events = harness.pool.subscribe();
     let new_ip = harness
@@ -646,7 +646,7 @@ async fn a_swap_by_an_accepted_provider_setting_is_noted_and_takes_the_same_path
     )
     .await;
     let proxies = strict.healthy_pool().await;
-    strict.advance(chrono::Duration::hours(1));
+    strict.advance(jiff::SignedDuration::from_hours(1));
     let now = strict.now();
     strict
         .mock
@@ -773,7 +773,7 @@ async fn sustained_failure_ends_in_one_replacement_and_a_new_proxy() {
 
     // The address stops answering. Probes every five minutes, backoffs in
     // between, for as long as it takes.
-    let failing_since = harness.now() + chrono::Duration::minutes(5);
+    let failing_since = harness.now() + jiff::SignedDuration::from_mins(5);
     let mut requested_at = None;
     for _ in 0..400 {
         let report = harness.pool.tick().await.unwrap();
@@ -787,7 +787,7 @@ async fn sustained_failure_ends_in_one_replacement_and_a_new_proxy() {
             assert!(proxy.replacement.is_none());
             harness.advance(proxy.backoff_until.unwrap() - harness.now());
         } else {
-            harness.advance(chrono::Duration::minutes(5));
+            harness.advance(jiff::SignedDuration::from_mins(5));
             harness.fail(&proxy).await;
         }
     }
@@ -795,8 +795,14 @@ async fn sustained_failure_ends_in_one_replacement_and_a_new_proxy() {
 
     // Not before six hours of failing without a break.
     let failed_for = requested_at - failing_since;
-    assert!(failed_for >= chrono::Duration::hours(6), "{failed_for}");
-    assert!(failed_for < chrono::Duration::hours(8), "{failed_for}");
+    assert!(
+        failed_for >= jiff::SignedDuration::from_hours(6),
+        "{failed_for}"
+    );
+    assert!(
+        failed_for < jiff::SignedDuration::from_hours(8),
+        "{failed_for}"
+    );
     let replacing = harness.proxy(dying.id).await;
     assert_eq!(replacing.state, ProxyState::Replacing);
     let replacement = replacing.replacement.clone().unwrap();
@@ -820,7 +826,7 @@ async fn sustained_failure_ends_in_one_replacement_and_a_new_proxy() {
     );
 
     // While it is in flight nothing else is asked for and nothing is probed.
-    harness.advance(chrono::Duration::seconds(1));
+    harness.advance(jiff::SignedDuration::from_secs(1));
     let idle = harness.pool.tick().await.unwrap();
     assert!(idle.requested.is_empty() && idle.replaced.is_empty());
 
@@ -879,17 +885,17 @@ async fn the_budget_is_never_exceeded_and_the_longest_failing_proxy_goes_first()
     let now = harness.now();
     // Three proxies have been failing for eight, nine and seven hours.
     harness
-        .make_due(&proxies[0], now - chrono::Duration::hours(8))
+        .make_due(&proxies[0], now - jiff::SignedDuration::from_hours(8))
         .await;
     harness
-        .make_due(&proxies[1], now - chrono::Duration::hours(9))
+        .make_due(&proxies[1], now - jiff::SignedDuration::from_hours(9))
         .await;
     harness
-        .make_due(&proxies[2], now - chrono::Duration::hours(7))
+        .make_due(&proxies[2], now - jiff::SignedDuration::from_hours(7))
         .await;
     // And one for five: not due yet.
     harness
-        .make_due(&proxies[3], now - chrono::Duration::hours(5))
+        .make_due(&proxies[3], now - jiff::SignedDuration::from_hours(5))
         .await;
 
     let report = harness.pool.tick().await.unwrap();
@@ -910,7 +916,7 @@ async fn the_budget_is_never_exceeded_and_the_longest_failing_proxy_goes_first()
     // The budget of one is spent: the others stay in backoff, however often
     // the pool looks, and the operator is told once.
     for _ in 0..5 {
-        harness.advance(chrono::Duration::minutes(1));
+        harness.advance(jiff::SignedDuration::from_mins(1));
         let report = harness.pool.tick().await.unwrap();
         assert_eq!(report.requested, []);
     }
@@ -955,10 +961,10 @@ async fn the_budget_is_never_exceeded_and_the_longest_failing_proxy_goes_first()
     // A new month, a new budget: the next longest-failing proxy goes.
     harness
         .clock
-        .set(Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 5).unwrap());
+        .set("2026-11-01T00:00:05Z".parse::<Timestamp>().unwrap());
     harness
         .mock
-        .with(|state| state.now = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 5).unwrap());
+        .with(|state| state.now = "2026-11-01T00:00:05Z".parse::<Timestamp>().unwrap());
     let now = harness.now();
     for proxy in [&proxies[0], &proxies[2]] {
         let failing_since = harness.proxy(proxy.id).await.failing_since.unwrap();
@@ -981,16 +987,16 @@ async fn the_bandwidth_term_and_the_providers_own_count_come_from_the_provider()
     let now = start();
 
     // Before the account is read: the calendar month, to its end.
-    let month_start = Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap();
+    let month_start = "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap();
     assert_eq!(harness.pool.budget_window(now).0, month_start);
     assert_eq!(
         harness.pool.budget_window_end(now),
-        Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap()
+        "2026-11-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
-    let december = Utc.with_ymd_and_hms(2026, 12, 20, 8, 0, 0).unwrap();
+    let december = "2026-12-20T08:00:00Z".parse::<Timestamp>().unwrap();
     assert_eq!(
         harness.pool.budget_window_end(december),
-        Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap()
+        "2027-01-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
 
     // The provider reports no traffic yet.
@@ -1033,19 +1039,19 @@ async fn the_bandwidth_term_and_the_providers_own_count_come_from_the_provider()
 
     // Once the account is read the window is the provider's own term, to
     // its end, and the term after it once it ran out.
-    let term_start = Utc.with_ymd_and_hms(2026, 10, 3, 12, 20, 31).unwrap();
-    let term_end = term_start + chrono::Duration::days(30);
+    let term_start = "2026-10-03T12:20:31Z".parse::<Timestamp>().unwrap();
+    let term_end = term_start + jiff::SignedDuration::from_hours(30 * 24);
     harness.mock.with(|state| {
-        state.term = (term_start.to_rfc3339(), term_end.to_rfc3339());
+        state.term = (term_start.to_string(), term_end.to_string());
     });
     harness.pool.sync_account().await.unwrap();
     assert_eq!(harness.pool.budget_window(now).0, term_start);
     assert_eq!(harness.pool.budget_window_end(now), term_end);
-    let renewed = term_end + chrono::Duration::hours(2);
+    let renewed = term_end + jiff::SignedDuration::from_hours(2);
     assert_eq!(harness.pool.budget_window(renewed).0, term_end);
     assert_eq!(
         harness.pool.budget_window_end(renewed),
-        term_end + chrono::Duration::days(30)
+        term_end + jiff::SignedDuration::from_hours(30 * 24)
     );
 
     // A provider that cannot be asked is an error, not a count of nothing.
@@ -1081,14 +1087,14 @@ async fn the_budget_follows_the_providers_subscription_term() {
     assert_eq!(summary.budget_window, BudgetWindow::Month);
     assert_eq!(
         summary.budget_window_start,
-        Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap()
+        "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
 
     // The owner's plan: bought on the 9th, thirty days long.
-    let term_start = Utc.with_ymd_and_hms(2026, 10, 9, 12, 20, 31).unwrap();
-    let term_end = term_start + chrono::Duration::days(30);
+    let term_start = "2026-10-09T12:20:31Z".parse::<Timestamp>().unwrap();
+    let term_end = term_start + jiff::SignedDuration::from_hours(30 * 24);
     harness.mock.with(|state| {
-        state.term = (term_start.to_rfc3339(), term_end.to_rfc3339());
+        state.term = (term_start.to_string(), term_end.to_string());
     });
     let account = harness.pool.sync_account().await.unwrap();
     assert_eq!(account.term_started_at, Some(term_start));
@@ -1113,7 +1119,7 @@ async fn the_budget_follows_the_providers_subscription_term() {
     assert_eq!(harness.used_this_month().await, 1);
 
     // A new calendar month inside the same term: the budget is not new.
-    let november = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 5).unwrap();
+    let november = "2026-11-01T00:00:05Z".parse::<Timestamp>().unwrap();
     harness.clock.set(november);
     harness.mock.with(|state| state.now = november);
     assert_eq!(harness.used_this_month().await, 1);
@@ -1132,7 +1138,7 @@ async fn the_budget_follows_the_providers_subscription_term() {
 
     // The term ran out and the plan renewed. Even on the account as it was
     // last read, the window is the new term.
-    let renewed = term_end + chrono::Duration::minutes(1);
+    let renewed = term_end + jiff::SignedDuration::from_mins(1);
     harness.clock.set(renewed);
     harness.mock.with(|state| state.now = renewed);
     let summary = harness.pool.summary().await.unwrap();
@@ -1295,7 +1301,7 @@ async fn a_replacement_the_provider_fails_frees_its_slot() {
     };
     harness.pool.tick().await.unwrap();
     let after_first = reads();
-    harness.advance(chrono::Duration::seconds(5));
+    harness.advance(jiff::SignedDuration::from_secs(5));
     harness.pool.tick().await.unwrap();
     assert_eq!(reads(), after_first);
 
@@ -1356,13 +1362,13 @@ async fn a_request_with_an_unknown_outcome_is_followed_through_the_providers_log
     );
 
     // Nothing in the provider's log, and the grace period is not over.
-    harness.advance(chrono::Duration::minutes(2));
+    harness.advance(jiff::SignedDuration::from_mins(2));
     let report = harness.pool.tick().await.unwrap();
     assert!(report.failed.is_empty() && report.replaced.is_empty());
     assert_eq!(harness.proxy(lost.id).await.state, ProxyState::Replacing);
 
     // Five minutes without a trace: it did not happen.
-    harness.advance(chrono::Duration::minutes(4));
+    harness.advance(jiff::SignedDuration::from_mins(4));
     let report = harness.pool.tick().await.unwrap();
     assert_eq!(report.failed, [lost.id]);
     let back = harness.proxy(lost.id).await;
@@ -1379,7 +1385,7 @@ async fn a_request_with_an_unknown_outcome_is_followed_through_the_providers_log
             .unwrap(),
         ReplacementOutcome::Requested { ticket: None }
     );
-    harness.advance(chrono::Duration::seconds(30));
+    harness.advance(jiff::SignedDuration::from_secs(30));
     let now = harness.now();
     harness
         .mock
@@ -1588,7 +1594,7 @@ async fn more_than_half_of_the_pool_failing_at_once_freezes_the_counters() {
             );
             assert_ne!(failed.state, ProxyState::Backoff);
         }
-        harness.advance(chrono::Duration::minutes(5));
+        harness.advance(jiff::SignedDuration::from_mins(5));
     }
     assert_eq!(harness.alerts_of(AlertKind::PoolOutageSuspected), 1);
     // The failures are on record all the same.
@@ -1659,7 +1665,7 @@ async fn a_quarter_of_the_pool_unusable_raises_one_alert_until_it_recovers() {
 
     // The backoffs run out, the probes pass, and the next time it alerts
     // again.
-    harness.advance(chrono::Duration::minutes(2));
+    harness.advance(jiff::SignedDuration::from_mins(2));
     let report = harness.pool.tick().await.unwrap();
     assert_eq!(report.expired.len(), 2);
     for proxy in &proxies[..2] {
@@ -1683,7 +1689,7 @@ async fn geo_and_reputation_findings_are_stored_and_alerted() {
     let harness = harness(4).await;
     let proxies = harness.healthy_pool().await;
     let proxy = proxies[0].clone();
-    let geo = |country: &str, timezone: &str, at: DateTime<Utc>| GeoRecord {
+    let geo = |country: &str, timezone: &str, at: Timestamp| GeoRecord {
         country: country.parse().unwrap(),
         city: Some("Vienna".to_owned()),
         region: None,
@@ -1713,7 +1719,7 @@ async fn geo_and_reputation_findings_are_stored_and_alerted() {
         .record_probe(proxy.id, &probe(geo("AT", "Europe/Vienna", harness.now())))
         .await
         .unwrap();
-    harness.advance(chrono::Duration::days(1));
+    harness.advance(jiff::SignedDuration::from_hours(24));
     let degraded = harness
         .pool
         .record_probe(proxy.id, &probe(geo("AT", "Europe/Vienna", harness.now())))
@@ -1738,7 +1744,7 @@ async fn geo_and_reputation_findings_are_stored_and_alerted() {
     );
 
     // The record changes: an event, because a persona's clock hangs on it.
-    harness.advance(chrono::Duration::days(1));
+    harness.advance(jiff::SignedDuration::from_hours(24));
     harness
         .pool
         .record_probe(proxy.id, &probe(geo("AT", "Europe/Berlin", harness.now())))
@@ -1750,7 +1756,7 @@ async fn geo_and_reputation_findings_are_stored_and_alerted() {
     assert_eq!(changed[0].details["current"]["timezone"], "Europe/Berlin");
 
     // The lookup agrees with the provider again.
-    harness.advance(chrono::Duration::days(1));
+    harness.advance(jiff::SignedDuration::from_hours(24));
     let cleared = harness
         .pool
         .record_probe(proxy.id, &probe(geo("DE", "Europe/Berlin", harness.now())))
@@ -1848,7 +1854,7 @@ async fn real_traffic_is_remembered_for_the_health_checker() {
     let proxies = harness.healthy_pool().await;
     assert_eq!(harness.pool.last_traffic(proxies[0].id), None);
 
-    harness.advance(chrono::Duration::minutes(3));
+    harness.advance(jiff::SignedDuration::from_mins(3));
     harness.pool.report_traffic_ok(proxies[0].id);
 
     assert_eq!(
@@ -1946,8 +1952,8 @@ async fn a_static_list_is_synced_but_never_replaced() {
         .modify(proxies[0].id, |stored| {
             stored.state = ProxyState::Backoff;
             stored.backoff_count = 9;
-            stored.backoff_until = Some(start() + chrono::Duration::hours(1));
-            stored.failing_since = Some(start() - chrono::Duration::days(2));
+            stored.backoff_until = Some(start() + jiff::SignedDuration::from_hours(1));
+            stored.failing_since = Some(start() - jiff::SignedDuration::from_hours(2 * 24));
             stored.last_health = Some(ProxyHealth {
                 failure: Some(HealthFailure::Unreachable),
                 ..ProxyHealth::new(start(), false)
@@ -2126,7 +2132,7 @@ async fn the_upkeep_loop_syncs_reads_the_account_and_keeps_going_until_stopped()
         harness.fail(&proxy).await;
     }
     assert_eq!(harness.proxy(proxy.id).await.state, ProxyState::Backoff);
-    harness.advance(chrono::Duration::minutes(2));
+    harness.advance(jiff::SignedDuration::from_mins(2));
     eventually("the backoff is ended", async || {
         harness.proxy(proxy.id).await.state == ProxyState::Degraded
     })
@@ -2276,7 +2282,7 @@ async fn a_proxy_that_leaves_by_an_older_ones_address_carries_nothing() {
     let live = pool.live().await.unwrap();
     let (older, later) = (&live[0], &live[1]);
     let mut events = pool.subscribe();
-    let probe = |at: DateTime<Utc>, last: u8| ProbeReport {
+    let probe = |at: Timestamp, last: u8| ProbeReport {
         at,
         exit: Ok(ExitObservation {
             ip: IpAddr::from([203, 0, 113, last]),
@@ -2318,7 +2324,7 @@ async fn a_proxy_that_leaves_by_an_older_ones_address_carries_nothing() {
     }
     assert!(seen.contains(&PoolEvent::ExitShared { proxy: later.id }));
     // A second probe keeps it degraded, and says nothing new.
-    clock.advance(chrono::Duration::minutes(5));
+    clock.advance(jiff::SignedDuration::from_mins(5));
     let again = pool
         .record_probe(later.id, &probe(clock.now(), 9))
         .await
@@ -2327,7 +2333,7 @@ async fn a_proxy_that_leaves_by_an_older_ones_address_carries_nothing() {
     assert_eq!(again.state, ProxyState::Degraded);
 
     // It leaves by an address of its own again.
-    clock.advance(chrono::Duration::minutes(5));
+    clock.advance(jiff::SignedDuration::from_mins(5));
     let apart = pool
         .record_probe(later.id, &probe(clock.now(), 10))
         .await
@@ -2367,7 +2373,7 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
     pool.reconcile().await.unwrap();
     let live = pool.live().await.unwrap();
     let (older, later) = (&live[0], &live[1]);
-    let passed = |at: DateTime<Utc>, last: u8| ProbeReport {
+    let passed = |at: Timestamp, last: u8| ProbeReport {
         at,
         exit: Ok(ExitObservation {
             ip: IpAddr::from([172, 22, 0, last]),
@@ -2378,7 +2384,7 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
         leak: Some(false),
         geo: None,
     };
-    let failed = |at: DateTime<Utc>| ProbeReport {
+    let failed = |at: Timestamp| ProbeReport {
         at,
         exit: Err(HealthFailure::Unreachable),
         leak: None,
@@ -2395,7 +2401,7 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
     // The older one goes down: three failed probes put it in backoff, and
     // its record keeps the address its last good probe read.
     for _ in 0..3 {
-        clock.advance(chrono::Duration::minutes(1));
+        clock.advance(jiff::SignedDuration::from_mins(1));
         pool.record_probe(older.id, &failed(clock.now()))
             .await
             .unwrap();
@@ -2407,7 +2413,7 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
     assert_eq!(kept.exit_ip, Some(IpAddr::from([172, 22, 0, 3])));
 
     // The later one comes back on the address the dead one had.
-    clock.advance(chrono::Duration::minutes(1));
+    clock.advance(jiff::SignedDuration::from_mins(1));
     let back = pool
         .record_probe(later.id, &passed(clock.now(), 3))
         .await
@@ -2427,7 +2433,7 @@ async fn an_address_a_dead_proxy_once_had_is_shared_with_nobody() {
 
     // Should the older one come back on that address too, the later one is
     // marked at its next probe, as two live proxies on one address are.
-    clock.advance(chrono::Duration::minutes(10));
+    clock.advance(jiff::SignedDuration::from_mins(10));
     pool.end_backoff(older.id).await.unwrap();
     pool.record_probe(older.id, &passed(clock.now(), 3))
         .await

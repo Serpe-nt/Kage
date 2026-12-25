@@ -1,6 +1,7 @@
 //! The `health_events`, `selftest_runs` and `domain_breakers` tables.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::alert::Alert;
 use kage_core::domain::{DomainBreaker, HealthEvent, Render, SelftestRun, SubjectKind};
 use kage_core::ids::{HealthEventId, PersonaId, SelftestRunId};
@@ -18,7 +19,7 @@ repository!(
 
 struct HealthEventRow {
     id: Uuid,
-    at: DateTime<Utc>,
+    at: Timestamp,
     subject_kind: String,
     subject_id: Option<Uuid>,
     kind: String,
@@ -52,7 +53,7 @@ pub(crate) async fn insert_event(
         "INSERT INTO health_events (id, at, subject_kind, subject_id, kind, severity, details)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
         event.id.as_uuid(),
-        event.at,
+        event.at.to_sqlx(),
         event.subject_kind.as_str(),
         event.subject_id,
         event.kind,
@@ -126,11 +127,11 @@ impl HealthEventRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn exists_since(&self, kind: &str, since: DateTime<Utc>) -> Result<bool, StoreError> {
+    pub async fn exists_since(&self, kind: &str, since: Timestamp) -> Result<bool, StoreError> {
         let found = sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM health_events WHERE kind = $1 AND at >= $2) AS "found!""#,
             kind,
-            since,
+            since.to_sqlx(),
         )
         .fetch_one(self.pool)
         .await?;
@@ -176,8 +177,8 @@ struct SelftestRow {
     persona_id: Uuid,
     engine: String,
     render: String,
-    started_at: DateTime<Utc>,
-    finished_at: DateTime<Utc>,
+    started_at: Timestamp,
+    finished_at: Timestamp,
     passed: bool,
     score: Option<f32>,
     findings: serde_json::Value,
@@ -217,8 +218,8 @@ impl SelftestRepo<'_> {
             run.persona_id.as_uuid(),
             run.engine.as_str(),
             run.render.as_str(),
-            run.started_at,
-            run.finished_at,
+            run.started_at.to_sqlx(),
+            run.finished_at.to_sqlx(),
             run.passed,
             run.score,
             run.findings,
@@ -308,11 +309,11 @@ struct BreakerRow {
     domain: String,
     state: String,
     block_count_1h: i32,
-    window_started_at: Option<DateTime<Utc>>,
-    paused_until: Option<DateTime<Utc>>,
+    window_started_at: Option<jiff_sqlx::Timestamp>,
+    paused_until: Option<jiff_sqlx::Timestamp>,
     trips: i32,
-    trial_started_at: Option<DateTime<Utc>>,
-    updated_at: DateTime<Utc>,
+    trial_started_at: Option<jiff_sqlx::Timestamp>,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<BreakerRow> for DomainBreaker {
@@ -324,10 +325,10 @@ impl TryFrom<BreakerRow> for DomainBreaker {
             domain: row.domain,
             state: parse((TABLE, "state"), &row.state)?,
             block_count_1h: to_u32((TABLE, "block_count_1h"), row.block_count_1h)?,
-            window_started_at: row.window_started_at,
-            paused_until: row.paused_until,
+            window_started_at: row.window_started_at.map(jiff_sqlx::Timestamp::to_jiff),
+            paused_until: row.paused_until.map(jiff_sqlx::Timestamp::to_jiff),
             trips: to_u32((TABLE, "trips"), row.trips)?,
-            trial_started_at: row.trial_started_at,
+            trial_started_at: row.trial_started_at.map(jiff_sqlx::Timestamp::to_jiff),
             updated_at: row.updated_at,
         })
     }
@@ -380,7 +381,7 @@ impl BreakerRepo<'_> {
     pub async fn modify<T>(
         &self,
         domain: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
         let mut transaction = self.pool.begin().await?;
@@ -398,7 +399,7 @@ impl BreakerRepo<'_> {
     pub async fn settle<T>(
         &self,
         domain: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         change: impl FnOnce(&mut DomainBreaker) -> T,
     ) -> Result<T, StoreError> {
         let mut write = begin_booking(self.places).await?;
@@ -452,7 +453,7 @@ impl BreakerRepo<'_> {
 pub(super) async fn modify_breaker<T>(
     connection: &mut PgConnection,
     domain: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     change: impl FnOnce(&mut DomainBreaker) -> T,
 ) -> Result<T, StoreError> {
     // The row must exist before it can be locked.
@@ -460,7 +461,7 @@ pub(super) async fn modify_breaker<T>(
         "INSERT INTO domain_breakers (domain, updated_at) VALUES ($1, $2)
              ON CONFLICT (domain) DO NOTHING",
         domain,
-        now,
+        now.to_sqlx(),
     )
     .execute(&mut *connection)
     .await?;
@@ -508,11 +509,11 @@ async fn write_breaker(
         breaker.domain,
         breaker.state.as_str(),
         to_i32((TABLE, "block_count_1h"), breaker.block_count_1h)?,
-        breaker.window_started_at,
-        breaker.paused_until,
+        breaker.window_started_at.map(Timestamp::to_sqlx),
+        breaker.paused_until.map(Timestamp::to_sqlx),
         to_i32((TABLE, "trips"), breaker.trips)?,
-        breaker.trial_started_at,
-        breaker.updated_at,
+        breaker.trial_started_at.map(Timestamp::to_sqlx),
+        breaker.updated_at.to_sqlx(),
     )
     .execute(connection)
     .await?;

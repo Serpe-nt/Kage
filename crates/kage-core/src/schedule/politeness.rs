@@ -10,7 +10,9 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+
+use crate::duration::after;
 
 /// What an attempt's end says about the site's health.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +41,7 @@ pub struct ServerErrorRules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ServerErrors {
     streak: u32,
-    paused_until: Option<DateTime<Utc>>,
+    paused_until: Option<Timestamp>,
 }
 
 impl ServerErrors {
@@ -49,7 +51,7 @@ impl ServerErrors {
     }
 
     /// When the domain may be asked again; `None` when it may be now.
-    pub fn paused_until(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn paused_until(&self, now: Timestamp) -> Option<Timestamp> {
         self.paused_until.filter(|until| *until > now)
     }
 
@@ -58,9 +60,9 @@ impl ServerErrors {
     pub fn record(
         &mut self,
         courtesy: Courtesy,
-        now: DateTime<Utc>,
+        now: Timestamp,
         rules: &ServerErrorRules,
-    ) -> Option<DateTime<Utc>> {
+    ) -> Option<Timestamp> {
         match courtesy {
             Courtesy::NotTheSite => None,
             Courtesy::Answered => {
@@ -78,10 +80,7 @@ impl ServerErrors {
                     .and_then(|factor| rules.pause.checked_mul(factor))
                     .unwrap_or(rules.max_pause)
                     .min(rules.max_pause);
-                let until = chrono::Duration::from_std(pause)
-                    .ok()
-                    .and_then(|pause| now.checked_add_signed(pause))
-                    .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                let until = after(now, pause);
                 // An answer that arrives late never shortens a pause.
                 let until = self
                     .paused_until
@@ -97,7 +96,7 @@ impl ServerErrors {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use jiff::Timestamp;
 
     use super::{Courtesy, ServerErrorRules, ServerErrors};
 
@@ -109,12 +108,12 @@ mod tests {
         }
     }
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 10, 9, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        "2026-10-10T09:00:00Z".parse::<Timestamp>().unwrap()
     }
 
-    fn seconds(count: i64) -> chrono::Duration {
-        chrono::Duration::seconds(count)
+    fn seconds(count: i64) -> jiff::SignedDuration {
+        jiff::SignedDuration::from_secs(count)
     }
 
     #[test]

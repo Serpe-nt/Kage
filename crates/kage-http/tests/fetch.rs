@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::Utc;
 use common::{ClosedHops, ScriptedResolver, TestEcho, TestProxy, factory, observation, spec};
 use http::Method;
+use jiff::Timestamp;
 use kage_core::domain::{ClaimedOs, CookieSameSite, HttpCookie};
 use kage_core::ssrf::{DeniedRange, SsrfDenial, SsrfPolicy};
 use kage_http::headers::HeaderError;
@@ -183,7 +183,7 @@ async fn chromes_headers_on_the_wire_over_plain_http() {
     let world = World::start().await;
     page(&world.site, "/list", ResponseTemplate::new(200)).await;
     let client = world.chrome();
-    let now = Utc::now();
+    let now = Timestamp::now();
     for name in ["first", "second"] {
         client.jar().import(HttpCookie {
             domain: "site.kage.test".to_owned(),
@@ -378,7 +378,7 @@ async fn fetch_metadata_tells_a_typed_navigation_from_a_followed_link() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cookies_and_referer_sit_where_each_browser_puts_them_on_http2() {
     let world = World::start().await;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let cookie = |name: &str| HttpCookie {
         domain: "kage.test".to_owned(),
         host_only: false,
@@ -656,7 +656,7 @@ async fn cookies_persist_across_requests_clients_and_factories() {
         .unwrap();
     let kept: Vec<String> = fresh
         .jar()
-        .snapshot(Utc::now())
+        .snapshot(Timestamp::now())
         .into_iter()
         .map(|cookie| cookie.name)
         .collect();

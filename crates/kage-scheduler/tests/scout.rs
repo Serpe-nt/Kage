@@ -15,8 +15,8 @@ mod counted;
 
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::{World, blocked, file, id};
+use jiff::SignedDuration;
 use kage_browser::contract::FlowAction;
 use kage_core::domain::Level;
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
@@ -251,7 +251,7 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
     for holder in 0..2 {
         let other = Some(id(1 - holder));
         let mut world = World::new(2, SITES);
-        let ends = world.now() + Span::minutes(10);
+        let ends = world.now() + SignedDuration::from_mins(10);
         world
             .backend
             .put_session("www.shop.example", id(holder), ends);
@@ -260,7 +260,7 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
 
         // The operator's word, before anybody read the site.
         let mut world = World::new(2, SITES);
-        let ends = world.now() + Span::minutes(10);
+        let ends = world.now() + SignedDuration::from_mins(10);
         world
             .backend
             .put_session("www.shop.example", id(holder), ends);
@@ -281,9 +281,9 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
         let mut world = World::new(2, SITES);
         let now = world.now();
         for (host, ends) in [
-            ("shop.example", now - Span::seconds(1)),
-            ("notshop.example", now + Span::minutes(10)),
-            ("other.example", now + Span::minutes(10)),
+            ("shop.example", now - SignedDuration::from_secs(1)),
+            ("notshop.example", now + SignedDuration::from_mins(10)),
+            ("other.example", now + SignedDuration::from_mins(10)),
         ] {
             world.backend.put_session(host, id(holder), ends);
         }
@@ -296,7 +296,7 @@ async fn a_persona_whose_session_is_open_for_a_site_never_scouts_it() {
 /// Holds a session for `host` on each of `personas`.
 fn hold(world: &World, host: &str, personas: std::ops::Range<u8>) {
     for number in personas {
-        let ends = world.now() + Span::minutes(10);
+        let ends = world.now() + SignedDuration::from_mins(10);
         world.backend.put_session(host, id(number), ends);
     }
 }
@@ -425,7 +425,7 @@ async fn the_key_with_the_most_sessions_for_a_site_gives_its_scout() {
     let scout_of = async |sessions: &[(ApiKeyId, u8)]| {
         let mut world = World::new(3, SITES);
         for (key, number) in sessions {
-            let ends = world.now() + Span::minutes(10);
+            let ends = world.now() + SignedDuration::from_mins(10);
             world
                 .backend
                 .put_session_of(*key, "www.shop.example", id(*number), ends);
@@ -467,7 +467,7 @@ async fn the_heaviest_key_does_not_move_the_draw_by_where_it_puts_its_sessions()
     // five of one key more on one of the personas.
     let drawn_with = async |target: Option<u8>| {
         let mut world = World::new(3, SITES);
-        let ends = world.now() + Span::minutes(10);
+        let ends = world.now() + SignedDuration::from_mins(10);
         let attacker = ApiKeyId::new();
         let mut drawn = Vec::new();
         for number in 0..40 {
@@ -598,7 +598,7 @@ async fn a_session_whose_persona_became_the_scout_while_it_waited_reads_nothing(
         for number in 0..3 {
             let key = if number == reader { many } else { few };
             for _ in 0..if number == reader { 3 } else { 1 } {
-                let ends = world.now() + Span::minutes(10);
+                let ends = world.now() + SignedDuration::from_mins(10);
                 world
                     .backend
                     .put_session_of(key, "free.shop.example", id(number), ends);
@@ -874,7 +874,7 @@ async fn a_turn_given_back_gives_back_the_visitors_seat() {
     assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
     assert_ne!(report.attempts[0].persona_id, Some(first));
     let waited = world.now() - turned_back;
-    assert!(waited < Span::minutes(1), "it waited {waited}");
+    assert!(waited < SignedDuration::from_mins(1), "it waited {waited}");
     world.shut_down().await;
 }
 
@@ -892,7 +892,10 @@ async fn a_flow_turned_back_gives_back_the_seat_of_every_site() {
         assert_eq!(report.attempts.len(), 1);
         assert_ne!(report.attempts[0].persona_id, Some(scout));
         let waited = report.attempts[0].started_at - asked_at;
-        assert!(waited < Span::minutes(1), "{priority:?}: {waited}");
+        assert!(
+            waited < SignedDuration::from_mins(1),
+            "{priority:?}: {waited}"
+        );
         world.shut_down().await;
     }
 }
@@ -933,7 +936,7 @@ async fn a_persona_that_has_not_read_a_site_for_a_month_may_scout_it() {
     for (days, scout) in [(29, None), (30, Some(id(0)))] {
         let mut world = World::new(2, SITES);
         for (number, days) in [(0, days), (1, 1)] {
-            let at = world.now() - Span::days(days);
+            let at = world.now() - SignedDuration::from_hours(days * 24);
             world
                 .backend
                 .with_domain_state(id(number), "shop.example", |state| {

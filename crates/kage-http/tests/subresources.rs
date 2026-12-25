@@ -581,6 +581,6 @@ async fn assets_are_asked_for_as_their_markup_says() {
         seen[seen.len() - 2..],
         ["/print.css".to_owned(), "/favicon.ico".to_owned()]
     );
-    let kept = client.jar().snapshot(chrono::Utc::now());
+    let kept = client.jar().snapshot(jiff::Timestamp::now());
     assert!(kept.iter().all(|cookie| cookie.name != "left"));
 }

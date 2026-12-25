@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use chrono::{DateTime, SubsecRound, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{
     ClaimedOs, CookieSameSite, Engine, HttpCookie, Persona, PersonaState, Proxy, ProxyProviderKind,
     ProxyScheme, ProxyState, Screen,
@@ -80,8 +80,8 @@ fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|error| panic!("not JSON ({error}): {text}"))
 }
 
-fn now() -> DateTime<Utc> {
-    Utc::now().trunc_subsecs(6)
+fn now() -> Timestamp {
+    kage_core::duration::whole_micros(Timestamp::now())
 }
 
 fn proxy(provider_ref: &str) -> Proxy {

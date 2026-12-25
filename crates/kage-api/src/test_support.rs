@@ -1,6 +1,6 @@
 //! Fixtures for this crate's unit tests.
 
-use chrono::Utc;
+use jiff::Timestamp;
 use kage_core::domain::{ClaimedOs, Engine, Geolocation, Persona, PersonaState, Screen};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::persona;
@@ -60,8 +60,8 @@ pub(crate) fn persona(engine: Engine, major: u32) -> Persona {
         state: PersonaState::Active,
         cooling_reason: None,
         warmup_visits: 3,
-        warmed_at: Some(Utc::now()),
-        created_at: Utc::now(),
+        warmed_at: Some(Timestamp::now()),
+        created_at: Timestamp::now(),
         retired_at: None,
         retire_reason: None,
         profile_archived_at: None,

@@ -263,10 +263,10 @@ where
     result
 }
 
-fn time(at: Option<chrono::DateTime<chrono::Utc>>) -> String {
+fn time(at: Option<jiff::Timestamp>) -> String {
     at.map_or_else(
         || "-".to_owned(),
-        |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M:%S").to_string(),
     )
 }
 
@@ -430,7 +430,7 @@ pub(crate) async fn show(
             },
             sessions: store
                 .sessions()
-                .count_for_persona(id, chrono::Utc::now())
+                .count_for_persona(id, jiff::Timestamp::now())
                 .await?,
             persona,
         })
@@ -1296,8 +1296,8 @@ mod tests {
                 persona_id: persona.id,
                 engine: persona.engine,
                 render: Render::Browser,
-                started_at: chrono::Utc::now(),
-                finished_at: chrono::Utc::now(),
+                started_at: jiff::Timestamp::now(),
+                finished_at: jiff::Timestamp::now(),
                 passed: read,
                 score: Some(100.0),
                 findings: serde_json::json!({ "verdict": verdict.as_str() }),
@@ -1474,7 +1474,7 @@ mod tests {
             cooling_reason: None,
             warmup_visits: 0,
             warmed_at: None,
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
             retired_at: None,
             retire_reason: None,
             profile_archived_at: None,

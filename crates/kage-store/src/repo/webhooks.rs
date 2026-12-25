@@ -8,7 +8,8 @@
 //! the server stopped is due again after a restart. Every attempt is a row
 //! of the delivery log.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{DeliveryState, WebhookAttempt, WebhookDelivery, WebhookEvent};
 use kage_core::ids::{JobId, WebhookDeliveryId};
 use sqlx::PgConnection;
@@ -31,9 +32,9 @@ struct DeliveryRow {
     body: String,
     state: String,
     attempts: i32,
-    next_attempt_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    finished_at: Option<DateTime<Utc>>,
+    next_attempt_at: Option<jiff_sqlx::Timestamp>,
+    created_at: Timestamp,
+    finished_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<DeliveryRow> for WebhookDelivery {
@@ -49,9 +50,9 @@ impl TryFrom<DeliveryRow> for WebhookDelivery {
             body: row.body,
             state: parse((TABLE, "state"), &row.state)?,
             attempts: to_u32((TABLE, "attempts"), row.attempts)?,
-            next_attempt_at: row.next_attempt_at,
+            next_attempt_at: row.next_attempt_at.map(jiff_sqlx::Timestamp::to_jiff),
             created_at: row.created_at,
-            finished_at: row.finished_at,
+            finished_at: row.finished_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -62,7 +63,7 @@ pub enum AttemptEnd {
     /// The receiver took the event.
     Delivered,
     /// It did not; the next attempt is due then.
-    Retry(DateTime<Utc>),
+    Retry(Timestamp),
     /// It did not, and no attempt is left, or the receiver is gone.
     Failed,
 }
@@ -95,7 +96,7 @@ impl WebhookRepo<'_> {
              WHERE job_id = $1 AND event = 'job.progress' AND state = 'pending'
                AND (lease_until IS NULL OR lease_until <= $2)",
             delivery.job_id.as_uuid(),
-            delivery.created_at,
+            delivery.created_at.to_sqlx(),
         )
         .execute(&mut *connection)
         .await?;
@@ -110,9 +111,9 @@ impl WebhookRepo<'_> {
             delivery.body,
             delivery.state.as_str(),
             to_i32((TABLE, "attempts"), delivery.attempts)?,
-            delivery.next_attempt_at,
-            delivery.created_at,
-            delivery.finished_at,
+            delivery.next_attempt_at.map(Timestamp::to_sqlx),
+            delivery.created_at.to_sqlx(),
+            delivery.finished_at.map(Timestamp::to_sqlx),
         )
         .execute(connection)
         .await?;
@@ -148,8 +149,8 @@ impl WebhookRepo<'_> {
     /// Fails when the query fails or the row does not parse.
     pub async fn claim_due(
         &self,
-        now: DateTime<Utc>,
-        lease_until: DateTime<Utc>,
+        now: Timestamp,
+        lease_until: Timestamp,
         busy: &[String],
     ) -> Result<Option<WebhookDelivery>, StoreError> {
         sqlx::query_as!(
@@ -165,8 +166,8 @@ impl WebhookRepo<'_> {
                  FOR UPDATE SKIP LOCKED)
              RETURNING id, job_id, event, origin, body, state, attempts, next_attempt_at,
                        created_at, finished_at",
-            now,
-            lease_until,
+            now.to_sqlx(),
+            lease_until.to_sqlx(),
             busy,
         )
         .fetch_optional(self.pool)
@@ -204,7 +205,7 @@ impl WebhookRepo<'_> {
     ) -> Result<(), StoreError> {
         const TABLE: &str = "webhook_attempts";
         let ended_at =
-            attempt.started_at + chrono::Duration::milliseconds(i64::from(attempt.duration_ms));
+            attempt.started_at + jiff::SignedDuration::from_millis(i64::from(attempt.duration_ms));
         let (state, next, finished) = match end {
             AttemptEnd::Delivered => (DeliveryState::Delivered, None, Some(ended_at)),
             AttemptEnd::Retry(at) => (DeliveryState::Pending, Some(at), None),
@@ -216,7 +217,7 @@ impl WebhookRepo<'_> {
              VALUES ($1, $2, $3, $4, $5, $6)",
             attempt.delivery_id.as_uuid(),
             to_i32((TABLE, "n"), attempt.n)?,
-            attempt.started_at,
+            attempt.started_at.to_sqlx(),
             to_i32((TABLE, "duration_ms"), attempt.duration_ms)?,
             attempt.status.map(i32::from),
             attempt.error,
@@ -231,8 +232,8 @@ impl WebhookRepo<'_> {
             attempt.delivery_id.as_uuid(),
             to_i32((TABLE, "n"), attempt.n)?,
             state.as_str(),
-            next,
-            finished,
+            next.map(Timestamp::to_sqlx),
+            finished.map(Timestamp::to_sqlx),
         )
         .execute(&mut *transaction)
         .await?;
@@ -289,7 +290,7 @@ impl WebhookRepo<'_> {
             Ok(WebhookAttempt {
                 delivery_id: WebhookDeliveryId::from_uuid(row.delivery_id),
                 n: to_u32((TABLE, "n"), row.n)?,
-                started_at: row.started_at,
+                started_at: row.started_at.to_jiff(),
                 duration_ms: to_u32((TABLE, "duration_ms"), row.duration_ms)?,
                 status: to_u16_opt((TABLE, "status"), row.status)?,
                 error: row.error,
@@ -303,7 +304,7 @@ impl WebhookRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn pending(&self) -> Result<(u64, Option<DateTime<Utc>>), StoreError> {
+    pub async fn pending(&self) -> Result<(u64, Option<Timestamp>), StoreError> {
         let row = sqlx::query!(
             r#"SELECT count(*) AS "pending!", min(next_attempt_at) AS due
                FROM webhook_deliveries WHERE state = 'pending'"#,
@@ -312,7 +313,7 @@ impl WebhookRepo<'_> {
         .await?;
         Ok((
             to_u64(("webhook_deliveries", "count"), row.pending)?,
-            row.due,
+            row.due.map(jiff_sqlx::Timestamp::to_jiff),
         ))
     }
 

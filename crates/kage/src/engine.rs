@@ -420,9 +420,7 @@ async fn tend(
             let closed = contexts.close_all().await;
             tracing::warn!(closed, "browser contexts closed: nothing may be fetched");
         }
-        let idle_since = chrono::Duration::from_std(context_idle)
-            .ok()
-            .and_then(|idle| pool.clock().now().checked_sub_signed(idle));
+        let idle_since = pool.clock().now().checked_sub(context_idle).ok();
         if let Some(before) = idle_since {
             let closed = contexts.close_idle(before).await;
             if closed > 0 {

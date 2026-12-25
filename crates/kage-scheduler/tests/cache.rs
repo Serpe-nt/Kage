@@ -15,8 +15,8 @@ mod common;
 
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::{DEFAULT_DOMAINS, World, blocked, document, file, page_with};
+use jiff::SignedDuration;
 use kage_core::domain::{DomainBreaker, Level, SessionId, Visit};
 use kage_core::ids::{ApiKeyId, RequestId};
 use kage_core::outcome::Outcome;
@@ -84,7 +84,10 @@ async fn a_page_the_cache_holds_is_no_visit() {
     assert_eq!(entry.result_id, first.result);
     assert_eq!(entry.url_key, url);
     assert_eq!(entry.cached_at, first.finished_at);
-    assert_eq!(entry.expires_at - entry.cached_at, Span::minutes(10));
+    assert_eq!(
+        entry.expires_at - entry.cached_at,
+        SignedDuration::from_mins(10)
+    );
 
     // The same request again: no persona, no attempt, nothing asked of the
     // site. It is a request and a result of its own that says where its
@@ -144,7 +147,10 @@ async fn a_page_the_cache_holds_is_no_visit() {
     assert_eq!(world.script.seen().len(), 3);
     let entry = world.backend.cache_entry("k1").unwrap();
     assert_eq!(entry.result_id, fresh.result);
-    assert_eq!(entry.expires_at - entry.cached_at, Span::minutes(1));
+    assert_eq!(
+        entry.expires_at - entry.cached_at,
+        SignedDuration::from_mins(1)
+    );
     // And an entry is not served past its own lifetime, whatever a later
     // request would accept.
     tokio::time::sleep(Duration::from_mins(2)).await;

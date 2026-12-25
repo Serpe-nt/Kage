@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use kage_core::config::DEFAULT_SKIPPED_EXTENSIONS;
 use kage_core::urlnorm::NormalizeOptions;
 use url::Url;
@@ -873,7 +873,7 @@ fn what_a_sitemap_names_is_an_entry_point() {
         ("/below", &[]),
     ]);
     let mut frontier = frontier(1);
-    let changed = Utc.with_ymd_and_hms(2026, 10, 5, 8, 30, 0).unwrap();
+    let changed = "2026-10-05T08:30:00Z".parse::<Timestamp>().unwrap();
     let only = frontier
         .add_from_sitemap(&url("/only"), Some(changed))
         .unwrap();

@@ -34,13 +34,13 @@ async-trait = { workspace = true }
 # Bodies the sidecar captured that are not text arrive as base64.
 base64 = { workspace = true }
 bytes = { workspace = true }
-chrono = { workspace = true }
 # The encoding a level 0 document was read in, which its links' queries are
 # written in (F161).
 encoding_rs = { workspace = true }
 # The token a persona's clients present to the forwarder.
 hmac = { workspace = true }
 http = { workspace = true }
+jiff = { workspace = true }
 metrics = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

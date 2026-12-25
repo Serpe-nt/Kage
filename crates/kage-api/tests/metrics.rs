@@ -352,10 +352,11 @@ async fn metrics_expose_the_series_of_the_specification() {
     // A breaker stored open whose pause has run out (F126, secrecy-03): the
     // gauge is read from the store at the scrape and says 0, though no
     // request has come since to close it.
-    let now = chrono::Utc::now();
-    let mut ended = DomainBreaker::closed("ended.kage.test", now - chrono::Duration::hours(1));
+    let now = jiff::Timestamp::now();
+    let mut ended =
+        DomainBreaker::closed("ended.kage.test", now - jiff::SignedDuration::from_hours(1));
     ended.state = BreakerState::Open;
-    ended.paused_until = Some(now - chrono::Duration::minutes(1));
+    ended.paused_until = Some(now - jiff::SignedDuration::from_mins(1));
     ended.trips = 1;
     api.lab
         .db
@@ -709,7 +710,7 @@ async fn metrics_expose_the_series_of_the_specification() {
     // a table it holds locked) holds up no scrape of the listener: the
     // series the server keeps itself, its lock's among them, are served
     // after a bounded wait, and those read from the database are left out.
-    kage_api::metrics::server_lock(true, chrono::Utc::now());
+    kage_api::metrics::server_lock(true, jiff::Timestamp::now());
     let holder = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&api.lab.db.url)

@@ -1,16 +1,15 @@
 //! Builders shared by this crate's unit tests.
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{Proxy, ProxyProviderKind, ProxyScheme, ProxyState};
 use kage_core::ids::ProxyId;
+use kage_core::persona::place::utc_instant;
 use kage_core::secret::SealedSecret;
 
 /// A fixed instant, mid-month, so tests that move a few days stay inside
 /// one calendar month unless they mean to leave it.
-pub(crate) fn noon() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0)
-        .single()
-        .unwrap_or_default()
+pub(crate) fn noon() -> Timestamp {
+    utc_instant(jiff::civil::date(2026, 10, 15).at(12, 0, 0, 0))
 }
 
 /// A new Webshare proxy in Germany that was never checked.

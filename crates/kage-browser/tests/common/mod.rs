@@ -2,6 +2,7 @@
 
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used)]
 
+use jiff::Timestamp;
 use serde_json::Value;
 use wiremock::{Match, Request};
 
@@ -24,8 +25,16 @@ pub fn same_json(a: &Value, b: &Value) -> bool {
                 && a.iter()
                     .all(|(key, value)| b.get(key).is_some_and(|other| same_json(value, other)))
         }
+        (Value::String(a), Value::String(b)) => a == b || same_moment(a, b),
         _ => a == b,
     }
+}
+
+/// Whether two texts are one moment: Rust writes `…:42.5Z` where JavaScript
+/// writes `…:42.500Z`, and both sides read either (ADR 0028).
+fn same_moment(a: &str, b: &str) -> bool {
+    a.parse::<Timestamp>()
+        .is_ok_and(|a| b.parse().is_ok_and(|b: Timestamp| a == b))
 }
 
 /// Matches a request whose JSON body says the same as `expected`.

@@ -27,7 +27,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, civil};
 use kage_browser::BrowserError;
 use kage_core::config::EgressMode;
 use kage_core::domain::{
@@ -35,6 +35,7 @@ use kage_core::domain::{
     ReplaceReason, Scope,
 };
 use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId, ProxyId};
+use kage_core::persona::place::utc_midnight;
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{PersonaError, manager::REASON_OPERATOR};
 use kage_proxy::{PoolError, ReplacementOutcome};
@@ -67,7 +68,8 @@ pub(crate) struct PurgeRequest {
     /// Delete what was fetched before this moment; left out: everything
     /// the key has fetched until now.
     #[serde(default)]
-    pub(crate) before: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) before: Option<Timestamp>,
 }
 
 /// Delete a key's stored results before their retention ends (spec §19):
@@ -145,12 +147,10 @@ pub(crate) async fn purge(
 /// moment a Postgres `timestamptz` holds (4714-11-24 BC at midnight UTC, the
 /// Julian day 0), because the purge also looks a day before `before` for
 /// fetches that never ended, and that day must be one Postgres holds.
-/// 4714-11-25 BC is year -4713 in the proleptic Gregorian count chrono
-/// uses, which has a year 0.
-fn earliest_stored() -> DateTime<Utc> {
-    chrono::NaiveDate::from_ymd_opt(-4713, 11, 25)
-        .and_then(|day| day.and_hms_opt(0, 0, 0))
-        .map_or(DateTime::<Utc>::MIN_UTC, |moment| moment.and_utc())
+/// 4714-11-25 BC is year -4713 in the proleptic Gregorian count, which
+/// has a year 0.
+fn earliest_stored() -> Timestamp {
+    utc_midnight(civil::date(-4713, 11, 25))
 }
 
 /// A response with what its audit event should say about it.
@@ -266,13 +266,16 @@ pub(crate) struct PersonaAdminView {
     /// Warm-up visits made.
     pub(crate) warmup_visits: u32,
     /// When it was warmed up.
-    pub(crate) warmed_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) warmed_at: Option<Timestamp>,
     /// Whether its browser is open now.
     pub(crate) browser_open: bool,
     /// When it was generated.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// When it was retired.
-    pub(crate) retired_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) retired_at: Option<Timestamp>,
     /// Why it was retired.
     pub(crate) retire_reason: Option<String>,
     /// The hosts it stays away from now, by name, each until its own
@@ -294,11 +297,12 @@ pub(crate) struct PersonaCooldownView {
     /// site's, or the host a redirect led to.
     pub(crate) domain: String,
     /// When the persona may be sent there again.
-    pub(crate) cooling_until: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) cooling_until: Timestamp,
 }
 
 /// The cooldowns of a persona that are not over at `now`, by domain.
-fn cooldowns_at(states: &[PersonaDomainState], now: DateTime<Utc>) -> Vec<PersonaCooldownView> {
+fn cooldowns_at(states: &[PersonaDomainState], now: Timestamp) -> Vec<PersonaCooldownView> {
     states
         .iter()
         .filter_map(|state| {
@@ -455,7 +459,7 @@ pub(crate) async fn show_persona(
         .unwrap_or_default();
     Ok(noted(
         Json(PersonaAdminView {
-            cooldowns: Some(cooldowns_at(&states, Utc::now())),
+            cooldowns: Some(cooldowns_at(&states, Timestamp::now())),
             ..persona_view(&persona, &open, query.fingerprint)
         }),
         AuditNote::about(id).with(json!({ "fingerprint": query.fingerprint })),
@@ -760,9 +764,11 @@ pub(crate) struct ProxyAdminView {
     /// Failed probes in a row.
     pub(crate) consecutive_failures: u32,
     /// Until when it is left alone.
-    pub(crate) backoff_until: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) backoff_until: Option<Timestamp>,
     /// Since when it fails without a break.
-    pub(crate) failing_since: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) failing_since: Option<Timestamp>,
     /// Why a replacement was requested, when one was.
     pub(crate) replacement_reason: Option<String>,
     /// What the last probe and the last lookups found: reachability,
@@ -770,9 +776,11 @@ pub(crate) struct ProxyAdminView {
     #[schema(value_type = Option<FreeForm>)]
     pub(crate) last_health: Option<Value>,
     /// When it joined the pool.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// When it left.
-    pub(crate) retired_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) retired_at: Option<Timestamp>,
 }
 
 /// How many sites [`ProxyAdminView::kept_from`] names.
@@ -1295,11 +1303,14 @@ pub(crate) struct KeyView {
     /// Whether it may authenticate requests.
     pub(crate) active: bool,
     /// When it was disabled.
-    pub(crate) disabled_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) disabled_at: Option<Timestamp>,
     /// When it was made.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// When it last authenticated a request, to the minute.
-    pub(crate) last_used_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) last_used_at: Option<Timestamp>,
 }
 
 fn key_view(key: &ApiKey) -> KeyView {
@@ -1564,7 +1575,8 @@ pub(crate) struct AuditView {
     #[schema(value_type = String, format = Uuid)]
     pub(crate) id: AuditEventId,
     /// When it happened.
-    pub(crate) at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) at: Timestamp,
     /// Who did it: `api_key`, `cli` or `system`.
     pub(crate) actor: String,
     /// The key, when the actor was one.
@@ -1670,16 +1682,10 @@ const AUDIT_SWEEP_BATCH: u32 = 10_000;
 /// # Errors
 ///
 /// Fails when the store fails.
-pub async fn sweep_audit(
-    state: &ApiState,
-    now: DateTime<Utc>,
-) -> Result<u64, kage_store::StoreError> {
+pub async fn sweep_audit(state: &ApiState, now: Timestamp) -> Result<u64, kage_store::StoreError> {
     let kept = state.config().server.audit_retention();
     // A retention that reaches past the calendar keeps everything.
-    let Some(before) = chrono::Duration::from_std(kept)
-        .ok()
-        .and_then(|kept| now.checked_sub_signed(kept))
-    else {
+    let Ok(before) = now.checked_sub(kept) else {
         return Ok(0);
     };
     state
@@ -1693,7 +1699,7 @@ pub async fn sweep_audit(
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_core::domain::{
         ApiKey, AuditActor, AuditEvent, AuditOutcome, Engine, KeyLimits, PersonaDomainState, Scope,
     };
@@ -1737,13 +1743,13 @@ mod tests {
     #[test]
     fn a_persona_shows_the_sites_it_stays_away_from_until_their_moment() {
         let id = PersonaId::new();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let state = |domain: &str, until| {
             let mut state = PersonaDomainState::new(id, domain);
             state.cooldown_until = until;
             state
         };
-        let later = now + chrono::Duration::hours(3);
+        let later = now + jiff::SignedDuration::from_hours(3);
 
         let shown = cooldowns_at(
             &[
@@ -1777,7 +1783,7 @@ mod tests {
                 daily_page_budget: Some(500),
             },
             disabled_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             last_used_at: None,
         };
 
@@ -1877,7 +1883,7 @@ mod tests {
         let key = ApiKeyId::new();
         let event = |actor| AuditEvent {
             id: AuditEventId::new(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             actor,
             action: "admin.persona.retire".to_owned(),
             target: Some("0199".to_owned()),

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp, civil};
 use uuid::Uuid;
 
 use super::{
@@ -74,7 +74,7 @@ fn brisk() -> PacingProfile {
 }
 
 fn day_rules() -> DayRules {
-    let time = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+    let time = |hour, minute| civil::time(hour, minute, 0, 0);
     DayRules::new(
         (time(6, 30), time(8, 30)),
         (time(22, 30), time(0, 30)),
@@ -107,16 +107,20 @@ fn rules() -> PlannerRules {
 }
 
 /// Noon in Berlin on a summer day: everyone there is awake.
-fn noon() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 7, 14, 10, 0, 0).unwrap()
+fn noon() -> Timestamp {
+    "2026-07-14T10:00:00Z".parse::<Timestamp>().unwrap()
 }
 
-fn secs(count: i64) -> Duration {
-    Duration::seconds(count)
+fn in_millis(span: SignedDuration) -> i64 {
+    i64::try_from(span.as_millis()).unwrap()
 }
 
-fn millis(count: i64) -> Duration {
-    Duration::milliseconds(count)
+fn secs(count: i64) -> SignedDuration {
+    SignedDuration::from_secs(count)
+}
+
+fn millis(count: i64) -> SignedDuration {
+    SignedDuration::from_millis(count)
 }
 
 fn id(number: u128) -> PersonaId {
@@ -184,25 +188,25 @@ fn sync(domain: &str) -> Work {
     }
 }
 
-type Refused = (DateTime<Utc>, Ticket, Refusal, Option<DateTime<Utc>>);
+type Refused = (Timestamp, Ticket, Refusal, Option<Timestamp>);
 
 /// How an attempt ends, given when.
-type Ending = Box<dyn FnMut(&Dispatch, DateTime<Utc>) -> Outcome>;
+type Ending = Box<dyn FnMut(&Dispatch, Timestamp) -> Outcome>;
 
 /// A world for the planner: a clock that is a number, the stored facts as
 /// a map, and attempts that take as long and end as the test says.
 struct Sim {
     planner: Planner,
-    now: DateTime<Utc>,
+    now: Timestamp,
     facts: HashMap<String, DomainFacts>,
     views: HashMap<PersonaId, PersonaView>,
-    flying: Vec<(DateTime<Utc>, Dispatch)>,
+    flying: Vec<(Timestamp, Dispatch)>,
     /// Every attempt that left, with the moment it did.
-    log: Vec<(DateTime<Utc>, Dispatch)>,
+    log: Vec<(Timestamp, Dispatch)>,
     refused: Vec<Refused>,
     /// Every attempt that ended, with the moment and how.
-    ended: Vec<(DateTime<Utc>, Dispatch, Outcome)>,
-    takes: Box<dyn FnMut(&Dispatch) -> Duration>,
+    ended: Vec<(Timestamp, Dispatch, Outcome)>,
+    takes: Box<dyn FnMut(&Dispatch) -> SignedDuration>,
     ends: Ending,
     breaker: BreakerRules,
 }
@@ -258,7 +262,7 @@ impl Sim {
             },
             &cooldown_seed(&seed, &dispatch.domain, now),
         )
-        .and_then(|cooldown| Duration::from_std(cooldown).ok());
+        .and_then(|cooldown| SignedDuration::try_from(cooldown).ok());
         self.state(dispatch.persona, &dispatch.domain)
             .record_outcome(outcome, now, cooldown);
         let rules = self.breaker;
@@ -338,7 +342,7 @@ impl Sim {
     }
 
     /// The next moment anything can happen by itself.
-    fn next_event(&self) -> Option<DateTime<Utc>> {
+    fn next_event(&self) -> Option<Timestamp> {
         let landing = self.flying.iter().map(|(ends, _)| *ends).min();
         match (self.planner.wake_at(), landing) {
             (Some(wake), Some(landing)) => Some(wake.min(landing)),
@@ -348,7 +352,7 @@ impl Sim {
 
     /// Runs until `end`: everything before `end` happens, nothing at it.
     /// `feed` is called at the start and then every `tick`, to add work.
-    fn run(&mut self, end: DateTime<Utc>, tick: Duration, mut feed: impl FnMut(&mut Self)) {
+    fn run(&mut self, end: Timestamp, tick: SignedDuration, mut feed: impl FnMut(&mut Self)) {
         let mut next_tick = self.now;
         loop {
             if self.now >= next_tick {
@@ -370,13 +374,13 @@ impl Sim {
     }
 
     /// Runs until `end` with no new work.
-    fn run_until(&mut self, end: DateTime<Utc>) {
-        self.run(end, Duration::days(1), |_| {});
+    fn run_until(&mut self, end: Timestamp) {
+        self.run(end, SignedDuration::from_hours(24), |_| {});
     }
 
     /// Runs until `end`, calling `feed` whenever anything happened and at
     /// least every `tick`: for work that is topped up as it leaves.
-    fn run_fed(&mut self, end: DateTime<Utc>, tick: Duration, mut feed: impl FnMut(&mut Self)) {
+    fn run_fed(&mut self, end: Timestamp, tick: SignedDuration, mut feed: impl FnMut(&mut Self)) {
         let mut next_tick = self.now;
         loop {
             if self.now >= next_tick {
@@ -398,7 +402,7 @@ impl Sim {
         }
     }
 
-    fn starts_of(&self, persona: PersonaId) -> Vec<&(DateTime<Utc>, Dispatch)> {
+    fn starts_of(&self, persona: PersonaId) -> Vec<&(Timestamp, Dispatch)> {
         self.log
             .iter()
             .filter(|(_, dispatch)| dispatch.persona == persona)
@@ -593,7 +597,7 @@ fn only_a_persona_that_fits_the_request_serves_it() {
     };
     let nobody = Err((Refusal::NoPersona, None));
     // One that fits is not ready now: worth asking again (F107).
-    let later = Err((Refusal::NoPersona, Some(noon() + Duration::minutes(1))));
+    let later = Err((Refusal::NoPersona, Some(noon() + secs(60))));
 
     // The only firefox, the only one in France, the only one with an http
     // path that is ready.
@@ -675,9 +679,9 @@ fn only_a_persona_that_fits_the_request_serves_it() {
 #[test]
 fn a_cooling_persona_is_passed_over_and_waited_for_when_it_is_the_only_one() {
     let mut sim = Sim::new(personas(2));
-    let until = noon() + Duration::hours(1);
+    let until = noon() + SignedDuration::from_hours(1);
     sim.state(id(0), "example.org").cooldown_until = Some(until);
-    sim.takes = Box::new(|_| Duration::hours(3));
+    sim.takes = Box::new(|_| SignedDuration::from_hours(3));
     sim.submit(work("example.org"));
     sim.settle();
     assert_eq!(sim.log[0].1.persona, id(1));
@@ -688,7 +692,7 @@ fn a_cooling_persona_is_passed_over_and_waited_for_when_it_is_the_only_one() {
     // its page ends that it takes so long (follow-up F54).
     sim.submit(work("example.org"));
     let impatient = sim.submit(Work {
-        give_up_at: Some(noon() + Duration::minutes(10)),
+        give_up_at: Some(noon() + SignedDuration::from_mins(10)),
         ..work("example.org")
     });
     sim.settle();
@@ -702,10 +706,10 @@ fn a_cooling_persona_is_passed_over_and_waited_for_when_it_is_the_only_one() {
     // Past its ten minutes it is still not refused: both are reading, and
     // the slot of one of them is open.
     assert_eq!(sim.refused, []);
-    sim.run_until(noon() + Duration::hours(3) + secs(1));
+    sim.run_until(noon() + SignedDuration::from_hours(3) + secs(1));
     assert_eq!(sim.log.len(), 3);
     assert_eq!(sim.log[2].1.work, impatient);
-    assert_eq!(sim.log[2].0, noon() + Duration::hours(3));
+    assert_eq!(sim.log[2].0, noon() + SignedDuration::from_hours(3));
     assert_eq!(sim.log[2].1.persona, id(1));
     assert_eq!(sim.refused, []);
     // A cooldown that is over at this very moment does not hold anyone.
@@ -728,7 +732,7 @@ fn the_daily_cap_counts_the_personas_own_day() {
     // Both made two requests at 08:00 UTC today: 17:00 in Tokyo, 10:00 in
     // Berlin. Then it is noon in Berlin and 19:00 in Tokyo: both are at
     // their cap, Tokyo's day ends five hours from now, Berlin's in twelve.
-    let earlier = noon() - Duration::hours(2);
+    let earlier = noon() - SignedDuration::from_hours(2);
     for number in 0..2 {
         let zone = sim.views[&id(number)].timezone.clone();
         let state = sim.state(id(number), "example.org");
@@ -742,7 +746,7 @@ fn the_daily_cap_counts_the_personas_own_day() {
     sim.settle();
     assert_eq!(sim.log, []);
     let tokyo_midnight = place::next_local_midnight(noon(), "Asia/Tokyo");
-    assert_eq!(tokyo_midnight, noon() + Duration::hours(5));
+    assert_eq!(tokyo_midnight, noon() + SignedDuration::from_hours(5));
     assert_eq!(sim.planner.wake_at(), Some(tokyo_midnight));
 
     sim.run_until(tokyo_midnight + secs(1));
@@ -765,7 +769,7 @@ fn the_daily_cap_counts_the_personas_own_day() {
 #[test]
 fn an_open_breaker_refuses_at_once_and_lets_one_trial_through_afterwards() {
     let mut sim = Sim::new(personas(3));
-    let until = noon() + Duration::minutes(30);
+    let until = noon() + SignedDuration::from_mins(30);
     let mut breaker = DomainBreaker::closed("example.org", noon());
     breaker.state = BreakerState::Open;
     breaker.paused_until = Some(until);
@@ -807,7 +811,7 @@ fn an_open_breaker_refuses_at_once_and_lets_one_trial_through_afterwards() {
                 until,
                 third,
                 Refusal::DomainPaused,
-                Some(until + Duration::minutes(10))
+                Some(until + SignedDuration::from_mins(10))
             ),
         ]
     );
@@ -880,11 +884,11 @@ fn a_domain_never_gets_more_requests_a_minute_than_its_profile_allows() {
     sim.run_until(noon() + secs(200));
 
     assert_eq!(sim.log.len(), 11);
-    let starts: Vec<DateTime<Utc>> = sim.log.iter().map(|(at, _)| *at).collect();
+    let starts: Vec<Timestamp> = sim.log.iter().map(|(at, _)| *at).collect();
     for (index, start) in starts.iter().enumerate() {
         let in_window = starts[index..]
             .iter()
-            .filter(|at| **at - *start < Duration::minutes(1))
+            .filter(|at| **at - *start < SignedDuration::from_mins(1))
             .count();
         assert!(
             in_window <= 4,
@@ -892,8 +896,8 @@ fn a_domain_never_gets_more_requests_a_minute_than_its_profile_allows() {
         );
     }
     // The fifth request leaves the moment the first is a minute old.
-    assert_eq!(starts[4], starts[0] + Duration::minutes(1));
-    assert_eq!(starts[8], starts[4] + Duration::minutes(1));
+    assert_eq!(starts[4], starts[0] + SignedDuration::from_mins(1));
+    assert_eq!(starts[8], starts[4] + SignedDuration::from_mins(1));
 }
 
 #[test]
@@ -1004,16 +1008,16 @@ fn the_work_of_a_domain_stays_with_its_visitor() {
     assert_eq!(
         sim.planner.visitors(
             "example.org",
-            sim.log[19].0 + Duration::minutes(10) - secs(1)
+            sim.log[19].0 + SignedDuration::from_mins(10) - secs(1)
         ),
         1
     );
     assert_eq!(
         sim.planner
-            .visitors("example.org", sim.log[19].0 + Duration::minutes(10)),
+            .visitors("example.org", sim.log[19].0 + SignedDuration::from_mins(10)),
         0
     );
-    sim.now += Duration::minutes(11);
+    sim.now += SignedDuration::from_mins(11);
     sim.submit(work("example.org"));
     sim.settle();
     assert!(sim.log[20].1.starts_visit);
@@ -1138,9 +1142,9 @@ fn a_new_visitor_is_the_one_with_the_best_score() {
     let facts = |sim: &mut Sim| {
         // Persona 0 visited the domain twenty minutes ago; persona 1 an
         // hour and a minute ago, and it went well; persona 2 never did.
-        let recent = noon() - Duration::minutes(20);
+        let recent = noon() - SignedDuration::from_mins(20);
         sim.state(id(0), "example.org").last_request_at = Some(recent);
-        let long_ago = noon() - Duration::minutes(61);
+        let long_ago = noon() - SignedDuration::from_mins(61);
         let state = sim.state(id(1), "example.org");
         state.last_request_at = Some(long_ago);
         state.last_outcome = Some(Outcome::Ok);
@@ -1157,7 +1161,7 @@ fn a_new_visitor_is_the_one_with_the_best_score() {
     let mut french = persona(0);
     french.country = "FR".parse().ok();
     let mut sim = Sim::new(vec![french, persona(2)]);
-    sim.state(id(0), "example.org").last_request_at = Some(noon() - Duration::minutes(20));
+    sim.state(id(0), "example.org").last_request_at = Some(noon() - SignedDuration::from_mins(20));
     sim.submit(Work {
         prefer_countries: vec!["FR".parse::<CountryCode>().unwrap()],
         ..work("example.org")
@@ -1167,9 +1171,10 @@ fn a_new_visitor_is_the_one_with_the_best_score() {
 
     // A visit exactly an hour ago is no longer in the last hour.
     let mut sim = Sim::new(personas(2));
-    sim.state(id(0), "example.org").last_request_at = Some(noon() - Duration::hours(1));
+    sim.state(id(0), "example.org").last_request_at = Some(noon() - SignedDuration::from_hours(1));
     sim.state(id(0), "example.org").last_outcome = Some(Outcome::Ok);
-    sim.state(id(1), "example.org").last_request_at = Some(noon() - Duration::hours(1) + secs(1));
+    sim.state(id(1), "example.org").last_request_at =
+        Some(noon() - SignedDuration::from_hours(1) + secs(1));
     sim.state(id(1), "example.org").last_outcome = Some(Outcome::Ok);
     sim.submit(work("example.org"));
     sim.settle();
@@ -1204,13 +1209,13 @@ fn the_least_loaded_persona_is_preferred_and_equals_take_turns() {
     assert!(chosen.values().all(|count| *count >= 8), "{chosen:?}");
 
     // Ten minutes later the load is forgotten.
-    sim.now += Duration::minutes(11);
+    sim.now += SignedDuration::from_mins(11);
     let mut rested: BTreeSet<PersonaId> = BTreeSet::new();
     for number in 0..12 {
         sim.submit(work(&format!("later{number}.test")));
         sim.settle();
         rested.insert(sim.log.last().unwrap().1.persona);
-        sim.now += Duration::minutes(11);
+        sim.now += SignedDuration::from_mins(11);
     }
     assert_eq!(rested.len(), 3);
 }
@@ -1261,11 +1266,11 @@ fn starts_that_no_pacing_timed_are_kept_apart() {
     sim.run_until(noon() + secs(120));
 
     assert_eq!(sim.log.len(), 20);
-    let starts: Vec<DateTime<Utc>> = sim.log.iter().map(|(at, _)| *at).collect();
+    let starts: Vec<Timestamp> = sim.log.iter().map(|(at, _)| *at).collect();
     assert_eq!(starts[0], noon());
     let gaps: Vec<i64> = starts
         .windows(2)
-        .map(|pair| (pair[1] - pair[0]).num_milliseconds())
+        .map(|pair| in_millis(pair[1] - pair[0]))
         .collect();
     // Never closer than the shortest pause at the fastest persona's pace,
     // and not all the same.
@@ -1313,7 +1318,7 @@ fn a_page_timed_by_the_personas_own_slot_is_not_delayed_by_others() {
 #[test]
 fn at_night_a_job_waits_for_the_morning_and_a_sync_request_wakes_one_persona_for_one_page() {
     // 03:00 in Berlin.
-    let night = Utc.with_ymd_and_hms(2026, 7, 14, 1, 0, 0).unwrap();
+    let night = "2026-07-14T01:00:00Z".parse::<Timestamp>().unwrap();
     let rules = day_rules();
     let prefer = |priority| Work {
         priority,
@@ -1365,7 +1370,7 @@ fn at_night_a_job_waits_for_the_morning_and_a_sync_request_wakes_one_persona_for
 
 #[test]
 fn enforced_hours_hold_sync_requests_too_and_ignored_hours_hold_nothing() {
-    let night = Utc.with_ymd_and_hms(2026, 7, 14, 1, 0, 0).unwrap();
+    let night = "2026-07-14T01:00:00Z".parse::<Timestamp>().unwrap();
     let rules = day_rules();
     let at_night = |mode, give_up_at| {
         let mut sim = Sim::new(personas(3));
@@ -1389,7 +1394,10 @@ fn enforced_hours_hold_sync_requests_too_and_ignored_hours_hold_nothing() {
     assert_eq!(enforced.planner.wake_at(), Some(first_up));
     // With three minutes of patience it is refused, with the time to come
     // back at.
-    let refused = at_night(ActiveHoursMode::Enforce, Some(night + Duration::minutes(3)));
+    let refused = at_night(
+        ActiveHoursMode::Enforce,
+        Some(night + SignedDuration::from_mins(3)),
+    );
     assert_eq!(refused.refused.len(), 1);
     assert_eq!(
         (refused.refused[0].2, refused.refused[0].3),
@@ -1482,7 +1490,7 @@ fn a_retry_waits_a_drawn_pause_at_the_pace_of_the_persona_that_makes_it() {
     assert_eq!(first > second, first_factor > second_factor);
     assert_eq!(
         first,
-        Duration::from_std(crate::schedule::retry::retry_pause(
+        SignedDuration::try_from(crate::schedule::retry::retry_pause(
             &pause,
             first_factor,
             &seed
@@ -1510,7 +1518,7 @@ fn three_server_errors_in_a_row_pause_the_domain_and_a_good_answer_ends_the_paus
     let starts: Vec<i64> = sim
         .log
         .iter()
-        .map(|(at, _)| (*at - noon()).num_seconds())
+        .map(|(at, _)| (*at - noon()).as_secs())
         .collect();
     // Three errors (at 1, 6 and 11 s) pause the domain for 30 s; what
     // queued up meanwhile leaves when the pause is over; the fourth error
@@ -1764,12 +1772,12 @@ fn refusal_names_are_the_reasons_callers_get() {
 
 /// How long a browser attempt takes: between 12 and 55 seconds, drawn from
 /// the attempt itself so that a run replays.
-fn browsing(dispatch: &Dispatch) -> Duration {
+fn browsing(dispatch: &Dispatch) -> SignedDuration {
     let seed = Seed::derive(
         "sim-duration",
         &[
             dispatch.pacing_seed.as_bytes(),
-            &dispatch.next_slot.timestamp_millis().to_le_bytes(),
+            &dispatch.next_slot.as_millisecond().to_le_bytes(),
         ],
     );
     #[allow(clippy::cast_possible_truncation)]
@@ -1790,11 +1798,15 @@ fn on_the_http_path_the_pace_is_the_profiles_at_the_personas_own_factor() {
         pacing: bare(),
         ..work("example.org")
     };
-    sim.run_fed(noon() + Duration::hours(48), Duration::hours(1), |sim| {
-        if sim.planner.depth(Priority::Job) == 0 {
-            sim.submit(job());
-        }
-    });
+    sim.run_fed(
+        noon() + SignedDuration::from_hours(48),
+        SignedDuration::from_hours(1),
+        |sim| {
+            if sim.planner.depth(Priority::Job) == 0 {
+                sim.submit(job());
+            }
+        },
+    );
 
     assert!(sim.log.len() > 8000, "{}", sim.log.len());
     let mut inside = Vec::new();
@@ -1807,11 +1819,11 @@ fn on_the_http_path_the_pace_is_the_profiles_at_the_personas_own_factor() {
         assert_eq!(pair[1].0 - pair[0].0, drawn);
         burst += 1;
         if pair[0].1.ends_burst {
-            breaks.push(drawn.num_milliseconds());
+            breaks.push(in_millis(drawn));
             bursts.insert(burst);
             burst = 0;
         } else {
-            inside.push(drawn.num_milliseconds());
+            inside.push(in_millis(drawn));
         }
     }
     inside.sort_unstable();
@@ -1856,14 +1868,18 @@ fn on_the_http_path_the_pace_is_the_profiles_at_the_personas_own_factor() {
 fn on_the_browser_path_the_gap_is_a_floor_under_the_time_on_the_page() {
     let mut sim = Sim::new(vec![persona(0)]);
     sim.takes = Box::new(|_| secs(35));
-    sim.run_fed(noon() + Duration::hours(12), Duration::hours(1), |sim| {
-        if sim.planner.depth(Priority::Job) == 0 {
-            sim.submit(Work {
-                pacing: bare(),
-                ..work("example.org")
-            });
-        }
-    });
+    sim.run_fed(
+        noon() + SignedDuration::from_hours(12),
+        SignedDuration::from_hours(1),
+        |sim| {
+            if sim.planner.depth(Priority::Job) == 0 {
+                sim.submit(Work {
+                    pacing: bare(),
+                    ..work("example.org")
+                });
+            }
+        },
+    );
 
     assert!(sim.log.len() > 800, "{}", sim.log.len());
     let mut floor_held = 0;
@@ -1889,10 +1905,10 @@ fn on_the_browser_path_the_gap_is_a_floor_under_the_time_on_the_page() {
 /// hours.
 fn a_day_on_one_domain() -> Sim {
     let mut sim = Sim::new(personas(20));
-    sim.now = Utc.with_ymd_and_hms(2026, 7, 14, 7, 0, 0).unwrap();
+    sim.now = "2026-07-14T07:00:00Z".parse::<Timestamp>().unwrap();
     sim.takes = Box::new(browsing);
-    let end = sim.now + Duration::hours(13);
-    sim.run_fed(end, Duration::hours(1), |sim| {
+    let end = sim.now + SignedDuration::from_hours(13);
+    sim.run_fed(end, SignedDuration::from_hours(1), |sim| {
         while sim.planner.depth(Priority::Job) < 6 {
             sim.submit(Work {
                 pacing: human(),
@@ -1907,11 +1923,11 @@ fn a_day_on_one_domain() -> Sim {
 #[test]
 fn a_day_on_one_domain_is_visits_of_a_few_personas_at_a_time() {
     let sim = a_day_on_one_domain();
-    let start = Utc.with_ymd_and_hms(2026, 7, 14, 7, 0, 0).unwrap();
+    let start = "2026-07-14T07:00:00Z".parse::<Timestamp>().unwrap();
     assert!(sim.log.len() > 1500, "{}", sim.log.len());
 
     // The domain's limits: three in flight, twenty a minute.
-    let mut events: Vec<(DateTime<Utc>, i32)> = Vec::new();
+    let mut events: Vec<(Timestamp, i32)> = Vec::new();
     for (at, dispatch) in &sim.log {
         events.push((*at, 1));
         events.push((*at + browsing(dispatch), -1));
@@ -1925,7 +1941,7 @@ fn a_day_on_one_domain_is_visits_of_a_few_personas_at_a_time() {
     for (index, (at, _)) in sim.log.iter().enumerate() {
         let in_minute = sim.log[index..]
             .iter()
-            .take_while(|(later, _)| *later - *at < Duration::minutes(1))
+            .take_while(|(later, _)| *later - *at < SignedDuration::from_mins(1))
             .count();
         assert!(in_minute <= 20);
     }
@@ -1934,7 +1950,7 @@ fn a_day_on_one_domain_is_visits_of_a_few_personas_at_a_time() {
     let mut windows: BTreeMap<i64, BTreeSet<PersonaId>> = BTreeMap::new();
     for (at, dispatch) in &sim.log {
         windows
-            .entry((*at - start).num_minutes() / 10)
+            .entry((*at - start).as_mins() / 10)
             .or_default()
             .insert(dispatch.persona);
     }
@@ -1969,7 +1985,7 @@ fn a_day_on_one_domain_is_visits_of_a_few_personas_at_a_time() {
                 if dispatch.ends_visit {
                     // Away for the long break: more than five minutes even
                     // at the short end, and the next page starts a visit.
-                    assert!(*next_at - *at > Duration::minutes(5));
+                    assert!(*next_at - *at > SignedDuration::from_mins(5));
                     assert!(next.starts_visit);
                 } else if dispatch.ends_burst {
                     assert!(*next_at - *at > secs(8));
@@ -2009,19 +2025,23 @@ fn daily_caps_are_kept_in_each_personas_own_zone() {
     };
     // From 12:00 UTC for two days: 21:00 in Tokyo, 14:00 in Berlin, 02:00
     // in Honolulu.
-    sim.now = Utc.with_ymd_and_hms(2026, 7, 14, 12, 0, 0).unwrap();
+    sim.now = "2026-07-14T12:00:00Z".parse::<Timestamp>().unwrap();
     let begin = sim.now;
-    sim.run_fed(begin + Duration::hours(48), Duration::hours(1), |sim| {
-        while sim.planner.depth(Priority::Job) < 4 {
-            sim.submit(Work {
-                pacing: capped,
-                ..work("example.org")
-            });
-        }
-    });
+    sim.run_fed(
+        begin + SignedDuration::from_hours(48),
+        SignedDuration::from_hours(1),
+        |sim| {
+            while sim.planner.depth(Priority::Job) < 4 {
+                sim.submit(Work {
+                    pacing: capped,
+                    ..work("example.org")
+                });
+            }
+        },
+    );
 
     for view in &views {
-        let mut per_day: BTreeMap<chrono::NaiveDate, Vec<DateTime<Utc>>> = BTreeMap::new();
+        let mut per_day: BTreeMap<civil::Date, Vec<Timestamp>> = BTreeMap::new();
         for (at, _) in sim.starts_of(view.id) {
             per_day
                 .entry(place::local_day(*at, &view.timezone))
@@ -2037,7 +2057,8 @@ fn daily_caps_are_kept_in_each_personas_own_zone() {
         }
         // A new day's first page leaves at the persona's own midnight.
         for (day, starts) in per_day.iter().skip(1) {
-            let midnight = place::instant_of(day.and_time(NaiveTime::MIN), &view.timezone);
+            let midnight =
+                place::instant_of(day.to_datetime(civil::Time::midnight()), &view.timezone);
             assert!(
                 starts[0] >= midnight && starts[0] - midnight < secs(40),
                 "{} on {day}: {}",
@@ -2047,11 +2068,10 @@ fn daily_caps_are_kept_in_each_personas_own_zone() {
         }
     }
     // The three midnights are hours apart: 15:00, 22:00 and 10:00 UTC.
-    let midnights: BTreeSet<u32> = views
+    let midnights: BTreeSet<i8> = views
         .iter()
         .map(|view| {
-            use chrono::Timelike;
-            place::next_local_midnight(begin, &view.timezone).hour()
+            place::local_time(place::next_local_midnight(begin, &view.timezone), "UTC").hour()
         })
         .collect();
     assert_eq!(midnights, BTreeSet::from([15, 22, 10]));
@@ -2062,7 +2082,7 @@ fn the_breaker_opens_on_blocks_and_closes_on_a_trial_that_succeeds() {
     let mut sim = Sim::new(personas(12));
     sim.takes = Box::new(|_| secs(5));
     // The site blocks everyone for fifty minutes, then answers again.
-    let friendly_from = noon() + Duration::minutes(50);
+    let friendly_from = noon() + SignedDuration::from_mins(50);
     sim.ends = Box::new(move |_, at| {
         if at < friendly_from {
             Outcome::Forbidden
@@ -2071,26 +2091,26 @@ fn the_breaker_opens_on_blocks_and_closes_on_a_trial_that_succeeds() {
         }
     });
     // A request every twenty seconds for three hours.
-    sim.run(noon() + Duration::hours(3), secs(20), |sim| {
+    sim.run(noon() + SignedDuration::from_hours(3), secs(20), |sim| {
         sim.submit(sync("example.org"));
     });
 
     // Five blocks, each on another persona, opened it.
-    let blocks: Vec<&(DateTime<Utc>, Dispatch, Outcome)> = sim
+    let blocks: Vec<&(Timestamp, Dispatch, Outcome)> = sim
         .ended
         .iter()
         .filter(|(_, _, outcome)| *outcome == Outcome::Forbidden)
         .collect();
     assert_eq!(blocks.len(), 6);
     let opened = blocks[4].0;
-    assert!(opened < noon() + Duration::minutes(3));
+    assert!(opened < noon() + SignedDuration::from_mins(3));
     let burned: BTreeSet<PersonaId> = blocks[..5].iter().map(|(_, d, _)| d.persona).collect();
     assert_eq!(burned.len(), 5);
     assert!(blocks[..5].iter().all(|(_, dispatch, _)| !dispatch.trial));
 
     // While it was open nothing left: every request was answered at once
     // with the time the pause ends.
-    let first_pause = opened + Duration::minutes(30);
+    let first_pause = opened + SignedDuration::from_mins(30);
     let during: Vec<&Refused> = sim
         .refused
         .iter()
@@ -2117,7 +2137,7 @@ fn the_breaker_opens_on_blocks_and_closes_on_a_trial_that_succeeds() {
         .unwrap()
         .0;
     assert!(trial_left >= first_pause && trial_left - first_pause < secs(20));
-    let second_pause = trial.0 + Duration::hours(1);
+    let second_pause = trial.0 + SignedDuration::from_hours(1);
     assert!(
         !sim.log
             .iter()
@@ -2125,7 +2145,7 @@ fn the_breaker_opens_on_blocks_and_closes_on_a_trial_that_succeeds() {
     );
 
     // The second trial found the site friendly: closed, and work flows.
-    let after: Vec<&(DateTime<Utc>, Dispatch)> = sim
+    let after: Vec<&(Timestamp, Dispatch)> = sim
         .log
         .iter()
         .filter(|(at, _)| *at >= second_pause)
@@ -2161,26 +2181,30 @@ fn a_mixed_afternoon() -> Sim {
     sim.takes = Box::new(browsing);
     let begin = sim.now;
     let mut volleys = 0_i64;
-    sim.run_fed(begin + Duration::hours(3), Duration::minutes(10), |sim| {
-        for site in 0..5 {
-            let domain = format!("shop{site}.test");
-            if !sim.planner.domains_waiting().contains(&domain) {
-                sim.submit(Work {
-                    pacing: human(),
-                    ..work(&domain)
-                });
+    sim.run_fed(
+        begin + SignedDuration::from_hours(3),
+        SignedDuration::from_mins(10),
+        |sim| {
+            for site in 0..5 {
+                let domain = format!("shop{site}.test");
+                if !sim.planner.domains_waiting().contains(&domain) {
+                    sim.submit(Work {
+                        pacing: human(),
+                        ..work(&domain)
+                    });
+                }
             }
-        }
-        if sim.now - begin >= Duration::minutes(volleys * 10) {
-            volleys += 1;
-            for site in 0..20 {
-                sim.submit(Work {
-                    pacing: human(),
-                    ..sync(&format!("news{site}.test"))
-                });
+            if sim.now - begin >= SignedDuration::from_mins(volleys * 10) {
+                volleys += 1;
+                for site in 0..20 {
+                    sim.submit(Work {
+                        pacing: human(),
+                        ..sync(&format!("news{site}.test"))
+                    });
+                }
             }
-        }
-    });
+        },
+    );
     sim
 }
 
@@ -2200,7 +2224,7 @@ fn twenty_personas_never_dispatch_in_lockstep() {
             .starts_of(*persona)
             .iter()
             .take(6)
-            .map(|(at, dispatch)| (dispatch.next_slot - *at).num_milliseconds())
+            .map(|(at, dispatch)| in_millis(dispatch.next_slot - *at))
             .collect();
         assert_eq!(waits.len(), 6);
         assert!(sequences.insert(waits));
@@ -2225,7 +2249,7 @@ fn twenty_personas_never_dispatch_in_lockstep() {
     //    three of them, and never the same two again. And starts are not
     //    gathered on any tick of the simulation (the work arrived on whole
     //    seconds).
-    let mut starts: Vec<(DateTime<Utc>, PersonaId)> =
+    let mut starts: Vec<(Timestamp, PersonaId)> =
         sim.log.iter().map(|(at, d)| (*at, d.persona)).collect();
     starts.sort();
     let together: Vec<_> = starts
@@ -2244,7 +2268,7 @@ fn twenty_personas_never_dispatch_in_lockstep() {
     assert_eq!(pairs.len(), together.len());
     let on_the_second = starts
         .iter()
-        .filter(|(at, _)| at.timestamp_subsec_millis() == 0)
+        .filter(|(at, _)| at.subsec_millisecond() == 0)
         .count();
     assert!(on_the_second * 10 < starts.len(), "{on_the_second}");
 
@@ -2259,7 +2283,7 @@ fn twenty_personas_never_dispatch_in_lockstep() {
     #[allow(clippy::cast_precision_loss)]
     let (count, span) = (
         starts.len() as f64,
-        (starts[starts.len() - 1].0 - starts[0].0).num_milliseconds() as f64 / 1000.0,
+        (starts[starts.len() - 1].0 - starts[0].0).as_secs_f64(),
     );
     let independent = count * (1.0 - (-(count / span) * 0.25).exp());
     #[allow(clippy::cast_precision_loss)]
@@ -2269,8 +2293,8 @@ fn twenty_personas_never_dispatch_in_lockstep() {
     // The volleys: twenty requests in one instant leave over many seconds.
     let begin = noon();
     for volley in 0..18 {
-        let arrived = begin + Duration::minutes(volley * 10);
-        let mut left: Vec<DateTime<Utc>> = sim
+        let arrived = begin + SignedDuration::from_mins(volley * 10);
+        let mut left: Vec<Timestamp> = sim
             .log
             .iter()
             .filter(|(at, dispatch)| {
@@ -2392,7 +2416,7 @@ fn the_managers_own_work_leaves_the_last_session_to_work_that_waits() {
 fn work_that_would_rather_be_refused_is_told_when_to_come_back() {
     let mut planner = Planner::new(rules(), Seed::from_u64(3));
     planner.set_personas(personas(1));
-    let back_at = noon() + Duration::hours(2);
+    let back_at = noon() + SignedDuration::from_hours(2);
     let mut state = PersonaDomainState::new(id(0), "shop.test");
     state.cooldown_until = Some(back_at);
     let facts = HashMap::from([(
@@ -2402,7 +2426,7 @@ fn work_that_would_rather_be_refused_is_told_when_to_come_back() {
             breaker: None,
         },
     )]);
-    let with_patience = |until: Option<DateTime<Utc>>| Work {
+    let with_patience = |until: Option<Timestamp>| Work {
         give_up_at: until,
         ..sync("shop.test")
     };
@@ -2433,10 +2457,10 @@ fn work_that_would_rather_be_refused_is_told_when_to_come_back() {
 /// from the site as `keep` says.
 fn told(
     views: Vec<PersonaView>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     work: Work,
     mut keep: impl FnMut(&mut PersonaDomainState),
-) -> Option<DateTime<Utc>> {
+) -> Option<Timestamp> {
     let mut sim = Sim::new(views);
     sim.now = now;
     for number in 0..2 {
@@ -2465,9 +2489,9 @@ fn a_caller_is_told_at_once_when_nobody_may_read_before_its_wait_ends() {
         ..sync("shop.test")
     };
     // Both cool: the first of them decides, to the moment.
-    let cooling = |first: DateTime<Utc>, work: Work| {
+    let cooling = |first: Timestamp, work: Work| {
         told(personas(2), now, work, |state| {
-            let later = Duration::hours(if state.persona_id == id(0) { 0 } else { 5 });
+            let later = SignedDuration::from_hours(if state.persona_id == id(0) { 0 } else { 5 });
             state.cooldown_until = Some(first + later);
         })
     };
@@ -2502,7 +2526,7 @@ fn a_caller_is_told_at_once_when_nobody_may_read_before_its_wait_ends() {
         }
     };
     let mut busy = Sim::new(personas(2));
-    busy.takes = Box::new(|_| Duration::minutes(10));
+    busy.takes = Box::new(|_| SignedDuration::from_mins(10));
     busy.submit(Work {
         pin: Some(id(1)),
         ..sync("shop.test")
@@ -2531,7 +2555,7 @@ fn a_caller_is_told_at_once_when_nobody_may_read_before_its_wait_ends() {
 #[test]
 fn a_caller_waits_out_everything_but_a_cooling_and_the_daily_cap() {
     // 03:00 in Berlin, where the personas sleep until the morning.
-    let night = Utc.with_ymd_and_hms(2026, 7, 14, 1, 0, 0).unwrap();
+    let night = "2026-07-14T01:00:00Z".parse::<Timestamp>().unwrap();
     let wall = night + secs(180);
     let waits = Work {
         wall_ends: Some(wall),
@@ -2577,7 +2601,7 @@ fn a_caller_waits_out_everything_but_a_cooling_and_the_daily_cap() {
 fn a_persona_whose_proxy_is_known_to_come_back_is_waited_for() {
     let now = noon();
     let wall = now + secs(180);
-    let back = |ready_at, own: Option<DateTime<Utc>>| {
+    let back = |ready_at, own: Option<Timestamp>| {
         let mut views = personas(2);
         views[1].ready = false;
         views[1].ready_at = ready_at;
@@ -2587,13 +2611,13 @@ fn a_persona_whose_proxy_is_known_to_come_back_is_waited_for() {
         };
         told(views, now, work, |state| {
             state.cooldown_until = if state.persona_id == id(0) {
-                Some(now + Duration::hours(5))
+                Some(now + SignedDuration::from_hours(5))
             } else {
                 own
             };
         })
     };
-    let hours = |count| Some(now + Duration::hours(count));
+    let hours = |count| Some(now + SignedDuration::from_hours(count));
     // Within the wait, unless it cools as well.
     assert_eq!(back(Some(now + secs(60)), None), None);
     assert_eq!(back(Some(now + secs(60)), hours(2)), hours(2));
@@ -2613,7 +2637,7 @@ fn what_else_refuses_a_caller_goes_before_the_end_of_its_wait() {
         ..sync("shop.test")
     };
     let mut sim = Sim::new(personas(1));
-    sim.state(id(0), "shop.test").cooldown_until = Some(now + Duration::hours(2));
+    sim.state(id(0), "shop.test").cooldown_until = Some(now + SignedDuration::from_hours(2));
     let mut breaker = DomainBreaker::closed("shop.test", now);
     for _ in 0..sim.breaker.threshold {
         breaker.record_block(now, &sim.breaker);
@@ -2634,9 +2658,9 @@ fn what_else_refuses_a_caller_goes_before_the_end_of_its_wait() {
 /// works one: at most `max` of its pages wait in the scheduler at a time,
 /// and each names the personas that read the domain for the batch so far
 /// (the last `max` that got a page through).
-fn run_batch(sim: &mut Sim, domain: &str, total: usize, max: u32, until: DateTime<Utc>) {
+fn run_batch(sim: &mut Sim, domain: &str, total: usize, max: u32, until: Timestamp) {
     let mut submitted = 0_usize;
-    sim.run_fed(until, Duration::minutes(10), |sim| {
+    sim.run_fed(until, SignedDuration::from_mins(10), |sim| {
         let mut known: Vec<PersonaId> = Vec::new();
         for (_, dispatch, outcome) in &sim.ended {
             known.retain(|persona| *persona != dispatch.persona);
@@ -2671,7 +2695,13 @@ fn a_batch_of_fifty_pages_of_one_site_is_one_visitor_reading_in_sittings() {
     sim.takes = Box::new(browsing);
     let start = noon();
 
-    run_batch(&mut sim, "example.org", 50, 1, start + Duration::hours(24));
+    run_batch(
+        &mut sim,
+        "example.org",
+        50,
+        1,
+        start + SignedDuration::from_hours(24),
+    );
 
     // Every page was read, by one address, one at a time.
     assert_eq!(sim.ended.len(), 50);
@@ -2692,11 +2722,11 @@ fn a_batch_of_fifty_pages_of_one_site_is_one_visitor_reading_in_sittings() {
         .map(|pair| pair[1].0 - pair[0].0)
         .max()
         .unwrap();
-    assert!(longest > Duration::minutes(5), "{longest}");
+    assert!(longest > SignedDuration::from_mins(5), "{longest}");
     // An hour or two, not ten minutes and not a day.
     let took = sim.ended.last().unwrap().0 - start;
     assert!(
-        took > Duration::minutes(25) && took < Duration::hours(8),
+        took > SignedDuration::from_mins(25) && took < SignedDuration::from_hours(8),
         "{took}"
     );
 }
@@ -2707,17 +2737,21 @@ fn without_visitors_the_same_batch_is_dealt_out_to_several_addresses() {
     let mut sim = Sim::new(personas(20));
     sim.takes = Box::new(browsing);
     let mut submitted = 0;
-    sim.run_fed(noon() + Duration::hours(24), Duration::minutes(10), |sim| {
-        let waiting = sim.log.len() - sim.ended.len() + sim.planner.depth(Priority::Job);
-        if submitted < 50 && waiting < 1 {
-            sim.submit(Work {
-                pacing: human(),
-                active_hours: ActiveHoursMode::Prefer,
-                ..work("example.org")
-            });
-            submitted += 1;
-        }
-    });
+    sim.run_fed(
+        noon() + SignedDuration::from_hours(24),
+        SignedDuration::from_mins(10),
+        |sim| {
+            let waiting = sim.log.len() - sim.ended.len() + sim.planner.depth(Priority::Job);
+            if submitted < 50 && waiting < 1 {
+                sim.submit(Work {
+                    pacing: human(),
+                    active_hours: ActiveHoursMode::Prefer,
+                    ..work("example.org")
+                });
+                submitted += 1;
+            }
+        },
+    );
 
     assert_eq!(sim.ended.len(), 50);
     let readers: BTreeSet<PersonaId> = sim.log.iter().map(|(_, d)| d.persona).collect();
@@ -2730,7 +2764,13 @@ fn a_batch_that_may_have_three_visitors_has_three_and_no_more() {
     sim.takes = Box::new(browsing);
     let start = noon();
 
-    run_batch(&mut sim, "example.org", 90, 3, start + Duration::hours(24));
+    run_batch(
+        &mut sim,
+        "example.org",
+        90,
+        3,
+        start + SignedDuration::from_hours(24),
+    );
 
     assert_eq!(sim.ended.len(), 90);
     let mut pages: BTreeMap<PersonaId, usize> = BTreeMap::new();
@@ -2744,7 +2784,7 @@ fn a_batch_that_may_have_three_visitors_has_three_and_no_more() {
     assert!(pages.len() <= 4, "{pages:?}");
     // And it is quicker than one visitor would be.
     let took = sim.ended.last().unwrap().0 - start;
-    assert!(took < Duration::hours(3), "{took}");
+    assert!(took < SignedDuration::from_hours(3), "{took}");
 }
 
 #[test]
@@ -2763,7 +2803,13 @@ fn a_batch_takes_another_visitor_only_when_its_own_cannot_go_on() {
     });
     let start = noon();
 
-    run_batch(&mut sim, "example.org", 40, 1, start + Duration::hours(24));
+    run_batch(
+        &mut sim,
+        "example.org",
+        40,
+        1,
+        start + SignedDuration::from_hours(24),
+    );
 
     // The blocked page was not retried here (the pipeline does that), so
     // 39 pages were read and one was refused.
@@ -2778,7 +2824,7 @@ fn a_batch_takes_another_visitor_only_when_its_own_cannot_go_on() {
     assert_ne!(second, first);
     assert!(sim.log[12..].iter().all(|(_, d)| d.persona == second));
     assert!(sim.log[12].1.starts_visit);
-    assert!(sim.log[12].0 - blocked_at < Duration::minutes(5));
+    assert!(sim.log[12].0 - blocked_at < SignedDuration::from_mins(5));
 }
 
 #[test]
@@ -2792,25 +2838,29 @@ fn a_visitor_at_its_daily_cap_is_replaced_and_a_sleeping_one_is_waited_for() {
         ..brisk()
     };
     let mut submitted = 0;
-    sim.run_fed(noon() + Duration::hours(6), Duration::minutes(10), |sim| {
-        let mut known: Vec<PersonaId> = Vec::new();
-        for (_, dispatch, _) in &sim.ended {
-            known.retain(|persona| *persona != dispatch.persona);
-            known.push(dispatch.persona);
-        }
-        if known.len() > 1 {
-            known.drain(..known.len() - 1);
-        }
-        let waiting = sim.log.len() - sim.ended.len() + sim.planner.depth(Priority::Job);
-        if submitted < 25 && waiting < 1 {
-            sim.submit(Work {
-                pacing: capped,
-                visitors: Some(Visitors { known, max: 1 }),
-                ..work("example.org")
-            });
-            submitted += 1;
-        }
-    });
+    sim.run_fed(
+        noon() + SignedDuration::from_hours(6),
+        SignedDuration::from_mins(10),
+        |sim| {
+            let mut known: Vec<PersonaId> = Vec::new();
+            for (_, dispatch, _) in &sim.ended {
+                known.retain(|persona| *persona != dispatch.persona);
+                known.push(dispatch.persona);
+            }
+            if known.len() > 1 {
+                known.drain(..known.len() - 1);
+            }
+            let waiting = sim.log.len() - sim.ended.len() + sim.planner.depth(Priority::Job);
+            if submitted < 25 && waiting < 1 {
+                sim.submit(Work {
+                    pacing: capped,
+                    visitors: Some(Visitors { known, max: 1 }),
+                    ..work("example.org")
+                });
+                submitted += 1;
+            }
+        },
+    );
     assert_eq!(sim.ended.len(), 25);
     let order: Vec<PersonaId> = sim.log.iter().map(|(_, d)| d.persona).collect();
     assert!(order[..10].iter().all(|persona| *persona == order[0]));
@@ -2829,14 +2879,14 @@ fn a_visitor_at_its_daily_cap_is_replaced_and_a_sleeping_one_is_waited_for() {
     sim.takes = Box::new(browsing);
     // 21:30 in Berlin, and four hours of reading: longer than anybody
     // stays up.
-    sim.now = Utc.with_ymd_and_hms(2026, 7, 14, 19, 30, 0).unwrap();
+    sim.now = "2026-07-14T19:30:00Z".parse::<Timestamp>().unwrap();
     let evening = sim.now;
     run_batch(
         &mut sim,
         "example.org",
         160,
         1,
-        evening + Duration::hours(40),
+        evening + SignedDuration::from_hours(40),
     );
     assert_eq!(sim.ended.len(), 160);
     let readers: BTreeSet<PersonaId> = sim.log.iter().map(|(_, d)| d.persona).collect();
@@ -2848,7 +2898,7 @@ fn a_visitor_at_its_daily_cap_is_replaced_and_a_sleeping_one_is_waited_for() {
         .map(|pair| pair[1].0 - pair[0].0)
         .max()
         .unwrap();
-    assert!(night > Duration::hours(5), "{night}");
+    assert!(night > SignedDuration::from_hours(5), "{night}");
     assert!(sim.log.iter().all(|(_, d)| !d.woken));
 }
 
@@ -2863,12 +2913,12 @@ fn work_that_would_rather_be_refused_is_told_when_its_visitor_is_back() {
         "example.org",
         3,
         1,
-        noon() + Duration::minutes(30),
+        noon() + SignedDuration::from_mins(30),
     );
     let visitor = sim.log[0].1.persona;
     // Its visitor cools for another reason than this batch? No: it sleeps.
     // Put the clock at night and ask with a give-up time.
-    sim.now = Utc.with_ymd_and_hms(2026, 7, 15, 1, 0, 0).unwrap();
+    sim.now = "2026-07-15T01:00:00Z".parse::<Timestamp>().unwrap();
     let ticket = sim.submit(Work {
         pacing: human(),
         active_hours: ActiveHoursMode::Prefer,
@@ -2876,7 +2926,7 @@ fn work_that_would_rather_be_refused_is_told_when_its_visitor_is_back() {
             known: vec![visitor],
             max: 1,
         }),
-        give_up_at: Some(sim.now + Duration::minutes(5)),
+        give_up_at: Some(sim.now + SignedDuration::from_mins(5)),
         ..work("example.org")
     });
     sim.settle();
@@ -2886,8 +2936,8 @@ fn work_that_would_rather_be_refused_is_told_when_its_visitor_is_back() {
     // In the morning, when its own visitor is up: not before five o'clock
     // and not after nine in Berlin.
     let back = retry_at.unwrap();
-    assert!(back > sim.now + Duration::hours(3), "{back}");
-    assert!(back < sim.now + Duration::hours(8), "{back}");
+    assert!(back > sim.now + SignedDuration::from_hours(3), "{back}");
+    assert!(back < sim.now + SignedDuration::from_hours(8), "{back}");
     // Nobody else was sent in its place.
     assert_eq!(sim.log.len(), 3);
 }
@@ -2923,7 +2973,7 @@ fn a_page_of_the_batch(sim: &Sim, pacing: PacingProfile) -> Work {
             known: vec![id(0), id(1), id(2)],
             max: 3,
         }),
-        give_up_at: Some(sim.now + Duration::minutes(5)),
+        give_up_at: Some(sim.now + SignedDuration::from_mins(5)),
         ..work("example.org")
     }
 }
@@ -2947,7 +2997,7 @@ fn a_batch_waits_for_a_visitor_in_the_middle_of_a_page_rather_than_give_up_for_o
 
     let page = a_page_of_the_batch(&sim, brisk());
     let third = sim.submit(page);
-    sim.run_until(noon() + Duration::minutes(2));
+    sim.run_until(noon() + SignedDuration::from_mins(2));
 
     assert!(sim.refused.is_empty(), "{:?}", sim.refused);
     let (at, dispatch) = sim.log.iter().find(|(_, d)| d.work == third).unwrap();
@@ -2984,7 +3034,7 @@ fn a_batch_that_would_rather_be_refused_comes_back_at_the_first_slot_of_its_read
 
     let (_, refused, reason, retry_at) = sim.refused.last().copied().unwrap();
     assert_eq!((refused, reason), (third, Refusal::NoPersona));
-    assert_eq!(retry_at, Some(sim.log[0].0 + Duration::minutes(10)));
+    assert_eq!(retry_at, Some(sim.log[0].0 + SignedDuration::from_mins(10)));
 }
 
 /// Follow-up F54. A batch whose one reader is awake: while it waits out
@@ -3020,7 +3070,7 @@ fn a_page_of_a_batch_waits_its_turn_behind_another_for_the_same_visitor() {
     // Two pages wait: the first for the reader's slot, the second behind it.
     let second = ask(&mut sim);
     let third = ask(&mut sim);
-    sim.run_until(noon() + Duration::minutes(2));
+    sim.run_until(noon() + SignedDuration::from_mins(2));
 
     assert!(sim.refused.is_empty(), "{:?}", sim.refused);
     let order: Vec<(Ticket, PersonaId)> =
@@ -3041,14 +3091,14 @@ fn run_batch_as_the_worker_does(
     domain: &str,
     total: usize,
     max: u32,
-    until: DateTime<Utc>,
-) -> DateTime<Utc> {
+    until: Timestamp,
+) -> Timestamp {
     let keep = usize::try_from(max).unwrap();
     let mut submitted = 0_usize;
     let mut seen_refused = 0_usize;
     let mut seen_ended = 0_usize;
-    let mut held: Option<DateTime<Utc>> = None;
-    let mut give_up: HashMap<Ticket, DateTime<Utc>> = HashMap::new();
+    let mut held: Option<Timestamp> = None;
+    let mut give_up: HashMap<Ticket, Timestamp> = HashMap::new();
     loop {
         loop {
             let before = (sim.log.len(), sim.ended.len(), sim.refused.len(), submitted);
@@ -3064,7 +3114,7 @@ fn run_batch_as_the_worker_does(
                     .any(|(_, dispatch)| dispatch.next_slot <= limit);
                 assert!(at > limit || !reading, "refused at {at}");
                 submitted -= 1;
-                let back = retry_at.unwrap_or(at + Duration::minutes(1));
+                let back = retry_at.unwrap_or(at + SignedDuration::from_mins(1));
                 held = Some(held.map_or(back, |held| held.max(back)));
             }
             if seen_ended < sim.ended.len() {
@@ -3094,10 +3144,10 @@ fn run_batch_as_the_worker_does(
                         known: known.clone(),
                         max,
                     }),
-                    give_up_at: Some(now + Duration::minutes(5)),
+                    give_up_at: Some(now + SignedDuration::from_mins(5)),
                     ..work(domain)
                 });
-                give_up.insert(ticket, now + Duration::minutes(5));
+                give_up.insert(ticket, now + SignedDuration::from_mins(5));
                 submitted += 1;
             }
             sim.settle();
@@ -3153,17 +3203,23 @@ fn a_batch_of_three_visitors_does_not_stand_still_for_the_long_break_of_one() {
             "example.org",
             200,
             3,
-            start + Duration::hours(30),
+            start + SignedDuration::from_hours(30),
         );
         assert_eq!(sim.ended.len(), 200, "run {k}");
         // Refused only while all three are away: a handful of times.
         assert!(sim.refused.len() < 40, "run {k}: {}", sim.refused.len());
-        worked.push((ended - start).num_seconds());
+        worked.push((ended - start).as_secs());
 
         let mut sim = world(k);
-        run_batch(&mut sim, "example.org", 200, 3, start + Duration::hours(30));
+        run_batch(
+            &mut sim,
+            "example.org",
+            200,
+            3,
+            start + SignedDuration::from_hours(30),
+        );
         assert_eq!(sim.ended.len(), 200, "run {k}");
-        alone.push((sim.ended.last().unwrap().0 - start).num_seconds());
+        alone.push((sim.ended.last().unwrap().0 - start).as_secs());
     }
     worked.sort_unstable();
     alone.sort_unstable();
@@ -3181,18 +3237,22 @@ fn rested() -> PacingProfile {
 
 /// One persona with work always waiting on one site, pages that take as
 /// long as `takes` says, for `hours`.
-fn a_sitting(pacing: PacingProfile, render: Render, takes: Duration, hours: i64) -> Sim {
+fn a_sitting(pacing: PacingProfile, render: Render, takes: SignedDuration, hours: i64) -> Sim {
     let mut sim = Sim::new(vec![persona(0)]);
     sim.takes = Box::new(move |_| takes);
-    sim.run_fed(noon() + Duration::hours(hours), Duration::hours(1), |sim| {
-        if sim.planner.depth(Priority::Job) == 0 {
-            sim.submit(Work {
-                render,
-                pacing,
-                ..work("example.org")
-            });
-        }
-    });
+    sim.run_fed(
+        noon() + SignedDuration::from_hours(hours),
+        SignedDuration::from_hours(1),
+        |sim| {
+            if sim.planner.depth(Priority::Job) == 0 {
+                sim.submit(Work {
+                    render,
+                    pacing,
+                    ..work("example.org")
+                });
+            }
+        },
+    );
     sim
 }
 
@@ -3221,7 +3281,7 @@ fn a_reader_rests_between_the_end_of_a_page_and_the_next_one() {
         if drawn <= page {
             // The gap was over when the page ended: what followed the end
             // is the rest alone.
-            rests.push(rest.num_milliseconds());
+            rests.push(in_millis(rest));
         } else if between == drawn {
             gap_ruled += 1;
         }
@@ -3243,7 +3303,7 @@ fn a_reader_rests_between_the_end_of_a_page_and_the_next_one() {
     assert!(near(median, 2200.0, 0.12), "median {median} at {factor}");
     assert!(near(p95, 7000.0, 0.25), "p95 {p95} at {factor}");
     // No two pages in a row are left after the same rest.
-    let in_order: Vec<Duration> = sim
+    let in_order: Vec<SignedDuration> = sim
         .log
         .windows(2)
         .map(|pair| pair[1].0 - pair[0].0 - page)
@@ -3263,7 +3323,7 @@ fn a_profile_without_a_rest_asks_for_the_next_page_as_it_always_did() {
         assert_eq!(pair[1].0 - pair[0].0, drawn.max(page));
     }
     let with_rest = a_sitting(rested(), Render::Browser, page, 3);
-    let gaps = |sim: &Sim| -> Vec<Duration> {
+    let gaps = |sim: &Sim| -> Vec<SignedDuration> {
         sim.log
             .iter()
             .take(150)
@@ -3392,7 +3452,10 @@ fn a_plain_client_counts_toward_the_sites_rpm_with_the_personas() {
     assert_eq!(plain_dispatched(&decisions).len(), 1);
     assert_eq!(dispatched(&decisions).len(), 1);
     assert_eq!(planner.depth(Priority::Sync), 1);
-    assert_eq!(planner.wake_at(), Some(noon() + Duration::minutes(1)));
+    assert_eq!(
+        planner.wake_at(),
+        Some(noon() + SignedDuration::from_mins(1))
+    );
 }
 
 #[test]
@@ -3424,10 +3487,10 @@ fn a_plain_client_is_refused_by_a_stop_and_a_paused_site_and_is_never_a_trial() 
         max_pause: StdDuration::from_hours(6),
         trial_timeout: StdDuration::from_mins(5),
     };
-    let mut breaker = DomainBreaker::closed("example.org", noon() - Duration::hours(2));
+    let mut breaker = DomainBreaker::closed("example.org", noon() - SignedDuration::from_hours(2));
     for minute in 0..5 {
         breaker.record_block(
-            noon() - Duration::hours(1) + Duration::minutes(minute),
+            noon() - SignedDuration::from_hours(1) + SignedDuration::from_mins(minute),
             &breaker_rules,
         );
     }
@@ -3437,7 +3500,7 @@ fn a_plain_client_is_refused_by_a_stop_and_a_paused_site_and_is_never_a_trial() 
     if let Some(known) = facts.get_mut("example.org") {
         known.breaker = Some(breaker);
     }
-    let during = until - Duration::minutes(10);
+    let during = until - SignedDuration::from_mins(10);
     planner.submit(plain("example.org"), during);
     let decisions = planner.plan(during, &facts);
     assert!(
@@ -3515,8 +3578,8 @@ fn a_plain_client_is_refused_by_a_stop_and_a_paused_site_and_is_never_a_trial() 
 fn first_dispatch(
     planner: &mut Planner,
     facts: &HashMap<String, DomainFacts>,
-    from: DateTime<Utc>,
-) -> (DateTime<Utc>, Dispatch) {
+    from: Timestamp,
+) -> (Timestamp, Dispatch) {
     let mut at = from;
     while at < from + secs(60) {
         if let Some(dispatch) = dispatched(&planner.plan(at, facts)).first() {
@@ -3554,8 +3617,7 @@ fn synchronous_requests_that_wait_together_keep_to_the_domains_concurrency() {
         assert_eq!(readers.len(), seats as usize, "{seats} seats: {readers:?}");
         // Each reader keeps its own gap: a floor of 2 s at its pace.
         for reader in &readers {
-            let starts: Vec<DateTime<Utc>> =
-                sim.starts_of(*reader).iter().map(|(at, _)| *at).collect();
+            let starts: Vec<Timestamp> = sim.starts_of(*reader).iter().map(|(at, _)| *at).collect();
             for pair in starts.windows(2) {
                 assert!(pair[1] - pair[0] >= millis(1600), "{starts:?}");
             }
@@ -3627,8 +3689,8 @@ fn with_nobody_ready_work_is_refused_with_a_moment_to_ask_again() {
     });
     sim.settle();
 
-    let again = Some(noon() + Duration::minutes(1));
-    let refused: HashMap<Ticket, (Refusal, Option<DateTime<Utc>>)> = sim
+    let again = Some(noon() + SignedDuration::from_mins(1));
+    let refused: HashMap<Ticket, (Refusal, Option<Timestamp>)> = sim
         .refused
         .iter()
         .map(|(_, ticket, reason, retry_at)| (*ticket, (*reason, *retry_at)))
@@ -3641,7 +3703,7 @@ fn with_nobody_ready_work_is_refused_with_a_moment_to_ask_again() {
 
     // The proxies are back: the same work leaves.
     sim.planner.set_personas(personas(3));
-    sim.now += Duration::minutes(1);
+    sim.now += SignedDuration::from_mins(1);
     sim.submit(work("example.org"));
     sim.settle();
     assert_eq!(sim.log.len(), 1);
@@ -3734,7 +3796,7 @@ fn a_persona_whose_proxy_failed_leaves_and_is_taken_only_when_no_other_could_be(
 /// A planner of two personas whose first attempt on `example.org` failed
 /// at its proxy at the moment returned: the persona that failed, the
 /// other, and the moment.
-fn one_failed_at_its_proxy() -> (Planner, PersonaId, PersonaId, DateTime<Utc>) {
+fn one_failed_at_its_proxy() -> (Planner, PersonaId, PersonaId, Timestamp) {
     let facts = facts_for(&["example.org"]);
     let mut planner = Planner::new(rules(), Seed::from_u64(5));
     planner.set_personas(personas(2));
@@ -3763,7 +3825,7 @@ fn a_persona_whose_proxy_failed_is_taken_when_the_other_cannot_start_for_hours()
     let (mut planner, failed, other, at) = one_failed_at_its_proxy();
     let mut facts = facts_for(&["example.org"]);
     let mut cooling = PersonaDomainState::new(other, "example.org");
-    cooling.cooldown_until = Some(at + Duration::hours(6));
+    cooling.cooldown_until = Some(at + SignedDuration::from_hours(6));
     facts
         .get_mut("example.org")
         .unwrap()
@@ -3772,7 +3834,7 @@ fn a_persona_whose_proxy_failed_is_taken_when_the_other_cannot_start_for_hours()
     let asked = at + secs(10);
     planner.submit(
         Work {
-            give_up_at: Some(asked + Duration::minutes(10)),
+            give_up_at: Some(asked + SignedDuration::from_mins(10)),
             ..work("example.org")
         },
         asked,
@@ -3885,7 +3947,7 @@ fn flow_to(first: &str, later: &str) -> Work {
     }
 }
 
-fn opened(domain: &str, until: DateTime<Utc>) -> DomainBreaker {
+fn opened(domain: &str, until: Timestamp) -> DomainBreaker {
     let mut breaker = DomainBreaker::closed(domain, noon());
     breaker.state = BreakerState::Open;
     breaker.paused_until = Some(until);
@@ -3896,7 +3958,7 @@ fn opened(domain: &str, until: DateTime<Utc>) -> DomainBreaker {
 #[test]
 fn a_flows_later_site_that_is_paused_refuses_the_flow_and_a_half_open_one_takes_it_as_its_trial() {
     let mut sim = Sim::new(personas(2));
-    let until = noon() + Duration::minutes(30);
+    let until = noon() + SignedDuration::from_mins(30);
     sim.facts
         .entry("pay.example".to_owned())
         .or_default()
@@ -3951,7 +4013,8 @@ fn a_flow_waits_for_the_facts_of_every_site_it_reaches() {
 fn a_persona_that_cools_on_a_flows_later_site_is_not_sent_there() {
     let mut sim = Sim::new(personas(2));
     let (cooling, other) = (id(0), id(1));
-    sim.state(cooling, "pay.example").cooldown_until = Some(noon() + Duration::hours(20));
+    sim.state(cooling, "pay.example").cooldown_until =
+        Some(noon() + SignedDuration::from_hours(20));
     // Nothing keeps it from the first site: alone, it would be chosen as
     // readily as the other.
     sim.state(cooling, "shop.example");
@@ -3972,9 +4035,10 @@ fn a_persona_that_cools_on_a_flows_later_site_is_not_sent_there() {
     // With the cooling persona alone the flow waits for the end of its
     // cooldown there, and a job that waits that long is given up.
     let mut alone = Sim::new(vec![persona(0)]);
-    alone.state(cooling, "pay.example").cooldown_until = Some(noon() + Duration::hours(20));
+    alone.state(cooling, "pay.example").cooldown_until =
+        Some(noon() + SignedDuration::from_hours(20));
     let refused = alone.submit(Work {
-        give_up_at: Some(noon() + Duration::hours(1)),
+        give_up_at: Some(noon() + SignedDuration::from_hours(1)),
         ..flow_to("shop.example", "pay.example")
     });
     alone.settle();
@@ -3984,7 +4048,7 @@ fn a_persona_that_cools_on_a_flows_later_site_is_not_sent_there() {
             noon(),
             refused,
             Refusal::NoPersona,
-            Some(noon() + Duration::hours(20))
+            Some(noon() + SignedDuration::from_hours(20))
         )]
     );
 }
@@ -4122,7 +4186,7 @@ fn retry_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> Work {
 
 /// Who takes the retry of a request blocked on every persona of `blocked`,
 /// and when it leaves.
-fn retried_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> (PersonaId, DateTime<Utc>) {
+fn retried_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> (PersonaId, Timestamp) {
     let mut sim = Sim::new(views.to_vec());
     sim.submit(retry_after(views, blocked, seed));
     sim.run_until(noon() + secs(120));
@@ -4133,13 +4197,13 @@ fn retried_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> (PersonaId
 }
 
 /// The moment the pause of `seed` ends for persona `number` of `views`.
-fn own_pause_end(views: &[PersonaView], number: usize, seed: u64) -> DateTime<Utc> {
+fn own_pause_end(views: &[PersonaView], number: usize, seed: u64) -> Timestamp {
     let own = crate::schedule::retry::retry_pause(
         &spec_pause(),
         pacing_factor(&views[number].seed),
         &Seed::from_u64(seed),
     );
-    noon() + Duration::from_std(own).unwrap()
+    noon() + SignedDuration::try_from(own).unwrap()
 }
 
 #[test]
@@ -4219,7 +4283,8 @@ fn the_neighbour_of_a_blocked_persona_is_taken_when_no_other_could_start_by_the_
     // is waited for, and 1, the neighbour, takes the retry at its pause.
     let mut sim = Sim::new(views.clone());
     for number in [2, 3, 4] {
-        sim.state(id(number), "pool1.test").cooldown_until = Some(noon() + Duration::hours(3));
+        sim.state(id(number), "pool1.test").cooldown_until =
+            Some(noon() + SignedDuration::from_hours(3));
     }
     sim.submit(retry_after(&views, &[0], 3));
     sim.run_until(noon() + secs(60));
@@ -4318,7 +4383,7 @@ fn a_flows_later_site_keeps_its_seats_while_another_persona_visits_it() {
     );
     // The planner looks again when the visit is over: ten minutes after
     // its last page began.
-    let over = noon() + Duration::minutes(10);
+    let over = noon() + SignedDuration::from_mins(10);
     assert!(
         sim.planner
             .wake_at()
@@ -4443,7 +4508,7 @@ fn a_job_nobody_could_start_within_its_patience_is_told_when_instead_of_waiting(
 
     let patient = Work {
         pacing: capped,
-        give_up_at: Some(sim.now + Duration::minutes(5)),
+        give_up_at: Some(sim.now + SignedDuration::from_mins(5)),
         ..work("capped.test")
     };
     let waiting = sim.submit(patient.clone());
@@ -4458,10 +4523,10 @@ fn a_job_nobody_could_start_within_its_patience_is_told_when_instead_of_waiting(
     // A wait within the patience is waited out in the queue, as before:
     // the cooling of the only other persona ends in two minutes.
     let mut sim = Sim::new(personas(1));
-    let back = noon() + Duration::minutes(2);
+    let back = noon() + SignedDuration::from_mins(2);
     sim.state(id(0), "cool.test").cooldown_until = Some(back);
     sim.submit(Work {
-        give_up_at: Some(noon() + Duration::minutes(5)),
+        give_up_at: Some(noon() + SignedDuration::from_mins(5)),
         ..work("cool.test")
     });
     sim.settle();
@@ -4470,10 +4535,10 @@ fn a_job_nobody_could_start_within_its_patience_is_told_when_instead_of_waiting(
     // One that cools for an hour is not waited for by a job of five
     // minutes' patience: it is told when.
     let mut sim = Sim::new(personas(1));
-    let back = noon() + Duration::hours(1);
+    let back = noon() + SignedDuration::from_hours(1);
     sim.state(id(0), "cool.test").cooldown_until = Some(back);
     let hurried = sim.submit(Work {
-        give_up_at: Some(noon() + Duration::minutes(5)),
+        give_up_at: Some(noon() + SignedDuration::from_mins(5)),
         ..work("cool.test")
     });
     sim.settle();
@@ -4487,7 +4552,7 @@ fn a_job_nobody_could_start_within_its_patience_is_told_when_instead_of_waiting(
 fn work_nobody_is_ready_for_looks_again_when_the_first_backoff_ends() {
     // F156: a job paused for the pool's return was looked at every minute
     // while a proxy's backoff can last an hour.
-    let unready = |ready_at: [Option<DateTime<Utc>>; 2]| {
+    let unready = |ready_at: [Option<Timestamp>; 2]| {
         let mut views = personas(2);
         for (view, at) in views.iter_mut().zip(ready_at) {
             view.ready = false;
@@ -4504,8 +4569,8 @@ fn work_nobody_is_ready_for_looks_again_when_the_first_backoff_ends() {
         assert_eq!(sim.refused[0].2, Refusal::NoPersona);
         sim.refused[0].3
     };
-    let forty = noon() + Duration::minutes(40);
-    let twenty = noon() + Duration::minutes(20);
+    let forty = noon() + SignedDuration::from_mins(40);
+    let twenty = noon() + SignedDuration::from_mins(20);
     // Both backoffs known: the first that ends.
     assert_eq!(
         refused_at(unready([Some(forty), Some(twenty)])),
@@ -4514,12 +4579,12 @@ fn work_nobody_is_ready_for_looks_again_when_the_first_backoff_ends() {
     // One nobody knows the end of (a warm-up): a minute on, as before.
     assert_eq!(
         refused_at(unready([Some(forty), None])),
-        Some(noon() + Duration::minutes(1))
+        Some(noon() + SignedDuration::from_mins(1))
     );
     // A backoff that is over waits for its probe: a minute on.
     assert_eq!(
         refused_at(unready([Some(noon() - secs(5)), Some(forty)])),
-        Some(noon() + Duration::minutes(1))
+        Some(noon() + SignedDuration::from_mins(1))
     );
     // One that ends sooner than a minute is looked at then.
     assert_eq!(
@@ -4596,7 +4661,7 @@ fn one_page(
     planner: &mut Planner,
     facts: &HashMap<String, DomainFacts>,
     domain: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<(PersonaId, super::GrantId)> {
     planner.submit(work(domain), now);
     let decisions = planner.plan(now, facts);
@@ -4628,7 +4693,7 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
         Some("wall.test"),
     ));
     // The wall's verdict is stored as the persona's cooldown on its site.
-    let cooled_until = now + Duration::hours(6);
+    let cooled_until = now + SignedDuration::from_hours(6);
     facts
         .get_mut("wall.test")
         .unwrap()
@@ -4639,7 +4704,7 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
 
     // The shop's next page: the planner asks for the wall's facts too, and
     // another persona reads it.
-    now += Duration::minutes(2);
+    now += SignedDuration::from_mins(2);
     planner.submit(work("shop.test"), now);
     assert!(planner.domains_waiting().contains(&"wall.test".to_owned()));
     let decisions = planner.plan(now, &facts);
@@ -4666,13 +4731,13 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
         .states
         .entry(walled)
         .or_insert_with(|| PersonaDomainState::new(walled, "wall.test"))
-        .cooldown_until = Some(now + Duration::hours(1));
-    now += Duration::minutes(2);
+        .cooldown_until = Some(now + SignedDuration::from_hours(1));
+    now += SignedDuration::from_mins(2);
     assert_eq!(one_page(&mut alone, &facts, "shop.test", now), None);
     assert!(
         alone
             .wake_at()
-            .is_some_and(|wake| wake >= noon() + secs(5) + Duration::hours(1)),
+            .is_some_and(|wake| wake >= noon() + secs(5) + SignedDuration::from_hours(1)),
         "{:?}",
         alone.wake_at()
     );
@@ -4684,7 +4749,7 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
     let mut facts = facts_for(&["shop.test", "wall.test"]);
     facts.get_mut("wall.test").unwrap().states.insert(id(0), {
         let mut state = PersonaDomainState::new(id(0), "wall.test");
-        state.cooldown_until = Some(noon() + Duration::days(3));
+        state.cooldown_until = Some(noon() + SignedDuration::from_hours(3 * 24));
         state
     });
     let (_, grant) = one_page(&mut fresh, &facts, "shop.test", noon()).unwrap();
@@ -4694,7 +4759,7 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
         Completion::of(Courtesy::Answered),
         None
     ));
-    let later = noon() + Duration::hours(2);
+    let later = noon() + SignedDuration::from_hours(2);
     let (_, grant) = one_page(&mut fresh, &facts, "shop.test", later).unwrap();
     assert!(fresh.complete_on(
         grant,
@@ -4702,7 +4767,7 @@ fn a_persona_cooled_where_a_fetch_was_redirected_is_held_from_the_site_that_redi
         Completion::of(Courtesy::Answered),
         Some("wall.test"),
     ));
-    let after_a_day = later + Duration::days(1) + Duration::minutes(1);
+    let after_a_day = later + SignedDuration::from_hours(24) + SignedDuration::from_mins(1);
     assert!(one_page(&mut fresh, &facts, "shop.test", after_a_day).is_some());
 }
 
@@ -4733,7 +4798,7 @@ fn a_job_that_may_not_have_the_domains_one_visitor_waits_for_its_visit_to_end() 
         exclude: vec![visitor],
         ..work("example.org")
     });
-    sim.run_until(noon() + Duration::minutes(30));
+    sim.run_until(noon() + SignedDuration::from_mins(30));
     assert_eq!(
         sim.log.len(),
         2,
@@ -4744,8 +4809,14 @@ fn a_job_that_may_not_have_the_domains_one_visitor_waits_for_its_visit_to_end() 
     assert_eq!(dispatch.work, retry);
     assert_ne!(dispatch.persona, visitor);
     // When the visit was over: `visit_idle` after its page started.
-    assert!(*left_at >= noon() + Duration::minutes(10), "{left_at}");
-    assert!(*left_at <= noon() + Duration::minutes(11), "{left_at}");
+    assert!(
+        *left_at >= noon() + SignedDuration::from_mins(10),
+        "{left_at}"
+    );
+    assert!(
+        *left_at <= noon() + SignedDuration::from_mins(11),
+        "{left_at}"
+    );
 
     // With a patience shorter than that, it is told the moment instead.
     let mut sim = Sim::new(personas(2));
@@ -4760,7 +4831,7 @@ fn a_job_that_may_not_have_the_domains_one_visitor_waits_for_its_visit_to_end() 
     let patient = sim.submit(Work {
         pacing: one,
         exclude: vec![visitor],
-        give_up_at: Some(noon() + Duration::minutes(5)),
+        give_up_at: Some(noon() + SignedDuration::from_mins(5)),
         ..work("example.org")
     });
     sim.settle();
@@ -4770,7 +4841,7 @@ fn a_job_that_may_not_have_the_domains_one_visitor_waits_for_its_visit_to_end() 
     assert!(
         sim.refused[0]
             .3
-            .is_some_and(|at| at >= noon() + Duration::minutes(10))
+            .is_some_and(|at| at >= noon() + SignedDuration::from_mins(10))
     );
 }
 
@@ -4799,10 +4870,10 @@ fn the_redirect_hold_spares_the_scout_and_ends_a_day_after_the_last_redirect() {
         .states
         .entry(walled)
         .or_insert_with(|| PersonaDomainState::new(walled, "wall.test"))
-        .cooldown_until = Some(now + Duration::days(3));
+        .cooldown_until = Some(now + SignedDuration::from_hours(3 * 24));
 
     // The scout asks for the shop's sitemap now.
-    now += Duration::minutes(2);
+    now += SignedDuration::from_mins(2);
     planner.submit(
         Work {
             pin: Some(walled),
@@ -4823,9 +4894,9 @@ fn the_redirect_hold_spares_the_scout_and_ends_a_day_after_the_last_redirect() {
 
     // A page of the shop waits for the redirect to be forgotten, a day
     // after it, not for the cooldown's end.
-    now += Duration::minutes(2);
+    now += SignedDuration::from_mins(2);
     assert_eq!(one_page(&mut planner, &facts, "shop.test", now), None);
-    let forgotten = redirected + Duration::days(1);
+    let forgotten = redirected + SignedDuration::from_hours(24);
     assert!(
         planner
             .wake_at()

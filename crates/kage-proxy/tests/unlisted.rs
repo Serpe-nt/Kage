@@ -9,8 +9,8 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use common::{MASTER_KEY_BYTES, MockWebshare, TestDb, WEBSHARE_TOKEN};
+use jiff::Timestamp;
 use kage_core::alert::{AlertKind, MemoryAlertSink};
 use kage_core::config::{StaticProxy, WebshareConfig};
 use kage_core::domain::{
@@ -33,8 +33,8 @@ struct World {
     alerts: Arc<MemoryAlertSink>,
 }
 
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
+fn start() -> Timestamp {
+    "2026-10-15T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 fn webshare(mock: &MockWebshare) -> Arc<dyn ProxyProvider> {
@@ -95,8 +95,8 @@ impl World {
             .modify(id, |stored| {
                 stored.state = ProxyState::Backoff;
                 stored.backoff_count = 6;
-                stored.backoff_until = Some(now + chrono::Duration::hours(1));
-                stored.failing_since = Some(now - chrono::Duration::days(2));
+                stored.backoff_until = Some(now + jiff::SignedDuration::from_hours(1));
+                stored.failing_since = Some(now - jiff::SignedDuration::from_hours(2 * 24));
                 stored.last_health = Some(ProxyHealth {
                     failure: Some(HealthFailure::Unreachable),
                     ..ProxyHealth::new(now, false)

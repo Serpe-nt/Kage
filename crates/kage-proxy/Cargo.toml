@@ -20,9 +20,9 @@ kage-store = { workspace = true }
 
 async-trait = { workspace = true }
 chacha20poly1305 = { workspace = true }
-chrono = { workspace = true }
 # Reading an answer up to a cap (a list served at a URL).
 http-body-util = { workspace = true }
+jiff = { workspace = true }
 metrics = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use kage_browser::contract::{ExportStateRequest, ImportStateRequest};
 use kage_browser::cookies::{from_row, to_row};
 use kage_core::domain::{Engine, HeldCookie, HttpCookie, OfferedCookie, Persona};
@@ -44,7 +44,7 @@ use crate::manager::PersonaManager;
 
 /// How far two expiry times of one cookie may lie apart: a browser may keep
 /// whole seconds.
-const EXPIRY_TOLERANCE: Duration = Duration::seconds(2);
+const EXPIRY_TOLERANCE: SignedDuration = SignedDuration::from_secs(2);
 
 /// The longest path of a cookie an import takes (the sidecar contract's
 /// `Cookie.path`). A cookie without a `Path` has its page's, which may be
@@ -143,7 +143,7 @@ fn newer_than(
     jar: &CookieJar,
     covers: impl Fn(&HttpCookie) -> bool,
     holds: &[HttpCookie],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Vec<HttpCookie> {
     jar.unseen(covers, now)
         .into_iter()
@@ -166,7 +166,7 @@ fn settle(
     jar: &CookieJar,
     covers: impl Fn(&HttpCookie) -> bool + Copy,
     listing: Listing<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> (Vec<HttpCookie>, Vec<HttpCookie>) {
     let newer = newer_than(jar, covers, listing.cookies, now);
     jar.absorb(covers, listing, &newer, now);
@@ -369,8 +369,8 @@ impl PersonaManager {
 mod tests {
     use std::collections::BTreeMap;
 
-    use chrono::{DateTime, Duration, TimeZone, Utc};
     use http::HeaderValue;
+    use jiff::{SignedDuration, Timestamp};
     use kage_core::domain::HttpCookie;
     use kage_http::Family;
     use kage_http::cookies::{CookieContext, CookieJar, Listing};
@@ -389,8 +389,8 @@ mod tests {
             http_only: true,
             same_site: None,
             expires_at: None,
-            created_at: Utc::now(),
-            last_used_at: Utc::now(),
+            created_at: Timestamp::now(),
+            last_used_at: Timestamp::now(),
         }
     }
 
@@ -505,7 +505,7 @@ mod tests {
             self.lists.retain(|listed| listed != name);
         }
 
-        fn holds(&self, in_order: bool, now: DateTime<Utc>) -> Vec<HttpCookie> {
+        fn holds(&self, in_order: bool, now: Timestamp) -> Vec<HttpCookie> {
             let as_sent = self.sends.iter().map(|(name, _)| name);
             let names: Vec<&String> = if in_order {
                 as_sent.collect()
@@ -543,7 +543,7 @@ mod tests {
         for family in [Family::Chrome, Family::Firefox] {
             for round in 0..300 {
                 let jar = CookieJar::new();
-                let mut now = Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap();
+                let mut now = "2026-12-24T12:00:00Z".parse::<Timestamp>().unwrap();
                 let mut browser = Browser {
                     family,
                     sends: Vec::new(),
@@ -555,7 +555,7 @@ mod tests {
                     // read then; and at level 1, before the browser's next.
                     for at_level_one in [false, true] {
                         for _ in 0..roll(4) {
-                            now += Duration::milliseconds(10);
+                            now += SignedDuration::from_millis(10);
                             let name = ["a", "b", "c", "d"][usize::try_from(roll(4)).unwrap()];
                             let value = ["1", "2", "", "short"][usize::try_from(roll(4)).unwrap()];
                             story.push(format!("{at_level_one} {name}={value}"));
@@ -576,7 +576,7 @@ mod tests {
                             }
                         }
                         // What was set for a second has run out by then.
-                        now += Duration::milliseconds(1_010);
+                        now += SignedDuration::from_millis(1_010);
                         let in_order = !at_level_one || family == Family::Chrome;
                         let holds = browser.holds(in_order, now);
                         let listing = Listing {

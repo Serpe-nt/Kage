@@ -89,9 +89,8 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 /// A moment as the store keeps it: to the microsecond. What the API says
 /// of a thing it just made is then what it says after reading it back.
-pub(crate) fn stored(at: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
-    use chrono::SubsecRound as _;
-    at.trunc_subsecs(6)
+pub(crate) fn stored(at: jiff::Timestamp) -> jiff::Timestamp {
+    kage_core::duration::whole_micros(at)
 }
 
 /// Path of the liveness endpoint (spec §16.1).

@@ -389,7 +389,7 @@ pub(crate) async fn authenticate(
     let now = state.clock().now();
     let overdue = key
         .last_used_at
-        .is_none_or(|at| (now - at).to_std().unwrap_or(Duration::ZERO) >= TOUCH_EVERY);
+        .is_none_or(|at| kage_core::duration::between(at, now) >= TOUCH_EVERY);
     if overdue && let Err(error) = state.store().api_keys().touch(key.id, now).await {
         tracing::warn!(key = %key.id, %error, "a key's last use could not be recorded");
     }
@@ -620,7 +620,7 @@ mod tests {
     use std::sync::Arc;
 
     use axum::http::Method;
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_core::domain::{ApiKey, KeyLimits, Scope};
     use kage_core::ids::{ApiKeyId, RequestId};
 
@@ -639,8 +639,8 @@ mod tests {
                     max_concurrent: 4,
                     daily_page_budget: None,
                 },
-                disabled_at: disabled.then(Utc::now),
-                created_at: Utc::now(),
+                disabled_at: disabled.then(Timestamp::now),
+                created_at: Timestamp::now(),
                 last_used_at: None,
             }),
             request: RequestId::new(),

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::ids::{ApiKeyId, AuditEventId};
 use crate::macros::string_enum;
@@ -49,11 +49,11 @@ pub struct ApiKey {
     /// Its limits.
     pub limits: KeyLimits,
     /// When the key was disabled, if it was.
-    pub disabled_at: Option<DateTime<Utc>>,
+    pub disabled_at: Option<Timestamp>,
     /// When the key was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the key last authenticated a request.
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
 }
 
 impl ApiKey {
@@ -118,7 +118,7 @@ pub struct AuditEvent {
     /// Identity.
     pub id: AuditEventId,
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who did it.
     pub actor: AuditActor,
     /// What was done, for example `persona.retire`.
@@ -135,7 +135,7 @@ pub struct AuditEvent {
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{ApiKey, AuditActor, AuditOutcome, KeyLimits, Scope};
     use crate::ids::ApiKeyId;
@@ -153,7 +153,7 @@ mod tests {
                 daily_page_budget: None,
             },
             disabled_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             last_used_at: None,
         }
     }
@@ -190,7 +190,7 @@ mod tests {
         let mut key = key(&[Scope::Fetch]);
         assert!(key.is_active());
 
-        key.disabled_at = Some(Utc::now());
+        key.disabled_at = Some(Timestamp::now());
 
         assert!(!key.is_active());
         assert!(!key.allows(Scope::Fetch));

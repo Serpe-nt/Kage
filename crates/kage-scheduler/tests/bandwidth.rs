@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Duration as Span, TimeZone, Utc};
 use common::{id, noon};
+use jiff::{SignedDuration, Timestamp};
 use kage_core::alert::{AlertKind, AlertSeverity, AlertSink, MemoryAlertSink};
 use kage_core::domain::{BandwidthUsage, Exit, IDLE_DOMAIN};
+use kage_core::persona::place::{utc_day, utc_midnight};
 use kage_core::schedule::budget::{Budget, BudgetLevel, BudgetRules};
 use kage_proxy::{Clock, TokioClock};
 use kage_scheduler::forwarder::Payer;
@@ -45,18 +46,17 @@ impl MonthLedger {
     }
 }
 
-fn month_start(at: DateTime<Utc>) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(at.year(), at.month(), 1, 0, 0, 0)
-        .unwrap()
+fn month_start(at: Timestamp) -> Timestamp {
+    utc_midnight(utc_day(at).first_of_month())
 }
 
 #[async_trait]
 impl Ledger for MonthLedger {
-    fn term(&self, now: DateTime<Utc>) -> Term {
+    fn term(&self, now: Timestamp) -> Term {
         let start = month_start(now);
         Term {
             start,
-            end: month_start(start + Span::days(32)),
+            end: month_start(start + SignedDuration::from_hours(32 * 24)),
         }
     }
 
@@ -69,7 +69,7 @@ impl Ledger for MonthLedger {
         Ok(())
     }
 
-    async fn counted_since(&self, since: DateTime<Utc>) -> Result<u64, SchedulerError> {
+    async fn counted_since(&self, since: Timestamp) -> Result<u64, SchedulerError> {
         let kept = self.kept();
         if kept.store_down {
             return Err(SchedulerError::ShuttingDown);
@@ -82,7 +82,7 @@ impl Ledger for MonthLedger {
             .sum())
     }
 
-    async fn provider_since(&self, _since: DateTime<Utc>) -> Result<Option<u64>, SchedulerError> {
+    async fn provider_since(&self, _since: Timestamp) -> Result<Option<u64>, SchedulerError> {
         let mut kept = self.kept();
         kept.provider_asked += 1;
         match kept.provider {
@@ -92,7 +92,7 @@ impl Ledger for MonthLedger {
         }
     }
 
-    async fn raised_since(&self, kind: &str, since: DateTime<Utc>) -> Result<bool, SchedulerError> {
+    async fn raised_since(&self, kind: &str, since: Timestamp) -> Result<bool, SchedulerError> {
         Ok(self
             .alerts
             .alerts()
@@ -170,7 +170,7 @@ async fn counts_are_written_by_the_hour_per_persona_and_domain() {
     );
     bandwidth.flush().await.unwrap();
 
-    let hour = Utc.with_ymd_and_hms(2026, 7, 14, 10, 0, 0).unwrap();
+    let hour = "2026-07-14T10:00:00Z".parse::<Timestamp>().unwrap();
     let row = |persona, domain: &str, bytes_up, bytes_down| BandwidthUsage {
         hour,
         persona_id: Some(id(persona)),
