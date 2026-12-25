@@ -369,6 +369,14 @@ version's date is the day, in UTC, its tag was made.
   disabled, it lost its workers, or it could not be taken up), and where the
   fetch failed inside Kage. It ends as `provider_error` now, with `interrupted`,
   the crawl's reason or `internal`.
+- **A request stays open for good in two cases fewer (F497, F498).** A worker
+  that stalled and lost its job could begin a request after the next worker had
+  ended the open ones; it begins none now, and does not ask the site. And a
+  result and the end of its request are one write, which a kill cannot part.
+- **A crawl that fails as a whole shows no sitemap as `waiting` (F499).** Those
+  it never read are `not_read`, as in a crawl that is cancelled.
+- **A sitemap that waited and was then cut by a kill counts as two pages
+  (F500).** It was asked for twice and counted once.
 - **The request of a sitemap that the server's stop cut off ends (F492).** The
   file is asked for again with a new request, and the old one stayed open in
   the database for good. It ends as `provider_error` with the reason

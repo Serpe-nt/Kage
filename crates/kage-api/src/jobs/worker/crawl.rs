@@ -812,15 +812,30 @@ impl Crawl {
         self.persist(runner).await
     }
 
+    /// Ends the requests of the sitemaps that were being asked for when the
+    /// last server was killed, or whose request could not be ended (F494): a
+    /// file that waits yet is asked for anew, with a request that counts. That
+    /// goes for the request a file had been put off with, too: nobody knows
+    /// whether its site was asked (F500).
+    async fn end_cut_sitemaps(&mut self, runner: &Runner) -> Result<(), WorkError> {
+        for file in self.kept.asking.keys() {
+            if let Some(request) = self.kept.put_off.get(file) {
+                let request = BTreeMap::from([(file.clone(), *request)]);
+                runner.end_sitemaps(&request, INTERRUPTED).await?;
+                self.kept.put_off.remove(file);
+            }
+        }
+        runner.end_sitemaps(&self.kept.asking, INTERRUPTED).await?;
+        self.kept.asking.clear();
+        Ok(())
+    }
+
     /// Takes up what was under way when the crawl changed hands: an open
     /// item goes into the scheduler again under its request; an item
     /// whose page is recorded is ended as the page ended; a page that was
     /// claimed and never asked for waits again.
     async fn resume(&mut self, runner: &Runner) -> Result<(), WorkError> {
-        // Of sitemaps that were being asked for, which are asked for anew with
-        // requests of their own, or whose request could not be ended (F494).
-        runner.end_sitemaps(&self.kept.asking, INTERRUPTED).await?;
-        self.kept.asking.clear();
+        self.end_cut_sitemaps(runner).await?;
         self.told = runner.store().job_items().waits(runner.job.id).await?;
         let now = runner.waits_at();
         let mut open: HashMap<JobItemId, JobItem> = runner
@@ -1470,7 +1485,11 @@ impl Crawl {
             // is killed says nothing of it (F494).
             let new = RequestId::new();
             self.kept.asking.insert(file.clone(), new);
-            self.persist(runner).await?;
+            if let Err(error) = self.persist(runner).await {
+                // Nobody asks: the request it was put off with goes on (F500).
+                self.kept.asking.remove(&file);
+                return Err(error);
+            }
             self.scouting.insert(site.clone());
             self.held.remove(&site);
             let work = runner.work.clone();
@@ -1483,9 +1502,8 @@ impl Crawl {
                     .unwrap_or_else(|_| Err(internal()));
                 let (request, end) = match begun {
                     Ok((request, earlier)) => {
-                        // Not said to be taken up: when another worker of the
-                        // job asked with it meanwhile, the site was asked twice
-                        // and is not to be asked a third time.
+                        // Not said to be taken up: a worker that takes the job
+                        // over asks with a request of its own (F500).
                         let end = work
                             .fetch((request, false), order, earlier, signals, &[])
                             .await;
