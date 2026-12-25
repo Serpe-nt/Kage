@@ -113,8 +113,8 @@ version's date is the day, in UTC, its tag was made.
   (spec §10.5).
 - **A `Tab` that leaves the page fails its step.** Past a page's last field a
   `Tab` takes the focus out of the page, as in any browser. A `press` or a
-  `type` now fails there with `` `Tab` left the page ``, types nothing more
-  and goes back to the page (spec §10.5).
+  `type` now fails there with `` `Tab` left the page `` and types nothing
+  more (spec §10.5).
 - **A PDF from a Firefox persona is on real paper (F340).** Its pages were
   as large as the persona's screen (1440 by 810 points for 1920 by 1080).
   They are now the paper a new Firefox prints on with "Save to PDF": US
