@@ -716,6 +716,25 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     expect([await tabs.close('popup'), told]).toEqual([true, ['popup']]);
   });
 
+  it('are clicked where their page is: below the desktop’s bar, and from the top where the window has the whole screen', async () => {
+    const { session } = browser(['first']);
+    const page = { url: () => '/first', on: () => undefined, isClosed: () => false };
+    const context = new ChromiumContext({
+      downloadDir: savedInto(),
+      context: { pages: () => [page], on: () => undefined },
+      tab: { page, targetId: 'first', session, reader: {} },
+      browserSession: session,
+      targets: await TabTargets.of(session as never),
+      applied: { screen: { width: 1920, height: 1080 } },
+      windowOrigin: { x: 0, y: 32 },
+      personaSeed: SEED,
+      selftestPages: [],
+      log: { warn: () => undefined },
+    } as never);
+    expect(context.windowOrigin({ width: 1920, height: 1048 })).toEqual({ x: 0, y: 32 });
+    expect(context.windowOrigin({ width: 1920, height: 1080 })).toEqual({ x: 0, y: 0 });
+  });
+
   it('are none of a later request where they do not close, and the browser is replaced', async () => {
     const { session, told, opens } = browser(['first', 'popup', 'pending']);
     const tabOf = (url: string, closed = false) => ({
