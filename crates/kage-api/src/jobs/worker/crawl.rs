@@ -1469,7 +1469,7 @@ impl Crawl {
             let put_off = self.kept.put_off.get(&file).copied();
             set.spawn(async move {
                 let _place = place;
-                let begun = caught(work.sitemap_request(put_off))
+                let begun = caught(work.sitemap_request(put_off, &order.spec))
                     .await
                     .unwrap_or_else(|_| Err(internal()));
                 let (request, end) = match begun {

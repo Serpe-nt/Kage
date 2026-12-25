@@ -4928,7 +4928,8 @@ its request began is not counted, and where the entry goes away before it
 is served, the visit made instead is not either. A crawl's sitemap that is put
 off before any attempt is counted once as well: its request goes on at the next
 try. One whose attempt was cut, or that was under way when the server was
-killed, is asked for with a new request, which counts anew (F468). When a
+killed, is asked for with a new request, which counts anew (F468); the one
+that was cut ends first, as `provider_error` with `interrupted` (F492). When a
 worker loses the job while it asks for such a sitemap, the next one may ask
 with the same request: if the first one's attempt is stored before its own, it
 notes the file as `failed` and the crawl goes on without it, so that the site

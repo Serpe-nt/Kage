@@ -359,6 +359,10 @@ version's date is the day, in UTC, its tag was made.
   markup says, a `modulepreload` is asked for too, and a stylesheet for print
   comes after the others. It concerns `http.fetch_subresources` only, which is
   off by default.
+- **The request of a sitemap that the server's stop cut off ends (F492).** The
+  file is asked for again with a new request, and the old one stayed open in
+  the database for good. It ends as `provider_error` with the reason
+  `interrupted` now, before the site is asked again.
 - **The request of a sitemap that waited ends with it (F491).** Where nobody
   asked for the file any more (its address was refused by then, no scout was
   left, or the crawl was cancelled or expired), the request stayed open in the

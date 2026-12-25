@@ -3482,11 +3482,26 @@ async fn the_request_of_a_sitemap_that_waited_ends_with_it() {
     }
 }
 
-/// F468: a sitemap whose fetch was cut with its server is asked for anew: the
-/// request that was cut has no attempt left and would end without the file.
-#[tokio::test]
-async fn a_sitemap_whose_fetch_was_cut_is_asked_for_again() {
-    let mut api = Api::start_with(3, 149, FAST, |config| {
+/// Every request of a crawl's sitemap, the oldest first: whether it is open,
+/// how many attempts it has, and what its result says.
+async fn sitemap_requests(api: &Api) -> Vec<(bool, i64, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT requests.finished_at IS NULL,
+                (SELECT count(*) FROM attempts WHERE attempts.request_id = requests.id),
+                results.outcome, results.reason
+         FROM requests LEFT JOIN results ON results.request_id = requests.id
+         WHERE requests.spec @> '{\"sitemap\": true}'
+         ORDER BY requests.created_at, requests.id",
+    )
+    .fetch_all(api.lab.store().pool())
+    .await
+    .unwrap()
+}
+
+/// A crawl of a site whose sitemap was being read when its server stopped,
+/// and the key that asked for it.
+async fn cut_at_its_sitemap() -> (Api, ApiKeyId, String, String) {
+    let api = Api::start_with(3, 149, FAST, |config| {
         quick(config);
         config.jobs.wind_down = HumanDuration::new(Duration::ZERO);
     })
@@ -3512,16 +3527,74 @@ async fn a_sitemap_whose_fetch_was_cut_is_asked_for_again() {
     }
     assert_eq!(asked(&api).await, ["/sitemap.xml"]);
     work.stop().await;
+    // The attempt that was cut is on the record, and its request is open.
+    assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    (api, key, token, id)
+}
+
+/// F468: a sitemap whose fetch was cut with its server is asked for anew: the
+/// request that was cut has no attempt left and would end without the file.
+/// F492: that request ends, with the one attempt it had.
+#[tokio::test]
+async fn a_sitemap_whose_fetch_was_cut_is_asked_for_again() {
+    let (mut api, key, token, id) = cut_at_its_sitemap().await;
     let work = api.work();
     let done = api.job_until(&token, &id, ended).await;
     assert_eq!(done["state"], "succeeded", "{done}");
     assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
     // Two visits to the file, two pages of the day.
     assert_eq!(requests_of(&api, key).await, 4);
+    let said = |outcome: &str| Some(outcome.to_owned());
+    assert_eq!(
+        sitemap_requests(&api).await,
+        [
+            (false, 1, said("provider_error"), said("interrupted")),
+            (false, 1, said("ok"), None),
+        ],
+        "{done}"
+    );
     let mut asked = asked(&api).await;
     asked.sort();
     let expected = ["/", "/listed", "/sitemap.xml", "/sitemap.xml"];
     assert_eq!(asked, expected, "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F492: where the request that was cut cannot be ended for the moment, the
+/// site is not asked for the file yet: nobody would end that request later.
+#[tokio::test]
+async fn a_sitemap_is_not_asked_for_again_before_its_cut_request_ended() {
+    let (mut api, key, token, id) = cut_at_its_sitemap().await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '40001'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON results FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let work = api.work();
+    let waits = |job: &Value| ended(job) || job["paused"]["reason"] == "store";
+    let paused = api.job_until(&token, &id, waits).await;
+    assert_eq!(paused["state"], "paused", "{paused}");
+    assert_eq!(asked(&api).await, ["/sitemap.xml"], "{paused}");
+    assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    sqlx::raw_sql("DROP TRIGGER refuse ON results")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["crawl"]["sitemaps"][0]["state"], "read", "{done}");
+    assert_eq!(requests_of(&api, key).await, 4);
+    let requests = sitemap_requests(&api).await;
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests.iter().all(|(open, ..)| !open), "{requests:?}");
     work.stop().await;
     api.shut_down().await;
 }
