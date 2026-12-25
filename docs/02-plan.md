@@ -3719,11 +3719,13 @@ What the lanes found beside their work (2026-12-23):
   ends while the file waits, because its key was disabled or it lost its
   workers; and the fetch fails inside Kage, for example by a panic. It ends in
   each of them now: as `interrupted`, with the crawl's reason, as `internal`.
-- **F495 (low, measured, open):** the time zones Kage reckons with are of 2025
-  (`chrono-tz` 0.10.4, data 2025b), and 15 zones are kept otherwise by now:
-  western and central Canada keeps its summer time all year since November
-  2026. The hours a persona of such a zone is awake are an hour off. The
-  browsers have zones of their own. `jiff` brings the data of 2026 (ADR 0028).
+- **F495 (low, measured, fixed with D65):** the time zones Kage reckoned with
+  were of 2025 (`chrono-tz` 0.10.4, data 2025b), and 15 zones are kept
+  otherwise by now: western and central Canada keeps its summer time all year
+  since November 2026. The hours a persona of such a zone is awake were an
+  hour off. The browsers have zones of their own. `jiff` brings the data of
+  2026f (ADR 0028); `the_time_zone_data_is_the_one_that_was_chosen` in
+  `kage-core` holds its version and Vancouver's time in December 2026.
 - **F496 (low, measured, open, not for 3.0.0):** on Chrome, a page whose click
   opens a tab or a window hears nothing of it. One that nobody drives hears
   `blur`, that it is hidden, that it is visible, and `focus`. A first change
