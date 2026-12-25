@@ -1,6 +1,6 @@
 // Reports what an idle browser context sent and received by itself.
 //
-//   node background-traffic.mjs <samples file> <sidecar log>
+//   node background-traffic.mjs <samples file> <sidecar log> <report json>
 //
 // The samples are lines `<epoch ms> <rx bytes> <tx bytes>`: the counters of
 // the sidecar container's network interface, read every few seconds while
@@ -19,9 +19,9 @@ import { readFileSync } from "node:fs";
 
 import { idleWindow } from "./sidecar-log.mjs";
 
-const [samplesFile, logFile] = process.argv.slice(2);
-if (!samplesFile || !logFile) {
-  console.error("usage: background-traffic.mjs <samples file> <sidecar log>");
+const [samplesFile, logFile, reportFile] = process.argv.slice(2);
+if (!samplesFile || !logFile || !reportFile) {
+  console.error("usage: background-traffic.mjs <samples file> <sidecar log> <report json>");
   process.exit(2);
 }
 
@@ -39,7 +39,7 @@ const samples = readFileSync(samplesFile, "utf8")
 
 let idle;
 try {
-  idle = idleWindow(readFileSync(logFile, "utf8"));
+  idle = idleWindow(readFileSync(logFile, "utf8"), readFileSync(reportFile, "utf8"));
 } catch (error) {
   unreadable(error.message);
 }

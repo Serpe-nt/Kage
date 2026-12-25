@@ -25,20 +25,21 @@ function linesOf(text) {
  * When the first context opened and when the self-test asked for its first
  * page after that, in epoch ms: between the two the browser was left alone.
  * `null` where no self-test was asked for. It throws where the log cannot be
- * read: a sidecar logs every request, its health check's to begin with, and
- * a self-test only ever runs in a context that was opened.
+ * read: a sidecar logs every request, its health check's to begin with, a
+ * self-test only ever runs in a context that was opened, and `report`, what
+ * `kage selftest browser --json` printed, is empty unless one ran.
  */
-export function idleWindow(text) {
+export function idleWindow(text, report) {
   const lines = linesOf(text);
   if (!lines.some((line) => typeof line.url === 'string')) {
     throw new Error("the sidecar's log cannot be read: no line of it is a request in the shape of log.ts");
   }
   const isSelftest = (line) => String(line.url ?? '').endsWith('/selftest');
   const opened = lines.findIndex((line) => line.message === 'context opened');
-  if (opened < 0) {
-    if (lines.some(isSelftest)) throw new Error("the sidecar's log cannot be read: a self-test ran, and no line says `context opened`");
-    return null;
+  const asked = opened < 0 ? undefined : lines.slice(opened).find(isSelftest);
+  if (asked !== undefined) return { opened: lines[opened].at, asked: asked.at };
+  if (report.trim() !== '' || (opened < 0 && lines.some(isSelftest))) {
+    throw new Error("the sidecar's log cannot be read: a self-test ran, and no line says that its context opened or that it was asked for");
   }
-  const asked = lines.slice(opened).find(isSelftest);
-  return asked === undefined ? null : { opened: lines[opened].at, asked: asked.at };
+  return null;
 }
