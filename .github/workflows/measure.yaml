@@ -1,0 +1,93 @@
+name: measure
+
+# What the pinned Firefox and level 1 send for a page's assets, each
+# recorded from the same pages of the capture's own servers on loopback.
+# This branch only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-level-one]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Three rounds a run, each on a new profile, and two runs on machines of
+  # their own.
+  firefox:
+    name: firefox ${{ matrix.run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      # Brings certutil and Xvfb, too.
+      - uses: ./.github/actions/setup-browsers
+      - name: Record the browser
+        timeout-minutes: 15
+        run: scripts/capture-browser-assets.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-firefox-${{ matrix.run }}
+          path: tests/fixtures/http-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: level 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      - uses: ./.github/actions/setup-node
+      - run: just boringssl
+      - name: Build the client and the capture
+        env:
+          # As the justfile exports it.
+          SQLX_OFFLINE: 'true'
+        run: |
+          # The features of `just test-rust`, whose build the cache holds.
+          cargo build --workspace --all-features --locked --example level_one_assets
+          cd sidecar && pnpm run build
+      - name: Record level 1
+        timeout-minutes: 10
+        run: |
+          mkdir -p target/assets
+          node sidecar/packages/engine-firefox/dist/testing/capture-assets-bin.js \
+            --out target/assets/level-one.json \
+            --client target/debug/examples/level_one_assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-level-one
+          path: target/assets/
+          if-no-files-found: error
+          retention-days: 7
