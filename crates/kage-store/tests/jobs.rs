@@ -2435,6 +2435,15 @@ async fn a_worker_whose_lease_was_taken_over_ends_none_of_the_jobs_requests() {
     request.job_id = Some(parent.id);
     db.store.requests().insert(&request).await.unwrap();
     let new = common::hold(&db.store, parent.id, start).await;
+    // F497: nor does it begin one, which the holder would know nothing of.
+    let mut late = common::request(Some(key.id));
+    late.job_id = Some(parent.id);
+    let requests = db.store.requests();
+    let refused = requests.insert_under(&late, old).await.unwrap_err();
+    assert!(refused.is_lease_lost(), "{refused}");
+    assert_eq!(requests.get(late.id).await.unwrap(), None);
+    requests.insert_under(&late, new).await.unwrap();
+    assert_eq!(requests.get(late.id).await.unwrap(), Some(late));
     let ended = FetchRecord {
         id: ResultId::new(),
         request_id: request.id,
@@ -3358,6 +3367,9 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     // Before a site is asked: the caller is told, and nothing is lost.
     let page = common::request(Some(key.id));
     limits!(ORDINARY, store.requests().insert(&page));
+    let mut of_mine = common::request(Some(key.id));
+    of_mine.job_id = Some(mine.id);
+    limits!(ORDINARY, store.requests().insert_under(&of_mine, lease));
     // The flow that waits for these gives up after 10 s: patience is of no use.
     limits!(ORDINARY, store.requests().mark_acted(page.id, None, at));
     limits!(ORDINARY, store.requests().unmark_acted(page.id, None, at));

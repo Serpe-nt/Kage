@@ -182,8 +182,8 @@ pub struct FetchOrder {
     pub api_key: Option<ApiKeyId>,
     /// The job the fetch belongs to.
     pub job: Option<JobId>,
-    /// The lease that job is held under: a flow of a job acts only while it
-    /// is (F388).
+    /// The lease that job is held under: its request begins only while it is
+    /// (F497), and a flow of it acts only then (F388).
     pub lease: Option<Lease>,
     /// The caller's session.
     pub session: Option<SessionId>,
@@ -1437,7 +1437,7 @@ impl Pipeline {
         // A request that is taken up again was stored when it was accepted.
         let resumed = earlier.is_some();
         if earlier.is_none() {
-            self.backend().save_request(&request).await?;
+            self.backend().save_request(&request, order.lease).await?;
         }
         let earlier = earlier.unwrap_or_default();
 

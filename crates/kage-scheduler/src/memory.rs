@@ -553,13 +553,21 @@ impl Backend for MemoryBackend {
         Ok(())
     }
 
-    async fn save_request(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
-        self.state().requests.push(request.clone());
+    async fn save_request(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError> {
+        let mut state = self.state();
+        if let Some(lease) = lease.filter(|lease| state.lost.contains(lease)) {
+            return Err(StoreError::LeaseLost { job: lease.job }.into());
+        }
+        state.requests.push(request.clone());
         Ok(())
     }
 
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
-        self.save_request(request).await
+        self.save_request(request, None).await
     }
 
     /// None: what lets a flow act writes it into the store itself.

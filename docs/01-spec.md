@@ -5060,8 +5060,8 @@ jobs in the scheduler. The lease is a fencing token (F249): every claim
 writes a token of its own into the job (`worker`, new for every claim,
 the same server's included), and every write a runner makes of its job
 under the lease (the job's end, pause, release, renewal, visitors and
-what a crawl keeps; an item begun, deferred, ended or added; a crawl's
-frontier written or one of its pages claimed) names the token in the
+what a crawl keeps; an item begun, deferred, ended or added; a request
+begun (F497); a crawl's frontier written or one of its pages claimed) names the token in the
 statement itself, against the job's row locked for it. A write whose
 token is not the job's any more (another claim took the lease after it
 ran out, or the job ended) changes nothing and is refused as such
