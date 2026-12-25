@@ -3811,6 +3811,13 @@ What the lanes found beside their work (2026-12-23):
   now, whatever is in it: nothing is retired on an empty one's word, the start
   and `kage config check` say that it names no proxy, and the next sync reads
   it again. An empty variable is still not set.
+- **F509 (medium, measured, fixed):** a declared list saved with a byte order
+  mark got a first proxy with the mark in its host. The real one was missing
+  from the list from then on, and was retired with its persona after three
+  syncs. In the YAML form the mark, a comment above `proxies:` or a `---` made
+  the list one of lines, refused with "the port is not a number". All three
+  are read now. Beside it, low: a comment behind an entry was part of its
+  password. It is refused, since a password may hold a `#`.
 
 ---
 

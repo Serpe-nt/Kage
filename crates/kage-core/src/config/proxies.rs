@@ -556,7 +556,9 @@ impl StaticProxy {
     ///
     /// One proxy per line, the format of Webshare's own list download with
     /// Kage's two optional fields, a country and a locale. Blank lines and
-    /// lines starting with `#` are skipped:
+    /// lines starting with `#` are skipped, and so is a byte order mark. A
+    /// `#` behind a space is refused: it may begin a comment or be part of
+    /// a password (F509):
     ///
     /// ```text
     /// 198.51.100.10:8080:username:password
@@ -600,7 +602,9 @@ impl StaticProxy {
     /// or two entries with the same proxy and login (one address would
     /// carry two personas).
     pub fn parse_list(text: &str) -> Result<Vec<Self>, StaticListError> {
-        let proxies = if text.trim_start().starts_with("proxies:") {
+        // A byte order mark is no part of the first entry.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let proxies = if is_yaml(text) {
             Self::parse_yaml(text)?
         } else {
             Self::parse_lines(text)?
@@ -695,6 +699,15 @@ impl StaticProxy {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
+            }
+            // Read as a comment it could cut a password short, read as the
+            // password it could be a comment: the operator says which.
+            if line.contains(" #") || line.contains("\t#") {
+                return Err(StaticListError(format!(
+                    "line {number}: there is a # behind a space: a comment has a line of its own, \
+                     and a password with a space and a # in it is written in the YAML form, in \
+                     quotes"
+                )));
             }
             let fields: Vec<&str> = line.split(':').collect();
             let (host, port, username, password, country, locale) = match fields.as_slice() {
@@ -818,6 +831,21 @@ impl StaticProxy {
             asn: filled(declared.asn),
         })
     }
+}
+
+/// Whether a declared list is in the YAML form: its first line that is
+/// neither blank nor a comment is `proxies:`, or the `---` that may begin a
+/// document. `proxies:3128` is an entry, a proxy of that name.
+fn is_yaml(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .is_some_and(|line| {
+            ["proxies:", "---"].iter().any(|start| {
+                line.strip_prefix(start)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            })
+        })
 }
 
 /// The user name and the password of an entry.
@@ -1327,6 +1355,71 @@ mod tests {
         assert_eq!(proxies[1].country.unwrap().as_str(), "DE");
         assert_eq!(StaticProxy::parse_list("").unwrap().len(), 0);
         assert_eq!(StaticProxy::parse_list("# nothing\n\n").unwrap().len(), 0);
+    }
+
+    /// F509: what stands before the first entry is no part of it, in either
+    /// form.
+    #[test]
+    fn a_byte_order_mark_and_comments_before_a_list_change_nothing() {
+        let lines = "198.51.100.10:8080:u:hunter2:AT\n198.51.100.11:8080:u:hunter2:AT\n";
+        let yaml = "proxies:\n  - url: http://u:hunter2@198.51.100.10:8080\n    country: AT\n  \
+                    - url: http://u:hunter2@198.51.100.11:8080\n    country: AT\n";
+        for list in [lines, yaml] {
+            for before in [
+                "",
+                "\u{feff}",
+                "# my proxies\n",
+                "\u{feff}# my proxies\r\n\r\n  # vienna\r\n",
+            ] {
+                let proxies = StaticProxy::parse_list(&format!("{before}{list}")).unwrap();
+                let ids: Vec<&str> = proxies.iter().map(|proxy| proxy.id.as_str()).collect();
+                assert_eq!(
+                    ids,
+                    ["198.51.100.10:8080", "198.51.100.11:8080"],
+                    "{before:?}"
+                );
+                assert_eq!(proxies[0].host, "198.51.100.10");
+            }
+        }
+        let document = format!("# my proxies\n--- # vienna\n{yaml}");
+        assert_eq!(StaticProxy::parse_list(&document).unwrap().len(), 2);
+        assert_eq!(StaticProxy::parse_list("\u{feff}").unwrap().len(), 0);
+        // A proxy whose name is the YAML form's key.
+        let named = StaticProxy::parse_list("# mine\nproxies:3128:u:hunter2\n").unwrap();
+        assert_eq!(named[0].id, "proxies:3128");
+    }
+
+    /// F509: a comment behind an entry was part of its password. It is
+    /// refused, in every shape of a line, and a password keeps its `#`.
+    #[test]
+    fn a_comment_behind_an_entry_is_refused_and_a_password_keeps_its_hash() {
+        for line in [
+            "198.51.100.10:8080 # vienna",
+            "198.51.100.10:8080:u:hunter2  # vienna",
+            "198.51.100.10:8080:u:hunter2\t# vienna",
+            "198.51.100.10:8080:u:hunter2:AT #vienna",
+            "198.51.100.10:8080:u:hunter2:AT:de-AT # vienna: at home",
+        ] {
+            let refused = StaticProxy::parse_list(&format!("# mine\n{line}\n")).unwrap_err();
+            let said = refused.to_string();
+            assert!(
+                said.contains("line 2: there is a # behind a space"),
+                "{said}"
+            );
+            assert!(
+                !said.contains("hunter2") && !said.contains("vienna"),
+                "{said}"
+            );
+        }
+        for password in ["#hunter2", "hun#ter2", "hunter2#", "##"] {
+            let line = format!("198.51.100.10:8080:u:{password}:AT");
+            let proxies = StaticProxy::parse_list(&line).unwrap();
+            assert_eq!(proxies[0].password.expose(), password);
+        }
+        let quoted = "proxies:\n  - host: 198.51.100.10\n    port: 8080 # the usual\n    \
+                      username: u\n    password: \"hunter2 # no comment\"\n";
+        let proxies = StaticProxy::parse_list(quoted).unwrap();
+        assert_eq!(proxies[0].password.expose(), "hunter2 # no comment");
     }
 
     #[test]
