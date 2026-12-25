@@ -74,8 +74,8 @@ pub const HIDDEN: &str = "hidden.kage.test";
 
 /// The host's lookups in the lab under `security.resolve_on_host`: never
 /// the system's, so that nothing here asks a resolver of the network. Every
-/// name of the lab is a public address but [`HIDDEN`] and those `moved`, which are private; a
-/// name the table does not know cannot be looked up.
+/// name of the lab is a public address but [`HIDDEN`] and those `moved`,
+/// which are private; a name the table does not know cannot be looked up.
 #[derive(Debug, Default)]
 pub struct LabNames {
     /// Every name looked up, in order.
