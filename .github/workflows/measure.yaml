@@ -1,0 +1,94 @@
+name: measure
+
+# A measurement, never merged: the one initial schema against the migrations
+# it replaces, and a database of 2.2.1 against this build.
+
+on:
+  push:
+    branches: [claude/measure-one-schema]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-one-schema
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  schemas:
+    name: the same schema
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just setup-sqlx
+      - name: Two empty databases, 36 migrations and one
+        run: bash measure/schemas.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: schemas
+          path: measure-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  older:
+    name: a database of 2.2.1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just setup-sqlx
+      - run: just boringssl
+      - run: just fmt-check-rust
+      - name: Build kage
+        run: cargo build --locked --package kage
+      - name: A database of 2.2.1 is refused as it is
+        run: bash measure/older.sh
+      - name: The store's tests of the migrations
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --package kage-store --lib --test migrations --test statement_timeout
+      - name: The command's tests of the migrations and the pool
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --package kage --bin kage --test proxy_cli
+      - name: Without the refusal its test is red
+        if: ${{ !cancelled() }}
+        run: |
+          sed -i 's/if status_of(pool).await?.is_of_an_older_release() {/if false {/' crates/kage-store/src/store.rs
+          if git diff --quiet -- crates/kage-store/src/store.rs; then
+            echo "error: the refusal was not taken out"; exit 1
+          fi
+          if cargo test --locked --package kage-store --test migrations \
+              a_database_of_before_3_0_is_refused_as_it_is > red.txt 2>&1; then
+            cat red.txt; echo "error: green without the refusal"; exit 1
+          fi
+          cat red.txt
+          grep -q 'a_database_of_before_3_0_is_refused_as_it_is ... FAILED' red.txt
+          git checkout -- crates/kage-store/src/store.rs
+      - name: The migrations and .sqlx agree with the queries
+        if: ${{ !cancelled() }}
+        run: just sqlx-check
+      - name: Lints
+        if: ${{ !cancelled() }}
+        run: just lint-rust
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: older
+          path: measure-out/
+          if-no-files-found: ignore
+          retention-days: 7
