@@ -94,7 +94,7 @@ just ci           everything a PR runs
 - Rust: edition 2024, stable toolchain from `rust-toolchain.toml`, workspace
   lints, `#![forbid(unsafe_code)]` in libraries, `tracing` for logs with
   structured fields (never format secrets into messages), UUIDv7 ids, UTC
-  timestamps, `chrono`.
+  timestamps, `jiff`.
 - TypeScript: `strict`, ESM, zod schemas are the source of truth for the
   sidecar contract, pino logs with the same field names as Rust.
 - Randomness that affects behavior or fingerprints is seeded and the seed is
