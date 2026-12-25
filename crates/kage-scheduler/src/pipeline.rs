@@ -200,7 +200,7 @@ pub struct FetchOrder {
     /// that read a crawl's sitemaps is not the one that reads its pages.
     /// A pinned fetch has its persona whatever this says.
     pub exclude: Vec<PersonaId>,
-    /// The `deny` patterns of the crawl the fetch is a page of: a redirect
+    /// The `deny` patterns of the crawl the fetch is a page or a sitemap of: a redirect
     /// to an address they name is not followed, or its page not kept (F53).
     /// The address asked for is the crawl's to judge.
     pub deny: Option<Arc<DenyRules>>,
@@ -2811,7 +2811,7 @@ impl Pipeline {
                 .unwrap_or(self.settings.http_timeout)
                 .min(MAX_ATTEMPT_TIMEOUT),
             max_body_bytes: course.order.max_body_bytes,
-            hop_rules: self.hop_rules(course, None),
+            hop_rules: Some(self.hop_rules(course, None)),
         };
         let _under_way = self.under_way.begin();
         let span = tracing::info_span!(
@@ -2911,7 +2911,7 @@ impl Pipeline {
             wait: course.order.wait.clone(),
             max_body_bytes: Some(self.body_limit(course.order.max_body_bytes)),
             judged_bytes: Some(self.body_limit(None)),
-            hop_rules: self.hop_rules(course, Some(persona.id)),
+            hop_rules: Some(self.hop_rules(course, Some(persona.id))),
             flow: course.order.flow.clone(),
             arrival: arrival_of(course, dispatch.render),
             tab: course.order.tab.clone(),

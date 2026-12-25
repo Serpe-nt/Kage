@@ -778,6 +778,116 @@ async fn sitemaps_are_read_by_a_scout_and_never_by_the_sites_reader() {
     api.shut_down().await;
 }
 
+/// What `deny` names is not asked for as a sitemap either: not at
+/// `/sitemap.xml`, not where an index names it, and not by way of a redirect,
+/// which a plain client does not follow and a browser's file is dropped after.
+#[tokio::test]
+async fn no_sitemap_that_deny_names_is_read() {
+    for level in [0, 3] {
+        let mut api = Api::start_with(3, 149, BROWSER_FAST, quick).await;
+        let site = [leaf("/", &[]), leaf("/open", &[]), leaf("/shut", &[])];
+        serve(&api, &site, Duration::ZERO).await;
+        show(&api, &site);
+        let urlset = |path: &str| {
+            format!(
+                "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+                 <url><loc>{}</loc></url></urlset>",
+                Api::url(path)
+            )
+        };
+        let index = format!(
+            "<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+             <sitemap><loc>{}</loc></sitemap><sitemap><loc>{}</loc></sitemap></sitemapindex>",
+            Api::url("/closed/map.xml"),
+            Api::url("/maps/open.xml"),
+        );
+        for (at, body) in [
+            ("/maps/index.xml", index),
+            ("/maps/open.xml", urlset("/open")),
+            ("/closed/map.xml", urlset("/shut")),
+            ("/sitemap.xml", urlset("/shut")),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(body.clone(), "application/xml"),
+                )
+                .mount(&api.lab.site)
+                .await;
+            api.lab.chromium.with(|sidecar| {
+                sidecar.pages.insert(Api::url(at), raw(&body));
+            });
+        }
+        let closed = Api::url("/closed/map.xml");
+        Mock::given(method("GET"))
+            .and(path("/maps/moved.xml"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", closed.as_str()))
+            .mount(&api.lab.site)
+            .await;
+        api.lab.chromium.with(|sidecar| {
+            let mut moved = raw(&urlset("/shut"));
+            moved["final_url"] = json!(closed);
+            moved["redirects"] = json!([{
+                "url": Api::url("/maps/moved.xml"), "status": 302, "location": closed,
+            }]);
+            sidecar.pages.insert(Api::url("/maps/moved.xml"), moved);
+        });
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+            "sitemaps": [Api::url("/maps/index.xml"), Api::url("/maps/moved.xml")],
+            "deny": ["/closed/", "/sitemap\\.xml$"], "defaults": { "level": level },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        let files: Vec<(String, &Value)> = done["crawl"]["sitemaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| {
+                let url = one["url"].as_str().unwrap();
+                (
+                    url.trim_start_matches(&Api::url("")).to_owned(),
+                    &one["state"],
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("/maps/index.xml".to_owned(), &json!("index")),
+                ("/maps/moved.xml".to_owned(), &json!("failed")),
+                ("/sitemap.xml".to_owned(), &json!("not_read")),
+                ("/maps/open.xml".to_owned(), &json!("read")),
+            ],
+            "level {level}: {done}"
+        );
+        let items = api.job_items(&token, &id).await;
+        let read: BTreeSet<String> = paths(&items).into_iter().collect();
+        assert_eq!(read, BTreeSet::from(["/", "/open"].map(str::to_owned)));
+        let asked: Vec<String> = if level == 0 {
+            let asked = asked_with(&api).await;
+            asked.into_iter().map(|(at, ..)| at).collect()
+        } else {
+            let asked = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
+            let address = |one: &Value| one["url"].as_str().unwrap().to_owned();
+            asked.iter().map(address).collect()
+        };
+        assert!(
+            !asked
+                .iter()
+                .any(|at| at.contains("/closed/") || at.ends_with("/sitemap.xml")),
+            "level {level}: {asked:?}"
+        );
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 #[tokio::test]
 async fn a_crawl_is_accepted_whole_or_not_at_all_and_needs_its_scope() {
     let mut api = Api::start_with(1, 149, FAST, quick).await;
