@@ -520,8 +520,8 @@ rows and `kage persona list` their personas.
 2.0.0 breaks every 1.x request on purpose: nothing is decided for the
 caller.
 
-1. **Drain the job queues first.** An item of 1.x still queued names no
-   level and fails at take-up with `level_required`. Stop sending jobs and
+1. **Drain the job queues first.** The database is not taken over (step 7),
+   so a job that is still open is lost. Stop sending jobs and
    wait until none is `queued`, `running` or `paused`
    (`kage_jobs{state=~"queued|running|paused"}`, or `SELECT state,
    count(*) FROM jobs GROUP BY state;`), or cancel what may go
@@ -560,10 +560,9 @@ caller.
    which the breaker never counts); a query or rule of your own that says
    `render="browser"` reads `level=~"2|3"`, and `render="http"`
    `level=~"0|1"`. `kage_scheduler_in_flight` keeps its `render`.
-7. **The response cache starts empty in effect.** Its key changed with 2.0
-   (the level replaces the render): no entry of 1.x is served.
-8. Apply the migrations (the compose stack's `migrate` service does it;
-   0017 adds `requests.level`, `attempts.exit` and
-   `bandwidth_usage.egress`), start, and run `kage config check`. Without
+7. **Start with an empty database.** Since 3.0.0 Kage does not take over that
+   of an earlier release: [fetching.md](fetching.md#upgrading-from-2x) says
+   what goes with it and how.
+8. Start, and run `kage config check`. Without
    an `egress` section a 1.x configuration is `egress.mode: proxies`, as
    before.
