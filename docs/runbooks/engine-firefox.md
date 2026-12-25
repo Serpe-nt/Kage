@@ -461,10 +461,12 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   Firefox never gives its input method the focus, so every letter a dead
   key makes was lent a key with no `code`: on a Quebec persona `à`, `è`,
   `ù`, `ç`, `ê` in every sentence. Kage now turns the preference off
-  (`basePreferences`), and also gives the window the display's focus at
-  launch, as a window manager does to a window that opens (with the
-  preference off alone the measured build composed too, one earlier trial
-  did not). Since F271 and F281 `WindowFocus` (engine-core
+  (`basePreferences`), and gives every window the display's focus as it is
+  shown, from before the browser starts, as a window manager does. Both are
+  needed: the display says that it has a desktop, so Firefox waits for one
+  to give a window the focus, and one that had it only after the first tab
+  had opened composed nothing (measured: `´` and `e` gave `e`, typed with
+  `xdotool` too). Since F271 and F281 `WindowFocus` (engine-core
   `x11/focus.ts`) knows the window of the open tab: the one shown at the
   launch, then the one shown since each fresh tab was asked for (Juggler's
   `newPage` opens a top-level window of its own: measured, one shown
@@ -762,8 +764,8 @@ page hears one `blur` and one `focus` of it, as a stock Firefox's does
 under a window manager (F282, ADR 0021).
 
 The `blur` comes from the display: `WindowFocus.watch` holds one
-connection to the persona's X server for as long as the context is open
-and gives each new window the X focus as it is shown (not
+connection to the persona's X server, from before the browser starts until
+the context closes, and gives each new window the X focus as it is shown (not
 override-redirect ones), and the open tab's window where one goes and
 no window has the focus. The same connection hears of a window as the
 display makes it: the hand types and clicks no more until the page has the

@@ -287,7 +287,10 @@ export async function focusTopWindowOn(
  * window above every other (a window a page opened at its own size stays
  * open, behind it) and gives it the keyboard focus. While it watches
  * ({@link WindowFocus.watch}), a window that opens has the keyboard focus
- * at once, and as it goes the open tab's window has it back (F282).
+ * at once, and as it goes the open tab's window has it back (F282). It may
+ * watch from before the browser starts: the first window that
+ * {@link WindowFocus.activate} gives the focus is the open tab's then, and
+ * what came before it is no window a page opened.
  *
  * Nothing here ever fails what it serves (a launch, a tab, a step): it
  * says in the log what it could not do, and each call is bounded in time,
@@ -618,6 +621,10 @@ export class WindowFocus {
   private async gone(connection: X11Connection, window: number): Promise<void> {
     this.opened.delete(window);
     this.modals.delete(window);
+    if (this.window === null) {
+      // The browser starts still: the next window that is shown has it.
+      return;
+    }
     // One restore at a time. An answer of the display's may be older than
     // the window's end just heard: the one that runs looks once more.
     this.again = true;
@@ -756,6 +763,10 @@ export class WindowFocus {
             { display: this.display, window, gone: known },
             "the open tab's window went: the largest window shown has the keyboard focus",
           );
+        } else {
+          // The browser's own, as it started.
+          this.opened.clear();
+          this.coming.clear();
         }
         this.window = window;
         this.opened.delete(window);
