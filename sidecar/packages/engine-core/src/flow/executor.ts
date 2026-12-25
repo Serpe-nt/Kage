@@ -27,6 +27,7 @@ export const CAPTURE_RESERVE_MS = 4000;
 export const SCROLL_RESERVE_MS = 2000;
 /** How long a click or a key is watched for a navigation it may have started. */
 export const NAVIGATION_WATCH_MS = 1200;
+
 /** The longest a flow waits to be let act; the time its step has left where that is less (F388). */
 export const PERMIT_WAIT_MS = 10_000;
 
@@ -294,8 +295,7 @@ async function permitted(
   ms: number,
   stopping: AbortSignal,
 ): Promise<void> {
-  const refused = () =>
-    new FlowStepError(`${NOT_PERMITTED}Kage did not let the flow act in time`);
+  const refused = () => new FlowStepError(`${NOT_PERMITTED}Kage did not let the flow act in time`);
   if (stopping.aborted) {
     // Not asked at all: an answer would count for a flow that does not go on.
     throw refused();
