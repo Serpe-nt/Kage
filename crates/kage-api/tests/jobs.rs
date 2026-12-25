@@ -3761,9 +3761,9 @@ async fn a_flow_acts_only_while_its_job_is_held() {
     });
     let let_act = || api.lab.chromium.with(|sidecar| sidecar.permitted.len());
     assert_eq!(let_act(), 0);
-    let held = run(next).await;
+    let kept = run(next).await;
     assert_eq!(let_act(), 1);
-    for (report, acts) in [(cut.unwrap(), false), (held.unwrap(), true)] {
+    for (report, acts) in [(cut.unwrap(), false), (kept.unwrap(), true)] {
         let marked = store.requests().acted_at(report.request).await;
         assert_eq!(marked.unwrap().is_some(), acts);
         assert_eq!(report.last.unwrap().acted, acts);
