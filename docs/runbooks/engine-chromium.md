@@ -425,7 +425,8 @@ fresh profile. The counters of the sidecar container's network interface
 are read every five seconds, `tests/live/background-traffic.mjs` reports
 the bytes of the first two minutes (a browser that has just started
 fetches the most), the rate after that and what one persona-hour costs,
-and `tests/live/netlog-hosts.mjs` the host names asked for. The interface
+and `tests/live/netlog-hosts.mjs` the host names asked for. A sidecar's log,
+samples or a NetLog that cannot be read fail the check. The interface
 counts packet headers too, so a provider bills slightly less than the
 figure.
 
