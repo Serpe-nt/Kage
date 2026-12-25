@@ -292,7 +292,9 @@ describe('the tabs of a Firefox browser and its PDFs (F262)', () => {
   });
 
   it('take the time that readies the page off the print’s (F356)', async () => {
-    const { printer } = context as unknown as { printer: { print(ms?: number, askedAt?: number): Promise<Buffer> } };
+    const { printer } = context as unknown as {
+      printer: { print(ms?: number, askedAt?: number): Promise<Buffer> };
+    };
     const given: [number | undefined, number][] = [];
     printer.print = (ms, askedAt) => {
       given.push([ms, performance.now() - (askedAt ?? 0)]);

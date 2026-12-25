@@ -5770,7 +5770,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             timeout_ms: 90_000,
             actions: [...begins, ...actions],
           });
-          const report = inputReportOf(final.result?.dom_html ?? null);
+          const report = inputReportOf(final.result.dom_html ?? null);
           const keys = (type: string) =>
             report.events.filter((event) => event.type === type).map((event) => event.key);
           measured('what a page heard of a Tab that left it', {
@@ -5781,7 +5781,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           return {
             error: steps.at(-1)?.error,
-            address: final.result?.final_url,
+            address: final.result.final_url,
             focused: report.focused,
             field: report.field,
             downs: keys('keydown'),

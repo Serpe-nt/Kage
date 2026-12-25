@@ -500,7 +500,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     Promise.all(
       events.flatMap((event) =>
         event.type === 'step' && event.action === 'pdf'
-          ? [event.ok ? pages(event.capture?.pdf ?? null) : event.error]
+          ? [event.ok ? pages(event.capture?.pdf ?? null) : Promise.resolve(event.error)]
           : [],
       ),
     );
@@ -648,6 +648,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       seed: 'ab'.repeat(32),
       claimed_os: os,
       languages: ['de-DE', 'de', 'en'],
+      generator: 'camoufox-js',
     });
     await withContext(async (context) => {
       const result = await context.navigate(
@@ -1162,12 +1163,15 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     ['as it is given them', 'on-key'],
     ['once its script ended', 'on-key?then'],
     ['just after', 'on-key?later'],
-  ])('is none, where the page keeps the keys and prints itself %s (F445)', async (_what, address) => {
-    await withContext(async (context) => {
-      expect(await click(context, address, true)).toBeNull();
-      expect(context.worn).toBe(AWAITED);
-    });
-  });
+  ])(
+    'is none, where the page keeps the keys and prints itself %s (F445)',
+    async (_what, address) => {
+      await withContext(async (context) => {
+        expect(await click(context, address, true)).toBeNull();
+        expect(context.worn).toBe(AWAITED);
+      });
+    },
+  );
 
   it.each(['', 'noopener', 'noopener,width=300,height=300'])(
     'is the page’s in a flow whose page opened a tab (as "%s")',

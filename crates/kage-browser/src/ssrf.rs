@@ -1090,7 +1090,7 @@ mod tests {
             { "capture": "screenshot", "kind": "cut", "message": "the page is too tall" },
         ]))
         .unwrap();
-        assert!(!page.capture_notes.is_empty());
+        assert_eq!(page.capture_notes.len(), 1);
         page.challenge.vendors = vec!["cloudflare".to_owned()];
         page.challenge.script_hosts = vec!["scripts.lan".to_owned()];
         page.challenge.iframe_hosts = vec!["frames.lan".to_owned()];
