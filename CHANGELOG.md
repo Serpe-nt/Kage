@@ -203,8 +203,9 @@ version's date is the day, in UTC, its tag was made.
   The list of personas is as it was.
 - **A warm-up visit the sidecar refuses is no visit (F310).** It no longer
   counts as made, nor toward the site's daily count, and is tried again after
-  a visit's wait, not at every sweep. Cookies a sidecar refuses when level 1 hands them over are in the
-  log with their number and the reason, never a name or a value.
+  a visit's wait, not at every sweep. Cookies a sidecar refuses when level 1
+  hands them over are in the log with their number and the reason, never a name
+  or a value.
 - **The start and a policy reload say how many consent platforms are
   recognised (F314).** `consent_platforms` is in the log line `policies
   loaded` and in the answer of `POST /v1/admin/policies/reload`, as
@@ -774,7 +775,8 @@ version's date is the day, in UTC, its tag was made.
   address has more than 8192 characters.
 - **A site whose tab had such a long address counts as read (F414).** Nobody
   knew which site it was, so the persona could go on as that site's scout: one
-  address then asked for its sitemaps and read pages as a visitor. The words in `opened_tabs` end on the tab's origin now, as in
+  address then asked for its sitemaps and read pages as a visitor. The words in
+  `opened_tabs` end on the tab's origin now, as in
   `an address of more than 8192 characters at https://ads.example`, and the
   API's description says so (F415).
 - **In Firefox a file that breaks off ends its request soon after (F389).** A

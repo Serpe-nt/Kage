@@ -344,11 +344,12 @@ address the lookup places elsewhere. To resolve it:
 A declared entry without a country carries no persona and never reads any
 site as a person, so level 0 prefers it: a site whose plain traffic has no
 exit yet gets one of the usable plain exits (a draw seeded by the site, kept
-for the site from then on), and sitemaps at level 0 go the same way. Only when the pool has none does a site's level 0 leave by its
-scout's address (spec §25). While a site's plain exit cannot carry traffic
-its level 0 waits or is refused (`plain_exit_unavailable`), never sent from
-another address. An operator who wants level 0 at scale dedicates a few
-entries without a country to it.
+for the site from then on), and sitemaps at level 0 go the same way. Only when
+the pool has none does a site's level 0 leave by its scout's address (spec
+§25). While a site's plain exit cannot carry traffic its level 0 waits or is
+refused (`plain_exit_unavailable`), never sent from another address. An
+operator who wants level 0 at scale dedicates a few entries without a country
+to it.
 
 **Do not give a plain exit a country later; add a new entry instead.** The
 sites it served at level 0 know its address as a program's, so the persona

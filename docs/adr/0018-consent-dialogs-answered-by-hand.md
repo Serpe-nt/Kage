@@ -134,12 +134,12 @@ essential unless the site's policy says to accept.
    the tab goes on to another site while the hand is on its way to a
    control, nothing is pressed there for the site before: the persona looks
    anew, as the new site says, within the time of one answer (a read that
-   the navigation cuts ends the hand's work, as ever: F192) (owner, 2026-12-21: "Level 3 only": human
-   visits and warm-up visits answer the dialog; level 2 visits stay
-   still, as they do today, and leave it). A still visit (level 2) sends
-   no input and answers nothing; the sidecar contract refuses consent
-   options on a still visit. A flow scrolls and clicks where its steps
-   say and is not asked.
+   the navigation cuts ends the hand's work, as ever: F192) (owner, 2026-12-21:
+   "Level 3 only": human visits and warm-up visits answer the dialog; level 2
+   visits stay still, as they do today, and leave it). A still visit (level 2)
+   sends no input and answers nothing; the sidecar contract refuses consent
+   options on a still visit. A flow scrolls and clicks where its steps say and
+   is not asked.
 7. **What is reported.** The sidecar contract 1.10.0 (minor, additive)
    carries the options in `behavior.consent` and the report in the
    result's `behavior.consent`: `outcome` (`not_seen`, `answered`,
