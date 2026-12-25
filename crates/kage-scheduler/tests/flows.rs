@@ -1040,6 +1040,59 @@ async fn a_flow_that_was_not_let_act_in_time_has_not_acted() {
     lab.shut_down().await;
 }
 
+/// F388: the database went away under the write of a flow's mark, which may
+/// have arrived all the same, or under the one that takes it back. The flow was
+/// not let act, and the mark is taken back once the database answers.
+#[tokio::test]
+async fn a_flow_that_did_not_act_loses_its_mark_though_a_write_was_lost() {
+    // The write of `acted_at` that is lost, and how many there are.
+    for (lost, writes) in [(1, 2), (2, 3)] {
+        let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+        let pool = lab.store().pool().clone();
+        for statement in [
+            "CREATE SEQUENCE marks".to_owned(),
+            format!(
+                "CREATE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+                 $$ BEGIN
+                     IF nextval('marks') = {lost} THEN
+                         PERFORM pg_terminate_backend(pg_backend_pid());
+                     END IF;
+                     RETURN NULL;
+                 END $$"
+            ),
+            "CREATE TRIGGER cut BEFORE UPDATE OF acted_at ON requests
+             FOR EACH STATEMENT EXECUTE FUNCTION cut()"
+                .to_owned(),
+        ] {
+            let statement = sqlx::query(sqlx::AssertSqlSafe(statement));
+            statement.execute(&pool).await.unwrap();
+        }
+        lab.chromium.with(|sidecar| {
+            sidecar.gives_up = true;
+            sidecar.next_flows.push_back(json!({
+                "fail": { "index": 1, "error": "flow_not_permitted: Kage did not let the flow act in time" },
+            }));
+        });
+        let order = FetchOrder {
+            max_retries: Some(0),
+            ..flow(&search())
+        };
+
+        let report = lab.pipeline.fetch(order).await.unwrap();
+
+        assert_eq!(report.reason.as_deref(), Some("flow_not_permitted"));
+        assert!(!report.last.unwrap().acted, "{lost}");
+        let acted = lab.store().requests().acted_at(report.request).await;
+        assert_eq!(acted.unwrap(), None, "{lost}");
+        let written: i64 = sqlx::query_scalar("SELECT last_value FROM marks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(written, writes, "{lost}");
+        lab.shut_down().await;
+    }
+}
+
 /// F388: what the sidecar does not know is no word that the flow did nothing:
 /// one started anew has forgotten what it let act.
 #[tokio::test]

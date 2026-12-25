@@ -347,6 +347,14 @@ pub const FLOW_STEP_FAILED: &str = "flow_step_failed";
 /// holds its job. Nothing was sent, and it is tried again (F388).
 const FLOW_NOT_PERMITTED: &str = "flow_not_permitted";
 
+/// The pauses between the tries to take back the mark of a flow that did not
+/// act, where the database cannot be reached.
+const UNMARK_PAUSES: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+];
+
 /// Reads what a failed step means from its error. A `goto` that did not
 /// arrive names the navigation error the sidecar classified; everything
 /// else (a selector that is not there, an assertion, the step's own time)
@@ -2814,6 +2822,10 @@ impl PathExecutor {
             }
             Err(error) => {
                 tracing::warn!(request = %job.request, %error, "that a flow acts could not be written; it is not let");
+                // It may have been, and only the answer was lost.
+                if error.is_connection() {
+                    self.unmark(job, now).await;
+                }
                 return;
             }
         }
@@ -2829,11 +2841,28 @@ impl PathExecutor {
             }
         }
         // It had given up, and sends nothing any more.
-        match requests.unmark_acted(job.request, job.lease, now).await {
-            Ok(()) => acted.store(false, Ordering::Relaxed),
-            Err(error) => {
+        if self.unmark(job, now).await {
+            acted.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Takes back the mark this run set at `at` for a flow that was not let
+    /// act, and says whether it is gone. A mark that stays only ends a flow
+    /// that could have been run again.
+    async fn unmark(&self, job: &AttemptJob, at: DateTime<Utc>) -> bool {
+        let requests = self.manager.store().requests();
+        let mut pauses = UNMARK_PAUSES.iter();
+        loop {
+            let error = match requests.unmark_acted(job.request, job.lease, at).await {
+                Ok(()) => return true,
+                Err(error) => error,
+            };
+            let again = error.is_connection() && !error.is_closed();
+            let Some(pause) = pauses.next().filter(|_| again) else {
                 tracing::warn!(request = %job.request, %error, "a flow that did not act stays marked as one that did");
-            }
+                return false;
+            };
+            tokio::time::sleep(*pause).await;
         }
     }
 
