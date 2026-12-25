@@ -1,2 +1,2 @@
-# round 1: five tries, to see that the bench and the form hold
-046 048 050 051 056
+# rounds 1 and 2: the store, two servers, and three findings in the scheduler
+046 048 050 051 056 086 087 088
