@@ -71,10 +71,11 @@ Whoever runs Kage answers for how it is used.
 - **Do no harm.** No overloading sites, evading bans placed on you for abuse,
   fraud, harassment or surveillance.
 
-Background: D10, D13, D50 and D64 in [docs/00-decisions.md](docs/00-decisions.md),
-[ADR 0006](docs/adr/0006-no-solvers-no-direct-mode.md), and
-[ADR 0012](docs/adr/0012-camouflage-levels-and-egress.md), which replaced
-0006's never-direct rule with the operator's choice of one egress.
+Background: D10, D13, D50 and D64 in
+[docs/00-decisions.md](docs/00-decisions.md), [ADR
+0006](docs/adr/0006-no-solvers-no-direct-mode.md), and [ADR
+0012](docs/adr/0012-camouflage-levels-and-egress.md), which replaced 0006's
+never-direct rule with the operator's choice of one egress.
 
 ## Quick start
 

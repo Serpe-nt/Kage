@@ -182,8 +182,9 @@ with three differences:
   set, else from `personas.mix`.
 - **They share one address**, the host's. A site sees every host persona
   and every level-0 request from it; a lone host persona also asks a site
-  for its sitemaps itself, in a crawl that wants them. What that costs and how `min_level` guards
-  against it is in [levels-and-egress.md](levels-and-egress.md#the-hosts-own-connection-egressmode-direct).
+  for its sitemaps itself, in a crawl that wants them. What that costs and how
+  `min_level` guards against it is in
+  [levels-and-egress.md](levels-and-egress.md#the-hosts-own-connection-egressmode-direct).
 
 The pool's personas are not scheduled under `direct` and wait; the host
 personas are retired, with their rows, at the first start under
