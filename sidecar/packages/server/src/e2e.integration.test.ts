@@ -17,6 +17,7 @@ import {
   PageResultSchema,
   SelftestResponseSchema,
   TOKEN_HEADER,
+  type FlowEvent,
   type NavigateRequest,
   type OpenContextRequest,
 } from '@kage/contract';
@@ -290,12 +291,33 @@ describe('the sidecar through its HTTP contract', () => {
     });
     expect(flow.status).toBe(200);
     expect(flow.headers.get('content-type')).toBe('application/x-ndjson; charset=utf-8');
-    const events = (await flow.text())
-      .trimEnd()
-      .split('\n')
-      .map((line) => FlowEventSchema.parse(JSON.parse(line)));
+    const events: FlowEvent[] = [];
+    const reader = flow.body?.pipeThrough(new TextDecoderStream()).getReader();
+    let unread = '';
+    for (let part = await reader?.read(); part?.done === false; part = await reader?.read()) {
+      const lines = (unread + part.value).split('\n');
+      unread = lines.pop() ?? '';
+      for (const line of lines) {
+        const event = FlowEventSchema.parse(JSON.parse(line));
+        if (event.type !== 'acts') {
+          events.push(event);
+          continue;
+        }
+        // Before the click: it waits to be let act (F388).
+        expect(event.index).toBe(1);
+        const { permit } = event;
+        const answer = await call('POST', `/v1/contexts/${id}/flow/permit`, { permit });
+        expect(answer.json).toEqual({ taken: true });
+      }
+    }
+    expect(unread).toBe('');
     expect(
-      events.map((event) => (event.type === 'step' ? [event.action, event.ok] : event.ok)),
+      events.map((event) => {
+        if (event.type === 'step') {
+          return [event.action, event.ok];
+        }
+        return event.type === 'final' && event.ok;
+      }),
     ).toEqual([['goto', true], ['click', true], ['wait_for', true], ['assert', true], true]);
     const final = events.at(-1);
     expect(final?.type === 'final' && final.result.final_url).toMatch(/\/listing\?page=2$/);
