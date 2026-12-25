@@ -2243,12 +2243,14 @@ context on (owner decision, 2026-12-19).
 Camoufox runs with the focus its own (`focusmanager.testmode` off, which
 the build and Playwright turn on): with it on, Firefox never gave its
 input method the focus and composed no dead key (the review of #115).
-The engine also gives its window the display's keyboard focus when it
-starts, as a window manager gives a window that opens; on the measured
-build Firefox composed with the preference off alone, and one earlier
-trial did not, so both stay. The context knows the window of its open
-tab: at the launch it is the one shown, and Juggler opens each fresh tab
-as a window of its own, which is the one shown since it was asked for
+That alone is not enough: the display says that it has a desktop, so
+Firefox leaves the focus of its windows to one, and a window that has it
+only some time after it was shown composes no dead key either (measured).
+The engine therefore watches the display from before the browser starts and
+gives every window the keyboard focus as it is shown, the browser's first
+one too, as a window manager does. The context knows the window of its
+open tab: at the launch it is the one shown, and Juggler opens each fresh
+tab as a window of its own, which is the one shown since it was asked for
 (of the window before's size, where a page opened another meanwhile).
 That window, not the largest, is raised and given the focus again after
 every fresh tab, whenever a tab or window a page opened closes, and as
@@ -2259,11 +2261,11 @@ at its own size stays open behind the page (F271, F281). Where the open
 tab's window went, the largest shown takes its place, and it is logged.
 A window that opens has the display's focus as it is shown, and the open
 tab's window has it again where one goes and no window has the focus: the
-context watches the windows of its display until it closes. Menus, lists,
-permission prompts and windows that ask for no focus take none, as under a
-window manager. A dialog of the browser's own does, and a flow's page that
-lost the focus to one (a colour to choose) is put in front again, once no
-tab was reported for 1.5 s. While a modal one (a file to choose) is open,
+display is watched until the context closes, or until the browser failed to
+start. Menus, lists, permission prompts and windows that ask for no focus
+take none, as under a window manager. A dialog of the browser's own does,
+and a flow's page that lost the focus to one (a colour to choose) is put in
+front again, once no tab was reported for 1.5 s. While a modal one (a file to choose) is open,
 the page's window has no focus, as in a stock Firefox, and no window has
 the keys. The persona closes that one by hand and chooses no file: after a
 look at it, as long as at an empty tab (§10.5), it is given the keys for an

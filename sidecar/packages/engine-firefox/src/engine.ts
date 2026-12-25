@@ -292,6 +292,14 @@ export class FirefoxEngine implements Engine {
         layout: plan.layout,
       }));
       checkBodies(driverResponses());
+      // The display says that it has a desktop, so Firefox relies on one to
+      // give its windows the keyboard focus, and no longer takes the window
+      // under the pointer for the one that has it. One that had it only
+      // some time after it was shown never told its input method, which then
+      // composed no dead key: every window has it as it is shown, the
+      // browser's first one too.
+      windows = new WindowFocus(display.name, this.options.log);
+      await windows.watch();
       browser = await firefox.launchPersistentContext(paths.userData, {
         executablePath: CAMOUFOX_WRAPPER,
         headless: false,
@@ -342,16 +350,10 @@ export class FirefoxEngine implements Engine {
         return tab;
       };
       const page = await inTime(first(browser), OPEN_LIMIT_MS, 'it did not open its first tab');
-      // No window manager gives the window the keyboard focus: the engine
-      // does, as one does to a window that opens. Firefox composes dead
-      // keys once `focusmanager.testmode` is off (`basePreferences`); the
-      // measured build did so without this too, one earlier trial did not.
-      // At its best: a window that went, or none shown, never fails the launch.
       // The window is the open tab's from now on: the context raises it and
       // gives it the focus again as a window manager would (F271, F281).
-      windows = new WindowFocus(display.name, this.options.log);
+      // At its best: a window that went, or none shown, never fails the launch.
       await windows.activate(2000);
-      await windows.watch();
       const applied: AppliedIdentity = {
         claimed_os: document.claimed_os,
         user_agent: document.user_agent,

@@ -11,6 +11,7 @@ import {
   FingerprintDocumentSchema,
   MESSAGE_LIMITS,
   SeededRandom,
+  WindowFocus,
   checkBodies,
   silentLog,
   type FingerprintDocument,
@@ -1270,6 +1271,50 @@ describe('the engine before it launches anything', () => {
     } finally {
       body.mockRestore();
       launch.mockRestore();
+    }
+  });
+
+  it('watches the windows of the display before the browser starts, and no more where it does not start', async () => {
+    const did: string[] = [];
+    const watch = vi.spyOn(WindowFocus.prototype, 'watch').mockImplementation(() => {
+      did.push('watch');
+      return Promise.resolve();
+    });
+    const end = vi.spyOn(WindowFocus.prototype, 'end').mockImplementation(() => {
+      did.push('end');
+    });
+    const launch = vi.spyOn(firefox, 'launchPersistentContext').mockImplementation(() => {
+      did.push('launch');
+      return Promise.reject(new Error('no browser in this test'));
+    });
+    const engine = new FirefoxEngine(
+      {
+        personasDir: await mkdtemp(path.join(tmpdir(), 'kage-firefox-watch-')),
+        gl: 'llvmpipe',
+        selftestPages: [],
+        log: silentLog,
+      },
+      host,
+    );
+    const stop = () => {
+      did.push('stop');
+      return Promise.resolve();
+    };
+    Object.assign(engine, {
+      displays: {
+        start: () => Promise.resolve({ number: 99, display: { name: ':99', stop } }),
+        release: () => undefined,
+      },
+    });
+    try {
+      await expect(engine.openContext(request(generate('windows')))).rejects.toMatchObject({
+        code: 'browser_launch_failed',
+      });
+      expect(did).toEqual(['watch', 'launch', 'end', 'stop']);
+    } finally {
+      launch.mockRestore();
+      end.mockRestore();
+      watch.mockRestore();
     }
   });
 
