@@ -15,6 +15,13 @@ pub enum StoreError {
     /// A migration could not be applied.
     #[error("migration error: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    /// The database is of a release before 3.0.0. Nothing in it was changed.
+    #[error(
+        "the database is of a release before 3.0.0, which this one does not take over, and \
+         nothing in it was changed: start with an empty database (docs/runbooks/fetching.md, \
+         \"Upgrading from 2.x\")"
+    )]
+    OlderRelease,
     /// A stored value does not parse back into its type. The schema's CHECK
     /// constraints make this unreachable for data written by this version.
     #[error("stored value in {table}.{column} is invalid: {reason}")]
@@ -79,8 +86,8 @@ impl From<sqlx::Error> for StoreError {
     }
 }
 
-/// The unique constraints of a request's record (migration 0004): the
-/// request's id, an attempt's number, the request's one result.
+/// The unique constraints of a request's record: the request's id, an
+/// attempt's number, the request's one result.
 const RECORD_CONSTRAINTS: [&str; 3] = [
     "requests_pkey",
     "attempts_request_id_n_key",

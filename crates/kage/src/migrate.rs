@@ -3,7 +3,7 @@
 
 use anyhow::{Context, bail};
 use kage_core::config::Config;
-use kage_store::{MigrationStatus, Store};
+use kage_store::{MigrationStatus, Store, StoreError};
 
 /// Applies every pending migration. Running it again changes nothing.
 pub(crate) async fn run(config: &Config) -> anyhow::Result<()> {
@@ -50,6 +50,9 @@ pub(crate) async fn connect(config: &Config) -> anyhow::Result<Store> {
 pub(crate) fn ensure_clean(status: &MigrationStatus) -> anyhow::Result<()> {
     if status.is_clean() {
         return Ok(());
+    }
+    if status.is_of_an_older_release() {
+        return Err(StoreError::OlderRelease.into());
     }
     let mut problems = Vec::new();
     let pending = status.pending();
@@ -107,6 +110,19 @@ mod tests {
             ))
             .is_ok()
         );
+    }
+
+    /// Not "migrated by a newer version", and no advice to run `migrate`.
+    #[test]
+    fn a_database_of_before_3_0_is_to_be_started_anew() {
+        let old: Vec<i64> = (1..=24).collect();
+        let refused = ensure_clean(&status(&[(37, false, None)], &old))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("before 3.0.0"), "{refused}");
+        assert!(refused.contains("an empty database"), "{refused}");
+        assert!(!refused.contains("newer version"), "{refused}");
+        assert!(!refused.contains("kage migrate"), "{refused}");
     }
 
     #[test]
