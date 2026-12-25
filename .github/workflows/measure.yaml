@@ -1,0 +1,92 @@
+name: measure
+
+# Compiles, lints and tests the client as the pull request has it. This branch
+# only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-http2-weight]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: level 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      - uses: ./.github/actions/setup-node
+      # Each of these says its own, whatever the one before it said.
+      - run: just fmt-check-rust
+      - if: ${{ !cancelled() }}
+        run: just lint-rust
+      - name: Test the client
+        if: ${{ !cancelled() }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo test --package kage-http --all-features --locked --no-fail-fast
+      - name: The new tests fail without what they are about
+        if: ${{ !cancelled() }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: |
+          red() {
+            if git diff --quiet; then echo "::error::nothing changed for $1"; exit 1; fi
+            if cargo test --package kage-http --all-features --locked "${@:2}" "$1" > out.txt 2>&1; then
+              echo "::error::still passes: $1"; exit 1
+            fi
+            grep -A2 'assertion .left == right. failed' out.txt
+            git checkout -- crates
+          }
+          sed -i 's/self.weigh(&mut request, kind, markup);/self.weigh(\&mut request, kind, Markup::default());/' \
+            crates/kage-http/src/fetch.rs
+          red an_asset_has_the_weight_its_markup_gives_it --test frames
+          sed -i '/self.weigh(&mut request, kind, Markup::default());/d' crates/kage-http/src/fetch.rs
+          red a_preflight_has_the_weight_of_its_request --test frames
+          sed -i 's/_ => Some(21),/_ => Some(41),/' crates/kage-http/src/headers.rs
+          red a_script_and_its_preflight_have_the_captured_weight --lib
+      # A function no test calls: its mutants are built in copies of the tree.
+      - name: The mutants of a changed line are built with the patched crates
+        if: ${{ !cancelled() }}
+        run: |
+          printf '\n/// Measured.\npub fn measured(value: u32) -> bool {\n    value > 1\n}\n' \
+            >> crates/kage-core/src/seed.rs
+          git -c user.name=measure -c user.email=measure@localhost commit -qam measured
+          KAGE_BASE_REF=HEAD~1 just mutants-diff
+          git diff --exit-code -- .cargo
+  sidecar:
+    name: sidecar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-just
+      - uses: ./.github/actions/setup-node
+      - run: just lint-node
