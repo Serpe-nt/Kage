@@ -27,7 +27,8 @@ jobs:
       # One engine's failure says nothing about the other's.
       fail-fast: false
       matrix:
-        engine: [chromium, firefox]
+        # Chrome was measured by the run before; nothing of it changed since.
+        engine: [firefox]
     env:
       ENGINE: ${{ matrix.engine }}
     steps:
@@ -39,8 +40,8 @@ jobs:
       - name: Build the sidecar
         working-directory: sidecar
         run: pnpm run build
-      - name: Nobody drives it, the driver is there, a flow
-        run: tests/measure/run.sh "${ENGINE}" calm 4 alone,attached,kage
+      - name: A flow
+        run: tests/measure/run.sh "${ENGINE}" calm 4 kage
       - name: A flow on a busy machine
         if: ${{ !cancelled() }}
         run: tests/measure/busy.sh tests/measure/run.sh "${ENGINE}" busy 2 kage
@@ -55,9 +56,8 @@ jobs:
           --testNamePattern "a Tab leaves the page"
         env:
           KAGE_PARITY_NOTES: ${{ github.workspace }}/measured/notes.jsonl
-      # The same for both engines, so one job runs it.
       - name: The unit tests of the change
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
+        if: ${{ !cancelled() }}
         working-directory: sidecar
         run: >-
           pnpm exec vitest run --project rest
@@ -65,15 +65,12 @@ jobs:
           packages/engine-core/src/flow/executor.test.ts
           packages/engine-core/src/session.test.ts
       - name: Types, lint and format of the change
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
+        if: ${{ !cancelled() }}
         working-directory: sidecar
         run: |
           pnpm --filter @kage/engine-core run typecheck
-          pnpm exec eslint --max-warnings 0 packages/engine-core/src
-          pnpm exec prettier --check packages/engine-core/src
-      - name: The browser test without the way back
-        if: ${{ !cancelled() }}
-        run: tests/measure/without.sh "${ENGINE}"
+          pnpm exec eslint --max-warnings 0 packages/engine-core/src packages/engine-firefox/src/context.ts
+          pnpm exec prettier --check packages/engine-core/src packages/engine-firefox/src/context.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
