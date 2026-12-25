@@ -6,24 +6,31 @@
  * condition. Of each request: its headers in their order, the priority of its
  * HTTP/2 frame, its connection, and its place among the others.
  *
- *   node dist/testing/capture-assets-bin.js --out <file>
+ *   node dist/testing/capture-assets-bin.js --out <file> [--client <program>]
+ *
+ * With `--client`, `<program>` visits the pages in the browser's place: it
+ * is started once a round with the proxy's address and the authority's file,
+ * and answers each address it reads with the same line once it is done.
  *
  * `scripts/capture-browser-assets.sh` calls it. The sites are servers of this
  * process on loopback, reached through the test proxy that relays nothing
  * else.
  */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import http2, { type Http2ServerRequest, type Http2ServerResponse } from 'node:http2';
 import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import tls from 'node:tls';
 
-import { startTestProxy } from '@kage/engine-core/testing';
+import { startTestProxy, type TestProxy } from '@kage/engine-core/testing';
 
-import { captureBrowser, certificate } from './capture-site.js';
+import { captureBrowser, certificate, type CaptureBrowser } from './capture-site.js';
 
 type Line = readonly [string, string];
 
@@ -364,8 +371,34 @@ function answer(
   });
 }
 
-const outFile = process.argv[process.argv.indexOf('--out') + 1];
-if (!process.argv.includes('--out') || outFile === undefined) {
+/** `program` in the browser's place. */
+const clientOf = (program: string, ca: string, through: TestProxy): CaptureBrowser => ({
+  async session(visits) {
+    const address = new URL(through.server);
+    address.username = through.username;
+    address.password = through.password;
+    const child = spawn(program, [address.href, ca], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const ended = once(child, 'exit');
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    await visits(async (url) => {
+      child.stdin.write(`${url}\n`);
+      const line = await lines.next();
+      if (line.value !== url) {
+        throw new Error(`${url}: the client ended or said something else`);
+      }
+    });
+    child.stdin.end();
+    await ended;
+  },
+  version: () => path.basename(program),
+  close: () => Promise.resolve(),
+});
+
+const option = (name: string): string | undefined =>
+  process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined;
+const outFile = option('--out');
+const client = option('--client');
+if (outFile === undefined) {
   throw new Error('missing --out');
 }
 const hostOf = (origin: string): string => new URL(origin).hostname;
@@ -431,7 +464,8 @@ try {
     rounds.push(seen);
     const home = path.join(root, `round-${String(round)}`);
     mkdirSync(home);
-    const browser = await captureBrowser(home, ca, proxy);
+    const browser =
+      client === undefined ? await captureBrowser(home, ca, proxy) : clientOf(client, ca, proxy);
     try {
       await browser.session(async (open) => {
         // Never the same address twice in a row: that would be a reload.
@@ -535,7 +569,7 @@ const visits = (rounds[0] ?? []).map(({ site, page, again }, index) => {
  }`;
 });
 const head = JSON.stringify({
-  engine: 'firefox',
+  engine: client === undefined ? 'firefox' : 'kage',
   browser_version: version,
   recorded: new Date().toISOString().slice(0, 10),
   os: 'windows',
