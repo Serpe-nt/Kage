@@ -1,0 +1,13 @@
+[package]
+name = "trial-zones"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Kage's pins of today, and the ones that take their place.
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+chrono-tz = { version = "=0.10.4" }
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
+jiff-tzdb = { version = "=1.0.0" }
+serde_json = "1"

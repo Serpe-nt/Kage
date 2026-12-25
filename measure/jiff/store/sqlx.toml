@@ -1,0 +1,4 @@
+# What the macros take for a moment and for a day.
+[macros.type-overrides]
+'TIMESTAMPTZ' = "::jiff_sqlx::Timestamp"
+'DATE' = "::jiff_sqlx::Date"

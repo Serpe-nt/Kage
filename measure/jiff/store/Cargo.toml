@@ -1,0 +1,26 @@
+[package]
+name = "trial-store"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+# Each must not compile: what the macros refuse.
+bare-parameter = []
+bare-nullable = []
+
+[dependencies]
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
+jiff-sqlx = { version = "=1.0.0", default-features = false, features = ["postgres"] }
+# Kage's own features without `chrono`, and `sqlx-toml`.
+sqlx = { version = "=0.9.1", default-features = false, features = [
+    "postgres",
+    "runtime-tokio",
+    "tls-rustls-ring-webpki",
+    "uuid",
+    "json",
+    "migrate",
+    "macros",
+    "sqlx-toml",
+] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

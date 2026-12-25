@@ -1,0 +1,5 @@
+# The trial of ADR 0028, never merged. A workspace of its own: Kage's is not
+# touched.
+[workspace]
+members = ["store", "zones"]
+resolver = "3"

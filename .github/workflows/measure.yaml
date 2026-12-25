@@ -1,0 +1,86 @@
+name: measure
+
+# The trial of ADR 0028 (jiff in place of chrono), never merged.
+
+on:
+  push:
+    branches: [claude/measure-jiff]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-jiff
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  store:
+    name: jiff through sqlx
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just setup-sqlx
+      - name: Parameters, columns, arrays and what is refused
+        env:
+          CARGO_TERM_COLOR: never
+        run: bash measure/jiff/store.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: store
+          path: |
+            measure-out/
+            measure/jiff/Cargo.lock
+            measure/jiff/.sqlx/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  zones:
+    name: every time zone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+        with:
+          build-deps: "false"
+      - name: chrono-tz against jiff, 2026 to 2028
+        working-directory: measure/jiff
+        run: cargo run --release --package trial-zones
+
+  graph:
+    name: what leaves the graph
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+        with:
+          build-deps: "false"
+      - name: Kage's manifests with jiff, resolved and checked
+        env:
+          CARGO_TERM_COLOR: never
+        run: bash measure/jiff/graph.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: graph
+          path: measure-out/
+          if-no-files-found: ignore
+          retention-days: 7
