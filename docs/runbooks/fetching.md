@@ -129,10 +129,10 @@ flow that was not let act in time, there too),
 `answer_too_large` (a browser captured more than the 128 MiB Kage reads of
 it: not tried again, `docs/runbooks/api.md` says what to ask for less of),
 `timeout`, and `interrupted`. `redirect_scout` spends no retry, and is not
-the trial of a half-open breaker: the site's answer, a redirect, says nothing of its
-health. A `POST` stopped so is never sent again: it ends with
-that reason, and its caller sends it. `proxy_failed`
-counts nothing against the site: no pause after server errors, no
+the trial of a half-open breaker: the site's answer, a redirect, says nothing
+of its health. A `POST` stopped so is never sent again: it ends with that
+reason, and its caller sends it. `proxy_failed` counts nothing against the
+site: no pause after server errors, no
 breaker. A browser reports a plain `http://` page whose proxy is down as
 if the site did not answer (`navigation_failed`); the forwarder knows
 better, and such an attempt is `proxy_failed` too (F108). Only a proxy
@@ -186,11 +186,11 @@ it takes a persona to a page of a site whose scout that
 persona is, in a flow too, the persona has read the site and is its scout
 no more: the scheduler logs it at `warn` ("a redirect led a site's
 scout to one of its pages"), with the site and the persona, and the
-site gets another scout when it needs one. Where the site's level 0 traffic leaves
-by its scout's proxy (spec §25), it leaves by the new one's from then on.
-A few such lines are the web as it is; many for one site mean that its
-pages redirect to another site of the same owner, which then wants a
-policy of its own.
+site gets another scout when it needs one. Where the site's level 0 traffic
+leaves by its scout's proxy (spec §25), it leaves by the new one's from then
+on. A few such lines are the web as it is; many for one site mean that its
+pages redirect to another site of the same owner, which then wants a policy of
+its own.
 
 What a browser's page went through is the list of its tab's documents
 (`documents` of the sidecar's page result): each
@@ -260,8 +260,9 @@ while one is open and no time when none is.
   nothing: its pages are fetched again when `jobs.lease` (1 min) has run
   out, and nothing says they had been asked for. A flow starts again at its
   first step, unless it had acted: that was written down before it did, and
-  it ends with `flow_acted`. A job this happens to five times with none of its items ended in
-  between is ended as `worker_lost` ([api.md](api.md), "A job that waits").
+  it ends with `flow_acted`. A job this happens to five times with none of its
+  items ended in between is ended as `worker_lost` ([api.md](api.md), "A job
+  that waits").
 
 The log says what happened: `the server stops: the pages that are being
 read are finished first` with their number, and a warning with the number
@@ -620,9 +621,10 @@ how many platforms it names. An emptied file (nothing, comments alone or
 start it is taken and recognises nothing; `{}` clears the recognisers. A
 directory without the file recognises no
 dialog and raises no alert, also when the file is deleted while Kage
-runs; to turn answers off, set `consent: leave` under `defaults`. A policy directory of
-your own that was made before 2.2 has no such file: copy the shipped one
-into it. Dialogs inside frames and in closed shadow roots are not seen.
+runs; to turn answers off, set `consent: leave` under `defaults`. A policy
+directory of your own that was made before 2.2 has no such file: copy the
+shipped one into it. Dialogs inside frames and in closed shadow roots are not
+seen.
 
 ## The forwarder
 

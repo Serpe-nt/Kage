@@ -388,9 +388,8 @@ pub struct BehaviorDone {
     #[serde(default)]
     pub notches: Option<u64>,
     /// What the persona saw of a consent dialog and answered (F89); `None`
-    /// where nothing was asked of it (the policy of the page's site said `leave`, no
-    /// recogniser was configured, the visit was still, a flow) and for a
-    /// result of before 2.2.
+    /// where nothing was asked of it (the policy of the page's site said
+    /// `leave`, no recogniser was configured, the visit was still, a flow).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<ConsentDone>,
 }

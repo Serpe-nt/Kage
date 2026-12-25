@@ -185,22 +185,21 @@ refusals by code (`scope_missing` included, counted where the handler asks
 for the scope, F182), the scheduler's refusals by reason (those the
 pipeline makes before the scheduler is asked, `plain_exit_unavailable`,
 `session_persona_conflict` and `shutting_down` included, F67), the bytes by
-direction and exit, the cache by result, the replacements by reason, and the sidecars' own
-counters by result and reason (F150). So the first event of each
-is a change from zero, which `increase()` sees (F110). `kage_scheduler_refusals_total`
-counts a caller's request once, with the reason of the first refusal it
-met, whoever made it; a job's page that waits and is put off again is not
-counted again, and a scout's own request for a sitemap is not
-counted at all (the review of #123). A counter with a
-label that arrives with the event is still born with it: `kage_requests_total`
-and `kage_attempts_total` carry a domain, `kage_api_requests_total` a
-status, `kage_consent_dialogs_total` the platform of the dialog a page
-showed. The block-rate alert and the block panels therefore read the
-counter against its value an hour earlier,
-`clamp_min(counter - (counter offset 1h or counter * 0), 0)`, which counts
-the first block too and counts a restart's reset as zero; a query of your
-own over those four families should do the same where one event matters.
-A counter that exists from zero is reset by a restart like any other.
+direction and exit, the cache by result, the replacements by reason, and the
+sidecars' own counters by result and reason (F150). So the first event of each
+is a change from zero, which `increase()` sees (F110).
+`kage_scheduler_refusals_total` counts a caller's request once, with the reason
+of the first refusal it met, whoever made it; a job's page that waits and is
+put off again is not counted again, and a scout's own request for a sitemap is
+not counted at all (the review of #123). A counter with a label that arrives
+with the event is still born with it: `kage_requests_total` and
+`kage_attempts_total` carry a domain, `kage_api_requests_total` a status,
+`kage_consent_dialogs_total` the platform of the dialog a page showed. The
+block-rate alert and the block panels therefore read the counter against its
+value an hour earlier, `clamp_min(counter - (counter offset 1h or counter * 0),
+0)`, which counts the first block too and counts a restart's reset as zero; a
+query of your own over those four families should do the same where one event
+matters. A counter that exists from zero is reset by a restart like any other.
 
 The `domain` label has at most `server.metrics_max_domains` (500) values
 of its own: the domains the policy files name, labelled first at the

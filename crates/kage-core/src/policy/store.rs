@@ -175,7 +175,7 @@ impl PolicySet {
 
     /// Reads and validates the files in `dir`: the three required ones,
     /// and `consent-dialogs.yaml` where it is there. A directory without it
-    /// (one an operator kept from before 2.2) recognises no consent dialog.
+    /// recognises no consent dialog.
     ///
     /// # Errors
     ///
@@ -837,7 +837,7 @@ rules:
     }
 
     /// F89: the consent dialogs are a policy file of their own, which a
-    /// directory of before 2.2 does not have.
+    /// directory may do without.
     #[test]
     fn the_consent_dialogs_are_optional_and_reloaded_with_the_rest() {
         let dir = policy_dir();
