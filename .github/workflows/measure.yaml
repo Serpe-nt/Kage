@@ -1,0 +1,158 @@
+name: measure
+
+# Never merged. What the machine that wrote these commits did not run: the
+# sidecar's whole suite, each part in a job of its own, the lint and the
+# formatter, and the tests of the change once with the sources before it.
+# Kage's own pages on the runner itself, no site.
+
+on:
+  push:
+    branches: [claude/measure-body-limit-3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-body-limit-3
+  cancel-in-progress: true
+
+env:
+  # main, below the change.
+  BEFORE: 1747944a1ac21b483fc438fb0b2ea49bd5ede7c9
+
+jobs:
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Types and lint
+        run: just lint-node
+      - name: Formatting
+        if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - name: The sidecar's committed OpenAPI document is current
+        if: ${{ !cancelled() }}
+        run: just contract-check
+      - name: The API test client
+        if: ${{ !cancelled() }}
+        run: just test-api-client
+      - name: The README's figures say what the repository says
+        if: ${{ !cancelled() }}
+        run: just lint-docs
+      - name: What the formatter would change
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p measured
+          (cd sidecar && pnpm run format)
+          git diff -- sidecar > measured/format.patch
+          git diff --stat -- sidecar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: format
+          path: measured/
+          if-no-files-found: ignore
+
+  # The API's document was put together by hand: what its generator makes of it.
+  documents:
+    name: the API's documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - name: Generate the documents again
+        if: ${{ !cancelled() }}
+        run: just openapi
+      - name: They are as committed
+        run: |
+          mkdir -p measured
+          git diff > measured/openapi.patch
+          git diff --exit-code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: openapi
+          path: measured/
+          if-no-files-found: ignore
+
+  suite:
+    name: node ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - rest
+          - print
+          - parity-firefox-1
+          - parity-firefox-2
+          - parity-firefox-3
+          - parity-chromium-1
+          - parity-chromium-2
+          - parity-chromium-3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just test-node-part ${{ matrix.part }}
+        env:
+          KAGE_PARITY_NOTES: ${{ runner.temp }}/parity-notes.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: node-part-${{ matrix.part }}
+          path: sidecar/parts/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  coverage:
+    name: node coverage
+    needs: suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-part-*
+          merge-multiple: true
+          path: sidecar/parts/
+      - run: just cov-node-merge
+
+  without:
+    name: the tests without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/without.sh "${BEFORE}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: without
+          path: measured/
+          if-no-files-found: ignore
