@@ -257,6 +257,29 @@ async fn a_page_that_is_given_up_after_a_restart_was_read_all_the_same() {
     world.shut_down().await;
 }
 
+/// F492: a sitemap whose request is given up was a scout's to ask for, who
+/// read no page of the site it led to: nothing is counted, and it scouts on.
+#[tokio::test(start_paused = true)]
+async fn a_sitemap_that_is_given_up_costs_no_scout_its_role() {
+    let attempt = stored().await;
+    let mut world = world(1).await;
+    let lease = Lease::new(JobId::new(), uuid::Uuid::now_v7());
+    let sitemap = FetchOrder {
+        scout: true,
+        ..order(Level::Human)
+    };
+    let request = RequestId::new();
+    let ended = world
+        .pipeline
+        .abandon(request, sitemap, vec![attempt], "interrupted", lease)
+        .await
+        .unwrap();
+    assert_eq!(ended.reason.as_deref(), Some("interrupted"));
+    assert_eq!(world.backend.scout_of(OTHER), Some(id(0)));
+    assert_eq!(counted(&world), 0);
+    world.shut_down().await;
+}
+
 /// An address that was not asked for, or did not answer, was not read: the
 /// scout keeps its role.
 #[tokio::test(start_paused = true)]
