@@ -1,7 +1,7 @@
 # Consent dialogs (spec §10.4, §17; F89, ADR 0018, D56). Reloaded when this
 # file changes, like the other policy files; an invalid file keeps the last
 # good policy and raises an alert. A directory without this file recognises
-# no dialog, as before 2.2.
+# no dialog.
 #
 # A persona at level 3, and on a warm-up visit, looks for a consent dialog
 # in view before its first scroll, between two turns of the wheel until it

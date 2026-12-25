@@ -64,7 +64,7 @@ string_enum! {
         Reject => "reject",
         /// Accept everything.
         Accept => "accept",
-        /// Look for no dialog and answer none, as before 2.2.
+        /// Look for no dialog and answer none.
         Leave => "leave",
     }
 }
