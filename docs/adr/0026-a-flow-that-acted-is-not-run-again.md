@@ -3,8 +3,8 @@
 Status: accepted (2026-12-24). The owner chose on 2026-12-24: "Never repeat
 after a click": "Once the job has clicked or typed something, it ends with a
 clear reason, and you decide whether to run it again. Jobs that have only
-opened or read pages are still repeated automatically." It is decision D63, amends
-D42 and changes [spec §10.5 and §16.6](../01-spec.md).
+opened or read pages are still repeated automatically." It is decision D63,
+amends D42 and changes [spec §10.5 and §16.6](../01-spec.md).
 
 ## Context
 

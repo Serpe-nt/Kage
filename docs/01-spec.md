@@ -17,8 +17,7 @@ Defaults in tables are configuration defaults, not hard-coded constants.
 owner's projects while presenting, to the target site, the same signals a
 real human on a real household connection would present.
 
-Since 2.0 (§25, ADR 0012) the caller says on every request how much of
-that it wants, by a **camouflage level** from 0 (a plain HTTP client, no
+The caller says on every request how much of that it wants (§25, ADR 0012), by a **camouflage level** from 0 (a plain HTTP client, no
 persona) to 3 (everything below), and the operator says whether the
 traffic leaves through the proxy pool or the host's own connection
 (`egress.mode`). The goals below describe level 3 under `egress: proxies`;
@@ -333,16 +332,16 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    so that twenty proxies get 8, 9 and 3 give or take one (two at the
    most, in fewer than one pool in a hundred) and no country is all one
    browser. A chromium persona claims the system its Chrome runs on, Linux
-   (ADR 0009); a mix that names chromium on another one is refused. A firefox persona claims Windows or macOS: M5 measured
-   Camoufox under the same worker-inclusive coherence bar and both pass
-   (§6.2), and the Camoufox 156 milestone measured both again on the 156
-   build. The default mix is: chromium on linux 40%, firefox on windows
-   45%, firefox on macos 15%. Firefox on linux stays possible by
-   configuration but is not in the default: its fonts are Tor Browser's
-   bundle, not a Linux desktop's (`docs/runbooks/engine-firefox.md`).
-   The mix is configuration, and `kage persona list` reports the actual
-   pool distribution. A coherent Chrome-on-Windows persona would need a real
-   Windows machine. Kage runs in containers and has none (risk R3).
+   (ADR 0009); a mix that names chromium on another one is refused. A firefox
+   persona claims Windows or macOS: M5 measured Camoufox under the same
+   worker-inclusive coherence bar and both pass (§6.2), and the Camoufox 156
+   milestone measured both again on the 156 build. The default mix is: chromium
+   on linux 40%, firefox on windows 45%, firefox on macos 15%. Firefox on linux
+   stays possible by configuration but is not in the default: its fonts are Tor
+   Browser's bundle, not a Linux desktop's (`docs/runbooks/engine-firefox.md`).
+   The mix is configuration, and `kage persona list` reports the actual pool
+   distribution. A coherent Chrome-on-Windows persona would need a real Windows
+   machine. Kage runs in containers and has none (risk R3).
 3. **Fingerprint.** Kage draws a screen class from a seeded table per
    engine and system (`kage_core::persona::screen`, version in
    `tables_version`) and asks for it by exact bounds: the generators' own
@@ -369,21 +368,22 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    profile of the same major, where that is wreq-util's newest of the
    browser family; older profiles are not offered. A major newer than it
    is served by a profile Kage builds itself (ADR 0017, D55), but only
-   once that major is in the verified-majors table. Such a profile is a wreq-util profile of the same family (its base) with what
-   the capture of the real browser against the fingerprint echo (§9)
-   showed to differ changed through wreq's public options, and with
-   `User-Agent` (and `sec-ch-ua`) written for the real major. A major is
-   verified once the capture equals what the profile sends: the JA4; the
-   cipher suites, groups, signature algorithms, key share groups and ALPN
-   protocols in the order sent, and the extensions too for a browser that
-   does not shuffle them; the HTTP/2 fingerprint; and the typed
-   navigation's header names, order and values. In this release Firefox
-   156 is verified (`firefox_156`) and Chrome 155 is browser-only. A major
-   that is neither leaves `wreq_profile` null and the persona browser-only
+   once that major is in the verified-majors table. Such a profile is a
+   wreq-util profile of the same family (its base) with what the capture of the
+   real browser against the fingerprint echo (§9) showed to differ changed
+   through wreq's public options, and with `User-Agent` (and `sec-ch-ua`)
+   written for the real major. A major is verified once the capture equals what
+   the profile sends: the JA4; the cipher suites, groups, signature algorithms,
+   key share groups and ALPN protocols in the order sent, and the extensions
+   too for a browser that does not shuffle them; the HTTP/2 fingerprint; and
+   the typed navigation's header names, order and values. In this release
+   Firefox 156 is verified (`firefox_156`) and Chrome 155 is browser-only. A
+   major that is neither leaves `wreq_profile` null and the persona
+   browser-only
    (alert `http_profile_missing`). A persona stored without a profile gets
    its major's profile at the next start of a build that has one.
    `engines.chromium.browser_major` and `engines.firefox.browser_major`
-   name each engine's bundled major (unset until M4 and M5); a major that
+   name each engine's bundled major; a major that
    resolves to no profile fails `kage config check` and a test.
 5. **Profile directory.** Created empty. Cookies, storage and history accrue
    over the persona's life. A persona warms up by visiting a small set
@@ -498,7 +498,8 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   `docs/runbooks/upgrading-an-engine.md`; `--allow-downgrade` is never
   used. A fix may change what stored personas show, once, and only by the
   owner's decision: the place of the Firefox window (F298, 2026-12-23) and
-  the touch points of a Windows one (F62, 2026-12-24) are such (§10.3). The stored document stays as it is.
+  the touch points of a Windows one (F62, 2026-12-24) are such (§10.3). The
+  stored document stays as it is.
 
 ### 6.3 Lifecycle
 
@@ -953,8 +954,7 @@ pages, or not all of them; the echo did not answer) is `inconclusive`, the
 document's `verdict` says so and the table ends with a line that says
 what was not tested; a command that ran no part says nothing was tested.
 A part that was not run says why and names only options its command has.
-Before 2.0.3 the persona's roads exited 0 on a run that read nothing (QA
-round two, flows-04). For a persona's scheduled run the same report is
+For a persona's scheduled run the same report is
 inconclusive and changes nothing, as above. Such a run has no score
 anywhere (F77): the contract's `score` is a hundred for want of a check, so
 `selftest_runs.score`, the admin API's and the commands' documents hold
@@ -1086,9 +1086,7 @@ by the proxy's id, to that proxy, and the sidecar reaches its pages
 through it on the shipped network layout, as a persona's browser does;
 the http self-test of a proxy (`kage selftest http --proxy`) sends its
 client from the command's own process. The provider's credentials never
-leave the kage process. Before 2.0.2 the stand-in handed the sidecar the
-provider's proxy, which a sidecar on `browsers` cannot reach: the test
-read no page and said it passed (QA round one, cli-02).
+leave the kage process.
 
 **Bandwidth budget (decision D5).** The counts are written to
 `bandwidth_usage` by the hour (`bandwidth.flush_interval`, default 30 s).
@@ -1159,45 +1157,41 @@ redirected to, F219) or at its daily cap, until after its own wall time
 ends (§8.4, F285; behind a fetch that waits for a full site, once its turn
 to be looked at comes): `retry_at` is the moment the first of them
 may read (in the morning, where the site's hours are enforced), and no
-page is asked of the site. One that is free before that, or that only its hours, its
-pace or a full site hold, is waited for, and so is one that is not ready
-and may be back in time: its proxy is known to be, or nobody knows. A fetch
-that has made an attempt waits for its retry; a job's page and a fetch
-carried on as a job wait. Work that
-nobody could take because no persona that may take it is ready now (every
-proxy in backoff or held by a suspected outage of the pool, §7.3, F169; a
-persona cooling or not warmed up) is refused
+page is asked of the site. One that is free before that, or that only its
+hours, its pace or a full site hold, is waited for, and so is one that is not
+ready and may be back in time: its proxy is known to be, or nobody knows. A
+fetch that has made an attempt waits for its retry; a job's page and a fetch
+carried on as a job wait. Work that nobody could take because no persona that
+may take it is ready now (every proxy in backoff or held by a suspected outage
+of the pool, §7.3, F169; a persona cooling or not warmed up) is refused
 `no_persona` with `retry_at`, and a job waits it out (F107): the moment the
 first backoff of such a persona's proxy ends, else a minute on when nobody
-knows (a warm-up, a proxy held by a suspected outage). A backoff can last
-an hour, and a job was looked at every minute of it (F156). The persona
-manager stores a persona whose proxy is in backoff as `cooling` with
-`proxy_backoff`, and that persona counts as one that waits for the end of
-its proxy's backoff, as a ready persona on such a proxy does (QA round
-three, flows-02: a cooling persona had no such moment, and every look was
-"a minute on" still);
-work no persona could ever take is refused without one. A persona whose
-attempt failed at its proxy leaves its visit and, for 5 minutes or until
-an attempt of it is answered, is set aside for another persona that could
-start before those 5 minutes end; one cooling after a block, at its daily
-cap or asleep is no such other, and the persona is taken. Work that waits
-for another looks again when the 5 minutes end (F108). A healthy probe of
-the proxy does not end them (§7.4).
-Score = country preference match (+3) + no visit to this domain in the last
-hour (+2) + low load (+1) + previous `ok` on this domain (+1); an awake
-persona is always taken before a sleeping one (`active_hours: prefer`);
-after a block, never the blocked persona's /24 while another is eligible
-and minus 2 for its ASN. Ties seeded. After a block the rule and the score
-run over every eligible persona that could take the retry once its pause
-of §8.3 is over, not only over the one whose pause ended first: each
-persona's pause is its own, at its own pace, and the first one ready used
-to be taken whatever its address (F168). A tie among the best is drawn
-from the retry's own seed, and the planner waits for the pause of the one
-drawn (at least 2 s, median 6 s, p95 20 s, scaled by that persona's pace)
-and no longer: a persona in the middle of an attempt, cooling, at its
-cap or asleep is not waited for, and when only the blocked persona's /24
-is left its neighbour takes the retry. A visitor of the domain in the blocked /24
-does not take the retry while another can.
+knows (a warm-up, a proxy held by a suspected outage). A backoff can last an
+hour, and a job was looked at every minute of it (F156). The persona manager
+stores a persona whose proxy is in backoff as `cooling` with `proxy_backoff`,
+and that persona counts as one that waits for the end of its proxy's backoff,
+as a ready persona on such a proxy does (QA round three, flows-02: a cooling
+persona had no such moment, and every look was "a minute on" still); work no
+persona could ever take is refused without one. A persona whose attempt failed
+at its proxy leaves its visit and, for 5 minutes or until an attempt of it is
+answered, is set aside for another persona that could start before those 5
+minutes end; one cooling after a block, at its daily cap or asleep is no such
+other, and the persona is taken. Work that waits for another looks again when
+the 5 minutes end (F108). A healthy probe of the proxy does not end them
+(§7.4). Score = country preference match (+3) + no visit to this domain in the
+last hour (+2) + low load (+1) + previous `ok` on this domain (+1); an awake
+persona is always taken before a sleeping one (`active_hours: prefer`); after a
+block, never the blocked persona's /24 while another is eligible and minus 2
+for its ASN. Ties seeded. After a block the rule and the score run over every
+eligible persona that could take the retry once its pause of §8.3 is over, not
+only over the one whose pause ended first: each persona's pause is its own, at
+its own pace, and the first one ready used to be taken whatever its address
+(F168). A tie among the best is drawn from the retry's own seed, and the
+planner waits for the pause of the one drawn (at least 2 s, median 6 s, p95 20
+s, scaled by that persona's pace) and no longer: a persona in the middle of an
+attempt, cooling, at its cap or asleep is not waited for, and when only the
+blocked persona's /24 is left its neighbour takes the retry. A visitor of the
+domain in the blocked /24 does not take the retry while another can.
 
 ### 8.3 Retry policy
 
@@ -1299,8 +1293,7 @@ that stopped there fails its step as the script's (`flow_step_failed`),
 not retried (QA round three, browser-02: it was `navigation_failed`,
 `connection_failed` in a flow, retried on another persona and counted
 toward the pause). An empty `5xx` stays a failed navigation.
-Before 2.0.4 Chrome's result named no status there, so nothing was judged
-and nothing booked on Chrome (F204). Circuit breaker
+Circuit breaker
 per domain: if `block_count_1h` over all personas ≥
 `policy.breaker_threshold` (default 5), the domain is `paused` for
 `policy.breaker_pause` (default 30 min); requests return `provider_error`
@@ -1931,7 +1924,7 @@ result is `navigation_failed` with nothing of the browser's page and no
 headers kept; its `status` is the one the browser saw: where Firefox's
 error page names that very document, and where Chrome's debugger heard
 the error answer of the main frame's latest document request at the
-address the tab was sent to (F204; before 2.0.4 Chrome's was `null`),
+address the tab was sent to (F204),
 else `null`. A flow's `goto` fails its step there the same way. So does
 a load whose page sent the tab on before its `load` (a script, a form
 that submits itself) to an address where nothing answered, as Kage's
@@ -1939,7 +1932,7 @@ forwarder closes a plain request it refuses: Firefox shows its own page
 there and fires no `load` either, and the engine looks at the document
 once the tab was sent on from a page that answered, so the navigation
 ends there in a fraction of a second, `navigation_failed` where the tab
-was sent; before 2.0.4 it ended only at `timeout_ms` (F200). Over plain `http://` whose answer it was
+was sent (F200). Over plain `http://` whose answer it was
 is unknown, so it is nobody's block; over `https` the status the browser saw
 is the site's verdict (§8.3, F189): a block for a `403` or `429`, `ok` with
 its status for any other `4xx` (QA round three, browser-02).
@@ -1973,7 +1966,7 @@ A picture the browser cannot draw is no failure of the page (F333). Firefox
 draws at most 32,767 pixels a side and 472,907,776 in all: of a larger
 page a full-page screenshot holds the first part, from the top left corner,
 of at most 32,767 pixels a side and 48,000,000 in all.
-`capture_notes` of the page result (1.15.0) names the capture, what came of
+`capture_notes` of the page result names the capture, what came of
 it (`cut`, `not_taken` where there is no file, which `missing` lists too,
 `options_ignored` where the browser cannot follow an option) and why;
 `error` stays null. (A navigation that failed and still has a picture to
@@ -2047,86 +2040,41 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.18.0: everything M5 added (1.1.0) is optional in
-requests and additional in responses, and so is what M9 added (1.2.0: a
-flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
-added: `behavior.patience_ms` and what the scrolling came to
-(`behavior.patience_ms`, `scroll_reached`, `scroll_ended_by` in the
-result), an entry by a link of a page the persona has been reading
-(`entry.from_open_page`, `entry.max_backs`, and `backs` in the entry's
-report), and the links of the document (`capture.links`, `links` and
-`links_truncated` in the result), each with whether a reader can see it
-and whether it stands in what the site repeats on every page (§10.4).
-The Camoufox 156 milestone added an endpoint (1.4.0:
-`POST /v1/personas/upgrade`), which no earlier client calls. M14 added
-the still visit of level 2 (1.5.0, §25): `behavior.mode`, `human` (the
-default) or `still`, a visit that sends no input at all, arrives typed,
-dwells the fixed `dwell_ms` and is refused beside `scroll_depth`,
-`patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or
-`search_engine` and `from_open_page: true`; and a flow's
-`behavior.pace.wander` (default true), which rests the hand while a flow
-dwells. F95 added how many times a self-test page was loaded (1.6.0:
-`attempts` of a page report, 2 when the first navigation failed and the
-page was loaded once more after a pause; absent from an older sidecar,
-which loaded every page once). F96 added the tab a navigation runs in
-(1.7.0: `tab`, an opaque name only Kage gives, to a crawl's pages: a
-navigation that names the tab the context's open tab was last used under
-goes on in it; one that names another, or none, and every flow and
-self-test, starts in a fresh tab, §10.5). F184 added the tabs a flow's
-page opened (1.8.0: `opened_tabs` of a step event, §10.5). QA round
-three's extract-07 added a flow's bound on what it keeps of each page it
-captures (`max_body_bytes` of a flow request, as a navigation has it),
-with no version of its own: it is part of 1.9.0's document, which
-flows-04 made for where a page sent the tab and nothing answered
-(`unanswered_url` of a page result). F89 added the answer to a consent
-dialog (1.10.0: `behavior.consent` of a navigation, the recognisers and
-the answer, refused on a still visit; `behavior.consent` of the page's
-report, what was seen and answered, absent when nothing was asked and
-from an older sidecar, §10.4). The request schemas are strict: a
-sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
-`max_body_bytes` (the operator's, or the job's where a step captures a
-page or the body is kept as it was sent, §12), so sidecars and Kage are
-upgraded together. F53 added the documents a page's tab asked for
-(1.11.0: `documents`, `documents_truncated` and `documents_unanswered`,
-the places of those no answer came for, of a page result, §14; and `backs`
-of an entry whose page held no such link says how far it had gone back,
-§10.4); a page
-of a sidecar of before reads as one that names none. The same version lets
-an imported cookie whose expiry is past delete the browser's (§6.4). A
-sidecar of before refuses that cookie (`expired`) and takes the others of
-the import: the browser then keeps the cookie the site ended. F23 added the share
-above which a `creepjs` page's "like headless" is a warning (1.12.0:
-`like_headless_warn` of a self-test page, 50 without it), and since the same
-version a report that judged nothing says `passed: false` (F77, §7.4). Kage
-names the threshold on every `creepjs` page and on no other: an older
-sidecar refuses a run with one with `400`. The shipped configuration loads
-CreepJS on demand only (`third_party_pages`), so the scheduled self-tests go
-on there; an operator who lists such a page of their own in
-`selftest.browser.pages` has none until the sidecars are upgraded.
-F225 and F266 added the file a browser saved and what a result lacks
-(1.13.0: `download` and `missing` of a page result; `capture.file` of a
-navigation, whether a file is waited for, and its `max_file_bytes`, the most
-taken of one), and `context_busy` as an answer
-to an open. F63 added what draws the device of a Firefox persona (1.14.0:
-`generator` of a generate request, §10.3). Kage names it only when it is not
-`camoufox-js`, so a sidecar of before serves the default and answers `400`
-to the other. F333 added what came of a screenshot or PDF that is not as
-asked (1.15.0: `capture_notes` of a page result, above); a page of a sidecar
-of before says nothing of it. F368 lets
-an export and an import name every host a web address can have (1.16.0): an
-IPv6 address, in its brackets there and as a cookie's `domain`, and a name
-with an underscore, which the proxy's address may have too
-(`forwarder.advertise`; an IPv6 address there is refused as before, since the
-pinned Firefox finds no proxy at one). A sidecar of before answers `invalid_request` for
-such a host, as it did: the page is read, and its cookies stay with the
-browser. F414 names the origin of a tab whose address is too long for
-`opened_tabs` (1.17.0, §10.5); a sidecar of before says only that there was
-one, and Kage counts no site for it. F447 gave the cookies of an export and an
-import an order (1.18.0, §6.4): no field of either changed. With a Firefox
-sidecar of before, or one that has not said its version yet, the jar's own
-order stands, and a cookie to be set anew is given as any other and keeps its
-place in the browser; none is lost or there twice. A Kage of before asks for
-none to be set anew, and does not read the order.
+The contract is at 2.0.0; what each version before it added is in the
+changelog. Beside what §10.4 and §10.5 say of a visit and a flow:
+
+- **What kind of visit** (`behavior.mode`, §25): `human`, the default, or
+  `still`, a visit that sends no input at all, arrives typed and dwells the
+  fixed `dwell_ms`. A request for a still one that names anything only a hand
+  does is refused.
+- **What a page result says of its documents:** `documents`,
+  `documents_truncated` and `documents_unanswered`, the places of those no
+  answer came for (§14), and `unanswered_url`, where a page sent the tab and
+  nothing answered.
+- **The tab a navigation runs in** (`tab`): an opaque name only Kage gives,
+  to a crawl's pages. A navigation that names the tab the context's open tab
+  was last used under goes on in it; one that names another, or none, and
+  every flow and self-test, starts in a fresh tab (§10.5).
+- **What is kept of a page's body** (`max_body_bytes` of a navigation and of
+  a flow): the operator's, or the job's where a step captures a page or the
+  body is kept as it was sent (§12).
+- **A file the browser saved:** `download` and `missing` of a page result;
+  `capture.file` of a navigation, whether a file is waited for, and its
+  `max_file_bytes`, the most taken of one.
+- **A screenshot or PDF that is not as asked:** `capture_notes`, above.
+- **What draws the device of a Firefox persona** (`generator` of a generate
+  request, §10.3).
+- **An export and an import** name every host a web address can have: an IPv6
+  address, in its brackets there and as a cookie's `domain`, and a name with
+  an underscore, which the proxy's address may have too
+  (`forwarder.advertise`; an IPv6 address there is refused, since the pinned
+  Firefox finds no proxy at one) (F368). Their cookies have an order (§6.4).
+- **A self-test's page report** says how many times its page was loaded
+  (`attempts`: 2 when the first navigation failed and the page was loaded
+  once more after a pause, F95). A report that judged nothing says `passed:
+  false` (F77, §7.4). `like_headless_warn` of a `creepjs` page is the share
+  above which its "like headless" is a warning. The shipped configuration
+  loads CreepJS on demand only (`third_party_pages`).
 
 Every change of the contract moves its version, and no change has to stay
 readable for an older sidecar or server: the two work together only with the
@@ -2236,7 +2184,7 @@ header and footer; `capture_notes` says so where `format` (A4 by default),
 `landscape` or `print_background` asked for something else.
 
 **A second generator (F63, ADR 0019).** A generate request may name
-`generator: camoufox` (contract 1.14.0; Firefox claiming Windows only). The
+`generator: camoufox` (Firefox claiming Windows only). The
 device is then drawn from the model of Camoufox's own launcher (npm
 `camoufox`, three of its modules, never its entry point), with a font list and
 speech voices of the persona's own. Up to twenty devices are drawn from the
@@ -2510,9 +2458,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   letter, a capital after its small letter, `%` after `5`, `@` after `q`
   with AltGr on the German layout), its press waits until 15 to 45 ms
   after the release, as a finger lifts the key first; a key pressed while
-  it is down sends nothing on a real keyboard, and the display dropped
-  such a press (`hello` arrived as `helo` up to 2.0.4, F202; `25%` as `25`
-  and `q@` as `q` after it, QA round three, browser-06). The key is the
+  it is down sends nothing on a real keyboard, and the display drops
+  such a press (F202; QA round three, browser-06). The key is the
   one the persona's layout puts the character on, as the display's
   keyboard says. Only those presses move; the holds and every other
   interval are drawn as before. A typo's wrong key is one next to the key
@@ -2595,15 +2542,13 @@ of a stream and keep the profile and its id (the review of #115 did, with
   key makes (`ñ` on the German layout, `Ç` and `œ` on AZERTY, Cyrillic,
   emoji) is typed on a spare key lent to it before the text's first
   key: the keyboard's change and the time applications take to read it
-  come before the plan starts, never out of a hold or a gap (they took up
-  to 60 ms out of the hold up to 2.0.4: holds of 0 to 29 ms), and each
+  come before the plan starts, never out of a hold or a gap, and each
   such character has a key of its own, a capital its small letter's (F244,
   above). Only spare keys that a page hears
   with no `KeyboardEvent.code` are lent (others are `F13` to `F24`,
   `Lang5`, `IntlRo`, `IntlYen` to a page), so a page sees such a character
   with its own `key` and an empty `code`: no keyboard of the persona's
-  country sends that, and it is the tell left (Chrome named such a key
-  `"\u0000"` up to 2.0.4). Lending a text's spare keys before it, and
+  country sends that, and it is the tell left. Lending a text's spare keys before it, and
   giving them back after it, announces a new keyboard to the display's
   clients (XKB's `NewKeyboardNotify`, asked for by a key code range the
   keyboard keeps): Chrome reads the display's key map at its first key
@@ -2663,10 +2608,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   attribute, no other window), aimed at the largest of its boxes (a link
   over two lines is clicked on one of them), and not clicked when the
   pointer comes to rest on something that lies over it. The times of the
-  result count from the click. A click the browser answers by saving a file is no page: the
-  sidecar ends the click the moment the browser begins to save it (the
-  driver's `download` event; in Chromium also the main frame's answer
-  with `Content-Disposition: attachment`, which Chrome holds for the
+  result count from the click. A click the browser answers by saving a file is
+  no page: the sidecar ends the click the moment the browser begins to save it
+  (the driver's `download` event; in Chromium also the main frame's answer with
+  `Content-Disposition: attachment`, which Chrome holds for the
   person over plain `http` without a download event), reports `aborted`
   with no entry report, nothing is typed after it, and the result is `ok`
   with the reason `download` (F120) and has the file (§10.2, F225): the one
@@ -2720,10 +2665,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
 
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
-  1.5 s after the click, and the address is typed. On such a site every page costs
-  a click and a typed load; this is known and not solved in 1.0. Not
-  seen as hidden: a link clipped by an ancestor's `overflow`; not found
-  at all: links inside shadow roots.
+  1.5 s after the click, and the address is typed. On such a site every page
+  costs a click and a typed load; this is known and not solved. Not seen
+  as hidden: a link clipped by an ancestor's `overflow`; not found at all:
+  links inside shadow roots.
 - Links: with `capture.links` the result lists the links of the document
   to `http` and `https` addresses in document order, read in the isolated
   world like the document, each with `visible` (rendered, with a box, on
@@ -2919,16 +2864,16 @@ Firefox a page's own `window.print()` is silent by the profile and lands
 in a file, too, now and then long after its page went. So the pinned
 browser gives a print of its own shortcut, which only Kage presses, a file
 of another name, one for each tab (F445, ADR 0021): whatever a page, a
-frame or another tab prints, before the keys or after them, is never read. That file has its
-name only once it is complete. Two things are left to see to (F262). One
-print runs at a time, so that the file is that of the last keys. And the
-document that was open just before them must be open still as its file is
-there (the engine leaves a mark in the driver's own world of it): else
+frame or another tab prints, before the keys or after them, is never read. That
+file has its name only once it is complete. Two things are left to see to
+(F262). One print runs at a time, so that the file is that of the last keys.
+And the document that was open just before them must be open still as its file
+is there (the engine leaves a mark in the driver's own world of it): else
 another one came, and there is no PDF. Nothing is asked of a page before, of
-another tab or of a frame, and no tab or process is ended for a PDF. A
-page that keeps the keys from the browser (`preventDefault` on `Ctrl+P`,
-after a click into it) has none, whatever it prints itself; it is kept
-without it, and `capture_notes` says why.
+another tab or of a frame, and no tab or process is ended for a PDF. A page
+that keeps the keys from the browser (`preventDefault` on `Ctrl+P`, after a
+click into it) has none, whatever it prints itself; it is kept without it, and
+`capture_notes` says why.
 
 A print that ended without its file (its step ended, its keys failed after
 they went out, or an image of it did not come) hands nothing over, presses
@@ -2956,7 +2901,7 @@ meanwhile. A page that kept the keys, or went as it was printed, is kept in
 the same way without its PDF: another browser would do no better.
 
 The fresh tab has one exception, Kage's own (F96): a
-crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
+crawl's pages name their job as their tab (`tab`) and
 share it, so that the next page is reached by a click on the page before
 (§13); a navigation of another name, or of none, replaces the tab first.
 A fresh tab is a new tab of the same window: the page it loads reads the
@@ -2965,7 +2910,7 @@ left sees its tab close, as when a person opens a new tab (in Chrome its
 window loses focus first), not a navigation away; in Firefox a page left
 this way sends no farewell beacon.
 
-**A tab a flow's page opens (F184, contract 1.8.0).** The flow's page stays
+**A tab a flow's page opens (F184).** The flow's page stays
 the flow's page: a step acts on it or fails, never on a tab the page
 opened. A tab the page opens (a link with `target=_blank`, a window a
 click opened; a window opened with nobody's click before it is refused by
@@ -3132,12 +3077,6 @@ after the last key at most, unless something opened. It is that long where the
 page took the key for itself, in a frame of another site, and where `Enter` led
 to a page that is slow to answer.
 
-Before 2.0.3 the tab stayed in front and open: the
-persona's later clicks and typed text went into it while every step said
-`ok` on the flow's page, the text reached another site where the link
-pointed there, and the tab ran on across other keys' requests until the
-persona's context closed (QA round two, flows-02).
-
 **A flow's page that opens an app's link (F413).** Chrome asks over the page
 whether to open the app (`tel:`, `zoommtg:`), and as long as it asks, no
 click, no pointer, no key and no wheel reaches the tab, a frame in it, or a
@@ -3170,104 +3109,91 @@ accepted, and every page a step captured and the page the flow ended on
 pass the redirect-chain check of §19 afterwards: one refused hop and
 nothing of the flow is kept. Every `goto` meets the policy of its own site
 as a fetch of that address would (F101): its floor at acceptance
-(`level_below_policy`, with the step), and in the scheduler its breaker (an open one
-refuses the flow, a half-open one takes it as its one trial), its pause
-after server errors, its `domain_concurrency` and `domain_rpm`, its hours
+(`level_below_policy`, with the step), and in the scheduler its breaker (an
+open one refuses the flow, a half-open one takes it as its one trial), its
+pause after server errors, its `domain_concurrency` and `domain_rpm`, its hours
 and the persona's cooldown, daily cap and gap there. `domain_concurrency`
-counts visits there as §11 does, not only pages in flight (F188): while as
-many other personas visit the site as it allows, a persona that is not
-one of them waits for a visit to end, as a page of the site would, and a
-visitor of the site may take the flow at once; a synchronous flow goes
-past the seats only for a visitor's break that does not end within
-`scheduler.visitor_wait`. The flow's persona is
-one every site's engines and countries allow and the scout of none of
-them, and the flow counts as a page of the persona on every site it goes
-to. A `human: false` step is refused (`driver_input_denied`) unless the
-policy of the site whose page it acts on, the site of the last `goto`
-before it, has `driver_input: true`. A wall met inside a flow is judged as
-a wall and booked to the site that showed it: the persona cools down there,
-that site's breaker counts it, its window is closed, and another persona
-runs the script again from its first step inside the retry budget; the
-flow's first site is booked the page it served. So is what a flow's
-end says of a site's health: a `goto` to a later site that timed out or
-found no server answering is that site's, and its own pause after server
-errors holds the next flow that goes there (F162). So is a click, a key,
-a `back` or a script that sent the tab to another site that never
-answered while the tab still showed the page before it: the sidecar
-names that address (`unanswered_url` of the page result, contract
-1.9.0), and the timeout is booked to its site, not to the shown page's
-(QA round three, flows-04). Whatever steps come after it: in Chrome,
-which reads nothing of a tab that waits for its next document, a read
-fails as a timeout of that address once the document has not come
-within the read limit of being asked (§10.6), and a step fails so when it
-read the page then. A step that failed otherwise (a wait for an address
-or an element of the page that never came, a step out of its budget)
-fails so too, `timeout: …` with its own words after it, when the
-navigation was under way as the step began and its document's time (the
-read limit from when it was asked; the flow's end bounds the reads, not
-that time) was over when the step failed; a step that failed sooner, or
-while a navigation begun during it was under way, keeps its own words.
-The final page names the address a step was failed for with `timeout`,
-by a read it made or by the rule above, even when its request failed
-after the step (the browser's error page), and even when the page sent
-the tab elsewhere since, whatever came of that, a navigation there still
-under way included (F265): the timeout is the named address's, and the
-page the tab went to last is the result's own address. A `wait_for` an
-element or an address fails at once where the tab shows the browser's
-own error page, `navigation_failed: …` naming the address the browser
+counts visits there as §11 does, not only pages in flight (F188): while as many
+other personas visit the site as it allows, a persona that is not one of them
+waits for a visit to end, as a page of the site would, and a visitor of the
+site may take the flow at once; a synchronous flow goes past the seats only for
+a visitor's break that does not end within `scheduler.visitor_wait`. The flow's
+persona is one every site's engines and countries allow and the scout of none
+of them, and the flow counts as a page of the persona on every site it goes to.
+A `human: false` step is refused (`driver_input_denied`) unless the policy of
+the site whose page it acts on, the site of the last `goto` before it, has
+`driver_input: true`. A wall met inside a flow is judged as a wall and booked
+to the site that showed it: the persona cools down there, that site's breaker
+counts it, its window is closed, and another persona runs the script again from
+its first step inside the retry budget; the flow's first site is booked the
+page it served. So is what a flow's end says of a site's health: a `goto` to a
+later site that timed out or found no server answering is that site's, and its
+own pause after server errors holds the next flow that goes there (F162). So is
+a click, a key, a `back` or a script that sent the tab to another site that
+never answered while the tab still showed the page before it: the sidecar names
+that address (`unanswered_url` of the page result), and the
+timeout is booked to its site, not to the shown page's (QA round three,
+flows-04). Whatever steps come after it: in Chrome, which reads nothing of a
+tab that waits for its next document, a read fails as a timeout of that address
+once the document has not come within the read limit of being asked (§10.6),
+and a step fails so when it read the page then. A step that failed otherwise (a
+wait for an address or an element of the page that never came, a step out of
+its budget) fails so too, `timeout: …` with its own words after it, when the
+navigation was under way as the step began and its document's time (the read
+limit from when it was asked; the flow's end bounds the reads, not that time)
+was over when the step failed; a step that failed sooner, or while a navigation
+begun during it was under way, keeps its own words. The final page names the
+address a step was failed for with `timeout`, by a read it made or by the rule
+above, even when its request failed after the step (the browser's error page),
+and even when the page sent the tab elsewhere since, whatever came of that, a
+navigation there still under way included (F265): the timeout is the named
+address's, and the page the tab went to last is the result's own address. A
+`wait_for` an element or an address fails at once where the tab shows the
+browser's own error page, `navigation_failed: …` naming the address the browser
 could not load, in place of waiting out its time (F273). A navigation that
-failed is no such page yet: Firefox keeps the page a link was followed
-from where that link redirects to an app, `file:`, `about:` or a blocked
-port, and the flow goes on with it, as Chrome's does with an app's (F300).
-Nothing is named of where an answer points that the browser does not
-follow (a `300` or `305` with a `Location`, in Chrome and Firefox): the
-browser shows that answer. An address the
-SSRF guard refuses (§19) is booked no timeout: the attempt is
-`ssrf_denied`. The
-consequence for Kage: the first is booked as the address's timeout,
-which Kage retries as it retries a timeout, the second as the flow's
-own failure (`flow_step_failed`), not retried, and no site is booked a
-timeout for it, though its final page names the address once that
-page's time is over. A flow whose
-remaining steps succeed ends with that timeout as the final page's error.
-Firefox, whose reads the page before answers meanwhile, holds a flow's
-reads for its result until that address answers, as Chrome's reads wait,
-and ends the same way
-(F235; §10.6); what acts on the page is not held (QA round four, flow-01;
-the review of #112). Behind a
-redirect, after a `goto` or a
-click, that address is the redirect's last hop, the one that never
-answered: neither the shown page's site nor a site that only redirected
-is booked the timeout (QA round four, sched-01). The hop names it only
-for the page it was sent on from, while the tab still shows that page (a
-navigation started while another redirect was still under way left the
-page the tab shows, not that hop's own address): a way back taken before
-the redirect came, or before anything answered at all, drops it (and goes
-back: the load it broke off is no failure of the step's; and whenever the
-browser tells of that load's redirects, as the tab goes back or after it,
-they are neither the way back's answer nor the page's, though `documents`
-names them, F351 to F353), a page the way back brought back names nothing
-it was once sent on to (that departure was answered) unless its own
-script sent the tab on since, and a redirect that arrived names nothing,
-nor one whose target answered with no page (a `304` Chrome kept no page
-for, which leaves the tab on the page before; review of #106).
-Only a web address is named (a redirect to `file:`, `data:` or
-`javascript:` names no site, and the page's own address decides), and
-never the page the hop left, where its redirect led back to it (reviews
-of #95 and #101). Only a navigation that found no answer (a timeout, no
-server answering) is booked there: a shown page that answered with a
-server error itself is its own site's, wherever it sent the tab after. A
-fetch redirected to
-another site's wall is booked the same way, to the site that showed it
-(F187). A later site's trial the
-flow took ends with the attempt whatever site the flow ended on: a flow
-that came to what it asked for closes that site's breaker, since the site
-answered every page it was asked for; one that ended otherwise gives the
-trial back, so that the next request is the trial at once rather than
-after the trial's timeout. A step that failed on a page that is no wall
-is the script's failure (`flow_step_failed`) and is not tried again,
-unless the page did not arrive at all (a timeout, a failed connection). A
-flow in a session is never moved to another persona.
+failed is no such page yet: Firefox keeps the page a link was followed from
+where that link redirects to an app, `file:`, `about:` or a blocked port, and
+the flow goes on with it, as Chrome's does with an app's (F300). Nothing is
+named of where an answer points that the browser does not follow (a `300` or
+`305` with a `Location`, in Chrome and Firefox): the browser shows that answer.
+An address the SSRF guard refuses (§19) is booked no timeout: the attempt is
+`ssrf_denied`. The consequence for Kage: the first is booked as the address's
+timeout, which Kage retries as it retries a timeout, the second as the flow's
+own failure (`flow_step_failed`), not retried, and no site is booked a timeout
+for it, though its final page names the address once that page's time is over.
+A flow whose remaining steps succeed ends with that timeout as the final page's
+error. Firefox, whose reads the page before answers meanwhile, holds a flow's
+reads for its result until that address answers, as Chrome's reads wait, and
+ends the same way (F235; §10.6); what acts on the page is not held (QA round
+four, flow-01; the review of #112). Behind a redirect, after a `goto` or a
+click, that address is the redirect's last hop, the one that never answered:
+neither the shown page's site nor a site that only redirected is booked the
+timeout (QA round four, sched-01). The hop names it only for the page it was
+sent on from, while the tab still shows that page (a navigation started while
+another redirect was still under way left the page the tab shows, not that
+hop's own address): a way back taken before the redirect came, or before
+anything answered at all, drops it (and goes back: the load it broke off is no
+failure of the step's; and whenever the browser tells of that load's redirects,
+as the tab goes back or after it, they are neither the way back's answer nor
+the page's, though `documents` names them, F351 to F353), a page the way back
+brought back names nothing it was once sent on to (that departure was answered)
+unless its own script sent the tab on since, and a redirect that arrived names
+nothing, nor one whose target answered with no page (a `304` Chrome kept no
+page for, which leaves the tab on the page before; review of #106). Only a web
+address is named (a redirect to `file:`, `data:` or `javascript:` names no
+site, and the page's own address decides), and never the page the hop left,
+where its redirect led back to it (reviews of #95 and #101). Only a navigation
+that found no answer (a timeout, no server answering) is booked there: a shown
+page that answered with a server error itself is its own site's, wherever it
+sent the tab after. A fetch redirected to another site's wall is booked the
+same way, to the site that showed it (F187). A later site's trial the flow took
+ends with the attempt whatever site the flow ended on: a flow that came to what
+it asked for closes that site's breaker, since the site answered every page it
+was asked for; one that ended otherwise gives the trial back, so that the next
+request is the trial at once rather than after the trial's timeout. A step that
+failed on a page that is no wall is the script's failure (`flow_step_failed`)
+and is not tried again, unless the page did not arrive at all (a timeout, a
+failed connection). A flow in a session is never moved to another persona.
 
 A flow whose tab is gone before it is done ends `provider_error` with the
 reason of that, and nothing is booked to the site, whether a step was cut
@@ -3277,9 +3203,9 @@ as in Firefox a page may close the tab whose first page it is. It is not
 tried again: the page would do the same. (Firefox quits with its last tab, a
 moment later; a sidecar held up just then takes it for the next case.)
 `browser_ended`: the browser ended and the tab with it; it is tried again
-unless the flow had acted. The step that was cut short says in its error what went
-(`tab_closed: …`, `browser_ended: …`), not the time it had. A step
-that was done as its tab went (a click that closes it) stays `ok`.
+unless the flow had acted. The step that was cut short says in its error what
+went (`tab_closed: …`, `browser_ended: …`), not the time it had. A step that
+was done as its tab went (a click that closes it) stays `ok`.
 
 **A flow that has acted is never run again by itself** (D63, ADR 0026),
 whatever ended it. `click`, `type`, `press` and `select` act, by the
@@ -3749,8 +3675,8 @@ and `vendors` (vendor hints seen on the page). `retryable` and `cooldown`
 are scheduler hints: defaults follow the outcome, a rule may override
 them. Nothing escalates (§8.1). Confidence bands are meaningful: a vendor
 marker yields 0.9 or higher, a bare 403 or 429 without a marker about 0.6
-with cooldown `short`. Vendor cookies and scripts on an otherwise good page never make a block by
-themselves.
+with cooldown `short`. Vendor cookies and scripts on an otherwise good page
+never make a block by themselves.
 
 The signature file's `settings.max_body_bytes` (16 MiB as shipped) bounds
 how much of a body the regex matchers scan, and nothing else. The matchers
@@ -3847,12 +3773,12 @@ nothing of it (Firefox keeps none here, Chrome not every page), at the
 address it showed last, which its page's script may have written there
 (`history.pushState`). So before a page is sent whose link stands some
 entries back, the crawl looks at the address of every entry on the way
-there: where `deny` names one, what it knows of the tab is dropped and the next address is
-typed, as where the tab holds nothing more (F53). That look is taken before
-the page's first attempt. Once a browser made one, every later one in a
-browser (a retry, a page that waited and is sent again) has its address
-typed: the attempt before it may have left the page with the link, and going
-back to it would ask for the address its script wrote.
+there: where `deny` names one, what it knows of the tab is dropped and the next
+address is typed, as where the tab holds nothing more (F53). That look is taken
+before the page's first attempt. Once a browser made one, every later one in a
+browser (a retry, a page that waited and is sent again) has its address typed:
+the attempt before it may have left the page with the link, and going back to
+it would ask for the address its script wrote.
 
 The persona goes back at most as many entries as the crawl's record of the
 tab says the page stands behind, so that a tab with entries the crawl does
@@ -3945,38 +3871,36 @@ and stored like any page. On the fixture site the near pair is 5 bits
 apart and the closest unrelated pair 22 (median 31); a page with 1 % of
 its words changed is within 6 bits 95 times of 100.
 
-**Sitemaps.** Off unless `use_sitemaps`, or `sitemaps` names some: a reader does not ask for
-`/sitemap.xml`, and a site that watches for the request sees it. When on,
-the sitemaps of the seeds' sites are read before the first page of each
-site by the site's **scout** (§14): the one persona that asks a site for
+**Sitemaps.** Off unless `use_sitemaps`, or `sitemaps` names some: a reader
+does not ask for `/sitemap.xml`, and a site that watches for the request sees
+it. When on, the sitemaps of the seeds' sites are read before the first page of
+each site by the site's **scout** (§14): the one persona that asks a site for
 what no reader asks for, is not the site's reader and never becomes it, a
-Firefox persona when one is free (Chrome saves a gzipped sitemap as a
-file and shows nothing of it: `sitemap_unreadable`; a file a browser
-saved and showed nothing of is no empty page, and turns nobody away).
-Nothing but `/sitemap.xml` is guessed. A crawl may name files itself
-(`sitemaps`), which are read first: each on the site of a seed, at most
-`crawl.max_sitemaps` of one site, and refused as a seed is (the guard of
-§19, `deny`; a problem names its place as `item`). `deny` holds for every
-sitemap: neither `/sitemap.xml` nor a file an index names is asked for or
-listed where a pattern matches it, and a redirect to such an address ends
-the file's fetch `redirect_denied` as it does a page's (`failed`; a browser
-has followed it by then, and the file is dropped). A sitemap's name is
-checked like a page's, just before it is asked for (F490): `failed` where
-the guard refuses it. Each file is a typed navigation
-through the scheduler in the scout's browser: those named, `/sitemap.xml`, and what
-an index names of the same site, at most
-`crawl.max_sitemaps` (10) files per site (up to 1000 further ones are
-listed as `not_read`; one whose address is longer than a request may name
-is not listed) and `crawl.max_sitemap_urls`
-(50 000) addresses per file, in the scout's own window (the sidecar
-returns the file as the server sent it, `capture.raw`). At level 0 the
-plain client asks for each file from the site's plain exit (§25), and the
-file is read from the body it got, as a browser's is (F99: it was not
-read, and every sitemap at level 0 was `sitemap_unreadable`). What they name are places to start from at
-depth 0, inside the scope and `max_pages`; `lastmod` is kept and shown
-and orders nothing. Where no persona but the reader could ask (`no_scout`)
-nobody asks, and a scout the site turned away is not waited for through
-its cooldown: the crawl reads on without the file.
+Firefox persona when one is free (Chrome saves a gzipped sitemap as a file and
+shows nothing of it: `sitemap_unreadable`; a file a browser saved and showed
+nothing of is no empty page, and turns nobody away). Nothing but `/sitemap.xml`
+is guessed. A crawl may name files itself (`sitemaps`), which are read first:
+each on the site of a seed, at most `crawl.max_sitemaps` of one site, and
+refused as a seed is (the guard of §19, `deny`; a problem names its place as
+`item`). `deny` holds for every sitemap: neither `/sitemap.xml` nor a file an
+index names is asked for or listed where a pattern matches it, and a redirect
+to such an address ends the file's fetch `redirect_denied` as it does a page's
+(`failed`; a browser has followed it by then, and the file is dropped). A
+sitemap's name is checked like a page's, just before it is asked for (F490):
+`failed` where the guard refuses it. Each file is a typed navigation through
+the scheduler in the scout's browser: those named, `/sitemap.xml`, and what an
+index names of the same site, at most `crawl.max_sitemaps` (10) files per site
+(up to 1000 further ones are listed as `not_read`; one whose address is longer
+than a request may name is not listed) and `crawl.max_sitemap_urls` (50 000)
+addresses per file, in the scout's own window (the sidecar returns the file as
+the server sent it, `capture.raw`). At level 0 the plain client asks for each
+file from the site's plain exit (§25), and the file is read from the body it
+got, as a browser's is (F99: it was not read, and every sitemap at level 0 was
+`sitemap_unreadable`). What they name are places to start from at depth 0,
+inside the scope and `max_pages`; `lastmod` is kept and shown and orders
+nothing. Where no persona but the reader could ask (`no_scout`) nobody asks,
+and a scout the site turned away is not waited for through its cooldown: the
+crawl reads on without the file.
 
 A crawl takes links and text from a page that is an HTML document only:
 its `Content-Type` says HTML, or it says nothing and the body begins as
@@ -4227,7 +4151,7 @@ who follows the redirect:
 - *Levels 2 and 3*: a browser follows by itself, and its requests are
   not intercepted. What the sidecar reports of the way is judged once
   the page is there: every document the tab went through (`documents`
-  of the page result, since contract 1.11.0), which is the address
+  of the page result), which is the address
   asked for, every hop of a redirect, every page a script, a `meta`
   refresh, a form or the persona's answer to a consent dialog (§10.4)
   sent the tab to while it was open, each in turn, and last the document
@@ -4321,12 +4245,7 @@ minute like any call.
 - **The key** is everything that changes what a result holds, and
   nothing that only changes when or how politely it is fetched: the
   normalized URL (as a crawl normalizes it, §13), the method, the body,
-  the request kind, the caller's headers, the level (the key's version
-  is 2 since 2.0, so no entry of 1.x serves a request of 2.0, 3 since
-  F122, so that no entry an earlier version kept of a body cut at
-  `max_body_bytes`, which nothing in it marks, is served as whole, and 4
-  since F225, so that none kept of a saved file without the file is; QA
-  round three's ops-02), the
+  the request kind, the caller's headers, the level, the
   include set (a result with more parts is
   not cut down for a request for fewer), `wait`, `behavior`, the
   `screenshot`, `pdf`, `xhr` and `extract` options, `max_body_bytes`, the
@@ -4813,7 +4732,7 @@ As built (the OpenAPI document is the contract):
   holds repeated lines of one name as one value joined with `, `, as its
   driver gives them, and its driver's split at commas is undone, so a
   comma the site wrote without a space after it comes back with one
-  (F190; before 2.0.4 Firefox's values came split at every comma). The
+  (F190). The
   lines Firefox joins with a line feed instead, those of names whose
   values hold commas of their own (`Set-Cookie`, `WWW-Authenticate`,
   `Proxy-Authenticate`), come back one line each, as Chrome and the http
@@ -4853,10 +4772,8 @@ As built (the OpenAPI document is the contract):
   names and values together; read when the context opens,
   written whole when it closes, never through a page, never sent
   anywhere). A Firefox page whose head is not kept (it is larger than
-  64 KiB, the file was lost, or the page was kept before 2.0.4) is the
-  wire's `304` with its own fields: a status Kage cannot know is not guessed. Before 2.0.4 Chrome
-  said `200` with the 304's fields, no `Content-Type` among them, and
-  Firefox `304`.
+  64 KiB, or the file was lost) is the
+  wire's `304` with its own fields: a status Kage cannot know is not guessed.
 - The body of a page the browser revalidated is the kept page's, in both
   engines: Chrome's driver serves it from the cache; Firefox's driver
   refuses a body for the wire's `304` (as for any `3xx`), so the Firefox
@@ -4867,8 +4784,7 @@ As built (the OpenAPI document is the contract):
   is not the whole page, one whose head the engine does not keep, one under
   a key it does not find, and a body under a compression dictionary
   (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
-  (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05: since 2.0.4 such a
-  Firefox result said `200` and had no `raw_body` and no artifact).
+  (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05).
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
@@ -4902,14 +4818,12 @@ As built (the OpenAPI document is the contract):
   null when nothing was pressed) and `layer` (1, 2 where the persona
   opened the dialog's settings, null when none showed); left out for a
   still visit, a flow, a visit whose persona last looked at a site whose
-  policy says `consent: leave` and had seen no dialog before, a policy directory that recognises no
-  dialog (§17) and a result of before 2.2,
-  §10.4, F89) say what applied.
-  They, `console`, `side_effects` and `capture_notes` (each a `capture`, a
-  `kind` and a `message`, §10.2) are kept with the result (F36): the
-  answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's result
-  in a job say the same. A result keeps at most the first 1000 entries of
-  a browser's log, each text cut at 4096 bytes; the seed in `behavior` is
+  policy says `consent: leave` and had seen no dialog before, a policy
+  directory that recognises no dialog (§17), §10.4, F89) say what applied. They, `console`, `side_effects` and `capture_notes`
+  (each a `capture`, a `kind` and a `message`, §10.2) are kept with the result
+  (F36): the answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's
+  result in a job say the same. A result keeps at most the first 1000 entries
+  of a browser's log, each text cut at 4096 bytes; the seed in `behavior` is
   the last attempt's and for a key with the admin scope only.
 - `extract` is the object of §14, with `include: ["extract"]`; null for a
   fetch that did not get its page and for a response that is no HTML
@@ -5091,45 +5005,42 @@ did where that attempt said that none was to follow (`attempts.is_final`,
 F455), whatever is left of its retries. After a success whose result was lost
 it is asked for again: nobody has what was read. The steps of a flow that
 ends so say no more than that: what they did is not known any more, and what
-they captured is named by none of them. A flow's attempt is written before anything else it
-leads to, and the write of such a one is tried again three times while the
-database cannot be reached. The persona does not wait for those (F398): behind
-a locked table each try may take 10 minutes, and before them its wait for a
-place (§18, F408). What its next visits go by is booked beside them, before it
-is given back: a wall's cooldown, the breakers, the pages of other sites the
-flow was led to (the gap and the day's pages at the site were when it began).
-While the database cannot be reached for that either, it is tried again from
-the write that failed, for 40 s and once more after that, whatever became of
-the attempt (F432); after a flow that was cut, by its cancel or by the server's
-stop, or whose persona's browser stayed busy through all its waits, it is tried
-once. The persona is kept meanwhile. The bound is a time, since one try behind
-a locked table takes up to 10 minutes, and more while others hold every place
-its kind may have: one more follows it. What then still fails is not made up
-for, and is told once the tries are over: the persona's next visit goes by what
-was stored before, without the cooldown of a wall it just met. A flow that is
-not made again goes on to its result all the same, once its attempt is stored,
-and the log says what was lost (F435); one that is made again ends there and is
-taken up again as below. A store that is
-fenced (below) is tried again by neither. A flow whose server went away before
-its attempt was written, or whose attempt could not be written because the
-database could not be reached, is begun again. A cancel stops a
-flow at the step under way (F175): Kage hangs up on the sidecar, which
-finishes that step and begins no other, so that at most the page the step
-was reading is asked for after the cancel. The job does not wait for that
-step, but the persona is given no other work until its context runs
-nothing again, at most for the attempt's time and the browser's grace
-(20 s) counted from the cancel, whatever the attempt spent before it;
-meanwhile Kage holds that context, so that no other persona's room and
-no idle close takes it, and a sidecar that cannot say what the context
-runs ends the wait (QA round three,
-flows-01: the scheduler handed the persona out at once, and every request
-it took meanwhile was refused `context_busy` and booked as a failed
-attempt, a page of the day's cap included); the flow's items are
-`cancelled`, its request ends `provider_error` with the reason `cancelled`
-and the cut attempt in its record, and the job is `cancelled`. The steps it
-ran are not reported: the sidecar's answer was not read to its end. A
-server that stops cuts no flow: a flow under way is waited for like any
-page (F39).
+they captured is named by none of them. A flow's attempt is written before
+anything else it leads to, and the write of such a one is tried again three
+times while the database cannot be reached. The persona does not wait for those
+(F398): behind a locked table each try may take 10 minutes, and before them its
+wait for a place (§18, F408). What its next visits go by is booked beside them,
+before it is given back: a wall's cooldown, the breakers, the pages of other
+sites the flow was led to (the gap and the day's pages at the site were when it
+began). While the database cannot be reached for that either, it is tried again
+from the write that failed, for 40 s and once more after that, whatever became
+of the attempt (F432); after a flow that was cut, by its cancel or by the
+server's stop, or whose persona's browser stayed busy through all its waits, it
+is tried once. The persona is kept meanwhile. The bound is a time, since one
+try behind a locked table takes up to 10 minutes, and more while others hold
+every place its kind may have: one more follows it. What then still fails is
+not made up for, and is told once the tries are over: the persona's next visit
+goes by what was stored before, without the cooldown of a wall it just met. A
+flow that is not made again goes on to its result all the same, once its
+attempt is stored, and the log says what was lost (F435); one that is made
+again ends there and is taken up again as below. A store that is fenced (below)
+is tried again by neither. A flow whose server went away before its attempt was
+written, or whose attempt could not be written because the database could not
+be reached, is begun again. A cancel stops a flow at the step under way (F175):
+Kage hangs up on the sidecar, which finishes that step and begins no other, so
+that at most the page the step was reading is asked for after the cancel. The
+job does not wait for that step, but the persona is given no other work until
+its context runs nothing again, at most for the attempt's time and the
+browser's grace (20 s) counted from the cancel, whatever the attempt spent
+before it; meanwhile Kage holds that context, so that no other persona's room
+and no idle close takes it, and a sidecar that cannot say what the context runs
+ends the wait (QA round three, flows-01: the scheduler handed the persona out
+at once, and every request it took meanwhile was refused `context_busy` and
+booked as a failed attempt, a page of the day's cap included); the flow's items
+are `cancelled`, its request ends `provider_error` with the reason `cancelled`
+and the cut attempt in its record, and the job is `cancelled`. The steps it ran
+are not reported: the sidecar's answer was not read to its end. A server that
+stops cuts no flow: a flow under way is waited for like any page (F39).
 
 **The worker.** Jobs are claimed with `SELECT ... FOR UPDATE SKIP LOCKED`
 under a lease (`jobs.lease`, renewed while the job is worked), at most
@@ -5210,153 +5121,143 @@ job ends none of its requests that way, and stops at the first it tries
 no job (a fetch carried on as a job whose request was written after the
 job, which is made the job's then); a request of another job is refused
 as such, never as a lease lost. A result the pipeline itself comes to (the site's
-answer, and its refusals of the page: `ssrf_denied`, a wait it may not wait as a job) is the request's record, like
-its attempts, and is written whoever holds the job. A claim that takes a
-job over while the other runner's attempt is under way runs the page
-again, and the site may then be asked for it twice at once, by the same
-persona or another. Each worker numbers its attempts on from what it read
-when it began, so the record keeps the attempt of a number that was
-written first; the other's visit reached the site all the same, and is
-logged (`info`: the request, the number, the persona and the outcome),
-not stored; its worker goes no further with that request in this run, and
-its item ends from the other's record or waits for it. Whichever writes the request's
+answer, and its refusals of the page: `ssrf_denied`, a wait it may not wait as
+a job) is the request's record, like its attempts, and is written whoever holds
+the job. A claim that takes a job over while the other runner's attempt is
+under way runs the page again, and the site may then be asked for it twice at
+once, by the same persona or another. Each worker numbers its attempts on from
+what it read when it began, so the record keeps the attempt of a number that
+was written first; the other's visit reached the site all the same, and is
+logged (`info`: the request, the number, the persona and the outcome), not
+stored; its worker goes no further with that request in this run, and its item
+ends from the other's record or waits for it. Whichever writes the request's
 result second writes none, and the bodies it kept are artifacts no result
-names, removed when they expire (`artifacts.retention_days`). The item of
-the claim that met the other's record ends from the stored result or,
-while there is none, waits by itself (`request_under_way`, a minute;
-within the claim nothing the site's other pages do ends the wait early,
-and they go on unless nobody is known to have tried it) to be taken up
-again from the attempts written. A claim that takes the job up again finds
-the reason of each item's wait stored with it (F268), and a page's end
-lifts the wait or not by that reason. A flow waits with its job, and a job whose every item
-waits so for longer than it holds a wait is given back `paused`
-(`request_under_way`). Only an item whose request was stored before this
-claim ran it is ended so: a request it minted itself that meets a record
-fails `internal` and says so at `warn`. Ten such waits of one item under
-one claim fail it the same way: a safety net, since a claim that gives
-the job back and the next claim count afresh (review of #113). A request
-taken up again whose last attempt read the page but whose result was never
-written (the process went away between them) and that has no attempt
-left ends `provider_error`, `interrupted`: the page went with the
-process. A server keeps one
-nudge per job, its holder's: a runner that stops after another claim of
-the job began on the same server leaves the new one's. Kage is single-instance (ADR 0005): a server holds
-a Postgres advisory lock on its database for its whole life, on a
-connection of its own, and a second server on the same database refuses to
-start and says so; one that lost its connection and finds the lock taken
-by another stops (F174). The lock is looked at every 15 s, and each look
-has a deadline of its own: it answers within 5 s or confirms nothing. A
-look that confirmed nothing leaves the lock's connection behind what the
-network held up, so the next look takes the lock again on a new
-connection instead of queueing behind it, and ends a session of the
-server's own that still holds it (the lock's connection is opened with
-the store's own options, never its pool's, which the fence points
-elsewhere, and a fenced store takes no lock: F258); the first look after
-a cut heals confirms the lock (QA round four lock-04: a 28 s cut over one look
-stopped a server 7.7 s after the heal, its own session still holding the
-lock). A server decides to stop when a look made 40 s or more after its
-last confirmation fails to confirm too, which is 45 to 50 s after that
-confirmation; it always looks first, since a session that was silent for
-a while may answer again. At that instant it fences its store: the pool
-is closed, so no new statement of the server's leaves for the database
-from then on (no claim, lease renewal, item, job, persona or session
-write), and its runners take their jobs as no longer theirs. A statement
-or transaction already under way on a connection in use when the fence
-came is not called back by it, and may still commit, though never a
-write of a job that another server claimed meanwhile (the lease's token,
-above; QA round four F249): the server ends its
-own sessions in the database (their `application_name` is `kage <id>`,
-an id of the process's own) over a new connection as soon as the
-database answers, which rolls back what was under way, at once when
-another server took the lock, and keeps trying every second while the
-database cannot be reached. It then cuts the pages under way at once
-(`interrupted`; no `jobs.wind_down`; nothing of them is written), and
-exits, with code 75 when no other server was seen, within 20 s of its
-decision. A server that was already stopping at a signal when it decided
-so stops for the lock from then on in the same way: a wind-down under way
-cuts its pages at once, the watchdog below is armed and the bounds count
-from the decision (F267; before, nothing watched the lock once a signal
-came). The lock is watched until the browsers are closed; what a clean
-stop has left then, closing its connections to the database, gets 5 s. The parts of the 20 s: 8 s for what runs to end, 4 s for the browsers, 3 s for its
-sessions, 2 s for its last traces and 1 s for the runtime's blocking
-threads, which are not waited for past it, leave 2 s for what runs
-between them (QA round four F258: the parts were the whole 20 s, and a
-server that found its lock taken waited for its blocking threads with no
-bound). The browsers' 4 s include the stop of the proxy forwarder, which
-drains nothing when the store is fenced. What runs ends within its 8 s
-as soon as its database calls fail: a call that waits for a connection
-fails at the fence, its test of an idle connection included (F267: sqlx's
-own test of a connection waited out the acquire timeout,
-`database.connect_timeout`, in a cut network, and the stop always used
-its whole 8 s); a statement already sent on a connection in use is not
-called back and is what the 8 s bound. Past the 20 s a watchdog thread
-of its own, which no task can hold up, exits the process with the code
-it would have had (review of #113). Postgres gives a silent session's
-lock up about a minute after its last answer, so the server has stopped
-sending new writes before another could take the lock. Every session of
-the server keeps the lock's short keepalives (an idle session) and a
-60 s TCP user timeout (one with an answer of Postgres's that waits to be
-acknowledged, which keepalives do not cover), so Postgres ends whatever
-of it the network cut off about a minute after it last answered, as it
-does the lock's own session; the jobs it
-held are claimed again once their leases run out (QA round three's
-lock-02; QA round four lock-01: a server went on writing for 8 to 60 s
-after its decision, its items `failed` `internal`, its jobs `failed`,
-and a claim and persona writes after a second server had taken the
-lock). On its way out it gives that ending 3 s in all: it takes its
-result when it ends by then, and stops it when it does not, with nothing
-tried after it (a second pass could end the first's connection, or be
-ended by a terminate the first had sent already); it ends its sessions
-itself, in what is left of the 3 s, only when no ending was started. It
-says whether they were ended: the lock is then free at once
-(QA round four lock-02: the next server was refused five or six times as
-if another ran). What a page came to that cannot be written because the
-database cannot be reached (a cut, a fenced store, a statement ended at
-the store's limit, §18) is never the page's
-failure: the item waits (`store`) for its worker, or for whoever claims
-the job next; a statement the database refuses for what it is (a
-constraint, a value it cannot take) fails the item as before (QA round
-four lock-01, review of #98). A job whose worker stopped is claimed again when
-its lease ran out, by the server started after it, and goes on where its
-items stand: Postgres lets the lock go with the session of a server that
-was killed, so the next one starts at once. The persona's context may
-still run the operation of the server that was killed, or be open with
-that server's parameters: the first attempts of the new server wait for
-it or count against nothing (`context_busy`, `context_conflict`, §10.1),
-and a page whose retry may not have the domain's one visitor waits for
-that visit to end and is looked at again then, so that no item stays
-`running` with nothing in flight (QA round three, lock-01: a crawl's page
-stayed so for good). An item names the request that carries
-it out before that request is written, so a request is never begun twice.
-A cancel is read with every renewal of the lease and at once on the server
-that works the job: what waits is cancelled, an item that waits for its
-persona is taken out of the scheduler's queue, and an attempt that is
-under way is finished, never cut, but a flow's, which stops at the step
-under way (F175). A job that nobody works when it is
-cancelled, or when its deadline comes (F321), is claimed at once to be
-ended, past `jobs.max_running`: nothing of it is fetched any more. It may
-be queued behind that limit, paused, or its worker gone. One whose last run
-failed inside Kage waits for its next try first, half a minute, as any job
-does (F362). An item that ends without its page (cancelled, expired, failed
-before an attempt) ends its request with it, so that
-`GET /v1/results/{id}` answers `200` with what ended it (F109). When the
+names, removed when they expire (`artifacts.retention_days`). The item of the
+claim that met the other's record ends from the stored result or, while there
+is none, waits by itself (`request_under_way`, a minute; within the claim
+nothing the site's other pages do ends the wait early, and they go on unless
+nobody is known to have tried it) to be taken up again from the attempts
+written. A claim that takes the job up again finds the reason of each item's
+wait stored with it (F268), and a page's end lifts the wait or not by that
+reason. A flow waits with its job, and a job whose every item waits so for
+longer than it holds a wait is given back `paused` (`request_under_way`). Only
+an item whose request was stored before this claim ran it is ended so: a
+request it minted itself that meets a record fails `internal` and says so at
+`warn`. Ten such waits of one item under one claim fail it the same way: a
+safety net, since a claim that gives the job back and the next claim count
+afresh (review of #113). A request taken up again whose last attempt read the
+page but whose result was never written (the process went away between them)
+and that has no attempt left ends `provider_error`, `interrupted`: the page
+went with the process. A server keeps one nudge per job, its holder's: a runner
+that stops after another claim of the job began on the same server leaves the
+new one's. Kage is single-instance (ADR 0005): a server holds a Postgres
+advisory lock on its database for its whole life, on a connection of its own,
+and a second server on the same database refuses to start and says so; one that
+lost its connection and finds the lock taken by another stops (F174). The lock
+is looked at every 15 s, and each look has a deadline of its own: it answers
+within 5 s or confirms nothing. A look that confirmed nothing leaves the lock's
+connection behind what the network held up, so the next look takes the lock
+again on a new connection instead of queueing behind it, and ends a session of
+the server's own that still holds it (the lock's connection is opened with the
+store's own options, never its pool's, which the fence points elsewhere, and a
+fenced store takes no lock: F258); the first look after a cut heals confirms
+the lock (QA round four lock-04: a 28 s cut over one look stopped a server 7.7
+s after the heal, its own session still holding the lock). A server decides to
+stop when a look made 40 s or more after its last confirmation fails to confirm
+too, which is 45 to 50 s after that confirmation; it always looks first, since
+a session that was silent for a while may answer again. At that instant it
+fences its store: the pool is closed, so no new statement of the server's
+leaves for the database from then on (no claim, lease renewal, item, job,
+persona or session write), and its runners take their jobs as no longer theirs.
+A statement or transaction already under way on a connection in use when the
+fence came is not called back by it, and may still commit, though never a write
+of a job that another server claimed meanwhile (the lease's token, above; QA
+round four F249): the server ends its own sessions in the database (their
+`application_name` is `kage <id>`, an id of the process's own) over a new
+connection as soon as the database answers, which rolls back what was under
+way, at once when another server took the lock, and keeps trying every second
+while the database cannot be reached. It then cuts the pages under way at once
+(`interrupted`; no `jobs.wind_down`; nothing of them is written), and exits,
+with code 75 when no other server was seen, within 20 s of its decision. A
+server that was already stopping at a signal when it decided so stops for the
+lock from then on in the same way: a wind-down under way cuts its pages at
+once, the watchdog below is armed and the bounds count from the decision (F267;
+before, nothing watched the lock once a signal came). The lock is watched until
+the browsers are closed; what a clean stop has left then, closing its
+connections to the database, gets 5 s. The parts of the 20 s: 8 s for what runs
+to end, 4 s for the browsers, 3 s for its sessions, 2 s for its last traces and
+1 s for the runtime's blocking threads, which are not waited for past it, leave
+2 s for what runs between them (QA round four F258: the parts were the whole 20
+s, and a server that found its lock taken waited for its blocking threads with
+no bound). The browsers' 4 s include the stop of the proxy forwarder, which
+drains nothing when the store is fenced. What runs ends within its 8 s as soon
+as its database calls fail: a call that waits for a connection fails at the
+fence, its test of an idle connection included (F267: sqlx's own test of a
+connection waited out the acquire timeout, `database.connect_timeout`, in a cut
+network, and the stop always used its whole 8 s); a statement already sent on a
+connection in use is not called back and is what the 8 s bound. Past the 20 s a
+watchdog thread of its own, which no task can hold up, exits the process with
+the code it would have had (review of #113). Postgres gives a silent session's
+lock up about a minute after its last answer, so the server has stopped sending
+new writes before another could take the lock. Every session of the server
+keeps the lock's short keepalives (an idle session) and a 60 s TCP user timeout
+(one with an answer of Postgres's that waits to be acknowledged, which
+keepalives do not cover), so Postgres ends whatever of it the network cut off
+about a minute after it last answered, as it does the lock's own session; the
+jobs it held are claimed again once their leases run out (QA round three's
+lock-02; QA round four lock-01: a server went on writing for 8 to 60 s after
+its decision, its items `failed` `internal`, its jobs `failed`, and a claim and
+persona writes after a second server had taken the lock). On its way out it
+gives that ending 3 s in all: it takes its result when it ends by then, and
+stops it when it does not, with nothing tried after it (a second pass could end
+the first's connection, or be ended by a terminate the first had sent already);
+it ends its sessions itself, in what is left of the 3 s, only when no ending
+was started. It says whether they were ended: the lock is then free at once (QA
+round four lock-02: the next server was refused five or six times as if another
+ran). What a page came to that cannot be written because the database cannot be
+reached (a cut, a fenced store, a statement ended at the store's limit, §18) is
+never the page's failure: the item waits (`store`) for its worker, or for
+whoever claims the job next; a statement the database refuses for what it is (a
+constraint, a value it cannot take) fails the item as before (QA round four
+lock-01, review of #98). A job whose worker stopped is claimed again when its
+lease ran out, by the server started after it, and goes on where its items
+stand: Postgres lets the lock go with the session of a server that was killed,
+so the next one starts at once. The persona's context may still run the
+operation of the server that was killed, or be open with that server's
+parameters: the first attempts of the new server wait for it or count against
+nothing (`context_busy`, `context_conflict`, §10.1), and a page whose retry may
+not have the domain's one visitor waits for that visit to end and is looked at
+again then, so that no item stays `running` with nothing in flight (QA round
+three, lock-01: a crawl's page stayed so for good). An item names the request
+that carries it out before that request is written, so a request is never begun
+twice. A cancel is read with every renewal of the lease and at once on the
+server that works the job: what waits is cancelled, an item that waits for its
+persona is taken out of the scheduler's queue, and an attempt that is under way
+is finished, never cut, but a flow's, which stops at the step under way (F175).
+A job that nobody works when it is cancelled, or when its deadline comes
+(F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
+is fetched any more. It may be queued behind that limit, paused, or its worker
+gone. One whose last run failed inside Kage waits for its next try first, half
+a minute, as any job does (F362). An item that ends without its page
+(cancelled, expired, failed before an attempt) ends its request with it, so
+that `GET /v1/results/{id}` answers `200` with what ended it (F109). When the
 database cannot end that request now, an item that was cancelled or expired,
 whose key is disabled or whose job lost its workers (F434), does not end
-either: what is under way is finished,
-and the job's next claim ends both (F383, F391). One whose request has the
-result of its page already, since only the item could not be written, ends by
-that result, whatever ends its job (F393); a result that says the request
-was ended with its job leaves the item to end as the job does. The two then
-differ where a cancel, or the key being disabled, came between them: the item
-says how the job ended, the result what ended the request first (F418). When
-the database refuses it for what it is, or the item failed (its site may have
-been asked, and is not asked again for this), the failure is logged as an
-error, the item ends, and `GET /v1/results/{id}` answers from the item. The
-request of a crawl's page that failed is ended by the job's next claim when
-the item could not be written either (F394). A write of a batch or a crawl that the
-database cuts gives the job back, to go on half a minute later. The pages
-under way are finished before that, for as long as they take, and recorded
-when the database takes it by then (F416).
+either: what is under way is finished, and the job's next claim ends both
+(F383, F391). One whose request has the result of its page already, since only
+the item could not be written, ends by that result, whatever ends its job
+(F393); a result that says the request was ended with its job leaves the item
+to end as the job does. The two then differ where a cancel, or the key being
+disabled, came between them: the item says how the job ended, the result what
+ended the request first (F418). When the database refuses it for what it is, or
+the item failed (its site may have been asked, and is not asked again for
+this), the failure is logged as an error, the item ends, and `GET
+/v1/results/{id}` answers from the item. The request of a crawl's page that
+failed is ended by the job's next claim when the item could not be written
+either (F394). A write of a batch or a crawl that the database cuts gives the
+job back, to go on half a minute later. The pages under way are finished before
+that, for as long as they take, and recorded when the database takes it by then
+(F416).
 
 **A server that stops (F39).** A page that is being read when the server
 is told to stop is a request the site has seen. Cut without a word, the
@@ -5517,8 +5418,8 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
   store that cannot be read counts none, with a warning, and the request
   is accepted all the same. A page answered from the cache is no visit:
   a fetch the cache answers has no advisory and is not counted. A
-  refusal before any attempt (no persona, a session's persona that is the site's scout) is no request to a
-  cap and is not counted.
+  refusal before any attempt (no persona, a session's persona that is the
+  site's scout) is no request to a cap and is not counted.
 - **What a job was told stays with it.** It is stored with the job's
   request, so the `201`, its replay under an `Idempotency-Key`,
   `GET /v1/jobs/{id}` and the webhook's body say the same. A fetch's
@@ -5613,42 +5514,40 @@ linux, ADR 0019), `scheduler`
 drawn from, §10.4), `crawl` (`default_max_depth` 3, `default_max_pages`
 100, `max_seeds` 100, `max_frontier` 50 000, `back_limit` 3,
 `near_duplicate_bits` 6, `max_sitemaps` 10, `max_sitemap_urls` 50 000,
-`skipped_extensions`; §13), `extract` (`thin_words` 80; §14), `telemetry` (`otlp_endpoint` none,
-`service_name` `kage`, `export_timeout` 10 s; §20), `cache` (`max_ttl` 24 h, never longer than
-`artifacts.retention_days`; §15; a policy's `cache.max_ttl` or `cache.ttl`
-longer than it is refused at load, at a reload and by `kage config
-check`, F136), `bandwidth` and `forwarder` (§7.5).
-`kage config check` reports the scheduler's caps, the budget and the
-forwarder. `server` holds what the API's listener enforces (§19): `bind`
-(`127.0.0.1:8080`), `metrics_bind` (unset), `metrics_max_domains` (500, at
-most 10 000: the distinct domains with a `domain` label of their own in the
-metrics, §20), `max_body_bytes` (1 MiB),
-`max_header_bytes` (16 KiB), `max_headers` (64), `max_uri_bytes` (8 KiB),
-`header_read_timeout` (10 s), `body_read_timeout` (30 s),
-`request_timeout` (30 s, for everything but a fetch, a self-test and a
-proxy probe), `shutdown_grace` (30 s), `max_connections` (1024),
-`requests_per_minute` (600 over all keys; 0 for none),
-`cors_allowed_origins` (none; each an origin as a browser sends it: a
-scheme, a host and an optional port, no credentials, no path and no
-wildcard, which would be compared as it is written and match nothing;
-F136; written as a browser writes it, the scheme and host in lower case
-and the scheme's own port left out, or refused at load with the form to
-write, QA round four api-07), `docs` (true) and `audit_retention_days`
-(400, 1 to 3650: how long an event of the audit trail is kept, §19,
-F227). `security` holds
-`allow_ip_targets`, `resolve_on_host` and `expose_set_cookie`, all false.
-`jobs` holds `max_items` (10 000), `max_running` (8), `max_items_in_flight`
-(24), `max_open_per_key` (20, at least 1), `max_open_carried_per_key` (20, at least 1; §16.2), `max_queued_items_per_key` (unset: twice `max_items`, at least 20 000; §16.2), `max_age` (7 d), `retention_days` (14), `lease` (1 m),
-`poll_interval` (2 s), `idempotency_ttl` (1 d) and `wind_down` (150 s, at
-most 15 m: how long a server that stops waits for the pages that are
-being read, §16.6). `webhooks` holds
-`allowed_origins` and `private_origins` (both empty: no job may have a
-webhook; a private origin must also be an allowed one), `timeout` (10 s),
-`max_retries` (5), `first_retry` (30 s), `backoff_factor` (4), `jitter`
-(0.2), `max_retry_after` (1 h) and `poll_interval` (1 s) (§16.6).
-`sidecar` holds
-the token, each engine's URL, the timeouts and `connect_retries`;
-every section rejects unknown keys and every non-secret key is listed in
+`skipped_extensions`; §13), `extract` (`thin_words` 80; §14), `telemetry`
+(`otlp_endpoint` none, `service_name` `kage`, `export_timeout` 10 s; §20),
+`cache` (`max_ttl` 24 h, never longer than `artifacts.retention_days`; §15; a
+policy's `cache.max_ttl` or `cache.ttl` longer than it is refused at load, at a
+reload and by `kage config check`, F136), `bandwidth` and `forwarder` (§7.5).
+`kage config check` reports the scheduler's caps, the budget and the forwarder.
+`server` holds what the API's listener enforces (§19): `bind`
+(`127.0.0.1:8080`), `metrics_bind` (unset), `metrics_max_domains` (500, at most
+10 000: the distinct domains with a `domain` label of their own in the metrics,
+§20), `max_body_bytes` (1 MiB), `max_header_bytes` (16 KiB), `max_headers`
+(64), `max_uri_bytes` (8 KiB), `header_read_timeout` (10 s),
+`body_read_timeout` (30 s), `request_timeout` (30 s, for everything but a
+fetch, a self-test and a proxy probe), `shutdown_grace` (30 s),
+`max_connections` (1024), `requests_per_minute` (600 over all keys; 0 for
+none), `cors_allowed_origins` (none; each an origin as a browser sends it: a
+scheme, a host and an optional port, no credentials, no path and no wildcard,
+which would be compared as it is written and match nothing; F136; written as a
+browser writes it, the scheme and host in lower case and the scheme's own port
+left out, or refused at load with the form to write, QA round four api-07),
+`docs` (true) and `audit_retention_days` (400, 1 to 3650: how long an event of
+the audit trail is kept, §19, F227). `security` holds `allow_ip_targets`,
+`resolve_on_host` and `expose_set_cookie`, all false. `jobs` holds `max_items`
+(10 000), `max_running` (8), `max_items_in_flight` (24), `max_open_per_key`
+(20, at least 1), `max_open_carried_per_key` (20, at least 1; §16.2),
+`max_queued_items_per_key` (unset: twice `max_items`, at least 20 000; §16.2),
+`max_age` (7 d), `retention_days` (14), `lease` (1 m), `poll_interval` (2 s),
+`idempotency_ttl` (1 d) and `wind_down` (150 s, at most 15 m: how long a server
+that stops waits for the pages that are being read, §16.6). `webhooks` holds
+`allowed_origins` and `private_origins` (both empty: no job may have a webhook;
+a private origin must also be an allowed one), `timeout` (10 s), `max_retries`
+(5), `first_retry` (30 s), `backoff_factor` (4), `jitter` (0.2),
+`max_retry_after` (1 h) and `poll_interval` (1 s) (§16.6). `sidecar` holds the
+token, each engine's URL, the timeouts and `connect_retries`; every section
+rejects unknown keys and every non-secret key is listed in
 `deploy/kage.example.yaml` (a test compares them).
 
 Domain policy (`policies/domains.yaml`):
@@ -5706,16 +5605,16 @@ it, and `pacing_locked`, `min_dwell` (between 500 ms and 45 s: the floor
 below which neither a request nor the persona's own draw shortens its stay
 on a page),
 `behavior_locked`, the per-outcome cooldowns and each member of `cache`
-cascade the same way. `cache.shared` (false) says that the site shows every key the same
-and one key's page may serve another's; `cache.max_ttl` bounds how long
-its results are served, inside the configuration's; `cache.ttl` is what a
-request gets that does not name `cache_ttl_s` (nothing unless set).
-`consent` is what a persona at level 3 and on a warm-up visit answers a
-consent dialog the site shows, also to a visit that a redirect led there
-(§10.4, F89, F313, D56): `reject` unless set (everything not essential
-refused, on the settings layer where the first shows no refusal), `accept`,
-or `leave` (no dialog looked for). A file in which more than 1000 entries
-say otherwise than what holds around them is refused.
+cascade the same way. `cache.shared` (false) says that the site shows every key
+the same and one key's page may serve another's; `cache.max_ttl` bounds how
+long its results are served, inside the configuration's; `cache.ttl` is what a
+request gets that does not name `cache_ttl_s` (nothing unless set). `consent`
+is what a persona at level 3 and on a warm-up visit answers a consent dialog
+the site shows, also to a visit that a redirect led there (§10.4, F89, F313,
+D56): `reject` unless set (everything not essential refused, on the settings
+layer where the first shows no refusal), `accept`, or `leave` (no dialog looked
+for). A file in which more than 1000 entries say otherwise than what holds
+around them is refused.
 
 Consent dialogs (`policies/consent-dialogs.yaml`, F89, [ADR
 0018](adr/0018-consent-dialogs-answered-by-hand.md)): the recognisers
@@ -5850,26 +5749,26 @@ open items a job may have). Three kinds of work have limits of their own:
   (`requests`, `attempts`, `results`, `artifacts`, webhook events and all of a
   job but its creation), hold at most four of the seven. The rest is for what
   others wait for: what an attempt says of its persona and its site, since the
-  persona is held until it is written (F398), a site's scout, and the job a fetch is carried on as, whose caller waits for
-  the `202`. With a pool of 3 or less both share one place. A write takes a
-  place of the share before it takes a connection and keeps it until the
-  database is done with its statement, also when nobody waits for the write any
-  more. It waits for a place without a limit, and for its connection as long as
-  others hold them all (what has no place is cut after 30 s);
-  `database.connect_timeout` counts only where the database cannot be reached.
-  Its 10 minutes begin after that. The log has a warning when the first has waited 5 s for a
-  place and a line when none waits any more, not one per write. The renewals
-  of the jobs' leases go one at a time beside them, each with a sixtieth of
-  the lease for a lock (`lock_timeout`), 100 ms at least and 2 s at most: a
-  job's writes hold its row, and behind a lock on their table the renewals
-  took the rest of the pool. One that is cut comes again at the next third of
-  the lease, in which twenty of them fit unless the lease is shorter than 6 s.
-  A job whose lease (`jobs.lease`) runs out behind a lock on `jobs` stays with
-  the server that works it (F407, §16.6).
-  All of them, cut or refused, end as when the database goes away at that
-  point (§16.6): the page is asked for again. What is only read after an
-  answer keeps the 30 s: nothing but an `ACCESS EXCLUSIVE` lock (`VACUUM
-  FULL`, `ALTER TABLE`) stops a read.
+  persona is held until it is written (F398), a site's scout, and the job a
+  fetch is carried on as, whose caller waits for the `202`. With a pool of 3 or
+  less both share one place. A write takes a place of the share before it takes
+  a connection and keeps it until the database is done with its statement, also
+  when nobody waits for the write any more. It waits for a place without a
+  limit, and for its connection as long as others hold them all (what has no
+  place is cut after 30 s); `database.connect_timeout` counts only where the
+  database cannot be reached. Its 10 minutes begin after that. The log has a
+  warning when the first has waited 5 s for a place and a line when none waits
+  any more, not one per write. The renewals of the jobs' leases go one at a
+  time beside them, each with a sixtieth of the lease for a lock
+  (`lock_timeout`), 100 ms at least and 2 s at most: a job's writes hold its
+  row, and behind a lock on their table the renewals took the rest of the pool.
+  One that is cut comes again at the next third of the lease, in which twenty
+  of them fit unless the lease is shorter than 6 s. A job whose lease
+  (`jobs.lease`) runs out behind a lock on `jobs` stays with the server that
+  works it (F407, §16.6). All of them, cut or refused, end as when the database
+  goes away at that point (§16.6): the page is asked for again. What is only
+  read after an answer keeps the 30 s: nothing but an `ACCESS EXCLUSIVE` lock
+  (`VACUUM FULL`, `ALTER TABLE`) stops a read.
 - **What nothing bounds** has a limit only on each wait for a lock: a round
   of the retention job's deletion of jobs and requests or of a purge (one of
   50 jobs with 10 000 pages each took 41 s), the sweeps of expired sessions
@@ -6122,7 +6021,7 @@ gzip-compressed on disk.
   result: not kept, not judged as a block, nothing booked against the site
   (F167).
 - **Forwarder.** The provider's proxy credentials never leave the kage
-  process (the stand-in self-test of a proxy too since 2.0.2, §7.5):
+  process, nor do the stand-in self-test's of a proxy (§7.5):
   browsers and sidecars hold a per-persona credential that opens
   only that persona's own proxy, through the forwarder, which refuses what
   the SSRF guard refuses (§7.5). It is the one place where a browser's own
@@ -6458,7 +6357,7 @@ the floor is refused with `level_below_policy` and never raised. The
 level is also the request's ceiling: nothing escalates (§8.1), and a
 block at level 0 or 1 is reported, not retried in a browser.
 
-**Egress.** `egress.mode` is `proxies` (the pool, as in 1.0; the default)
+**Egress.** `egress.mode` is `proxies` (the pool; the default)
 or `direct` (the host's own connection). Under `direct`, one persona
 stands for the host (`egress.direct.personas`, default 1, at most a
 small number): its country, time zone, locale and languages come from

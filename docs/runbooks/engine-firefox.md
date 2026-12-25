@@ -354,9 +354,10 @@ driver.
   every development container that had the build at `/opt/camoufox` before
   the last change of ADR 0021 therefore runs `just setup-camoufox` once (it
   changes a released build in place and unpacks one with earlier changes
-  anew, from `KAGE_CAMOUFOX_ARCHIVE` or a download of 1.3 GB; it needs `node`, and `sudo` where the folder
-  is root's). A container made anew from an image that holds the released
-  archive needs it again. The Firefox sidecar's image is rebuilt instead.
+  anew, from `KAGE_CAMOUFOX_ARCHIVE` or a download of 1.3 GB; it needs `node`,
+  and `sudo` where the folder is root's). A container made anew from an image
+  that holds the released archive needs it again. The Firefox sidecar's image
+  is rebuilt instead.
 - **A profile's startup cache goes with the archive.** Firefox keeps the
   compiled scripts of its own code in the profile's `startupCache` and
   trusts them while the build's version and place stay the same. Measured:
@@ -657,20 +658,21 @@ page whose print styles load images of their own
 gets its PDF once they came: Firefox makes the print's file only then, and
 the engine waits up to 16 s for it (F345). Where one never comes the page is
 kept without its PDF, `capture_notes` says so, and the browser is replaced
-before its next request unless the file came by then. The PDF carries what Firefox prints on
-every page by default: the title and the address at the top, the page
-number and the date at the bottom (`print.print_header*` and
+before its next request unless the file came by then. The PDF carries what
+Firefox prints on every page by default: the title and the address at the top,
+the page number and the date at the bottom (`print.print_header*` and
 `print.print_footer*`, which Kage leaves alone).
 
 The profile also names the file it prints into (`print_to_filename`, read
 when the browser starts): a page's own `window.print()`, which the profile
 prints silently, ends in it (`page.pdf`), and may land long after its page
 went. Nobody reads that file. A print of the shortcut ends in `keys-<tab>.pdf`
-beside it (the number the driver names the tab by: `mainframe-<number>`), since the pinned browser puts that name in the other's place
-(F445, ADR 0021): only Kage presses keys there. Firefox writes a print into
-a temporary file (`[0-9A-Z]{6}.tmp` in its `TMPDIR`) and renames it when the
-print is done, so that `keys-<tab>.pdf` is complete once it is there. The engine
-removes both before the keys and as a print ends.
+beside it (the number the driver names the tab by: `mainframe-<number>`), since
+the pinned browser puts that name in the other's place (F445, ADR 0021): only
+Kage presses keys there. Firefox writes a print into a temporary file
+(`[0-9A-Z]{6}.tmp` in its `TMPDIR`) and renames it when the print is done, so
+that `keys-<tab>.pdf` is complete once it is there. The engine removes both
+before the keys and as a print ends.
 
 Firefox's `TMPDIR` and the printed files are both in one directory of the
 browser's own, `/tmp/kage-print-<pid>-<8 hex digits>` (mode 0700), so that
@@ -720,8 +722,8 @@ Every request closes the tabs its page opened as it ends, those the driver
 has not reported too, from the same list (F280): each is closed whatever
 it waits for (`closePage(false)`, so its page's `beforeunload` is not
 run), within 1 s. Where one stays, or the driver keeps no such list, the
-browser is one to replace (`worn`). The driver reports a tab it never reported as
-it closes, with its page closed; one the engine closed before Firefox said
+browser is one to replace (`worn`). The driver reports a tab it never reported
+as it closes, with its page closed; one the engine closed before Firefox said
 its first document began is no page's then.
 
 The engine hears of such a tab as Firefox opens it: Firefox tells the

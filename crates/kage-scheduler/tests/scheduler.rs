@@ -867,9 +867,8 @@ async fn what_a_warm_up_visit_found_is_settled_like_any_attempt() {
 
 /// Follow-up F85: a warm-up visit is judged on the document it captured,
 /// as any page a browser reads. A page that shows nothing is still a soft
-/// block; the same page without its document, as every visit came back
-/// before 2.0.0, is judged on nothing (F86, F116): no document is no empty
-/// one.
+/// block; the same page without its document is judged on nothing (F86,
+/// F116): no document is no empty one.
 #[tokio::test(start_paused = true)]
 async fn a_warm_up_visit_is_judged_on_the_document_it_captured() {
     let mut world = World::new(3, DEFAULT_DOMAINS);
