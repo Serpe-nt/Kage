@@ -257,6 +257,53 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
     lab.shut_down().await;
 }
 
+/// F501: what a flow captured is stored as a request that has ended before its
+/// result is. Where the server goes away in between, here at a result that is
+/// refused, no request is left open.
+#[tokio::test]
+async fn a_capture_whose_result_is_not_written_leaves_no_request_open() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+    let run = report.last.as_ref().unwrap().flow.as_ref().unwrap();
+    let page = run.steps[3].capture.as_ref().unwrap();
+    let pool = lab.store().pool().clone();
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '40001'; END $$;
+         CREATE TRIGGER refuse BEFORE INSERT ON results
+             FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let kept = lab
+        .pipeline
+        .keep_capture(Capture {
+            page,
+            keep: Keep {
+                dom: true,
+                ..Keep::default()
+            },
+            api_key: None,
+            job: None,
+            session: None,
+            persona: report.persona.clone(),
+            extract: None,
+            spec: json!({ "flow": report.request, "step": 3, "action": "extract" }),
+            level: Level::Human,
+        })
+        .await;
+    assert!(kept.is_err(), "the result was written");
+    let stored: Vec<(bool, Option<String>)> = sqlx::query_as(
+        "SELECT finished_at IS NULL, outcome FROM requests WHERE spec @> '{\"step\": 3}'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, [(false, Some("ok".to_owned()))]);
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_tab_a_flows_page_opened_is_reported_with_the_step_that_opened_it() {
     let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
