@@ -3784,6 +3784,13 @@ What the lanes found beside their work (2026-12-23):
   it itself. Left as it is: with no window manager a popup has no title bar, so
   its page can be at the very top of the work area (`screenY` 32), where GNOME's
   and Xfce's window managers put it 24 to 37 pixels lower.
+- **F507 (low, measured, fixed):** a page that opened a window in Kage's
+  Chrome and looked at it at once read an outer size of 0 by 0, every time (24
+  of 24), where a Chrome that nothing drives says the size (0 of 24). The driver
+  has Chrome hold a new window until it has prepared it, and let it go before
+  the window's page was told its place. It lets it go once that page answered
+  now. The preparation is as it was, and in place before the page's first
+  script.
 
 ---
 

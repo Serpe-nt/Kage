@@ -840,6 +840,24 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ),
     );
   },
+  // A page whose button opens a tab or a window, by `how` as `/opens` does. It
+  // reports what it reads of it as `window.open` returns, and how many
+  // milliseconds that took (F507).
+  '/looks': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Looks',
+        `<button id="open" style="display:block;width:420px;height:90px;background:#ddd">Open</button><script>
+document.querySelector('#open').addEventListener('click', () => {
+  const began = performance.now();
+  const opened = window.open('/landing', '_blank', ${JSON.stringify(FEATURES[url.searchParams.get('how')] ?? '')});
+  const took = performance.now() - began;
+  navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'looks', took, outer: [opened.outerWidth, opened.outerHeight], inner: [opened.innerWidth, opened.innerHeight] }));
+});
+</script>`,
+      ),
+    ),
   // A page whose button has the browser show a dialog of its own, in a window
   // of the display's that is no page's: a file (`file`) or a colour to choose
   // (F282); a link and a button open a tab or a window (`/landing`, the window's by `to`) besides. With

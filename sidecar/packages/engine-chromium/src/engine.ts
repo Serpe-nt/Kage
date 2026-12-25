@@ -31,6 +31,7 @@ import { chromium, type BrowserContext, type Page } from 'patchright';
 import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
+import { holdOpenedWindows } from './driver-opened.js';
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import { chromeUserAgentOf, generateFingerprint, requireLinux } from './fingerprint.js';
 import type { HostFacts } from './host.js';
@@ -227,6 +228,7 @@ export class ChromiumEngine implements Engine {
       const launched = browser.pages();
       const first = await started.orEnd(browser.newPage());
       endCrashedFrames(first);
+      holdOpenedWindows(first);
       const tab = await started.orEnd(makeTab(first));
       for (const blank of launched) {
         const close = () => blank.close();
