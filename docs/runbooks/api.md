@@ -1084,9 +1084,12 @@ linked from nowhere, not as a habit.
   At most `crawl.max_sitemaps` (10) files per site; up to 1000 further
   ones are listed as `not_read`. One whose address is longer than 8192
   bytes is not listed.
-- `deny` holds for sitemaps as for pages: `/sitemap.xml` is `not_read`
-  where a pattern matches it, a file an index names is left out, and one
-  that redirects to such an address is `failed`.
+- `deny` holds for sitemaps as for pages: neither `/sitemap.xml` nor a file
+  an index names is asked for or listed where a pattern matches it, and one
+  that redirects to such an address is `failed`. The plain client of level
+  0 does not follow that redirect; a browser does, and the file is dropped.
+- A sitemap's name is checked like a page's just before it is asked for: one
+  the guard refuses is `failed`.
 - `/sitemap.xml` is the one place Kage looks by itself, and what an index
   there names. Where a site keeps its sitemap elsewhere, name the file in
   `sitemaps`; the same scout reads it, before `/sitemap.xml`, and it counts
