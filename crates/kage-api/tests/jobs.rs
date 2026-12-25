@@ -7074,7 +7074,7 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
         id: RequestId::new(),
         ..request
     };
-    assert!(backend.save_request(&next).await.is_err());
+    assert!(backend.save_request(&next, None).await.is_err());
     api.shut_down().await;
 }
 
