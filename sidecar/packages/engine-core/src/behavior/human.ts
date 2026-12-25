@@ -142,6 +142,8 @@ export interface Cover {
   cleared?(): Promise<boolean>;
   /** Whether another window has the keys, also one that was there before and came to the front again. */
   elsewhere?(): Promise<boolean>;
+  /** Whether `Shift+Tab` gives the page the keys again that a `Tab` took; absent: it does. */
+  readonly tabReturns?: boolean;
 }
 
 /** What came in front while keys went out. */
@@ -1104,11 +1106,15 @@ export class Human {
   /**
    * Goes back to the page a `Tab` left, as a person does who went one field
    * too far: with the same key the other way. The step has failed by then,
-   * so what comes of it fails nothing more.
+   * so what comes of it fails nothing more. Not where the browser does not
+   * give the page its keys back for it ({@link Cover.tabReturns}).
    *
    * @param forwards whether the page was left before its first field, by `Shift+Tab`.
    */
   async backByTab(forwards = false): Promise<void> {
+    if (this.parts.cover?.tabReturns === false) {
+      return;
+    }
     const listen = () => Promise.resolve();
     await this.pressChord(forwards ? [] : ['Shift'], 'Tab', this.stream, [], listen).catch(
       () => undefined,

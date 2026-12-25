@@ -240,6 +240,12 @@ export interface FirefoxContextParts {
 export class FirefoxContext implements EngineContext, SessionDriver {
   /** Camoufox 156 tells its driver nothing of such a link, and loads the page on without a `load` (F290). */
   readonly appLinksUntold = true;
+  /**
+   * `Shift+Tab` from the browser's own buttons fires `focus` in the page and
+   * gives it no keys: `document.hasFocus()` stays `false`. Measured on
+   * Camoufox 156, the same with nobody driving it.
+   */
+  readonly tabReturns = false;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
