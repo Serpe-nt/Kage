@@ -700,7 +700,9 @@ declared list is a secret (`KAGE__PROXIES__STATIC_LIST`, env or `_FILE`, never t
 config file) because it holds passwords. Its line form is
 `host:port:username:password[:country[:locale]]`, and `host:port` or
 `host:port:::country[:locale]` for a proxy that knows the host by its
-address and takes no login (F73); its YAML form a
+address and takes no login (F73). A line that begins with `#` is a
+comment; a `#` behind a space in an entry is refused, since it may be a
+comment or part of a password (F509). Its YAML form is a
 `proxies:` list of entries with `host`, `port`, `username`, `password` (or
 `url: http://user:pass@host:port`, percent-decoded, `http` only; user name
 and password both or neither: half a login is refused), `id`

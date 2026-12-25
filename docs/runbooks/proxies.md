@@ -167,7 +167,7 @@ proxies:
 ```
 
 The line form is Webshare's list download with Kage's two optional fields,
-one proxy per line, `#` for a comment:
+one proxy per line. A line that begins with `#` is a comment:
 
 ```text
 198.51.100.10:8080:username:password
@@ -177,6 +177,12 @@ one proxy per line, `#` for a comment:
 198.51.100.14:8080:::DE
 ```
 
+- **A comment in the line form has a line of its own.** Behind an entry it is
+  refused, since Kage cannot tell it from a password: `#` belongs to a
+  password (`pa#ss`, `#pass`). Only a password with a space right before its
+  `#` needs the YAML form, in quotes. In the YAML form `# …` after a value is
+  a comment, as YAML has it. Comments and blank lines above the list, and the
+  byte order mark some editors write, change nothing in either form.
 - **A proxy without a login**, which your vendor lets this host use by its
   address: leave user name and password both out (`host:port`, or in YAML
   neither field, or a `url` without them). With a country the line form

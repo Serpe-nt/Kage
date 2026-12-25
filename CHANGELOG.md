@@ -133,6 +133,14 @@ version's date is the day, in UTC, its tag was made.
   moment Kage can say is 9999-12-30T22:00:00Z, and a year before 0 has six
   digits (`-004713-11-25T00:00:00Z`).
 
+- **A comment behind an entry of a proxy list is refused (F509).** In the line
+  form `host:port:user:pass # vienna` had the password `pass # vienna`, which
+  the proxy then refused. Kage does not start on such a list now, and a running
+  server keeps the last good one. Give the comment a line of its own. A
+  password with a space right before a `#` goes into the YAML form, in quotes;
+  any other `#` in a password is read as before. This holds for a list at a URL
+  too, which has the line form only.
+
 ### Added
 
 - **The log warns when a sidecar runs another browser major than
@@ -375,6 +383,11 @@ version's date is the day, in UTC, its tag was made.
   start and `kage config check` warn of it now, nothing is retired on its word,
   and the next sync reads it again. It also comes before `list_url` now, as a
   filled one does. An empty `KAGE__PROXIES__STATIC_LIST` is still not set.
+- **A byte order mark or a comment above a declared list changes nothing
+  (F509).** With the mark, which some editors write, the first proxy of the line
+  form became another one, and the real one was retired with its persona after
+  three syncs. The YAML form was refused with a mark, a comment or `---` above
+  `proxies:`.
 - **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
   such a raw body out. `missing` lists it now as `not_kept`, as it does one
   the browser no longer held, or as `timeout` where it did not come in time,
