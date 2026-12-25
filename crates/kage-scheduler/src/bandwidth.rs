@@ -191,7 +191,7 @@ impl Bandwidth {
                 .fold((0_u64, 0_u64), |(up, down), counted| {
                     (up + counted.bytes_up, down + counted.bytes_down)
                 });
-            // The pool's series is there from the start, as before 2.0; the
+            // The pool's series is there from the start; the
             // host's appears with its first byte.
             if egress == Exit::Pool || up + down > 0 {
                 metrics::bandwidth(egress, up, down);

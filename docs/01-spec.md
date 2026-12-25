@@ -17,8 +17,7 @@ Defaults in tables are configuration defaults, not hard-coded constants.
 owner's projects while presenting, to the target site, the same signals a
 real human on a real household connection would present.
 
-Since 2.0 (§25, ADR 0012) the caller says on every request how much of
-that it wants, by a **camouflage level** from 0 (a plain HTTP client, no
+The caller says on every request how much of that it wants (§25, ADR 0012), by a **camouflage level** from 0 (a plain HTTP client, no
 persona) to 3 (everything below), and the operator says whether the
 traffic leaves through the proxy pool or the host's own connection
 (`egress.mode`). The goals below describe level 3 under `egress: proxies`;
@@ -384,7 +383,7 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    (alert `http_profile_missing`). A persona stored without a profile gets
    its major's profile at the next start of a build that has one.
    `engines.chromium.browser_major` and `engines.firefox.browser_major`
-   name each engine's bundled major (unset until M4 and M5); a major that
+   name each engine's bundled major; a major that
    resolves to no profile fails `kage config check` and a test.
 5. **Profile directory.** Created empty. Cookies, storage and history accrue
    over the persona's life. A persona warms up by visiting a small set
@@ -955,8 +954,7 @@ pages, or not all of them; the echo did not answer) is `inconclusive`, the
 document's `verdict` says so and the table ends with a line that says
 what was not tested; a command that ran no part says nothing was tested.
 A part that was not run says why and names only options its command has.
-Before 2.0.3 the persona's roads exited 0 on a run that read nothing (QA
-round two, flows-04). For a persona's scheduled run the same report is
+For a persona's scheduled run the same report is
 inconclusive and changes nothing, as above. Such a run has no score
 anywhere (F77): the contract's `score` is a hundred for want of a check, so
 `selftest_runs.score`, the admin API's and the commands' documents hold
@@ -1088,9 +1086,7 @@ by the proxy's id, to that proxy, and the sidecar reaches its pages
 through it on the shipped network layout, as a persona's browser does;
 the http self-test of a proxy (`kage selftest http --proxy`) sends its
 client from the command's own process. The provider's credentials never
-leave the kage process. Before 2.0.2 the stand-in handed the sidecar the
-provider's proxy, which a sidecar on `browsers` cannot reach: the test
-read no page and said it passed (QA round one, cli-02).
+leave the kage process.
 
 **Bandwidth budget (decision D5).** The counts are written to
 `bandwidth_usage` by the hour (`bandwidth.flush_interval`, default 30 s).
@@ -1297,8 +1293,7 @@ that stopped there fails its step as the script's (`flow_step_failed`),
 not retried (QA round three, browser-02: it was `navigation_failed`,
 `connection_failed` in a flow, retried on another persona and counted
 toward the pause). An empty `5xx` stays a failed navigation.
-Before 2.0.4 Chrome's result named no status there, so nothing was judged
-and nothing booked on Chrome (F204). Circuit breaker
+Circuit breaker
 per domain: if `block_count_1h` over all personas ≥
 `policy.breaker_threshold` (default 5), the domain is `paused` for
 `policy.breaker_pause` (default 30 min); requests return `provider_error`
@@ -1929,7 +1924,7 @@ result is `navigation_failed` with nothing of the browser's page and no
 headers kept; its `status` is the one the browser saw: where Firefox's
 error page names that very document, and where Chrome's debugger heard
 the error answer of the main frame's latest document request at the
-address the tab was sent to (F204; before 2.0.4 Chrome's was `null`),
+address the tab was sent to (F204),
 else `null`. A flow's `goto` fails its step there the same way. So does
 a load whose page sent the tab on before its `load` (a script, a form
 that submits itself) to an address where nothing answered, as Kage's
@@ -1937,7 +1932,7 @@ forwarder closes a plain request it refuses: Firefox shows its own page
 there and fires no `load` either, and the engine looks at the document
 once the tab was sent on from a page that answered, so the navigation
 ends there in a fraction of a second, `navigation_failed` where the tab
-was sent; before 2.0.4 it ended only at `timeout_ms` (F200). Over plain `http://` whose answer it was
+was sent (F200). Over plain `http://` whose answer it was
 is unknown, so it is nobody's block; over `https` the status the browser saw
 is the site's verdict (§8.3, F189): a block for a `403` or `429`, `ok` with
 its status for any other `4xx` (QA round three, browser-02).
@@ -1971,7 +1966,7 @@ A picture the browser cannot draw is no failure of the page (F333). Firefox
 draws at most 32,767 pixels a side and 472,907,776 in all: of a larger
 page a full-page screenshot holds the first part, from the top left corner,
 of at most 32,767 pixels a side and 48,000,000 in all.
-`capture_notes` of the page result (1.15.0) names the capture, what came of
+`capture_notes` of the page result names the capture, what came of
 it (`cut`, `not_taken` where there is no file, which `missing` lists too,
 `options_ignored` where the browser cannot follow an option) and why;
 `error` stays null. (A navigation that failed and still has a picture to
@@ -2045,86 +2040,41 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 1.18.0: everything M5 added (1.1.0) is optional in
-requests and additional in responses, and so is what M9 added (1.2.0: a
-flow's `behavior.pace` and the `paced_ms` of a step, §10.5) and what M10
-added: `behavior.patience_ms` and what the scrolling came to
-(`behavior.patience_ms`, `scroll_reached`, `scroll_ended_by` in the
-result), an entry by a link of a page the persona has been reading
-(`entry.from_open_page`, `entry.max_backs`, and `backs` in the entry's
-report), and the links of the document (`capture.links`, `links` and
-`links_truncated` in the result), each with whether a reader can see it
-and whether it stands in what the site repeats on every page (§10.4).
-The Camoufox 156 milestone added an endpoint (1.4.0:
-`POST /v1/personas/upgrade`), which no earlier client calls. M14 added
-the still visit of level 2 (1.5.0, §25): `behavior.mode`, `human` (the
-default) or `still`, a visit that sends no input at all, arrives typed,
-dwells the fixed `dwell_ms` and is refused beside `scroll_depth`,
-`patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or
-`search_engine` and `from_open_page: true`; and a flow's
-`behavior.pace.wander` (default true), which rests the hand while a flow
-dwells. F95 added how many times a self-test page was loaded (1.6.0:
-`attempts` of a page report, 2 when the first navigation failed and the
-page was loaded once more after a pause; absent from an older sidecar,
-which loaded every page once). F96 added the tab a navigation runs in
-(1.7.0: `tab`, an opaque name only Kage gives, to a crawl's pages: a
-navigation that names the tab the context's open tab was last used under
-goes on in it; one that names another, or none, and every flow and
-self-test, starts in a fresh tab, §10.5). F184 added the tabs a flow's
-page opened (1.8.0: `opened_tabs` of a step event, §10.5). QA round
-three's extract-07 added a flow's bound on what it keeps of each page it
-captures (`max_body_bytes` of a flow request, as a navigation has it),
-with no version of its own: it is part of 1.9.0's document, which
-flows-04 made for where a page sent the tab and nothing answered
-(`unanswered_url` of a page result). F89 added the answer to a consent
-dialog (1.10.0: `behavior.consent` of a navigation, the recognisers and
-the answer, refused on a still visit; `behavior.consent` of the page's
-report, what was seen and answered, absent when nothing was asked and
-from an older sidecar, §10.4). The request schemas are strict: a
-sidecar of before 1.9.0 answers `400` to a flow, since Kage always names
-`max_body_bytes` (the operator's, or the job's where a step captures a
-page or the body is kept as it was sent, §12), so sidecars and Kage are
-upgraded together. F53 added the documents a page's tab asked for
-(1.11.0: `documents`, `documents_truncated` and `documents_unanswered`,
-the places of those no answer came for, of a page result, §14; and `backs`
-of an entry whose page held no such link says how far it had gone back,
-§10.4); a page
-of a sidecar of before reads as one that names none. The same version lets
-an imported cookie whose expiry is past delete the browser's (§6.4). A
-sidecar of before refuses that cookie (`expired`) and takes the others of
-the import: the browser then keeps the cookie the site ended. F23 added the share
-above which a `creepjs` page's "like headless" is a warning (1.12.0:
-`like_headless_warn` of a self-test page, 50 without it), and since the same
-version a report that judged nothing says `passed: false` (F77, §7.4). Kage
-names the threshold on every `creepjs` page and on no other: an older
-sidecar refuses a run with one with `400`. The shipped configuration loads
-CreepJS on demand only (`third_party_pages`), so the scheduled self-tests go
-on there; an operator who lists such a page of their own in
-`selftest.browser.pages` has none until the sidecars are upgraded.
-F225 and F266 added the file a browser saved and what a result lacks
-(1.13.0: `download` and `missing` of a page result; `capture.file` of a
-navigation, whether a file is waited for, and its `max_file_bytes`, the most
-taken of one), and `context_busy` as an answer
-to an open. F63 added what draws the device of a Firefox persona (1.14.0:
-`generator` of a generate request, §10.3). Kage names it only when it is not
-`camoufox-js`, so a sidecar of before serves the default and answers `400`
-to the other. F333 added what came of a screenshot or PDF that is not as
-asked (1.15.0: `capture_notes` of a page result, above); a page of a sidecar
-of before says nothing of it. F368 lets
-an export and an import name every host a web address can have (1.16.0): an
-IPv6 address, in its brackets there and as a cookie's `domain`, and a name
-with an underscore, which the proxy's address may have too
-(`forwarder.advertise`; an IPv6 address there is refused as before, since the
-pinned Firefox finds no proxy at one). A sidecar of before answers `invalid_request` for
-such a host, as it did: the page is read, and its cookies stay with the
-browser. F414 names the origin of a tab whose address is too long for
-`opened_tabs` (1.17.0, §10.5); a sidecar of before says only that there was
-one, and Kage counts no site for it. F447 gave the cookies of an export and an
-import an order (1.18.0, §6.4): no field of either changed. With a Firefox
-sidecar of before, or one that has not said its version yet, the jar's own
-order stands, and a cookie to be set anew is given as any other and keeps its
-place in the browser; none is lost or there twice. A Kage of before asks for
-none to be set anew, and does not read the order.
+The contract is at 2.0.0; what each version before it added is in the
+changelog. Beside what §10.4 and §10.5 say of a visit and a flow:
+
+- **What kind of visit** (`behavior.mode`, §25): `human`, the default, or
+  `still`, a visit that sends no input at all, arrives typed and dwells the
+  fixed `dwell_ms`. A request for a still one that names anything only a hand
+  does is refused.
+- **What a page result says of its documents:** `documents`,
+  `documents_truncated` and `documents_unanswered`, the places of those no
+  answer came for (§14), and `unanswered_url`, where a page sent the tab and
+  nothing answered.
+- **The tab a navigation runs in** (`tab`): an opaque name only Kage gives,
+  to a crawl's pages. A navigation that names the tab the context's open tab
+  was last used under goes on in it; one that names another, or none, and
+  every flow and self-test, starts in a fresh tab (§10.5).
+- **What is kept of a page's body** (`max_body_bytes` of a navigation and of
+  a flow): the operator's, or the job's where a step captures a page or the
+  body is kept as it was sent (§12).
+- **A file the browser saved:** `download` and `missing` of a page result;
+  `capture.file` of a navigation, whether a file is waited for, and its
+  `max_file_bytes`, the most taken of one.
+- **A screenshot or PDF that is not as asked:** `capture_notes`, above.
+- **What draws the device of a Firefox persona** (`generator` of a generate
+  request, §10.3).
+- **An export and an import** name every host a web address can have: an IPv6
+  address, in its brackets there and as a cookie's `domain`, and a name with
+  an underscore, which the proxy's address may have too
+  (`forwarder.advertise`; an IPv6 address there is refused, since the pinned
+  Firefox finds no proxy at one) (F368). Their cookies have an order (§6.4).
+- **A self-test's page report** says how many times its page was loaded
+  (`attempts`: 2 when the first navigation failed and the page was loaded
+  once more after a pause, F95). A report that judged nothing says `passed:
+  false` (F77, §7.4). `like_headless_warn` of a `creepjs` page is the share
+  above which its "like headless" is a warning. The shipped configuration
+  loads CreepJS on demand only (`third_party_pages`).
 
 Every change of the contract moves its version, and no change has to stay
 readable for an older sidecar or server: the two work together only with the
@@ -2234,7 +2184,7 @@ header and footer; `capture_notes` says so where `format` (A4 by default),
 `landscape` or `print_background` asked for something else.
 
 **A second generator (F63, ADR 0019).** A generate request may name
-`generator: camoufox` (contract 1.14.0; Firefox claiming Windows only). The
+`generator: camoufox` (Firefox claiming Windows only). The
 device is then drawn from the model of Camoufox's own launcher (npm
 `camoufox`, three of its modules, never its entry point), with a font list and
 speech voices of the persona's own. Up to twenty devices are drawn from the
@@ -2508,9 +2458,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   letter, a capital after its small letter, `%` after `5`, `@` after `q`
   with AltGr on the German layout), its press waits until 15 to 45 ms
   after the release, as a finger lifts the key first; a key pressed while
-  it is down sends nothing on a real keyboard, and the display dropped
-  such a press (`hello` arrived as `helo` up to 2.0.4, F202; `25%` as `25`
-  and `q@` as `q` after it, QA round three, browser-06). The key is the
+  it is down sends nothing on a real keyboard, and the display drops
+  such a press (F202; QA round three, browser-06). The key is the
   one the persona's layout puts the character on, as the display's
   keyboard says. Only those presses move; the holds and every other
   interval are drawn as before. A typo's wrong key is one next to the key
@@ -2593,15 +2542,13 @@ of a stream and keep the profile and its id (the review of #115 did, with
   key makes (`ñ` on the German layout, `Ç` and `œ` on AZERTY, Cyrillic,
   emoji) is typed on a spare key lent to it before the text's first
   key: the keyboard's change and the time applications take to read it
-  come before the plan starts, never out of a hold or a gap (they took up
-  to 60 ms out of the hold up to 2.0.4: holds of 0 to 29 ms), and each
+  come before the plan starts, never out of a hold or a gap, and each
   such character has a key of its own, a capital its small letter's (F244,
   above). Only spare keys that a page hears
   with no `KeyboardEvent.code` are lent (others are `F13` to `F24`,
   `Lang5`, `IntlRo`, `IntlYen` to a page), so a page sees such a character
   with its own `key` and an empty `code`: no keyboard of the persona's
-  country sends that, and it is the tell left (Chrome named such a key
-  `"\u0000"` up to 2.0.4). Lending a text's spare keys before it, and
+  country sends that, and it is the tell left. Lending a text's spare keys before it, and
   giving them back after it, announces a new keyboard to the display's
   clients (XKB's `NewKeyboardNotify`, asked for by a key code range the
   keyboard keeps): Chrome reads the display's key map at its first key
@@ -2719,7 +2666,7 @@ of a stream and keep the profile and its id (the review of #115 did, with
   A page that answers the click itself (`history.pushState`, a
   client-routed site) asks for no document: the wait for one ends about
   1.5 s after the click, and the address is typed. On such a site every page
-  costs a click and a typed load; this is known and not solved in 1.0. Not seen
+  costs a click and a typed load; this is known and not solved. Not seen
   as hidden: a link clipped by an ancestor's `overflow`; not found at all:
   links inside shadow roots.
 - Links: with `capture.links` the result lists the links of the document
@@ -2954,7 +2901,7 @@ meanwhile. A page that kept the keys, or went as it was printed, is kept in
 the same way without its PDF: another browser would do no better.
 
 The fresh tab has one exception, Kage's own (F96): a
-crawl's pages name their job as their tab (contract 1.7.0, `tab`) and
+crawl's pages name their job as their tab (`tab`) and
 share it, so that the next page is reached by a click on the page before
 (§13); a navigation of another name, or of none, replaces the tab first.
 A fresh tab is a new tab of the same window: the page it loads reads the
@@ -2963,7 +2910,7 @@ left sees its tab close, as when a person opens a new tab (in Chrome its
 window loses focus first), not a navigation away; in Firefox a page left
 this way sends no farewell beacon.
 
-**A tab a flow's page opens (F184, contract 1.8.0).** The flow's page stays
+**A tab a flow's page opens (F184).** The flow's page stays
 the flow's page: a step acts on it or fails, never on a tab the page
 opened. A tab the page opens (a link with `target=_blank`, a window a
 click opened; a window opened with nobody's click before it is refused by
@@ -3130,12 +3077,6 @@ after the last key at most, unless something opened. It is that long where the
 page took the key for itself, in a frame of another site, and where `Enter` led
 to a page that is slow to answer.
 
-Before 2.0.3 the tab stayed in front and open: the
-persona's later clicks and typed text went into it while every step said
-`ok` on the flow's page, the text reached another site where the link
-pointed there, and the tab ran on across other keys' requests until the
-persona's context closed (QA round two, flows-02).
-
 **A flow's page that opens an app's link (F413).** Chrome asks over the page
 whether to open the app (`tel:`, `zoommtg:`), and as long as it asks, no
 click, no pointer, no key and no wheel reaches the tab, a frame in it, or a
@@ -3190,7 +3131,7 @@ later site that timed out or found no server answering is that site's, and its
 own pause after server errors holds the next flow that goes there (F162). So is
 a click, a key, a `back` or a script that sent the tab to another site that
 never answered while the tab still showed the page before it: the sidecar names
-that address (`unanswered_url` of the page result, contract 1.9.0), and the
+that address (`unanswered_url` of the page result), and the
 timeout is booked to its site, not to the shown page's (QA round three,
 flows-04). Whatever steps come after it: in Chrome, which reads nothing of a
 tab that waits for its next document, a read fails as a timeout of that address
@@ -4210,7 +4151,7 @@ who follows the redirect:
 - *Levels 2 and 3*: a browser follows by itself, and its requests are
   not intercepted. What the sidecar reports of the way is judged once
   the page is there: every document the tab went through (`documents`
-  of the page result, since contract 1.11.0), which is the address
+  of the page result), which is the address
   asked for, every hop of a redirect, every page a script, a `meta`
   refresh, a form or the persona's answer to a consent dialog (§10.4)
   sent the tab to while it was open, each in turn, and last the document
@@ -4304,12 +4245,7 @@ minute like any call.
 - **The key** is everything that changes what a result holds, and
   nothing that only changes when or how politely it is fetched: the
   normalized URL (as a crawl normalizes it, §13), the method, the body,
-  the request kind, the caller's headers, the level (the key's version
-  is 2 since 2.0, so no entry of 1.x serves a request of 2.0, 3 since
-  F122, so that no entry an earlier version kept of a body cut at
-  `max_body_bytes`, which nothing in it marks, is served as whole, and 4
-  since F225, so that none kept of a saved file without the file is; QA
-  round three's ops-02), the
+  the request kind, the caller's headers, the level, the
   include set (a result with more parts is
   not cut down for a request for fewer), `wait`, `behavior`, the
   `screenshot`, `pdf`, `xhr` and `extract` options, `max_body_bytes`, the
@@ -4796,7 +4732,7 @@ As built (the OpenAPI document is the contract):
   holds repeated lines of one name as one value joined with `, `, as its
   driver gives them, and its driver's split at commas is undone, so a
   comma the site wrote without a space after it comes back with one
-  (F190; before 2.0.4 Firefox's values came split at every comma). The
+  (F190). The
   lines Firefox joins with a line feed instead, those of names whose
   values hold commas of their own (`Set-Cookie`, `WWW-Authenticate`,
   `Proxy-Authenticate`), come back one line each, as Chrome and the http
@@ -4836,10 +4772,8 @@ As built (the OpenAPI document is the contract):
   names and values together; read when the context opens,
   written whole when it closes, never through a page, never sent
   anywhere). A Firefox page whose head is not kept (it is larger than
-  64 KiB, the file was lost, or the page was kept before 2.0.4) is the
-  wire's `304` with its own fields: a status Kage cannot know is not guessed. Before 2.0.4 Chrome
-  said `200` with the 304's fields, no `Content-Type` among them, and
-  Firefox `304`.
+  64 KiB, or the file was lost) is the
+  wire's `304` with its own fields: a status Kage cannot know is not guessed.
 - The body of a page the browser revalidated is the kept page's, in both
   engines: Chrome's driver serves it from the cache; Firefox's driver
   refuses a body for the wire's `304` (as for any `3xx`), so the Firefox
@@ -4850,8 +4784,7 @@ As built (the OpenAPI document is the contract):
   is not the whole page, one whose head the engine does not keep, one under
   a key it does not find, and a body under a compression dictionary
   (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
-  (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05: since 2.0.4 such a
-  Firefox result said `200` and had no `raw_body` and no artifact).
+  (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05).
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
@@ -4886,8 +4819,7 @@ As built (the OpenAPI document is the contract):
   opened the dialog's settings, null when none showed); left out for a
   still visit, a flow, a visit whose persona last looked at a site whose
   policy says `consent: leave` and had seen no dialog before, a policy
-  directory that recognises no dialog (§17) and a result of before 2.2, §10.4,
-  F89) say what applied. They, `console`, `side_effects` and `capture_notes`
+  directory that recognises no dialog (§17), §10.4, F89) say what applied. They, `console`, `side_effects` and `capture_notes`
   (each a `capture`, a `kind` and a `message`, §10.2) are kept with the result
   (F36): the answer of `POST /v1/fetch`, `GET /v1/results/{id}` and an item's
   result in a job say the same. A result keeps at most the first 1000 entries
@@ -6089,7 +6021,7 @@ gzip-compressed on disk.
   result: not kept, not judged as a block, nothing booked against the site
   (F167).
 - **Forwarder.** The provider's proxy credentials never leave the kage
-  process (the stand-in self-test of a proxy too since 2.0.2, §7.5):
+  process, nor do the stand-in self-test's of a proxy (§7.5):
   browsers and sidecars hold a per-persona credential that opens
   only that persona's own proxy, through the forwarder, which refuses what
   the SSRF guard refuses (§7.5). It is the one place where a browser's own
@@ -6425,7 +6357,7 @@ the floor is refused with `level_below_policy` and never raised. The
 level is also the request's ceiling: nothing escalates (§8.1), and a
 block at level 0 or 1 is reported, not retried in a browser.
 
-**Egress.** `egress.mode` is `proxies` (the pool, as in 1.0; the default)
+**Egress.** `egress.mode` is `proxies` (the pool; the default)
 or `direct` (the host's own connection). Under `direct`, one persona
 stands for the host (`egress.direct.personas`, default 1, at most a
 small number): its country, time zone, locale and languages come from
