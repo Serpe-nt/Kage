@@ -161,6 +161,22 @@ impl Directory {
         Self::default()
     }
 
+    /// The directory of these stored personas, for a command that runs
+    /// without the persona manager. It writes nothing: a persona stored
+    /// without a profile counts with the one this build has for its
+    /// browser's major, which the server stores at its next start.
+    pub fn of_stored(personas: impl IntoIterator<Item = Persona>) -> Self {
+        let directory = Self::new();
+        for mut persona in personas {
+            if persona.wreq_profile.is_none() {
+                persona.wreq_profile =
+                    profile_for(persona.engine, persona.browser_major, persona.claimed_os);
+            }
+            directory.record(&persona);
+        }
+        directory
+    }
+
     /// Records the persona behind its proxy, or forgets the proxy when the
     /// persona is retired or has no http path.
     pub fn record(&self, persona: &Persona) {
@@ -455,6 +471,34 @@ mod tests {
         directory.record(&chrome);
         directory.forget(chrome.proxy_id);
         assert!(directory.is_empty());
+    }
+
+    /// F488: what `kage proxy health` knows of the personas is what the
+    /// server's directory holds once it has started.
+    #[test]
+    fn a_directory_of_stored_personas_is_the_servers() {
+        let firefox = persona(Engine::Firefox, 156);
+        // Generated before this build had a profile for its major.
+        let mut before = persona(Engine::Firefox, 156);
+        before.wreq_profile = None;
+        let browser_only = persona(Engine::Chromium, 155);
+        let mut retired = persona(Engine::Firefox, 156);
+        retired.state = PersonaState::Retired;
+        let proxies = [&firefox, &before, &browser_only, &retired].map(|persona| persona.proxy_id);
+
+        let directory = Directory::of_stored([firefox, before, browser_only, retired]);
+
+        assert_eq!(
+            proxies.map(|proxy| directory
+                .spec(proxy)
+                .map(|spec| spec.profile.name().to_owned())),
+            [
+                Some("firefox_156".to_owned()),
+                Some("firefox_156".to_owned()),
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

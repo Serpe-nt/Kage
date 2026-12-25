@@ -289,6 +289,12 @@ version's date is the day, in UTC, its tag was made.
   could count twice against the persona's day at that site where a worker
   that had lost its job counted it late, and not at all where another page of
   the site was read before anybody counted it.
+- **`kage proxy health` probes as the persona behind the proxy (F488).** It
+  always used `proxies.health.profile`, so the echo saw another browser from
+  a persona's address than it does from the server's probes. That profile is
+  now used only where no persona lives, or one without an http path (every
+  Chrome 155); the command says for how many of those, and in the JSON each
+  result has `probed_as`.
 - **A page a browser captured, or a flow, that is too large to read ends with
   the reason `answer_too_large` after one attempt, no longer `sidecar_error`
   after three (F304).** Kage reads at most 128 MiB of what a browser captured in

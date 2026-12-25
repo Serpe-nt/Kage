@@ -960,8 +960,10 @@ the persona until a run judges something, and the sidecar counts the run as
 All health traffic obeys pacing and never targets real target sites.
 `kage proxy health` ends with how many proxies answered and how many did
 not (`N checked: L live, D dead`), so a declared list without a provider
-API shows its live and dead proxies from the echo; under `egress.mode:
-direct` it, and the admin probe, refuse: the pool is idle (F68).
+API shows its live and dead proxies from the echo. It probes as the persona
+behind each proxy, as the server does (§7.4), and says how many it could
+not, for want of an http path (F488). Under `egress.mode: direct` it, and
+the admin probe, refuse: the pool is idle (F68).
 `kage config check` prints the endpoints in force
 (`proxies.health_endpoints`).
 
