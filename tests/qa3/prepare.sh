@@ -22,6 +22,9 @@ case "${KIND}" in
 stack)
     # tests/qa/stack.sh and its overlays name this path.
     sudo mount --bind tests/qa /scripts/qa
+    # And some name the repository here (five-proxies.yaml, timers/obs.yaml).
+    mkdir -p /target/qa/kage
+    sudo mount --bind . /target/qa/kage
     # Chrome's sandbox makes user namespaces (as in CI's e2e job).
     sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
     just load-images
