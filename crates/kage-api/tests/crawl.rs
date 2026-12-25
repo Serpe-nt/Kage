@@ -3599,6 +3599,72 @@ async fn a_sitemap_is_not_asked_for_again_before_its_cut_request_ended() {
     api.shut_down().await;
 }
 
+/// F492: a sitemap was read by way of another site and its result could not be
+/// written. Its request ends before the next one, and its scout is counted as
+/// no reader of that other site.
+#[tokio::test]
+async fn a_scouts_request_that_ends_later_makes_it_no_reader() {
+    let mut api = Api::start_with(3, 149, BROWSER_FAST, quick).await;
+    show(&api, &[leaf("/", &[])]);
+    let elsewhere = "http://elsewhere.test/map.xml";
+    api.lab.chromium.with(|sidecar| {
+        let mut moved = raw(&format!(
+            "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+             <url><loc>{}</loc></url></urlset>",
+            Api::url("/")
+        ));
+        moved["final_url"] = json!(elsewhere);
+        moved["redirects"] = json!([{
+            "url": Api::url("/sitemap.xml"), "status": 302, "location": elsewhere,
+        }]);
+        sidecar.pages.insert(Api::url("/sitemap.xml"), moved);
+    });
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '40001'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON results FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 3 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let waits = |job: &Value| ended(job) || job["paused"]["reason"] == "store";
+    let paused = api.job_until(&token, &id, waits).await;
+    assert_eq!(paused["state"], "paused", "{paused}");
+    assert_eq!(sitemap_requests(&api).await, [(true, 1, None, None)]);
+    sqlx::raw_sql("DROP TRIGGER refuse ON results")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let requests = sitemap_requests(&api).await;
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0].3.as_deref(), Some("interrupted"));
+    assert!(requests.iter().all(|(open, ..)| !open), "{requests:?}");
+    let readers: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM persona_domain_state WHERE domain = 'elsewhere.test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(readers, 0, "the scout is counted as a reader elsewhere");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F306: a page that waited when its worker stopped is asked for with the
 /// headers its origin may have, one an earlier release wrote down with all
 /// of them too.

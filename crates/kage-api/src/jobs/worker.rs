@@ -1031,10 +1031,11 @@ impl Work {
                     return Ok((request, earlier));
                 }
                 Ok(Ok(_)) => {
-                    // Nobody knows of it once the new one is written down: where
-                    // it cannot be ended now, the site is not asked yet.
+                    // Nobody knows of it once the new one is written down: while
+                    // the database is away for it, the site is not asked.
                     let ended = self.abandon_request(request, spec, INTERRUPTED, Next::Ends);
                     if let Err(error) = ended.await {
+                        tracing::warn!(job = %self.job, %request, %error, "the request of a sitemap that was cut could not be ended; the sitemap waits");
                         return Err(if error.is_store_unreachable() {
                             store_failed()
                         } else {
@@ -1472,6 +1473,8 @@ impl Work {
             api_key: Some(self.key.id),
             job: Some(self.job),
             spec: input.clone(),
+            // Whoever asked for a sitemap scouted, and read no page (F492).
+            scout: input.get("sitemap").and_then(Value::as_bool) == Some(true),
             ..order
         };
         let pipeline = &self.engine.pipeline;
