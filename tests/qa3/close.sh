@@ -46,17 +46,43 @@ for tables in iptables ip6tables; do
     done
 done
 
-# Closed? GitHub's own address is the one that is there for certain.
-github="$(getent ahostsv4 api.github.com | head -n 1 | cut -d ' ' -f 1)"
-[ -n "${github}" ] || { echo "::error::GitHub's address is not known, so nothing can be shown" >&2; exit 1; }
-if sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
-    curl --silent --output /dev/null --max-time 5 --resolve "api.github.com:443:${github}" https://api.github.com; then
-    echo "::error::a try could reach the network" >&2
-    ip route get "${github}" >&2
-    ip -4 route show >&2
-    sudo iptables --list OUTPUT --verbose --numeric >&2
-    exit 1
-fi
+# Some runners have a relay of their own to GitHub on this machine: a name of
+# GitHub's is an address of loopback there, which a try is let through to.
+# Seen on 2026-12-25: api.github.com was 127.0.0.2 on two of the machines.
+# So is whatever serves the web on loopback before the first try has begun.
+relays="$({
+    getent ahostsv4 api.github.com github.com codeload.github.com | awk '$1 ~ /^127\./ { print $1 }'
+    ss --no-header --listening --tcp --numeric | awk '$4 ~ /^127\..*:(80|443)$/ { sub(/:[0-9]+$/, "", $4); print $4 }'
+} | sort --unique || true)"
+for relay in ${relays}; do
+    echo "a relay to GitHub on this machine, closed to the tries: ${relay}"
+    sudo iptables --insert OUTPUT --protocol tcp --match multiport --dports 80,443 --destination "${relay}" --match owner --gid-owner qa3 --jump REJECT
+done
+
+# Closed? Shown at an address of GitHub's that is not this machine's, and at
+# each relay: both answered the runner itself.
+github=''
+name=''
+for name in api.github.com github.com codeload.github.com; do
+    github="$(getent ahostsv4 "${name}" | awk '$1 !~ /^127\./ { print $1; exit }' || true)"
+    [ -z "${github}" ] || break
+done
+[ -n "${github}" ] || { echo "::error::no address of GitHub's outside this machine is known, so nothing can be shown" >&2; exit 1; }
+reached() { # NAME ADDRESS: whether a try gets an answer there
+    sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
+        curl --silent --output /dev/null --max-time 5 --resolve "$1:443:$2" "https://$1"
+}
+proof="${name}=${github}"
+for relay in ${relays}; do proof="${proof} api.github.com=${relay}"; done
+for one in ${proof}; do
+    if reached "${one%%=*}" "${one#*=}"; then
+        echo "::error::a try could reach the network" >&2
+        ip route get "${one#*=}" >&2
+        ip -4 route show >&2
+        sudo iptables --list OUTPUT --verbose --numeric >&2
+        exit 1
+    fi
+done
 if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chromium:dev --eval \
     "const s = require('node:net').connect(443, '${github}', () => process.exit(0)); s.on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)"; then
     echo "::error::a container could reach the network" >&2
