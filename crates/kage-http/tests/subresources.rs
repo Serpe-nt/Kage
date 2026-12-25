@@ -489,3 +489,98 @@ async fn assets_are_read_from_the_decoded_page_and_resolved_before_they_are_aske
         .collect();
     assert_eq!(asked, ["/legacy", "/js/f%C3%BCr.js?q=f%FCr", "/i.png"]);
 }
+
+/// A module and an element with `crossorigin` ask another origin of the site
+/// with CORS: they name the page's origin, and only `use-credentials` takes
+/// the cookies there and back. Where the answer does not permit the page's
+/// origin, its redirect is not followed. A stylesheet for print comes after
+/// the others (F489).
+#[tokio::test(flavor = "multi_thread")]
+async fn assets_are_asked_for_as_their_markup_says() {
+    let world = World::start().await;
+    let near = "http://static.site.kage.test";
+    let page = format!(
+        "<head><link rel=stylesheet media=print href=/print.css>\
+         <script src={near}/plain.js></script>\
+         <script src={near}/anonymous.js crossorigin></script>\
+         <script src={near}/credentials.js crossorigin=use-credentials></script>\
+         <script type=module src={near}/module.js></script>\
+         <script type=module src=/own.js></script>\
+         <script src={near}/refused.js crossorigin></script>\
+         <script src={near}/moved.js crossorigin></script></head>"
+    );
+    serve(
+        &world.site,
+        "/page",
+        html(&page).insert_header("set-cookie", "visitor=7; Domain=site.kage.test"),
+    )
+    .await;
+    for at in [
+        "/print.css",
+        "/plain.js",
+        "/credentials.js",
+        "/module.js",
+        "/own.js",
+    ] {
+        serve(&world.site, at, asset("", "text/plain")).await;
+    }
+    serve(
+        &world.site,
+        "/anonymous.js",
+        asset("", "text/javascript").insert_header("set-cookie", "left=1"),
+    )
+    .await;
+    let moved = |to: &str| ResponseTemplate::new(302).insert_header("location", to);
+    serve(&world.site, "/refused.js", moved("/never.js")).await;
+    serve(
+        &world.site,
+        "/moved.js",
+        moved("/landed.js").insert_header("access-control-allow-origin", "http://site.kage.test"),
+    )
+    .await;
+    serve(&world.site, "/landed.js", asset("", "text/javascript")).await;
+    let factory = factory(&world.echo);
+    let client = world.client(&factory, "firefox_156");
+
+    let fetched = client.fetch(&page_with_assets("/page")).await.unwrap();
+    let report = fetched.subresources.unwrap();
+    let refused = (report.assets.iter())
+        .find(|asset| asset.url.path() == "/refused.js")
+        .unwrap();
+    assert_eq!(refused.status, Some(302));
+    assert!(
+        (refused.error.as_deref()).is_some_and(|error| error.contains("may not read")),
+        "{refused:?}"
+    );
+
+    let requests = world.site.received_requests().await.unwrap();
+    let origin = Some("http://site.kage.test");
+    let cookie = Some("visitor=7");
+    for (at, wants_origin, wants_cookie, priority) in [
+        ("/plain.js", None, cookie, Some("u=2")),
+        ("/anonymous.js", origin, None, Some("u=2")),
+        ("/credentials.js", origin, cookie, Some("u=2")),
+        ("/module.js", origin, None, None),
+        ("/own.js", None, cookie, None),
+        ("/refused.js", origin, None, Some("u=2")),
+        ("/moved.js", origin, None, Some("u=2")),
+        ("/landed.js", origin, None, Some("u=2")),
+        ("/print.css", None, cookie, Some("u=4")),
+    ] {
+        let request = (requests.iter())
+            .find(|request| request.url.path() == at)
+            .unwrap_or_else(|| panic!("{at} was not asked for"));
+        assert_eq!(header(request, "origin").as_deref(), wants_origin, "{at}");
+        assert_eq!(header(request, "cookie").as_deref(), wants_cookie, "{at}");
+        assert_eq!(header(request, "priority").as_deref(), priority, "{at}");
+    }
+
+    let seen = paths(&world.site).await;
+    assert!(!seen.contains(&"/never.js".to_owned()));
+    assert_eq!(
+        seen[seen.len() - 2..],
+        ["/print.css".to_owned(), "/favicon.ico".to_owned()]
+    );
+    let kept = client.jar().snapshot(chrono::Utc::now());
+    assert!(kept.iter().all(|cookie| cookie.name != "left"));
+}

@@ -138,8 +138,9 @@ pub struct OwnProfile {
     pub curves_list: Option<&'static str>,
     /// The weight field of the priority in each request's HTTP/2 `HEADERS`
     /// frame, as sent (one less than the weight it means), on no stream
-    /// and not exclusive; `None` keeps the base's. The capture verifies the
-    /// typed navigation's only (ADR 0017, known limits).
+    /// and not exclusive; `None` keeps the base's. wreq takes one for
+    /// each connection, so it is the typed navigation's (ADR 0017, known
+    /// limits).
     pub headers_weight: Option<u8>,
 }
 
