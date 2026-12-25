@@ -7521,6 +7521,24 @@ async fn a_sitemap_that_panics_does_not_stop_its_crawl() {
     let file = &done["crawl"]["sitemaps"][0];
     assert_eq!(file["url"], Api::url("/sitemap.xml"), "{done}");
     assert_eq!(file["state"], "failed", "{done}");
+    // Its request ended with it (F494), and the site was asked once.
+    let requests: Vec<(bool, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT requests.finished_at IS NULL, results.outcome, results.reason
+         FROM requests LEFT JOIN results ON results.request_id = requests.id
+         WHERE requests.spec @> '{\"sitemap\": true}'",
+    )
+    .fetch_all(api.lab.db.store.pool())
+    .await
+    .unwrap();
+    let internal = (
+        false,
+        Some("provider_error".to_owned()),
+        Some("internal".to_owned()),
+    );
+    assert_eq!(requests, [internal], "{done}");
+    let asked = api.lab.chromium.with(|sidecar| sidecar.navigated.clone());
+    let of_file = |one: &&Value| one["url"] == Api::url("/sitemap.xml");
+    assert_eq!(asked.iter().filter(of_file).count(), 1, "{asked:?}");
     work.stop().await;
     api.shut_down().await;
 }

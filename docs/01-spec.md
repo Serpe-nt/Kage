@@ -4927,14 +4927,16 @@ and its retry goes on while the budget is spent, on a later day too
 its request began is not counted, and where the entry goes away before it
 is served, the visit made instead is not either. A crawl's sitemap that is put
 off before any attempt is counted once as well: its request goes on at the next
-try. One whose attempt was cut, or that was under way when the server was
-killed, is asked for with a new request, which counts anew (F468); the one
-that was cut ends first, as `provider_error` with `interrupted` (F492). When a
+try. One whose attempt was cut, or that was being asked for the first time when
+the server was killed, is asked for with a new request, which counts anew (F468); the old
+one ends first, as `provider_error` with `interrupted` (F492): the crawl writes
+down which request it is before the site is asked (F494). When a
 worker loses the job while it asks for such a sitemap, the next one may ask
 with the same request: if the first one's attempt is stored before its own, it
 notes the file as `failed` and the crawl goes on without it, so that the site
 is not asked a third time. Where nobody asks for a sitemap that was put off
-any more, its request ends with the reason (F491).
+any more, its request ends with the reason (F491), also where the crawl is
+ended as a whole; one whose fetch failed inside Kage ends with `internal` (F494).
 A retry that finds no
 persona waits by itself: it may not have the personas that tried its page (§8.3), and
 under `domain_concurrency: 1` one of them is the site's one visitor,

@@ -42,7 +42,7 @@ use kage_crawl::frontier::{
 use kage_crawl::scope::DenyRules;
 use kage_crawl::{site, sitemap};
 use kage_scheduler::{
-    Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, Reached, caught,
+    Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, INTERRUPTED, Reached, caught,
 };
 use kage_store::StoreError;
 use serde_json::{Map, Value, json};
@@ -817,6 +817,10 @@ impl Crawl {
     /// whose page is recorded is ended as the page ended; a page that was
     /// claimed and never asked for waits again.
     async fn resume(&mut self, runner: &Runner) -> Result<(), WorkError> {
+        // Of sitemaps that were being asked for, which are asked for anew with
+        // requests of their own, or whose request could not be ended (F494).
+        runner.end_sitemaps(&self.kept.asking, INTERRUPTED).await?;
+        self.kept.asking.clear();
         self.told = runner.store().job_items().waits(runner.job.id).await?;
         let now = runner.waits_at();
         let mut open: HashMap<JobItemId, JobItem> = runner
@@ -925,7 +929,7 @@ impl Crawl {
                 // Its request, when it could not be ended with the page,
                 // ends now (F394).
                 let end = (JobItemState::Failed, None);
-                let said = kage_scheduler::INTERRUPTED.to_owned();
+                let said = INTERRUPTED.to_owned();
                 runner.give_up(item, end, said, Next::Ends).await?;
             }
         }
@@ -1462,6 +1466,11 @@ impl Crawl {
             // again from another address.
             order.max_retries = Some(0);
             order.spec = sitemap_spec(&file);
+            // Known to the next claim before the site is asked: a server that
+            // is killed says nothing of it (F494).
+            let new = RequestId::new();
+            self.kept.asking.insert(file.clone(), new);
+            self.persist(runner).await?;
             self.scouting.insert(site.clone());
             self.held.remove(&site);
             let work = runner.work.clone();
@@ -1469,7 +1478,7 @@ impl Crawl {
             let put_off = self.kept.put_off.get(&file).copied();
             set.spawn(async move {
                 let _place = place;
-                let begun = caught(work.sitemap_request(put_off, &order.spec))
+                let begun = caught(work.sitemap_request(put_off, new, &order.spec))
                     .await
                     .unwrap_or_else(|_| Err(internal()));
                 let (request, end) = match begun {
@@ -1503,15 +1512,32 @@ impl Crawl {
         state: &str,
         reason: &str,
     ) -> Result<(), WorkError> {
-        if let Some(request) = self.kept.put_off.get(file).copied() {
+        self.close_sitemap(runner, file, state, reason).await?;
+        self.persist(runner).await
+    }
+
+    /// The same without the write. Where the database is away for the request,
+    /// the crawl is given back, and its next claim ends the request (F494), as
+    /// `interrupted`.
+    async fn close_sitemap(
+        &mut self,
+        runner: &Runner,
+        file: &str,
+        state: &str,
+        reason: &str,
+    ) -> Result<(), WorkError> {
+        let request = self.kept.put_off.get(file).copied();
+        self.note_sitemap(file, state, 0);
+        if let Some(request) = request {
+            self.kept.asking.insert(file.to_owned(), request);
             let spec = sitemap_spec(file);
             runner
                 .work
-                .abandon_request(request, &spec, reason, Next::Asks)
+                .abandon_request(request, &spec, reason, Next::Ends)
                 .await?;
+            self.kept.asking.remove(file);
         }
-        self.note_sitemap(file, state, 0);
-        self.persist(runner).await
+        Ok(())
     }
 
     /// Writes down how reading a sitemap file went.
@@ -1616,6 +1642,7 @@ impl Crawl {
         (request, end): (Option<RequestId>, ItemEnd),
     ) -> Result<(), WorkError> {
         self.scouting.remove(&site);
+        self.kept.asking.remove(file);
         if let Some(request) = request {
             // Until it is noted how reading the file went.
             self.kept.put_off.insert(file.to_owned(), request);
@@ -1642,9 +1669,11 @@ impl Crawl {
             }
             // Nobody asked it to stop yet: it waits its turn again.
             ItemEnd::Stopped => {}
-            ItemEnd::Stored { .. } | ItemEnd::Failed { .. } => {
-                self.note_sitemap(file, "failed", 0);
+            // Its fetch failed inside Kage, which left the request open (F494).
+            ItemEnd::Failed { error, .. } => {
+                self.close_sitemap(runner, file, "failed", &error).await?;
             }
+            ItemEnd::Stored { .. } => self.note_sitemap(file, "failed", 0),
         }
         self.persist(runner).await
     }
@@ -2152,14 +2181,8 @@ impl Crawl {
                     return Err(error);
                 }
                 // The request of a sitemap that waited is nobody's either (F491).
-                for (file, request) in self.kept.put_off.clone() {
-                    let spec = sitemap_spec(&file);
-                    runner
-                        .work
-                        .abandon_request(request, &spec, reason, Next::Ends)
-                        .await?;
-                    self.kept.put_off.remove(&file);
-                }
+                runner.end_sitemaps(&self.kept.put_off, reason).await?;
+                self.kept.put_off.clear();
                 for one in &mut self.kept.progress.sitemaps {
                     if one.state == WAITING {
                         NOT_READ.clone_into(&mut one.state);
@@ -2280,6 +2303,30 @@ fn report_url(report: &FetchReport) -> Option<Url> {
 }
 
 impl Runner {
+    /// Ends the open requests of sitemaps, by the file, with `reason`. One
+    /// that has ended is left as it is: after an error all are tried again.
+    async fn end_sitemaps(
+        &self,
+        requests: &BTreeMap<String, RequestId>,
+        reason: &str,
+    ) -> Result<(), WorkError> {
+        for (file, request) in requests {
+            let spec = sitemap_spec(file);
+            self.work
+                .abandon_request(*request, &spec, reason, Next::Ends)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The same for a crawl that is ended as a whole: of the sitemaps that
+    /// wait, and of those its last server was asking for (F494).
+    pub(super) async fn end_stored_sitemaps(&self, reason: &str) -> Result<(), WorkError> {
+        let kept = Kept::read(self.store().jobs().crawl(self.job.id).await?);
+        self.end_sitemaps(&kept.put_off, reason).await?;
+        self.end_sitemaps(&kept.asking, reason).await
+    }
+
     /// Works a crawl: see the module documentation.
     pub(super) async fn crawl(&mut self) -> Result<(), WorkError> {
         let mut crawl = match Crawl::restore(self).await? {
