@@ -586,7 +586,7 @@ Kage syncs the pool with one provider, the configured one. After you change
   and nothing retires them by itself: a key that went missing for a day must
   not end your personas. Nothing syncs them either: a changed password does
   not reach them, and nobody replaces one that dies. `kage proxy list`, the
-  log at start and `former_provider` in `GET /v1/admin/proxies` say how many
+  log at start and `former_provider` in `GET /v1/admin/pool` say how many
   there are. When you no longer rent them, retire them.
 - A replacement the former provider was still working on is given up once
   another provider is configured; the proxy is back in `backoff`. With none

@@ -209,7 +209,7 @@ version's date is the day, in UTC, its tag was made.
   changes until you repeat it with `--confirm` and the number it showed. A
   list cut by more than half, which no sync believes, could not be brought
   into force before. `kage proxy list`, the log at start and
-  `former_provider` in `GET /v1/admin/proxies` say how many proxies of a
+  `former_provider` in `GET /v1/admin/pool` say how many proxies of a
   former provider there are.
 - **Proxies that allow the host by its address (F73).** An entry of a
   declared list may leave the login out: `host:port`, `host:port:::DE`
