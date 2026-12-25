@@ -52,6 +52,7 @@ import type { FingerprintDocument } from '../fingerprint.js';
 import { judgeProbe, parseProbeReport, type ProbeReport } from '../selftest/probe.js';
 import { READ_LIMIT_MS } from '../session.js';
 import { OPCODE, X11Connection } from '../x11/connection.js';
+import { X11Input } from '../x11/input.js';
 
 import { testsOfPart } from './part.js';
 import { startFixtureSite, type FixtureRequest, type FixtureSite } from './fixture-site.js';
@@ -6426,6 +6427,69 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['state', 'visible', true],
       ];
       expect(pages).toEqual([shown, shown, shown, shown]);
+    });
+
+    /** The keys a page heard go down and up, in order. */
+    const keysHeardBy = (html: string | null | undefined) =>
+      inputReportOf(html ?? null)
+        .events.filter((event) => event.type === 'keydown' || event.type === 'keyup')
+        .map((event) => `${event.type} ${String(event.key)}`);
+
+    it('gives the first page of a browser the keys, with no click before them (F64)', async () => {
+      // As a person's page has them once an address was entered. Of a start and of the next one.
+      for (const start of ['the first', 'the next']) {
+        await site.reset();
+        await withContext('first-keys', async (context) => {
+          const tabs = context as unknown as { otherTabs(): readonly unknown[] };
+          expect(tabs.otherTabs(), start).toEqual([]);
+          const page = go(context, named('/input/'), {
+            wait: { until: 'load', selector: 'body[data-ready]' },
+            capture: DOM,
+            dwell_ms: 6000,
+            timeout_ms: 60_000,
+            behavior: { seed: SEEDS.first, mode: 'still' },
+          });
+          const input = await X11Input.open(
+            (context as unknown as { parts: { display: string } }).parts.display,
+          );
+          try {
+            await vi.waitFor(
+              async () => {
+                expect((await askedFor('/input/')).length).toBeGreaterThan(0);
+              },
+              { timeout: 30_000, interval: 50 },
+            );
+            await sleep(3000);
+            await input.keyDown('z');
+            await input.flush();
+            await sleep(60);
+            await input.keyUp('z');
+            await input.flush();
+          } finally {
+            await input.close();
+          }
+          const { error, dom_html: html } = await page;
+          expect(error, start).toBeNull();
+          expect(keysHeardBy(html), start).toEqual(['keydown z', 'keyup z']);
+        });
+      }
+    });
+
+    it('presses a flow’s first key in the page, where nothing was clicked in a new browser (F64)', async () => {
+      await withContext('first-press', async (context) => {
+        const { steps, final } = await flow(context, {
+          behavior: { seed: SEEDS.first },
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: named('/input/') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'press', key: 'z' },
+            { action: 'wait_for', ms: 600 },
+          ],
+        });
+        expect(steps.filter((step) => !step.ok)).toEqual([]);
+        expect(keysHeardBy(final.result.dom_html)).toEqual(['keydown z', 'keyup z']);
+      });
     });
 
     /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */

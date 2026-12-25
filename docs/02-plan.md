@@ -1213,7 +1213,8 @@ merged branches on GitHub.
   self-test scored 100 of 100 for two Chromium personas. Follow-ups:
   **F64 (M14 or later, level 3)** a typed navigation made by the hand
   through the address bar, since the driver's navigation leaves the
-  address bar focused; **F65 (M14, first commit)** the server-sync test
+  address bar focused (closed without it on 2026-12-25: "The owner's
+  decision on F64", below); **F65 (M14, first commit)** the server-sync test
   of the proxy CLI suite is racy on a slow runner (the proxy is healthy
   before its `proxy_added` event is written): wait for the events, and
   check the order the pool writes them in.
@@ -3822,6 +3823,33 @@ every F number on 2026-12-21 corrected it:
   F90's second half, and the backlog F8, F14, F18, F23, F24, F26, F30, F32,
   F40, F63 and F64.
 
+### The owner's decision on F64 (2026-12-25)
+
+On 2026-12-24 the owner wanted the hand to type addresses as a person does,
+measured first. The measurement put Kage beside stock Chrome 155 and stock
+Firefox 156.0.1 that nobody drives, and beside an address typed in Kage's own
+browsers (GitHub, 2026-12-25; 270 loads and starts per engine; fixture pages
+only):
+- **What a page could tell from Kage's way:** in Chrome only the first tab of a
+  browser, whose address bar kept the keys. Every later tab is as a new tab a
+  person typed into. In Firefox the page has the focus and the keys already; it
+  has them earlier than a person's page only where the answer comes before
+  Enter is up.
+- **What typing would cost:** Chrome asks its search engine about once per
+  character as an address is typed, from the persona's address. It completes
+  an address to a longer one that was visited. And it takes some 4.5 seconds
+  for 32 characters.
+
+The owner's decision: only the first tab is fixed, and no address is typed.
+Chrome's first page is a tab the driver opens, as Firefox's is since F282.
+
+That tab is one more at each start, and Chrome asks for `www.google.com` with
+every tab: six connections until the second page instead of four (the median
+of 24 starts each; no new host). The proxy and Google can see them, a site
+cannot. A start takes 0.1 to 0.4 seconds longer. The start of an ordinary
+Chrome was not counted beside it. Asked again with these numbers, the owner
+agreed on the same day.
+
 ### The owner's decisions of 2026-12-21
 
 - **Level 1 (F30, and with it F18, F26 and F32):** Kage measures its own
@@ -3935,7 +3963,7 @@ every F number on 2026-12-21 corrected it:
      - the answer is kept in the persona's profile, so the next visit
        sees no dialog;
      - the result says what it saw and what it answered;
-     - F64's typed address stays the fallback.
+     - loading an address, which needs no click on the page, stays the fallback;
      - built by the consent lane: ADR 0018, D56, contract 1.10.0. Left as
        follow-ups: dialogs in frames and closed shadow roots, the settings
        layers of platforms other than OneTrust (Usercentrics' in part), a
@@ -3963,7 +3991,8 @@ every F number on 2026-12-21 corrected it:
    - Jobs and the store: F388 with F395 and what is left of F336; F396; F455.
    - What the release review leaves: F315, F334 and F340's paper.
    - Beside it: F313, F421, F428 and F445.
-   - F64: the hand types an address as a person does (the owner, 2026-12-24).
+   - F64 (done): Chrome's first page is a tab the driver opens, and no address
+     is typed (the owner, 2026-12-25; "The owner's decision on F64", below).
    - F62: `maxTouchPoints` and the macOS colour gamut, for stored personas too
      (the owner, 2026-12-24).
    - `chrono` and `chrono-tz`, no longer maintained, give way to `jiff` (the
