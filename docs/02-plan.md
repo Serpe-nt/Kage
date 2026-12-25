@@ -3149,7 +3149,7 @@ and what came of it, all by [Serpe-nt/Kage#144](https://github.com/Serpe-nt/Kage
   answer of every site that has one of its own (contract 2.0.0).
 - **F314 (low, fixed after 2.2.0):** the start log and the reload's answer
   did not say how many consent platforms are known.
-- **F315 (low, decided on 2026-12-24, to be built):** a Firefox persona stored
+- **F315 (low, decided on 2026-12-24, fixed with D61):** a Firefox persona stored
   on an older major ends level 1 as `level_unavailable`, though it gains level 1
   once its browser opens. The owner chose to move it to the new major before its
   first request at level 1.
@@ -3218,7 +3218,7 @@ The release review of the browser side (2026-12-22, the same commits):
   short counted as the script's failure, and a flow whose steps had all
   succeeded and whose tab closed then ran again. Both end by what went:
   `tab_closed` is not tried again; `browser_ended` is, where no step had
-  acted on the page, else it is `flow_interrupted` and is not. In Firefox a
+  acted on the page, else it is not (`flow_acted` since F388). In Firefox a
   page can close the flow's tab while it is the first the tab shows; in
   Chrome none of six ways did (both measured).
 - **F337 (low, fixed after 2.2.0):** the documents behind the code that the
@@ -3414,7 +3414,7 @@ What the lanes found beside their work (2026-12-23):
   first run had items that did not name its request.
 - **F386 (low, fixed after 2.2.0):** two workers that took one attempt up at
   the same moment could both count the page it was led to.
-- **F388 (medium, decided on 2026-12-24, to be built):** a flow that has
+- **F388 (medium, decided on 2026-12-24, fixed with D63):** a flow that has
   already clicked or typed is begun again after a wall, a timeout or a failed
   connection (D42, spec §16.6), where the sidecar's answer broke off, and where
   its server went away while it ran. What it sent is sent twice then. The owner
@@ -3439,10 +3439,10 @@ What the lanes found beside their work (2026-12-23):
   next claim. It ends by its result now.
 - **F394 (low, fixed after 2.2.0):** the request of a crawl's page that
   failed inside Kage was never ended.
-- **F395 (low, by reading):** where the items of a flow that failed cannot be
+- **F395 (low, by reading, fixed with D63):** where the items of a flow that failed cannot be
   written either, its job is given back, and a flow with no attempt on record
   runs again. It goes with F388.
-- **F396 (low, narrow, by reading):** a page a persona was led to is counted
+- **F396 (low, narrow, by reading, fixed for 3.0.0):** a page a persona was led to is counted
   twice where the worker that lost the job counts it after the one that took
   the job over (F386). Not simple: the count is made after the persona was
   given back and is tied to no attempt, and one that is left out by a guess
@@ -3524,7 +3524,7 @@ What the lanes found beside their work (2026-12-23):
 - **F420 (low, fixed after 2.2.0):** the lists of jobs, the artifacts, the
   sessions and the admin reads answered `500 internal` when the database could
   not answer now. Every `GET` under `/v1` is `503 unavailable` then (F406).
-- **F421 (low, measured beside F357; decided on 2026-12-24, to join):** Chrome
+- **F421 (low, measured beside F357; decided on 2026-12-24, fixed):** Chrome
   drops the mouse on a new document until its first paint, or for about half a
   second. A flow's click or `press` on a page that shows nothing yet can fall
   into that time: it is lost and the step says `ok`. A step is to wait until the
@@ -3542,7 +3542,7 @@ What the lanes found beside their work (2026-12-23):
   lease, so nobody could claim it until a restart. The lease ends with the
   runner now, and a fetch that is carried on as a job with whoever waits for
   it.
-- **F428 (low, measured beside F409):** Chrome lists a cookie's `Path` without
+- **F428 (low, measured beside F409, fixed):** Chrome lists a cookie's `Path` without
   the bytes that are no UTF-8, so level 1 sends it to more pages than Chrome.
 - **F429 (low, fixed after 2.2.0):** for `Set-Cookie: x` Firefox sends `x=`
   and level 1 sent `x`; Firefox drops `=x`, which level 1 kept. Level 1 reads
@@ -3615,7 +3615,7 @@ What the lanes found beside their work (2026-12-23):
   paused site at the same moment.
 - **F454 (low, fixed after 2.2.0):** level 0 and level 1 skipped a no-break
   space around a cookie's attributes, which both browsers take for a character.
-- **F455 (low, by reading):** a page whose server goes away between its attempt
+- **F455 (low, by reading, fixed for 3.0.0):** a page whose server goes away between its attempt
   and its result is fetched once more, though its end was final. For flows it is
   asked before.
 - **F456 (medium, fixed after 2.2.0):** a page whose fetch panics inside Kage
@@ -3697,33 +3697,33 @@ What the lanes found beside their work (2026-12-23):
   given back.
 - **F485 (accepted):** a page over plain `http` whose proxy failed counts, at
   every level: nothing there shows for certain how far it went.
-- **F488 (low, open, fix written):** `kage proxy health` probes a proxy with
+- **F488 (low, fixed):** `kage proxy health` probes a proxy with
   one configured profile, `chrome_149`, where the server probes as the
   persona behind it. The command is to do the same, and to use
   `proxies.health.profile` only where no persona lives or its browser has no
   http path, as Chrome 155 has none.
-- **F489 (low, open, fix written):** level 1 asked for a page's stylesheets and
+- **F489 (low, fixed):** level 1 asked for a page's stylesheets and
   scripts otherwise than Firefox: the same `Priority` for all, no request of
   CORS for a module or `crossorigin`, so that a visitor's cookie went to
   another host of the site, no `modulepreload`, and another place of `Referer`
   after a redirect. Held against six recordings of the pinned browser. It
   concerns `http.fetch_subresources` only, which is off by default.
-- **F490 (low, open, fix written):** a sitemap's name is checked like a
+- **F490 (low, fixed):** a sitemap's name is checked like a
   page's before it is asked for.
-- **F491 (low, by reading, open, fix written):** a sitemap that was put off
+- **F491 (low, by reading, fixed):** a sitemap that was put off
   and whose address is then refused left its request open in the database, as
   one that finds no scout did, and one that waits as its crawl is cancelled or
   expires. The request ends with the reason now.
-- **F492 (low, open, fix written):** a sitemap whose fetch the server's stop cut
+- **F492 (low, fixed):** a sitemap whose fetch the server's stop cut
   off is asked for again under a new request, and the old one stayed open in the
   database. It ends as `interrupted` now, before the site is asked again.
-- **F493 (low, open, fix written):** level 1 gave every request of a
+- **F493 (low, fixed):** level 1 gave every request of a
   connection the HTTP/2 weight of a navigation (42). The pinned Firefox gives
   22 to stylesheets, scripts, the icon and `fetch()`, and 42, 32 or 12 by
   `fetchpriority` and preload (recorded with F489). The HTTP library takes one
   weight for each connection; with a patch of Kage's (ADR 0022, amendment) a
   request carries its own.
-- **F494 (low, open, fix written):** the request of a sitemap stayed open in the
+- **F494 (low, fixed):** the request of a sitemap stayed open in the
   database in three rarer cases: the server is killed during the file's first
   fetch, since the crawl has not written down which request it is; the crawl
   ends while the file waits, because its key was disabled or it lost its
@@ -3742,24 +3742,24 @@ What the lanes found beside their work (2026-12-23):
   was measured beside such a Chrome and left out: the page then heard `focus`
   without a `blur`, now and then while it was still hidden, which
   contradicts itself.
-- **F497 (low, by reading, open, fix written):** a worker that stalls can write
+- **F497 (low, by reading, fixed):** a worker that stalls can write
   the row of any request of a job after the next one to take the job has ended
   the open ones, and that row stays open. A request begins only while its job
   is held now.
-- **F498 (low, by reading, open, fix written):** the result of a request and
+- **F498 (low, by reading, fixed):** the result of a request and
   its end were two transactions. A kill between them left the request open.
   They are one write now.
-- **F499 (low, by reading, open, fix written):** a crawl that ended as a whole
+- **F499 (low, by reading, fixed):** a crawl that ended as a whole
   still showed the sitemaps it never read as `waiting`. They are `not_read`.
-- **F500 (low, by reading, open, fix written):** a sitemap that was put off
+- **F500 (low, by reading, fixed):** a sitemap that was put off
   and then killed during its first fetch went on with its old request, and its
   two visits counted as one page. It counts anew now, even where its site was
   not asked yet, as a file asked for the first time does. Accepted: where two
   writes in a row fail, one page too many is counted.
-- **F501 (low, by reading, open, fix written):** the request of a page that a
+- **F501 (low, by reading, fixed):** the request of a page that a
   flow captured stayed open where the server was killed before the page's
   result was written. It is stored as one that has ended now.
-- **F502 (low, by reading, open, fix written):** `crawl.ended` stayed null for
+- **F502 (low, by reading, fixed):** `crawl.ended` stayed null for
   a crawl that could not go on, after its job had ended. It is `failed` now.
 - **F503 (accepted):** a request that a database outage kept from ending says
   `interrupted` afterwards, whatever its fetch brought. Accepted with it:
@@ -3784,7 +3784,10 @@ What the lanes found beside their work (2026-12-23):
   Chrome's page may run before it is told where its window is. No page can tell
   Kage by it. Over many visits one could: where a site answered late, a used tab
   read it on 18 of 45 pages in Kage and on 7 of 106 in the stock one. Kage's
-  switches alone do part of that (14 of 38); which of them is not measured.
+  switches alone do part of that: a stock Chrome with all of them read it on 125 of 400
+  such pages, without the three that choose how it draws (`--use-gl`,
+  `--use-angle`, `--ignore-gpu-blocklist`) on 54, and with none on 53. WebGL
+  needs them where there is no graphics card, so they stay.
 - **F506 (medium, measured, fixed):** in Kage's Chrome a popup opened as large as
   the work area whatever size its page asked for, and `moveTo` moved nothing.
   Chrome gives `--window-size` and `--window-position` to every window it opens:
@@ -3793,6 +3796,13 @@ What the lanes found beside their work (2026-12-23):
   it itself. Left as it is: with no window manager a popup has no title bar, so
   its page can be at the very top of the work area (`screenY` 32), where GNOME's
   and Xfce's window managers put it 24 to 37 pixels lower.
+- **F507 (low, measured, open, fix written):** a page that opened a window in
+  Kage's Chrome and looked at it at once read an outer size of 0 by 0, every
+  time (24 of 24), where a Chrome that nothing drives says the size (0 of 24).
+  The driver has Chrome hold a new window until it has prepared it, and lets it
+  go before the window's page was told its place. The fix holds the window
+  until its page has answered, and is measured again first: where that page
+  answers late, the page that opened it may be held too long.
 
 ---
 
