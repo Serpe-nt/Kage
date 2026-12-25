@@ -38,12 +38,13 @@ import { KEYS_FILE, PRINTED_FILE } from './print-dir.js';
 /**
  * A page that shows `own` pages to the prints it asks for itself, if it
  * says no other number, and `asked` pages to any other, so that a PDF says whose it is.
+ * Its frames are low: they stand on the first page, which must not run over onto another.
  *
  * @param script what it does once it is there; `call()` prints the page, `call(9)` with nine pages.
  */
 function page(own: number, asked: number, script = '', body = ''): string {
   return `<!doctype html><meta charset=utf-8><title>print</title>
-<style>.p{break-after:page}</style><h1>print</h1>${body}<div id=d></div><script>
+<style>.p{break-after:page} iframe{height:20px}</style><h1>print</h1>${body}<div id=d></div><script>
 let own = 0;
 const line = '<p>lorem ipsum dolor sit amet</p>'.repeat(20);
 const fill = (n) => { document.getElementById('d').innerHTML = ('<div class=p>' + line + '</div>').repeat(n); };
@@ -641,8 +642,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   it.each([
     ['windows', '612x792', true],
     ['macos', '612x792', true],
-    // The persona's locale is German.
-    ['linux', '595x842', false],
+    // The persona's locale is German. A4 is 595.28 points wide, and Firefox gives a page whole
+    // points, rounded up.
+    ['linux', '596x842', false],
   ] as const)('has the paper of a new Firefox on %s (F340)', async (os, size, noted) => {
     const { fingerprint } = await engine.generatePersona({
       seed: 'ab'.repeat(32),
@@ -906,12 +908,16 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     });
   });
 
-  /** Waits until the page's own print of nine pages is where the browser was told to put one. */
-  const ownLanded = (context: EngineContext) =>
+  /**
+   * Waits until the page's own print of nine pages is where the browser was told to put one.
+   *
+   * @param cut whether it may break off after its first page, as it does where the page's process ends with its tab.
+   */
+  const ownLanded = (context: EngineContext, cut = false) =>
     vi.waitFor(
       async () => {
         const file = path.join(partsOf(context).printDir, PRINTED_FILE);
-        expect(pagesOf(await readFile(file))).toBe(9);
+        expect(cut ? [1, 9] : [9]).toContain(pagesOf(await readFile(file)));
       },
       { timeout: 20_000 },
     );
@@ -931,7 +937,7 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
         await hold(context, address);
         expect(await load(context, 'gone?long', { pdf: true })).toBeNull();
         // Else nothing is checked here.
-        await ownLanded(context);
+        await ownLanded(context, true);
       });
     },
   );
@@ -1229,8 +1235,9 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     await withContext(async (context) => {
       asked = [];
       await click(context, 'worlds', true, 2);
-      const told = asked.filter((what) => what.startsWith('/told-of')).sort();
-      expect(told).toEqual(
+      // Each frame hears of the page's print as well, and says the same then.
+      const told = new Set(asked.filter((what) => what.startsWith('/told-of')));
+      expect([...told].sort()).toEqual(
         ['anew', 'foreign', 'frame', 'noopener', 'popup', 'printed', 'rewritten', 'top'].map(
           (where) => `/told-of?where=${where}&names=print%2Conafterprint%2Conbeforeprint`,
         ),
