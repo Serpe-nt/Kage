@@ -2759,7 +2759,9 @@ first, takes the focus out of the page, as in any browser. After every
 whether it still has the keys. Where it has not, nothing more is typed,
 the hand goes back with the same key the other way, and the step fails:
 `` `Tab` left the page ``. The page hears the `Tab`, a `blur` and then its
-focus coming back, as of a person who went one field too far. A human
+focus coming back, as of a person who went one field too far. The hand
+goes back once: a page that has not its focus even then is given no more
+keys, and its tab ends with the flow, as every flow's does. A human
 step is done by the behavior engine through the display: a `select` is
 opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
