@@ -8,23 +8,16 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-# Each ignored advisory needs a comment with the reason and a review date,
-# and the same ignore in .cargo/audit.toml. RUSTSEC-2024-0449
-# (`unsafe-libyaml`) went with the YAML parser it came with (F45, M12),
-# RUSTSEC-2026-0391, -0398 and -0403 with `zstd` 0.13.4 and `zstd-safe`
-# 7.4.0 under wreq-util (F91), RUSTSEC-2026-0459 with `libsqlite3-sys`
-# 0.40.0 under sqlx 0.9.1, and RUSTSEC-2026-0440 (`astral-tokio-tar`) with
-# testcontainers 0.29.2, which packs its archives with `tar`.
-ignore = [
-    # `chrono` 0.4.45 and `chrono-tz` 0.10.4 are unmaintained: their
-    # maintainer wound them down in favour of `jiff` (chronotope/chrono#1768,
-    # closed 2026). The advisories name no flaw. chrono carries every
-    # timestamp of Kage (a convention of CLAUDE.md) and chrono-tz a persona's
-    # local day and waking hours in kage-core; leaving them changes that
-    # convention and needs an ADR. Review by 2027-03-31.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (chronotope/chrono#1768, jiff recommended), no flaw named; it carries every timestamp of Kage and leaving it needs an ADR; review by 2027-03-31" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained (chronotope/chrono#1768), no flaw named; kage-core reads a persona's local day and waking hours from it, and leaving it goes with chrono; review by 2027-03-31" },
-]
+# Each ignored advisory needs a comment with the reason and a review date.
+# None is ignored now. RUSTSEC-2024-0449 (`unsafe-libyaml`) went with the
+# YAML parser it came with (F45, M12), RUSTSEC-2026-0391, -0398 and -0403
+# with `zstd` 0.13.4 and `zstd-safe` 7.4.0 under wreq-util (F91),
+# RUSTSEC-2026-0459 with `libsqlite3-sys` 0.40.0 under sqlx 0.9.1,
+# RUSTSEC-2026-0440 (`astral-tokio-tar`) with testcontainers 0.29.2, which
+# packs its archives with `tar`, and RUSTSEC-2026-0543 and -0555 (`chrono`,
+# `chrono-tz`) with `jiff` (ADR 0028). `cargo audit` reads Cargo.lock only
+# and still needs the first of the two: see .cargo/audit.toml.
+ignore = []
 
 [licenses]
 confidence-threshold = 0.9
