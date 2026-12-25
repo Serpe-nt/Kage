@@ -474,6 +474,7 @@ impl Respond for SidecarResponder {
             let mut health = example("HealthResponse");
             health["engine"] = json!(self.engine.as_str());
             health["contract_version"] = json!(state.contract);
+            health["browser_version"] = json!(format!("{}.0.1", state.major));
             return ResponseTemplate::new(200).set_body_json(health);
         }
         if method == "POST" && path == "/v1/contexts" {
