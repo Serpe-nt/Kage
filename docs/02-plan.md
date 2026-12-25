@@ -3678,6 +3678,19 @@ What the lanes found beside their work (2026-12-23):
   given back.
 - **F485 (accepted):** a page over plain `http` whose proxy failed counts, at
   every level: nothing there shows for certain how far it went.
+- **F488 (low, open, fix written):** `kage proxy health` probes a proxy with
+  one configured profile, `chrome_149`, where the server probes as the
+  persona behind it. The command is to do the same, and to use
+  `proxies.health.profile` only where no persona lives or its browser has no
+  http path, as Chrome 155 has none.
+- **F489 (by reading, open):** the headers level 1 sends for a page's
+  stylesheets, scripts and images were never compared with a real Firefox's.
+  A recording of Firefox's own requests is written, and has not run yet.
+- **F490 (low, open, fix written):** a sitemap's name is checked like a
+  page's before it is asked for.
+- **F491 (low, by reading, open):** a sitemap that was put off and whose
+  address is then refused leaves its request open in the database, as one
+  that finds no scout does.
 
 ---
 
