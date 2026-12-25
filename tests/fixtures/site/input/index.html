@@ -151,6 +151,36 @@
         setInterval(window.__kagePublish, 250);
         // At once where the page has the focus back: a flow may end right there.
         addEventListener('focus', () => window.__kagePublish(), { capture: true });
+        // `?say=<run>`: tells the site itself what it hears of its keys and its
+        // focus, with the time and whether the document has the focus then.
+        const run = new URLSearchParams(location.search).get('say');
+        if (run !== null) {
+          const told = [];
+          const named = (target) => target === window ? 'window' : target === document ? 'document' : target?.id || target?.nodeName || 'nothing';
+          const place = (id) => {
+            const box = document.getElementById(id).getBoundingClientRect();
+            const left = window.mozInnerScreenX ?? screenX + (outerWidth - innerWidth) / 2;
+            const top = window.mozInnerScreenY ?? screenY + outerHeight - innerHeight;
+            return { x: Math.round(left + box.left + box.width / 2), y: Math.round(top + box.top + box.height / 2) };
+          };
+          const send = () => navigator.sendBeacon('/__kage/report', JSON.stringify({
+            page: 'say', run, told, active: named(document.activeElement), focused: document.hasFocus(),
+            field: document.getElementById('field').value, at: { field: place('field'), target: place('target') },
+          }));
+          let had = document.hasFocus();
+          const tell = (what) => {
+            had = document.hasFocus();
+            told.push([since(), what, had]);
+            setTimeout(send);
+          };
+          for (const type of ['keydown', 'keyup'])
+            addEventListener(type, (event) => tell(`${type} ${event.key}${event.shiftKey && event.key !== 'Shift' ? ' with Shift' : ''} ${named(event.target)}`), { capture: true });
+          for (const type of ['focus', 'blur', 'mousedown'])
+            addEventListener(type, (event) => tell(`${type} ${named(event.target)}`), { capture: true });
+          document.addEventListener('visibilitychange', () => tell(`visibility ${document.visibilityState}`));
+          setInterval(() => { if (document.hasFocus() !== had) tell('state'); }, 10);
+          tell('ready');
+        }
         document.body.setAttribute('data-ready', '1');
       })();
     </script>
