@@ -3662,6 +3662,120 @@ async fn the_request_of_a_sitemap_whose_server_was_killed_ends() {
     }
 }
 
+/// A crawl whose sitemap was put off, and that may go on now: its first claim
+/// found the site paused. The file's first answer takes `delay`.
+async fn put_off_at_its_sitemap(
+    delay: Duration,
+) -> (Api, common::Background, ApiKeyId, String, String) {
+    let api = Api::start_with(3, 149, FAST, quick).await;
+    let site = [leaf("/", &[]), leaf("/listed", &[])];
+    serve(&api, &site, Duration::ZERO).await;
+    list_one(&api, delay).await;
+    let rules = BreakerRules {
+        threshold: 1,
+        pause: Duration::from_hours(1),
+        max_pause: Duration::from_hours(6),
+        trial_timeout: Duration::from_mins(10),
+    };
+    let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+    blocked.await.unwrap();
+    let scopes = [Scope::Jobs, Scope::Crawl];
+    let (key, token) = api.key_with(&scopes, common::ROOMY).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let waits = |job: &Value| job["paused"]["reason"] == "domain_paused" || ended(job);
+    let paused = api.job_until(&token, &id, waits).await;
+    assert_eq!(paused["state"], "paused", "{paused}");
+    sqlx::raw_sql("DELETE FROM domain_breakers")
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+    (api, work, key, token, id)
+}
+
+/// F500: the server is killed while it asks for a sitemap that had been put
+/// off before. The site may have been asked, so the file is asked for anew with
+/// a request that counts, as one that is asked for the first time is.
+#[tokio::test]
+async fn a_sitemap_that_was_put_off_and_then_cut_by_a_kill_counts_twice() {
+    let (mut api, work, key, token, id) = put_off_at_its_sitemap(Duration::from_mins(1)).await;
+    let pool = api.lab.store().pool().clone();
+    let again = "UPDATE jobs SET paused_until = now() - interval '1 second'";
+    sqlx::raw_sql(again).execute(&pool).await.unwrap();
+    for _ in 0..600 {
+        if !asked(&api).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(asked(&api).await, ["/sitemap.xml"]);
+    work.kill().await;
+    // The request it was put off with asked the site.
+    assert_eq!(sitemap_requests(&api).await, [(true, 0, None, None)]);
+    let over = "UPDATE jobs SET lease_until = now() - interval '1 hour'";
+    sqlx::raw_sql(over).execute(&pool).await.unwrap();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let said = |word: &str| Some(word.to_owned());
+    let cut = (false, 0, said("provider_error"), said("interrupted"));
+    let read = (false, 1, said("ok"), None);
+    assert_eq!(sitemap_requests(&api).await, [cut, read], "{done}");
+    assert_eq!(requests_of(&api, key).await, 4);
+    let mut asked = asked(&api).await;
+    asked.sort();
+    let expected = ["/", "/listed", "/sitemap.xml", "/sitemap.xml"];
+    assert_eq!(asked, expected, "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F500: the write that says a sitemap is being asked for is refused, so that
+/// its site is not asked. The request it was put off with goes on.
+#[tokio::test]
+async fn a_sitemap_that_was_put_off_and_never_asked_for_counts_once() {
+    let (mut api, work, key, token, id) = put_off_at_its_sitemap(Duration::ZERO).await;
+    let pool = api.lab.store().pool().clone();
+    let again = "UPDATE jobs SET paused_until = now() - interval '1 second'";
+    // A sequence keeps its count where the write is undone.
+    for statement in [
+        "CREATE SEQUENCE refused",
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('refused') = 1 THEN
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '40001';
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse BEFORE UPDATE OF crawl ON jobs FOR EACH ROW
+         WHEN (NEW.crawl ? 'asking') EXECUTE FUNCTION refuse()",
+        again,
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let given_back = |job: &Value| ended(job) || job["paused"]["reason"] == "error";
+    let cut = api.job_until(&token, &id, given_back).await;
+    assert_eq!(cut["state"], "paused", "{cut}");
+    assert_eq!(asked(&api).await, [""; 0], "{cut}");
+    sqlx::raw_sql(again).execute(&pool).await.unwrap();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let read = (false, 1, Some("ok".to_owned()), None);
+    assert_eq!(sitemap_requests(&api).await, [read], "{done}");
+    assert_eq!(requests_of(&api, key).await, 3);
+    let mut asked = asked(&api).await;
+    asked.sort();
+    assert_eq!(asked, ["/", "/listed", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F497: a worker stalls once it has written down which request it asks for a
 /// sitemap with, and another takes the crawl meanwhile. The first one begins
 /// no request and does not ask the site.
