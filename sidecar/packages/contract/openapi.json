@@ -1291,7 +1291,6 @@
             "description": "Why that scrolling ended; null when no scrolling was asked for, and for a flow."
           },
           "consent": {
-            "description": "What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ConsentReport"
@@ -1299,7 +1298,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow."
           }
         },
         "required": [
@@ -1600,7 +1600,6 @@
             "description": "The platforms the persona recognises, looked for in this order."
           },
           "text": {
-            "description": "The fallback by visible text, looked at when no platform shows a dialog; null: none.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ConsentText"
@@ -1608,7 +1607,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The fallback by visible text, looked at when no platform shows a dialog; null: none."
           },
           "look_ms": {
             "description": "The longest the persona looks for a dialog where a platform's marker is on the page and no dialog shows yet, before its first scroll; drawn for each page between half of it and all of it from the request's seed. Default 0: no wait, and a dialog that shows later is answered between two turns of the wheel. Where no marker is on the page nothing is waited for. The time the look and the answer take comes out of the patience where the page is scrolled; a navigation's bound counts the look and 30 s for the answer on top.",
@@ -1656,7 +1656,6 @@
             "description": "CSS selectors of something that shows the platform is on the page before its dialog is (its script, its root element); attached is enough. Where one matches and no dialog shows yet, the persona looks for up to `look_ms` (by default 0: it waits for none). Empty: none."
           },
           "shadow_host": {
-            "description": "A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null: in the document.",
             "anyOf": [
               {
                 "type": "string",
@@ -1666,7 +1665,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "A CSS selector of the element whose open shadow root holds the dialog; `dialog`, `reject` and `accept` are looked for inside that root. Null: in the document."
           },
           "dialog": {
             "minItems": 1,
@@ -3272,13 +3272,13 @@
             "description": "What an `extract`, `screenshot` or `pdf` step captured; null otherwise."
           },
           "opened_tabs": {
-            "description": "The addresses of the tabs the flow's page opened while this step ran (a link with `target=_blank`, a window a click opened), as the browser reported each: the address it was loading. One of more than 8192 characters goes without its fragment; where it is still longer, words that are no address stand in its place, with its origin at their end: `an address of more than 8192 characters at https://ads.example` (F414; without the ` at` and the origin for an address that is neither `http` nor `https`, and where the origin leaves no room). Such a tab is the flow's: no later step acts on it (the flow's page is put in front of it again before the persona's next input, and a step whose input could not reach the flow's page fails), nothing of it is captured, and it is closed when the flow ends. Empty when the step opened none (F184).",
             "maxItems": 100,
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 8192
-            }
+            },
+            "description": "The addresses of the tabs the flow's page opened while this step ran (a link with `target=_blank`, a window a click opened), as the browser reported each: the address it was loading. One of more than 8192 characters goes without its fragment; where it is still longer, words that are no address stand in its place, with its origin at their end: `an address of more than 8192 characters at https://ads.example` (F414; without the ` at` and the origin for an address that is neither `http` nor `https`, and where the origin leaves no room). Such a tab is the flow's: no later step acts on it (the flow's page is put in front of it again before the persona's next input, and a step whose input could not reach the flow's page fails), nothing of it is captured, and it is closed when the flow ends. Empty when the step opened none (F184)."
           }
         },
         "required": [
@@ -3329,7 +3329,6 @@
             "$ref": "#/components/schemas/ScreenConstraints"
           },
           "generator": {
-            "description": "What draws the device of a Firefox persona; null for chromium, which has one generator. Each engine answers the other with `invalid_request`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PersonaGenerator"
@@ -3337,7 +3336,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "What draws the device of a Firefox persona; null for chromium, which has one generator. Each engine answers the other with `invalid_request`. `camoufox` has devices for Windows claims and a few screens only and refuses the others, and a request whose every draw fails its checks, with `invalid_request`; without its model it answers `browser_launch_failed`."
           }
         },
         "required": [
@@ -4475,12 +4475,12 @@
             "description": "Events the captures fired in the page, in order, or may have fired, where a print was asked for and gave no file (`pdf` is null). Empty when the page could notice nothing."
           },
           "capture_notes": {
-            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333).",
             "maxItems": 8,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CaptureNote"
-            }
+            },
+            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333)."
           },
           "error": {
             "anyOf": [
@@ -4524,7 +4524,6 @@
             "description": "Whether the document held more links than `links` lists."
           },
           "unanswered_url": {
-            "description": "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it (QA round three, flows-04).",
             "anyOf": [
               {
                 "type": "string",
@@ -4533,33 +4532,33 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The address the tab was sent to after the document it shows (a click, a key, a script, a `back`) when no answer to it had come by the capture: the navigation under way that the capture's error or the step's time ran out on. Behind a redirect, after a `goto` or a click, the last hop that never answered (QA round four, sched-01). The address a step of the flow was reported a `timeout` of, too, though its request failed since or the page sent the tab elsewhere (the fourth review of #112). The address of a file the page sent the tab to as well, which was answered and showed nothing: the tab stays on the page; null for it where the visit or a step of the flow failed, as that is the page's failure (the reviews of #119). Null otherwise when every navigation of the tab was answered, and when `final_url` already names it (the browser's own error page). Null, too, for an address longer than 8192 characters, its fragment left out: `documents` then has words that are no address in its place, unless `final_url` names it (QA round three, flows-04)."
           },
           "documents": {
-            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53).",
             "maxItems": 64,
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 8192
-            }
+            },
+            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53)."
           },
           "documents_truncated": {
-            "description": "Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place (F53).",
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether `documents` leaves any out or cannot say which of them was read: the tab went through more of them than it lists (the last one is always listed, and so are the first ones since the page began to be read), one had an address longer than 8192 characters, the page did not say which document it is, or the tab moved on while the page was read. Where the document that was read, one the tab asked for while it was read, or the one no answer came from (`unanswered_url`) has such an address and `final_url` is another, words that are no address stand in its place (F53)."
           },
           "documents_unanswered": {
-            "description": "The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Empty when every one was answered (F53).",
             "maxItems": 64,
             "type": "array",
             "items": {
               "type": "integer",
               "minimum": 0,
               "maximum": 63
-            }
+            },
+            "description": "The places in `documents` (from 0) of those no answer came for: one that was still under way at the capture, one the page broke off by going elsewhere, and one the browser could not load. A redirect, an error status, an answer with no content and a file the browser saved are answers. A `304` that Chrome had kept no page for is one only where the tab went nowhere after it: before another document it is listed here, though the site was heard. Empty when every one was answered (F53)."
           },
           "download": {
-            "description": "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted`. Null when no file answered (F225).",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Download"
@@ -4567,15 +4566,16 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The file the browser saved, where the site answered with one instead of a page: `raw_body` then holds the file, its first `max_file_bytes` where it is longer (`truncated`), read from the browser's own download, which is asked of the site once. `error` is `aborted`. Null when no file answered (F225)."
           },
           "missing": {
-            "description": "The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came (F266).",
             "maxItems": 4,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MissingPart"
-            }
+            },
+            "description": "The parts that were asked for and are not in the result though the site answered, each once and with why (a final PDF the browser could not print, a page picture where a file came). Empty when nothing is missing. A navigation that failed lists none: `error` says why nothing came (F266)."
           }
         },
         "required": [
@@ -5635,10 +5635,10 @@
             "description": "How long the page took, every load and the pause between two loads included."
           },
           "attempts": {
-            "description": "How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say.",
             "type": "integer",
             "minimum": 1,
-            "maximum": 2
+            "maximum": 2,
+            "description": "How many times the page was loaded: 2 when its first load ended in a timeout, a proxy or a network error and it was loaded once more after a short pause, and is judged by that second load. A page that arrived is never loaded again, whatever its checks say."
           },
           "text": {
             "anyOf": [
