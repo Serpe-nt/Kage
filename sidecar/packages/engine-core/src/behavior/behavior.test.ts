@@ -1918,7 +1918,7 @@ describe('a Tab that leaves the page', () => {
    * A page with so many fields after the one that has the focus: one `Tab`
    * more is the browser's, and one the other way the page's again.
    */
-  const page = (fields: number, opens = false) => {
+  const page = (fields: number, opens = false, tabReturns = true) => {
     const state = { at: 0, came: 0, asked: 0 };
     const given: string[] = [];
     const held = new Set<string>();
@@ -1928,6 +1928,7 @@ describe('a Tab that leaves the page', () => {
       lifted: () => Promise.resolve(),
       random: () => stream('empty-tab:rig'),
       came: () => state.came,
+      tabReturns,
       elsewhere: () => {
         state.asked += 1;
         // Held, it would be repeated.
@@ -2015,6 +2016,15 @@ describe('a Tab that leaves the page', () => {
       await expect(acted, act).rejects.toMatchObject({ reason: 'tab_left', message: TAB_LEFT });
       expect(pressed(), act).toEqual(['Tab', 'Shift', 'Tab']);
       expect([away(), held.size], act).toEqual([true, 0]);
+    }
+  });
+
+  it('does not go back where the browser does not give the page its keys for it', async () => {
+    for (const act of ['press', 'type'] as const) {
+      const { human, pressed, held } = page(0, false, false);
+      const acted = act === 'press' ? human.press('Tab') : human.type('\tb', { typos: false });
+      await expect(acted, act).rejects.toMatchObject({ reason: 'tab_left', message: TAB_LEFT });
+      expect([pressed(), held.size], act).toEqual([['Tab'], 0]);
     }
   });
 

@@ -17,6 +17,7 @@ defineParitySuite({
   claimedOs: 'linux',
   browserMajor: 155,
   createEngine,
+  tabReturns: true,
   // Capturing beyond the viewport lays the page out at its full height once.
   fullPageSideEffects: ['resize'],
   webpScreenshot: 'image/webp',
