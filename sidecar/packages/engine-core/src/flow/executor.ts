@@ -9,7 +9,13 @@ import type {
   ScreenshotOptions,
 } from '@kage/contract';
 
-import { childGrant, withInputGrant, type Human } from '../behavior/index.js';
+import {
+  TAB_LEFT,
+  childGrant,
+  movesFocus,
+  withInputGrant,
+  type Human,
+} from '../behavior/index.js';
 import type { EngineLog } from '../engine.js';
 
 /** Default budget of one step (spec §10.5). */
@@ -153,6 +159,11 @@ export interface FlowHost {
    * (F388). A host whose browser drops no input leaves it out.
    */
   heeded?(): Promise<void>;
+  /**
+   * Whether a `Tab` the driver just pressed took the focus out of the page,
+   * into the browser's own buttons. A host that cannot tell leaves it out.
+   */
+  tabLeft?(): Promise<boolean>;
   /** The addresses of the tabs the flow's page opened since the last time this was asked (F184). */
   openedTabs(): string[];
   /**
@@ -516,10 +527,18 @@ async function perform(
         return leaving(host, NAVIGATION_WATCH_MS, () => human.press(action.key));
       }
       await mayAct();
+      const press = async () => {
+        await host.driver.press(action.key);
+        if (movesFocus(action.key) && (await host.tabLeft?.()) === true) {
+          // The driver's keys go to the page alone, which has not the focus: the hand's bring it back.
+          await (await host.human()).backByTab(action.key.includes('Shift'));
+          throw new FlowStepError(TAB_LEFT);
+        }
+      };
       if (paced) {
-        return leaving(host, NAVIGATION_WATCH_MS, () => host.driver.press(action.key));
+        return leaving(host, NAVIGATION_WATCH_MS, press);
       }
-      await host.driver.press(action.key);
+      await press();
       return stayed;
     }
     case 'scroll':

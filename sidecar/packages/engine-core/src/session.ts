@@ -58,11 +58,13 @@ import {
   childGrant,
   closeByHand,
   currentGrant,
+  leftByTab,
   motorProfile,
   withoutInputGrant,
   withInputGrant,
   tempo,
   EMPTY_TAB_LABEL,
+  TAB_LOOK_AFTER_MS,
   drawEmptyTabLook,
   type BehaviorCounts,
   type Box,
@@ -7468,6 +7470,14 @@ export class PageSession {
       watchInput: (action) =>
         this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
       heeded: () => this.firstPaint(),
+      tabLeft: async () => {
+        await sleep(TAB_LOOK_AFTER_MS);
+        return leftByTab(
+          async () => !(await this.inFront()),
+          () => this.inTheWay(tabs),
+          sleep,
+        );
+      },
       openedTabs: () => this.openedTabs(),
       unansweredNavigation: (stepBegan) => {
         // On Firefox too, whose reads did not wait for it (F235).
