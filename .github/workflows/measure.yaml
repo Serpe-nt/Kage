@@ -1,0 +1,104 @@
+name: measure
+
+# Never merged. Chrome's first page as a tab the driver opens (F64): what the
+# proxy sees of a start, before and after; that the new tests fail without the
+# change; and the suite with it, but for the prints. The measurement runs without
+# a network, the tests against the fixture site only. tests/measure/ has the
+# tools; the rows are in the artifacts.
+
+on:
+  push:
+    branches: [claude/measure-first-tab]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-first-tab
+  cancel-in-progress: true
+
+env:
+  # The commit the change is on.
+  BEFORE: b01a9c7ee09316873006222609e59bf7d4ed2056
+
+jobs:
+  proxy:
+    name: what the proxy sees
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: The engine as it was
+        run: git show "${BEFORE}:sidecar/packages/engine-chromium/src/engine.ts" > "${RUNNER_TEMP}/engine-before.ts"
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: Starts, before and after by turns
+        run: tests/measure/run.sh 8
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: node tests/measure/compare.mjs measured/rows.jsonl | tee measured/compared.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rows-first-tab
+          path: measured/
+          if-no-files-found: ignore
+
+  without:
+    name: the tests fail without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: The engine as it was
+        run: git show "${BEFORE}:sidecar/packages/engine-chromium/src/engine.ts" > "${RUNNER_TEMP}/engine-before.ts"
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/fails-without.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-first-tab
+          path: measured/
+          if-no-files-found: ignore
+
+  suite:
+    name: suite, ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - rest
+          - parity-chromium-1
+          - parity-chromium-2
+          - parity-chromium-3
+          - parity-firefox-1
+          - parity-firefox-2
+          - parity-firefox-3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just test-node-part ${{ matrix.part }}
+      - name: Formatting, types and lint
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: |
+          rm -r tests/measure
+          just fmt-check-node
+          just lint-node
