@@ -363,6 +363,12 @@ version's date is the day, in UTC, its tag was made.
   markup says, a `modulepreload` is asked for too, and a stylesheet for print
   comes after the others. It concerns `http.fetch_subresources` only, which is
   off by default.
+- **The request of a sitemap ends in three rarer cases, too (F494).** It stayed
+  open in the database where the server was killed during the file's first
+  fetch, where the crawl was ended as a whole while the file waited (its key was
+  disabled, it lost its workers, or it could not be taken up), and where the
+  fetch failed inside Kage. It ends as `provider_error` now, with `interrupted`,
+  the crawl's reason or `internal`.
 - **The request of a sitemap that the server's stop cut off ends (F492).** The
   file is asked for again with a new request, and the old one stayed open in
   the database for good. It ends as `provider_error` with the reason
