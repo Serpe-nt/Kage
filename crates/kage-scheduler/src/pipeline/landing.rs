@@ -104,21 +104,18 @@ fn made_again(reason: Option<&str>) -> bool {
 
 impl Pipeline {
     /// What the clients of levels 0 and 1 are to ask before they follow a
-    /// redirect of this request, made by `persona` (none at level 0).
-    /// `None` for the scout, whose files are no pages.
+    /// redirect of this request, made by `persona` (none at level 0). Of the
+    /// scout, whose files are no pages, only what `deny` names is asked.
     pub(super) fn hop_rules(
         &self,
         course: &Course,
         persona: Option<PersonaId>,
-    ) -> Option<Arc<dyn HopRules>> {
-        if course.order.scout {
-            return None;
-        }
-        Some(Arc::new(HopRuler {
+    ) -> Arc<dyn HopRules> {
+        Arc::new(HopRuler {
             pipeline: self.clone(),
             deny: course.order.deny.clone(),
-            persona: persona.filter(|_| !self.scouts.own_scout),
-        }))
+            persona: persona.filter(|_| !course.order.scout && !self.scouts.own_scout),
+        })
     }
 
     /// Judges where the attempt that was just made led, and goes on with
@@ -130,7 +127,7 @@ impl Pipeline {
         mut course: Course,
     ) -> Result<Result<Course, Ran>, SchedulerError> {
         // What a flow read elsewhere was written down with its attempt.
-        if course.order.scout || course.order.flow.is_some() {
+        if course.order.flow.is_some() {
             return Ok(Ok(course));
         }
         let Some(last) = course.last.as_ref().filter(|last| {
@@ -151,10 +148,13 @@ impl Pipeline {
         } else {
             &chain[..]
         };
-        self.read_on_the_way(&course, read).await?;
-        let silent = way.unanswered.iter();
-        let sites: Vec<Url> = chain.iter().chain(silent).cloned().collect();
-        self.note_hops(&mut course, &sites).await?;
+        // A scout reads no page of the sites its files led to.
+        if !course.order.scout {
+            self.read_on_the_way(&course, read).await?;
+            let silent = way.unanswered.iter();
+            let sites: Vec<Url> = chain.iter().chain(silent).cloned().collect();
+            self.note_hops(&mut course, &sites).await?;
+        }
         if stopped && made_again(reason.as_deref()) {
             // Another persona makes it where this one is a scout: it is one
             // of the course now. A session never moves to another persona,
