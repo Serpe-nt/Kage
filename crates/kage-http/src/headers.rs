@@ -25,10 +25,12 @@
 //! ([`RequestKind`]), valid for the current generation of each browser (the
 //! majors [`crate::profile::mapping_table`] covers). The document tables are
 //! checked on the wire by the fingerprint self-test against the in-repo
-//! echo. The subresource tables and the positions of headers a navigation
-//! rarely carries (`Authorization`, the conditional headers, a form POST)
-//! are written from published captures and are confirmed when M4 and M5
-//! record the real browsers against the same echo.
+//! echo. Firefox's subresources are as the pinned Camoufox was captured
+//! sending them (`tests/fixtures/http-assets/`, which the tests of
+//! [`crate::subresources`] replay). Chrome's subresource table and the
+//! positions of headers a navigation rarely carries (`Authorization`, the
+//! conditional headers, a form POST) are written from published captures,
+//! and no capture of Kage's own confirms them.
 //!
 //! # What a caller may set
 //!
@@ -129,6 +131,57 @@ impl RequestKind {
     pub const fn is_scripted(self) -> bool {
         matches!(self, Self::Fetch | Self::Xhr)
     }
+}
+
+/// How a page's markup asks for a stylesheet or a script. The default is
+/// one the page waits for, and what every other request has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Markup {
+    /// Its `crossorigin`.
+    pub cors: Cors,
+    /// Its `fetchpriority`.
+    pub hint: Hint,
+    /// When the page needs it.
+    pub load: Load,
+}
+
+/// The `crossorigin` of an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Cors {
+    /// None: any origin may answer, and gets its cookies.
+    #[default]
+    No,
+    /// `anonymous`, and every module without one: the target has to permit
+    /// the page's origin, and gets cookies only when it is that origin.
+    Anonymous,
+    /// `use-credentials`: the same, with cookies.
+    Credentials,
+}
+
+/// The `fetchpriority` of an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Hint {
+    /// None, or `auto`.
+    #[default]
+    Auto,
+    /// `high`.
+    High,
+    /// `low`.
+    Low,
+}
+
+/// When a page needs what its markup asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Load {
+    /// At once: a stylesheet that applies, a script of the head the parser
+    /// stops at.
+    #[default]
+    Now,
+    /// Ahead of its use: `preload` and `modulepreload`.
+    Ahead,
+    /// Later: a stylesheet for another medium than the screen; a script
+    /// that is deferred, asynchronous, a module or in the body.
+    Later,
 }
 
 /// The `Sec-Fetch-Site` value of a request.
@@ -660,6 +713,7 @@ const CHROME_SUBRESOURCE: &[Slot] = &[
     H("sec-ch-ua", "sec-ch-ua"),
     H("sec-ch-ua-mobile", "sec-ch-ua-mobile"),
     H("accept", "Accept"),
+    H("origin", "Origin"),
     H("sec-fetch-site", "Sec-Fetch-Site"),
     H("sec-fetch-mode", "Sec-Fetch-Mode"),
     H("sec-fetch-dest", "Sec-Fetch-Dest"),
@@ -711,9 +765,35 @@ const FIREFOX_SUBRESOURCE: &[Slot] = &[
     H("accept", "Accept"),
     H("accept-language", "Accept-Language"),
     H("accept-encoding", "Accept-Encoding"),
+    H("origin", "Origin"),
     Connection,
     H("proxy-authorization", "Proxy-Authorization"),
     H("referer", "Referer"),
+    Custom,
+    H("cookie", "Cookie"),
+    H("sec-fetch-dest", "Sec-Fetch-Dest"),
+    H("sec-fetch-mode", "Sec-Fetch-Mode"),
+    H("sec-fetch-site", "Sec-Fetch-Site"),
+    H("if-modified-since", "If-Modified-Since"),
+    H("if-none-match", "If-None-Match"),
+    H("priority", "Priority"),
+    H("te", "TE"),
+];
+
+/// Firefox, a subresource a redirect led to: built anew from the request
+/// before it, like a script's ([`Via`]). `Origin` is where a redirected
+/// `fetch()` across origins has it; no redirected subresource with one was
+/// captured.
+const FIREFOX_SUBRESOURCE_REDIRECTED: &[Slot] = &[
+    H("host", "Host"),
+    H("user-agent", "User-Agent"),
+    H("accept", "Accept"),
+    H("accept-language", "Accept-Language"),
+    H("accept-encoding", "Accept-Encoding"),
+    H("origin", "Origin"),
+    H("referer", "Referer"),
+    Connection,
+    H("proxy-authorization", "Proxy-Authorization"),
     Custom,
     H("cookie", "Cookie"),
     H("sec-fetch-dest", "Sec-Fetch-Dest"),
@@ -769,14 +849,16 @@ const FIREFOX_SCRIPT_HEAD: [Slot; 5] = [
 const FIREFOX_SCRIPT_CONNECTION: [Slot; 2] =
     [Connection, H("proxy-authorization", "Proxy-Authorization")];
 
-/// How a request of a page's script came about, which moves its headers in
-/// Firefox: a redirected request is built anew from the one before it.
+/// How a request of a page's script or for its asset came about, which moves
+/// its headers in Firefox: a redirected request is built anew from the one
+/// before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Via {
-    /// The page's script asked for this address.
+    /// The page or its script asked for this address.
     #[default]
     Asked,
-    /// A redirect led here, and the chain never left the page's origin.
+    /// A redirect led here, and the chain never left the page's origin; or
+    /// it is no request of CORS, for which that makes no difference.
     Redirect,
     /// A redirect led here, and the chain is or was at another origin than
     /// the page's.
@@ -895,13 +977,14 @@ pub(crate) fn goes_past_the_cache(kind: RequestKind, caller: &CallerHeaders) -> 
 
 /// The fixed order of a request. A script's request of Firefox has none of
 /// its own here ([`firefox_script`]).
-const fn table(family: Family, kind: RequestKind) -> &'static [Slot] {
-    match (family, kind) {
-        (Family::Chrome, RequestKind::Document) => CHROME_DOCUMENT,
-        (Family::Chrome, RequestKind::Fetch | RequestKind::Xhr) => CHROME_FETCH,
-        (Family::Chrome, _) => CHROME_SUBRESOURCE,
-        (Family::Firefox, RequestKind::Document) => FIREFOX_DOCUMENT,
-        (Family::Firefox, _) => FIREFOX_SUBRESOURCE,
+const fn table(family: Family, kind: RequestKind, via: Via) -> &'static [Slot] {
+    match (family, kind, via) {
+        (Family::Chrome, RequestKind::Document, _) => CHROME_DOCUMENT,
+        (Family::Chrome, RequestKind::Fetch | RequestKind::Xhr, _) => CHROME_FETCH,
+        (Family::Chrome, ..) => CHROME_SUBRESOURCE,
+        (Family::Firefox, RequestKind::Document, _) => FIREFOX_DOCUMENT,
+        (Family::Firefox, _, Via::Asked) => FIREFOX_SUBRESOURCE,
+        (Family::Firefox, ..) => FIREFOX_SUBRESOURCE_REDIRECTED,
     }
 }
 
@@ -1033,13 +1116,23 @@ fn accept_for(identity: &Identity, kind: RequestKind) -> HeaderValue {
 }
 
 /// The priority signal of a request; `None` where the browser sends none.
-fn priority_for(family: Family, kind: RequestKind) -> Option<HeaderValue> {
+fn priority_for(family: Family, kind: RequestKind, markup: Markup) -> Option<HeaderValue> {
     Some(HeaderValue::from_static(match (family, kind) {
         (_, RequestKind::Document) => "u=0, i",
         (Family::Chrome, RequestKind::Style) => "u=0",
         (Family::Chrome, RequestKind::Script) => "u=1",
         (Family::Chrome, RequestKind::Image | RequestKind::Fetch | RequestKind::Xhr) => "u=1, i",
-        (Family::Firefox, RequestKind::Style | RequestKind::Script) => "u=2",
+        (Family::Firefox, RequestKind::Style) => match (markup.load, markup.hint) {
+            (Load::Ahead, _) | (_, Hint::High) => "u=0",
+            (Load::Later, _) => "u=4",
+            _ => "u=2",
+        },
+        (Family::Firefox, RequestKind::Script) => match (markup.load, markup.hint) {
+            (Load::Ahead, _) | (_, Hint::High) => "u=1",
+            // `u=3`, which a request without the header has.
+            (Load::Later, _) | (_, Hint::Low) => return None,
+            _ => "u=2",
+        },
         (Family::Firefox, RequestKind::Image) => "u=6",
         (Family::Firefox, RequestKind::Fetch) => "u=4",
         // Firefox gives an XMLHttpRequest no priority header.
@@ -1054,6 +1147,8 @@ pub struct HeaderPlan<'a> {
     pub identity: &'a Identity,
     /// What the request is for.
     pub kind: RequestKind,
+    /// How the page's markup asks for it.
+    pub markup: Markup,
     /// The method.
     pub method: &'a Method,
     /// The target.
@@ -1063,11 +1158,11 @@ pub struct HeaderPlan<'a> {
     /// The `Referer` value, already cut down to what the page would send.
     pub referer: Option<&'a str>,
     /// The origin of the page that caused the request: sent with a
-    /// navigation that carries a body, and with a scripted request that
-    /// is not a same-origin `GET` or `HEAD`.
+    /// navigation that carries a body, and with a scripted request or one of
+    /// CORS that is not a same-origin `GET` or `HEAD`.
     pub origin: Option<&'a str>,
-    /// How a script's request came to this target; a navigation's place for
-    /// a header does not depend on it.
+    /// How a script's request or an asset's came to this target; a
+    /// navigation's place for a header does not depend on it.
     pub via: Via,
     /// Whether the request carries a body.
     pub has_body: bool,
@@ -1116,7 +1211,11 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
             "sec-fetch-site",
             HeaderValue::from_static(plan.site.as_str()),
         );
-        headers.insert("sec-fetch-mode", HeaderValue::from_static(plan.kind.mode()));
+        let mode = match plan.markup.cors {
+            Cors::No => plan.kind.mode(),
+            Cors::Anonymous | Cors::Credentials => "cors",
+        };
+        headers.insert("sec-fetch-mode", HeaderValue::from_static(mode));
         headers.insert("sec-fetch-dest", HeaderValue::from_static(plan.kind.dest()));
         if plan.kind.is_document() {
             // A navigation is always the user's doing here: a typed
@@ -1124,7 +1223,7 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
             headers.insert("sec-fetch-user", HeaderValue::from_static("?1"));
         }
     }
-    if let Some(priority) = priority_for(family, plan.kind) {
+    if let Some(priority) = priority_for(family, plan.kind, plan.markup) {
         headers.insert("priority", priority);
     }
     if family == Family::Firefox {
@@ -1152,8 +1251,8 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("max-age=0"));
         }
     }
-    if plan.kind.is_scripted() {
-        // A script's request names its page's origin whenever it changes
+    if plan.kind.is_scripted() || plan.markup.cors != Cors::No {
+        // A request of CORS names its page's origin whenever it changes
         // something or leaves the origin.
         let safe = matches!(*plan.method, Method::GET | Method::HEAD);
         if (!safe || plan.site != FetchSite::SameOrigin)
@@ -1174,7 +1273,7 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
     let slots = if family == Family::Firefox && plan.kind.is_scripted() {
         Cow::Owned(firefox_scripted(plan, &mut headers))
     } else {
-        Cow::Borrowed(table(family, plan.kind))
+        Cow::Borrowed(table(family, plan.kind, plan.via))
     };
     let mut custom = Vec::new();
     for entry in &plan.caller.entries {
@@ -1276,6 +1375,7 @@ pub(crate) fn build_preflight(
     let (mut headers, _) = build(&HeaderPlan {
         identity: plan.identity,
         kind: RequestKind::Fetch,
+        markup: Markup::default(),
         method: &Method::OPTIONS,
         url: plan.url,
         site: plan.site,
@@ -1481,8 +1581,8 @@ mod tests {
 
     use super::{
         CallerHeaders, DEFAULT_LANGUAGES, FORWARDING_HEADERS, FetchSite, HeaderError, HeaderPlan,
-        Identity, IdentityOverride, MAX_CALLER_HEADERS, RequestKind, Via, accept_language, build,
-        check_scripted, denied_reason, sent_type, title_case,
+        Identity, IdentityOverride, MAX_CALLER_HEADERS, Markup, RequestKind, Via, accept_language,
+        build, check_scripted, denied_reason, sent_type, title_case,
     };
     use crate::profile::{Family, ProfileChoice};
 
@@ -1542,6 +1642,7 @@ mod tests {
             build(&HeaderPlan {
                 identity: self.identity,
                 kind: self.kind,
+                markup: Markup::default(),
                 method: &self.method,
                 url: &target,
                 site: self.site,
@@ -2594,6 +2695,7 @@ mod tests {
         let refused = build(&HeaderPlan {
             identity: case.identity,
             kind: case.kind,
+            markup: Markup::default(),
             method: &case.method,
             url: &target,
             site: case.site,

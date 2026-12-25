@@ -41,7 +41,9 @@ its runbook; this page is what they share and the order to keep.
    preflight` names every request that would differ.
    `scripts/capture-browser-assets.sh` records what it sends for a page's
    stylesheets, scripts, images and fonts, and in which order
-   (`tests/fixtures/http-assets/`).
+   (`tests/fixtures/http-assets/`): `cargo test --package kage-http --lib
+   subresources` names every stylesheet, script and icon level 1 would ask
+   for otherwise.
 4. **Tell the deployment** the new major: `engines.chromium.browser_major`
    or `engines.firefox.browser_major` (`KAGE_CHROMIUM_BROWSER_MAJOR`,
    `KAGE_FIREFOX_BROWSER_MAJOR` in compose). The stack's smoke test fails
