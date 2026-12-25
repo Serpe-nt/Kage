@@ -46,17 +46,39 @@ for tables in iptables ip6tables; do
     done
 done
 
-# Closed? GitHub's own address is the one that is there for certain.
-github="$(getent ahostsv4 api.github.com | head -n 1 | cut -d ' ' -f 1)"
-[ -n "${github}" ] || { echo "::error::GitHub's address is not known, so nothing can be shown" >&2; exit 1; }
-if sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
-    curl --silent --output /dev/null --max-time 5 --resolve "api.github.com:443:${github}" https://api.github.com; then
-    echo "::error::a try could reach the network" >&2
-    ip route get "${github}" >&2
-    ip -4 route show >&2
-    sudo iptables --list OUTPUT --verbose --numeric >&2
-    exit 1
-fi
+# Some of GitHub's machines have a relay to GitHub on an address of their own
+# (api.github.com is 127.0.0.2 there). A try may talk to its machine, so that
+# one is closed to it by name. `reached` is where a try must not get to.
+reached=(127.0.0.1)
+github=''
+for name in api.github.com github.com ghcr.io registry-1.docker.io; do
+    for address in $(getent ahostsv4 "${name}" | cut -d ' ' -f 1 | sort -u); do
+        case "${address}" in
+        127.0.0.1) ;;
+        127.*)
+            case " ${reached[*]} " in *" ${address} "*) continue ;; esac
+            echo "a relay of the machine's own: ${name} is ${address}"
+            sudo iptables --insert OUTPUT --destination "${address}" --match owner --gid-owner qa3 --jump REJECT
+            reached+=("${address}")
+            ;;
+        *) if [ -z "${github}" ]; then github="${address}" away="${name}"; reached+=("${address}"); fi ;;
+        esac
+    done
+done
+# Closed? An address that is there for certain, and is not this machine's.
+[ -n "${github}" ] || { echo "::error::no address outside is known, so nothing can be shown" >&2; exit 1; }
+as_try() { sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups "$@"; }
+for address in "${reached[@]}"; do
+    for name in api.github.com "${away}"; do
+        if as_try curl --silent --output /dev/null --max-time 5 --resolve "${name}:443:${address}" "https://${name}"; then
+            echo "::error::a try could reach the network: ${name} at ${address}" >&2
+            ip route get "${address}" >&2
+            ip -4 route show >&2
+            sudo iptables --list OUTPUT --verbose --numeric >&2
+            exit 1
+        fi
+    done
+done
 if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chromium:dev --eval \
     "const s = require('node:net').connect(443, '${github}', () => process.exit(0)); s.on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)"; then
     echo "::error::a container could reach the network" >&2
