@@ -94,6 +94,8 @@ defineParitySuite({
   claimedOs: 'windows',
   browserMajor: 156,
   createEngine,
+  // It tells the page of a focus, and gives it no keys (measured with nobody driving it, too).
+  tabReturns: false,
   // Firefox draws the whole document from the browser side: the page sees nothing.
   fullPageSideEffects: [],
   // Firefox encodes PNG and JPEG only.

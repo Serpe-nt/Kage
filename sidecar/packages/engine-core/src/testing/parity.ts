@@ -81,6 +81,8 @@ export interface ParitySubject {
   /** Major version of the browser the engine drives. */
   readonly browserMajor: number;
   createEngine(options: EngineOptions): Promise<Engine>;
+  /** Whether `Shift+Tab` gives a page the keys again that a `Tab` took out of it. */
+  readonly tabReturns: boolean;
   /** What a full-page screenshot fires in the page. */
   readonly fullPageSideEffects: readonly SideEffect[];
   /** The media type of a screenshot that was asked for as WebP. */
@@ -5750,7 +5752,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(report.field).toBe('');
     });
 
-    it('types no more of a text where a Tab leaves the page, and has the page back', async () => {
+    it('types no more of a text where a Tab leaves the page, and goes back where the browser lets it', async () => {
       // `#choice`, after `#field`, is the last thing on the page that takes the focus.
       const last: readonly FlowAction[] = [
         { action: 'type', selector: '#field', text: 'a\t\tfix\n' },
@@ -5788,11 +5790,11 @@ export function defineParitySuite(subject: ParitySubject): void {
           };
         };
         for (const step of last) {
-          // The page has the focus again, and heard no key but those up to the one that left it.
+          // The page heard no key but those up to the one that left it.
           expect(await heard([step]), JSON.stringify(step)).toEqual({
             error: '`Tab` left the page',
             address: named('/input/'),
-            focused: true,
+            focused: subject.tabReturns,
             field: 'a',
             downs: ['a', 'Tab', 'Tab'],
           });
@@ -5805,7 +5807,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           ]);
           expect(pressed, String(human)).toMatchObject({
             error: '`Tab` left the page',
-            focused: true,
+            focused: subject.tabReturns,
             downs: ['Tab', 'Tab'],
           });
         }
@@ -5814,7 +5816,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           { action: 'click', selector: '#target' },
           { action: 'press', key: 'Shift+Tab', human: false },
         ]);
-        expect(before).toMatchObject({ error: '`Tab` left the page', focused: true });
+        expect(before).toMatchObject({
+          error: '`Tab` left the page',
+          focused: subject.tabReturns,
+        });
         // The context serves on, and a Tab inside the page is one as before.
         const within = await heard([{ action: 'type', selector: '#field', text: 'a\t' }]);
         expect(within).toMatchObject({ error: null, focused: true, downs: ['a', 'Tab'] });

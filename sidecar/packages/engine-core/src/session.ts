@@ -338,6 +338,12 @@ export interface SessionDriver {
     settled(): Promise<void>;
   };
   /**
+   * Whether `Shift+Tab` gives a page the keys again that a `Tab` took out of
+   * it. Where it does not, the persona does not go back: the flow has failed
+   * by then, and its tab ends with it. An engine without it says yes.
+   */
+  readonly tabReturns?: boolean;
+  /**
    * The context's tabs besides the open one, in the order the browser
    * reported them: tabs a page opened (F184). A tab the browser has not
    * reported yet (a driver may wait for its first document) is not among
@@ -5417,6 +5423,7 @@ export class PageSession {
           // The browser may give the keys to a window the display knows nothing new of.
           elsewhere: async () => !(await this.inFront()),
           settled: () => this.focusSettled(),
+          tabReturns: this.parts.driver.tabReturns ?? true,
           random: () =>
             (this.flowTabs ?? this.visitTabs)?.random() ??
             new SeededRandom(this.parts.personaSeed, `${EMPTY_TAB_LABEL}:${requestSeed}`),
