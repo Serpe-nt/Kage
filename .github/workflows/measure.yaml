@@ -1,0 +1,83 @@
+name: measure
+
+# Never merged. It measures what a page and its server see of an address a
+# person types (F64): in the stock browsers with nobody driving them, in the
+# pinned ones, and in Kage's own. All of it runs without a network: the test's
+# own proxy on the runner answers for the only two hosts there are. A runner
+# is noisy: this answers what happens, not how fast. tests/measure/ has the
+# tools; the rows are in the artifacts.
+
+on:
+  push:
+    branches: [claude/measure-f64]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-f64
+  cancel-in-progress: true
+
+jobs:
+  typed:
+    name: typed, ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      # One engine's failure says nothing about the other's.
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      # Mozilla's own build of the version Camoufox is made from, for this
+      # measurement alone. The checksum is the one Mozilla publishes beside it
+      # (SHA256SUMS of the release).
+      - name: Fetch the stock Firefox
+        if: ${{ matrix.engine == 'firefox' }}
+        run: |
+          archive="${RUNNER_TEMP}/firefox-156.0.1.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --output "${archive}" \
+            https://archive.mozilla.org/pub/firefox/releases/156.0.1/linux-x86_64/de/firefox-156.0.1.tar.xz
+          echo "8ec1ee4db26d63fdbd45523d6d5b76947be7a6df5c7d842955cbc67c575cc67b  ${archive}" | sha256sum --check --strict
+          mkdir "${RUNNER_TEMP}/stock"
+          tar --extract --xz --file "${archive}" --directory "${RUNNER_TEMP}/stock"
+          echo "MEASURE_STOCK=${RUNNER_TEMP}/stock/firefox/firefox" >> "${GITHUB_ENV}"
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: The keys land where the measurement says
+        id: gate
+        timeout-minutes: 10
+        run: tests/measure/run.sh "${ENGINE}" gate
+      - name: The stock browser, nobody driving
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        timeout-minutes: 45
+        run: tests/measure/run.sh "${ENGINE}" S
+      - name: Kage as it is
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        timeout-minutes: 15
+        run: tests/measure/run.sh "${ENGINE}" K
+      - name: The address typed in Kage's browser
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        timeout-minutes: 45
+        run: tests/measure/run.sh "${ENGINE}" H
+      - name: Kage's build and switches, nobody driving
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        timeout-minutes: 45
+        run: tests/measure/run.sh "${ENGINE}" B
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: node tests/measure/compare.mjs measured/rows.jsonl | tee measured/compared.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rows-typed-${{ matrix.engine }}
+          path: measured/
+          if-no-files-found: ignore
