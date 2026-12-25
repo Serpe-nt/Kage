@@ -127,6 +127,10 @@ version's date is the day, in UTC, its tag was made.
 
 ### Added
 
+- **The log warns when a sidecar runs another browser major than
+  `engines.<engine>.browser_major` names**, with the engine and both majors.
+  It says so within a sweep and once per change; before, the first persona
+  opened there was the first to say it. Nothing is refused for it.
 - **A crawl can name its sitemaps**: `sitemaps`, addresses on the sites of
   its seeds, at most `crawl.max_sitemaps` of one site, read before the first
   page with or without `use_sitemaps`. Each is refused as a seed is.
