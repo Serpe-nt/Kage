@@ -493,6 +493,11 @@ impl<'a> SiteFiles<'a> {
     }
 }
 
+/// What the request of a sitemap file says it asks for.
+fn sitemap_spec(file: &str) -> Value {
+    json!({ "url": file, "sitemap": true })
+}
+
 /// One crawl in the hands of its runner.
 struct Crawl {
     rules: CrawlRules,
@@ -1394,8 +1399,8 @@ impl Crawl {
             let ssrf = runner.work.state.config().security.ssrf();
             let resolver = runner.work.state.resolver();
             if guard(&url, ssrf, resolver).await.is_err() {
-                self.note_sitemap(&file, "failed", 0);
-                self.persist(runner).await?;
+                self.leave_sitemap(runner, &file, "failed", "ssrf_denied")
+                    .await?;
                 continue;
             }
             // The site's scout: whoever asked for a sitemap of it before,
@@ -1412,8 +1417,8 @@ impl Crawl {
                 let Some(scout) = scout else {
                     // Nobody but the reader could ask, and a reader does
                     // not.
-                    self.note_sitemap(&file, "no_scout", 0);
-                    self.persist(runner).await?;
+                    self.leave_sitemap(runner, &file, "no_scout", "no_scout")
+                        .await?;
                     continue;
                 };
                 Some(scout)
@@ -1426,8 +1431,8 @@ impl Crawl {
                 // reads on without the file.
                 let barred = pipeline.scout_barred(scout, &url).await?;
                 if barred.is_some_and(|until| until > later(now, PATIENCE)) {
-                    self.note_sitemap(&file, "no_scout", 0);
-                    self.persist(runner).await?;
+                    self.leave_sitemap(runner, &file, "no_scout", "no_scout")
+                        .await?;
                     continue;
                 }
             }
@@ -1456,7 +1461,7 @@ impl Crawl {
             // A scout asks once: a file that did not come is not asked for
             // again from another address.
             order.max_retries = Some(0);
-            order.spec = json!({ "url": file.as_str(), "sitemap": true });
+            order.spec = sitemap_spec(&file);
             self.scouting.insert(site.clone());
             self.held.remove(&site);
             let work = runner.work.clone();
@@ -1487,6 +1492,26 @@ impl Crawl {
             });
         }
         Ok(false)
+    }
+
+    /// Notes a sitemap that nobody asks for any more. The request it was put
+    /// off with, if any, ends with `reason` (F491).
+    async fn leave_sitemap(
+        &mut self,
+        runner: &Runner,
+        file: &str,
+        state: &str,
+        reason: &str,
+    ) -> Result<(), WorkError> {
+        if let Some(request) = self.kept.put_off.get(file).copied() {
+            let spec = sitemap_spec(file);
+            runner
+                .work
+                .abandon_request(request, &spec, reason, Next::Asks)
+                .await?;
+        }
+        self.note_sitemap(file, state, 0);
+        self.persist(runner).await
     }
 
     /// Writes down how reading a sitemap file went.
@@ -2125,6 +2150,15 @@ impl Crawl {
                 }
                 if let Some(error) = failed {
                     return Err(error);
+                }
+                // The request of a sitemap that waited is nobody's either (F491).
+                for (file, request) in self.kept.put_off.clone() {
+                    let spec = sitemap_spec(&file);
+                    runner
+                        .work
+                        .abandon_request(request, &spec, reason, Next::Ends)
+                        .await?;
+                    self.kept.put_off.remove(&file);
                 }
                 for one in &mut self.kept.progress.sitemaps {
                     if one.state == WAITING {
