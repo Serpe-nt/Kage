@@ -3768,6 +3768,14 @@ What the lanes found beside their work (2026-12-23):
   it. Left as it is: a turn that was given as the signal came is still used, and
   a page or a flow of a job that the scheduler sends back just then can wait a
   minute after the restart.
+- **F505 (low, seen in a measurement, open):** a page's first script now and
+  then reads the outer window of Kage's Chrome as 0 by 0 at 0, 0 (17 of 96
+  pages, on first and later pages); a moment later the values are right. Whether
+  a stock Chrome says the same is being measured beside one.
+- **F506 (medium, open, as in 2.2.1):** in Kage's Chrome a popup opens as large
+  as the work area whatever size its page asks for, and `moveTo` moves nothing.
+  It is measured beside a stock Chrome under ordinary window managers before
+  anything is changed.
 
 ---
 
