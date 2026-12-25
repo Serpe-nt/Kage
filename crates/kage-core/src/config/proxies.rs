@@ -365,7 +365,8 @@ pub struct ProxiesConfig {
     pub static_list: Option<Secret>,
     /// The file the declared list was read from, when it came from one: it
     /// is read again at every sync, and a version that does not parse
-    /// leaves the last good one in force. Set by the loader, never by the
+    /// leaves the last good one in force. A file without an entry is a
+    /// declared list too (F508). Set by the loader, never by the
     /// configuration file.
     #[serde(skip)]
     pub static_list_file: Option<std::path::PathBuf>,

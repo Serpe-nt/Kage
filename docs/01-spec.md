@@ -715,7 +715,9 @@ never its content. A proxy without a login is sent no
 `Proxy-Authorization` by the forwarder, a probe or a self-test, never an
 empty one; what a browser is given is the forwarder's credential, as for
 any proxy (§7.5), so nothing a site sees differs. A list from a `_FILE` is
-read again at every sync; a
+read again at every sync; one without an entry, a file cut to nothing too,
+is a declared list of no proxy, on whose word nothing is retired (§7.3), and
+`kage serve` warns of it at start (F508); a
 version that does not parse is `ProviderError::InvalidList`, the pool keeps
 what it has, and `static_list_invalid` is raised once. The entries are
 **declared identities** (§6.1): an entry without a country carries no
@@ -5504,7 +5506,8 @@ conflict with its `_FILE` form. Required for every command except
 optional. Startup fails on a missing required secret. A static list given
 as `KAGE__PROXIES__STATIC_LIST_FILE` keeps its path
 (`proxies.static_list_file`, set by the loader only) and is read again at
-every sync (§7.1). `database.url` names only the parameters the driver
+every sync (§7.1); a file without an entry in it is a declared list all the
+same, where any other secret's empty file is no value (F508). `database.url` names only the parameters the driver
 reads (`sslmode`, `application_name`, `options` and the rest of sqlx's
 list): another is refused at load, naming the parameter and never its
 value, which the driver would have written to the log (F133). A URL key

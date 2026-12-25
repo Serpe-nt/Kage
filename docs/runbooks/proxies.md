@@ -245,7 +245,9 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   without them the entries are only waited for (a command counts its own
   one sync): put back what went by mistake. An
   **empty** list retires nothing (`provider_list_suspect`): a file that was
-  just truncated looks the same.
+  just truncated looks the same. The server starts on an empty file too and
+  warns that the list names no proxy; it takes the first entry at the next
+  sync.
 
 ### A list at a URL
 
@@ -617,7 +619,8 @@ one.
   the ids.
 - **While the list cannot be read** nothing can be retired: it may name a
   former provider's proxies too, and those keep their personas.
-- **Without a provider** every proxy of the pool is a former one's.
+- **Without a provider** every proxy of the pool is a former one's. A list
+  file you named is a provider, even while it is empty.
 - A proxy the list still names is refused, since the next sync would add it
   again with a new persona. Take it off the list instead.
 
