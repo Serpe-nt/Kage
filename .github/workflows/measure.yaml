@@ -1,0 +1,133 @@
+name: measure
+
+# Compiles and tests claude/proxy-list-300 before its pull request, never
+# merged. The jobs run beside each other; within a job every step runs
+# whatever the one before it said.
+
+on:
+  push:
+    branches: [claude/measure-proxy-list]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-proxy-list
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt, clippy and the query data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just lint-rust
+        if: ${{ !cancelled() }}
+      - run: just setup-sqlx
+        if: ${{ !cancelled() }}
+      - run: just sqlx-check
+        if: ${{ !cancelled() }}
+
+  tests:
+    name: the crates that changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates && mkdir -p measure-out
+      - run: cargo test --package kage-core --package kage-store --package kage-proxy --package kage --all-features --locked --no-fail-fast 2>&1 | tee measure-out/test.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: tests
+          path: measure-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  without:
+    name: the new tests fail without the fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates && mkdir -p measure-out
+      - name: Every test fails with its fix taken out
+        run: |
+          config=crates/kage-core/src/config.rs
+          parser=crates/kage-core/src/config/proxies.rs
+          serve=crates/kage/src/serve.rs
+          result=0
+          # without <name> <file> <sed script> <package> <test>...: every test
+          # named must have run and failed, in a build that compiled.
+          without() {
+            local name=$1 file=$2 script=$3 package=$4; shift 4
+            local log=measure-out/$name.log
+            sed -i -E "$script" "$file"
+            if git diff --quiet -- "$file"; then echo "$name: nothing was taken out"; result=1; return; fi
+            git diff -- "$file"
+            if ! cargo test --package "$package" --all-features --locked --no-run > "$log" 2>&1; then
+              echo "$name: does not compile"; tail -40 "$log"; result=1
+            else
+              cargo test --package "$package" --all-features --locked --no-fail-fast -- "$@" > "$log" 2>&1 || true
+              for test in "$@"; do
+                if grep -qE "^test (.*::)?$test \.\.\. FAILED" "$log"; then echo "$name: $test fails, as it should"
+                else echo "$name: $test did not fail"; result=1; fi
+              done
+            fi
+            git checkout -- "$file"
+          }
+          without f508-loader "$config" 's/let declared = spec\.key == .*/let declared = false;/' kage-core \
+            a_list_file_without_an_entry_is_a_declared_list
+          without f508-commands "$config" 's/let declared = spec\.key == .*/let declared = false;/' kage \
+            the_proxy_provider_in_force_is_reported a_list_file_cut_to_nothing_ends_no_proxy \
+            a_server_started_on_an_empty_list_file_reads_it_again
+          without f509-mark "$parser" "/strip_prefix\('.u\{feff\}'\)/d" kage-core \
+            a_byte_order_mark_and_comments_before_a_list_change_nothing
+          without f509-mark-pool "$parser" "/strip_prefix\('.u\{feff\}'\)/d" kage-proxy \
+            a_declared_list_is_read_again_and_a_broken_edit_changes_nothing
+          without f509-comment-above "$parser" 's/ \&\& !line\.starts_with\(.#.\)\)$/)/' kage-core \
+            a_byte_order_mark_and_comments_before_a_list_change_nothing
+          without f509-comment-behind "$parser" 's/if line\.contains\(" #"\).*/if false {/' kage-core \
+            a_comment_behind_an_entry_is_refused_and_a_password_keeps_its_hash
+          without f510 "$serve" 's/ \&\& !without_a_provider\(store, \&pool\)\.await\?/ \&\& { without_a_provider(store, \&pool).await?; pool.live().await?.is_empty() }/' kage \
+            a_server_without_a_provider_ends_the_personas_of_retired_proxies
+          yaml=crates/kage-core/src/yaml.rs
+          without f511-kinds "$yaml" 's/let mut said = problem\(&one\.kind\);/let mut said = one.kind.to_string();/' kage-core \
+            no_kind_of_refusal_repeats_the_value a_refused_setting_is_named_and_its_value_is_not_repeated
+          without f511-yaml "$yaml" 's/error\.render_with_formatter\(&WithoutTheText\)/error.to_string()/' kage-core \
+            a_message_about_the_yaml_itself_holds_no_word_of_it
+          without f511-types crates/kage-core/src/duration.rs 's/\|_\| E::invalid_value\(Unexpected::Str\(value\), &self\)/E::custom/' kage-core \
+            a_type_of_kages_own_does_not_repeat_what_it_refuses
+          without f511-section "$config" '/^ +sections_are_sections\(&in_file, &from_env, file\)\?;/d' kage-core \
+            a_refused_setting_is_named_and_its_value_is_not_repeated
+          exit "$result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: without
+          path: measure-out/
+          if-no-files-found: ignore
+          retention-days: 7
