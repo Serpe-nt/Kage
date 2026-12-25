@@ -1388,6 +1388,8 @@ describe('the keyboard focus of a display', () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
     const other = await X11Connection.connect(started.display.name);
     try {
+      // The desktop's own, which is never shown.
+      const own = await stackOf(other);
       const make = windowMaker(other);
       const tab = make(400, 300, true);
       const popup = make(500, 400, true);
@@ -1396,10 +1398,10 @@ describe('the keyboard focus of a display', () => {
       await other.sync();
       const windows = new WindowFocus(started.display.name, silentLog, tab);
       expect(await windows.activate()).toBe(tab);
-      expect(await stackOf(other)).toEqual([popup, tab, list]);
+      expect(await stackOf(other)).toEqual([...own, popup, tab, list]);
       // Raised already: the stack stays as it is.
       expect(await windows.activate()).toBe(tab);
-      expect(await stackOf(other)).toEqual([popup, tab, list]);
+      expect(await stackOf(other)).toEqual([...own, popup, tab, list]);
       // While the fresh tab opens, a page of the tab before opens a larger
       // window: the fresh tab's is the one of the tab's size.
       const before = await windows.shown();
