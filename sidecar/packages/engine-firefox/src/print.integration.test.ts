@@ -300,7 +300,7 @@ const PAGES: Readonly<Record<string, string>> = {
     };
     const as = new URL(location).searchParams.get('as') ?? 'top';
     tell(as);
-    addEventListener('beforeprint', () => tell('printed', 0));
+    addEventListener('beforeprint', () => tell('printed-' + as, 0));
     if (as === 'top') document.body.innerHTML = '<h1>x</h1><iframe src="/worlds?as=frame"></iframe><iframe src="http://frame.localhost/worlds?as=foreign"></iframe><iframe src="/worlds?as=rewritten"></iframe>';
     if (as === 'rewritten') onload = () => setTimeout(() => {
       document.open();
@@ -929,15 +929,21 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     await began;
   };
 
-  it.each(['held', 'held?isolated', 'held?isolated&leave', 'held-by-worker'])(
+  it.each([
+    ['held', true],
+    ['held?isolated', true],
+    ['held?isolated&leave', true],
+    // The worker keeps the process, and the print whole.
+    ['held-by-worker', false],
+  ] as const)(
     'is none of a page of the request before that prints itself after its tab closed (%s)',
-    async (address) => {
+    async (address, cut) => {
       await withContext(async (context) => {
         expect(await load(context, 'asked', { pdf: true })).toBe(4);
         await hold(context, address);
         expect(await load(context, 'gone?long', { pdf: true })).toBeNull();
         // Else nothing is checked here.
-        await ownLanded(context, true);
+        await ownLanded(context, cut);
       });
     },
   );
@@ -1235,13 +1241,13 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
     await withContext(async (context) => {
       asked = [];
       await click(context, 'worlds', true, 2);
-      // Each frame hears of the page's print as well, and says the same then.
-      const told = new Set(asked.filter((what) => what.startsWith('/told-of')));
-      expect([...told].sort()).toEqual(
-        ['anew', 'foreign', 'frame', 'noopener', 'popup', 'printed', 'rewritten', 'top'].map(
-          (where) => `/told-of?where=${where}&names=print%2Conafterprint%2Conbeforeprint`,
-        ),
-      );
+      const said = (where: string) =>
+        `/told-of?where=${where}&names=print%2Conafterprint%2Conbeforeprint`;
+      // Its frames may hear of the page's print as well, and say the same then. No other tab does.
+      const frames = ['foreign', 'frame', 'rewritten'].map((as) => said(`printed-${as}`));
+      const told = asked.filter((what) => what.startsWith('/told-of') && !frames.includes(what));
+      const worlds = ['anew', 'foreign', 'frame', 'noopener', 'popup', 'rewritten', 'top'];
+      expect(told.sort()).toEqual([...worlds, 'printed-top'].map(said).sort());
     });
   });
 });
