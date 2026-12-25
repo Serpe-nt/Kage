@@ -4518,7 +4518,7 @@
                 "type": "null"
               }
             ],
-            "description": "The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345) or that wrote itself anew, itself or in a frame, so that the print could not be told from another (F405). `missing` says so (`print_unavailable`) and `capture_notes` says why."
+            "description": "The PDF file; null without one. It may be null though one was asked for and nothing else failed: of the final page of a flow where the browser could not print it, and of a page whose print waited for an image that did not come (F345), that kept the keys of the print from the browser, or that went as it was printed (F445). `missing` says so (`print_unavailable`) and `capture_notes` says why."
           },
           "side_effects": {
             "type": "array",
@@ -5140,11 +5140,11 @@
         "type": "object",
         "properties": {
           "format": {
-            "description": "Paper size; default `a4`. Firefox ignores it, and `capture_notes` always says so (F340).",
+            "description": "Paper size; default `a4`. Firefox prints on the paper of the persona instead: US Letter for Windows and macOS, by the country of its locale for Linux. `capture_notes` says so where that is another (F340).",
             "$ref": "#/components/schemas/PaperFormat"
           },
           "landscape": {
-            "description": "Landscape orientation; default false. Firefox ignores it, and `capture_notes` always says so (F340).",
+            "description": "Landscape orientation; default false. Firefox always prints upright, and `capture_notes` says so where it was true (F340).",
             "type": "boolean"
           },
           "print_background": {

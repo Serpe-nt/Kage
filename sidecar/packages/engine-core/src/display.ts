@@ -520,7 +520,7 @@ export async function startXvfb(
     }
   })();
 
-  let desktop: { close(): void } | null = null;
+  let desktop: { close(): void };
   try {
     await Promise.race([ready, failure]);
     if (options.layout !== undefined) {
@@ -555,7 +555,7 @@ export async function startXvfb(
   return {
     name,
     stop: async () => {
-      held?.close();
+      held.close();
       await stopProcess(child);
     },
   };

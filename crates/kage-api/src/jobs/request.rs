@@ -1580,7 +1580,7 @@ pub(crate) fn flow_as_stored(
         _ => None,
     });
     Some(FetchOrder {
-        level: request.level.unwrap_or(Level::Human),
+        level: request.level,
         flow: Some(FlowPlan {
             actions: named.collect(),
             typos: false,

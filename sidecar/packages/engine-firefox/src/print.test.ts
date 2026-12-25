@@ -266,16 +266,16 @@ describe('whose print a PDF is (F262, F445)', () => {
   it.each([[[]], [[{ ...PAGE, own: true }]]])(
     'is none where the page kept the keys from the browser, one that prints itself (%j) neither, and the page is kept',
     async (prints) => {
-    const { browser, printer } = printing(prints);
-    browser.keeps = true;
-    await expect(printed(printer)).rejects.toMatchObject({
-      message: expect.stringContaining('kept the keys') as string,
-      sent: true,
-      began: true,
-    });
-    expect(browser.now()).toBeLessThan(1_000);
-    // Its keys may still come to a print, for all that is known.
-    expect(printer.worn).toContain('ended without its file');
+      const { browser, printer } = printing(prints);
+      browser.keeps = true;
+      await expect(printed(printer)).rejects.toMatchObject({
+        message: expect.stringContaining('kept the keys') as string,
+        sent: true,
+        began: true,
+      });
+      expect(browser.now()).toBeLessThan(1_000);
+      // Its keys may still come to a print, for all that is known.
+      expect(printer.worn).toContain('ended without its file');
     },
   );
 
