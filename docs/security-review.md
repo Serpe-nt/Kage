@@ -291,14 +291,14 @@ it.
 
 ## Accepted exceptions
 
-- **RUSTSEC-2026-0543 and -0555 (`chrono` 0.4.45, `chrono-tz` 0.10.4,
-  unmaintained)** are ignored in `deny.toml` and `.cargo/audit.toml` until
-  2027-03-31. Their maintainer wound both down in favour of `jiff`
-  (chronotope/chrono#1768); the advisories name no flaw, and no release
-  fixes them. `chrono` carries every timestamp of Kage, a convention of
-  `CLAUDE.md`, and `chrono-tz` a persona's local day and waking hours in
-  `kage-core`: leaving them changes that convention and needs an ADR. The
-  three `zstd` 0.13 advisories accepted from 2.0.1 (RUSTSEC-2026-0391,
+- **RUSTSEC-2026-0543 (`chrono` 0.4.45, unmaintained)** is ignored in
+  `.cargo/audit.toml` until 2027-03-31. No build of Kage has `chrono` in it
+  since `jiff` took its place (ADR 0028): `Cargo.lock` names it as an
+  optional dependency of `serde_with`, which comes with the tests'
+  `testcontainers`, and cargo-audit reads that file. `cargo deny`, which
+  reads the graph, ignores nothing. RUSTSEC-2026-0555 (`chrono-tz`) went
+  with the crate. The three `zstd` 0.13 advisories accepted from 2.0.1
+  (RUSTSEC-2026-0391,
   -0398, -0403) are fixed by `zstd` 0.13.4 and `zstd-safe` 7.4.0 since
   2026-12-17 and no longer ignored (F91).
 - **RUSTSEC-2026-0459 (`libsqlite3-sys`, C SQLite CVE-2026-119375)**: no
