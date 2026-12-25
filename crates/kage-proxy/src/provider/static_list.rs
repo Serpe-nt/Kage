@@ -128,7 +128,7 @@ impl From<StaticProxy> for ProviderProxy {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_core::config::{ProxiesConfig, StaticProxy};
     use kage_core::domain::ProxyProviderKind;
     use kage_core::secret::Secret;
@@ -204,7 +204,7 @@ mod tests {
             unsupported(Operation::Replacement)
         );
         assert_eq!(
-            provider.replaced(Utc::now()).await.unwrap_err(),
+            provider.replaced(Timestamp::now()).await.unwrap_err(),
             unsupported(Operation::ReplacedLog)
         );
         assert_eq!(
@@ -212,7 +212,7 @@ mod tests {
             unsupported(Operation::Account)
         );
         assert_eq!(
-            provider.stats(Utc::now()).await.unwrap_err(),
+            provider.stats(Timestamp::now()).await.unwrap_err(),
             unsupported(Operation::Stats)
         );
         assert_eq!(

@@ -13,7 +13,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, SubsecRound, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{
     ApiKey, ClaimedOs, Engine, Geolocation, KeyLimits, Level, Persona, PersonaState, Proxy,
     ProxyProviderKind, ProxyScheme, ProxyState, RequestRecord, Scope, Screen,
@@ -109,7 +110,7 @@ impl TestDb {
 
 /// Holds a job under a new lease, as a claim of it would, whatever else
 /// waits: the token is new, and the lease runs for an hour from `at`.
-pub async fn hold(store: &Store, job: kage_core::ids::JobId, at: DateTime<Utc>) -> Lease {
+pub async fn hold(store: &Store, job: kage_core::ids::JobId, at: Timestamp) -> Lease {
     let token = uuid::Uuid::now_v7();
     let done = sqlx::query(
         "UPDATE jobs SET worker = $2, lease_until = $3,
@@ -119,8 +120,8 @@ pub async fn hold(store: &Store, job: kage_core::ids::JobId, at: DateTime<Utc>) 
     )
     .bind(job.as_uuid())
     .bind(token)
-    .bind(at + chrono::Duration::hours(1))
-    .bind(at)
+    .bind((at + jiff::SignedDuration::from_hours(1)).to_sqlx())
+    .bind(at.to_sqlx())
     .execute(store.pool())
     .await
     .unwrap();
@@ -130,8 +131,8 @@ pub async fn hold(store: &Store, job: kage_core::ids::JobId, at: DateTime<Utc>) 
 
 /// The current time at microsecond precision, which is what `timestamptz`
 /// stores: values read back compare equal to values written.
-pub fn now() -> DateTime<Utc> {
-    Utc::now().trunc_subsecs(6)
+pub fn now() -> Timestamp {
+    kage_core::duration::whole_micros(Timestamp::now())
 }
 
 pub fn proxy(provider_ref: &str) -> Proxy {

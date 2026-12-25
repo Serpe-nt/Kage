@@ -9,8 +9,8 @@ mod common;
 use axum::body::Body;
 use axum::http::header::AUTHORIZATION;
 use axum::http::{Method, Request, StatusCode};
-use chrono::Utc;
 use common::{Api, ROOMY};
+use jiff::Timestamp;
 use kage_core::domain::{KeyLimits, Scope};
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -89,7 +89,7 @@ async fn a_disabled_key_is_refused_and_only_its_holder_learns_why() {
         api.lab
             .store()
             .api_keys()
-            .set_disabled(id, Some(Utc::now()))
+            .set_disabled(id, Some(Timestamp::now()))
             .await
             .unwrap()
     );
@@ -335,7 +335,7 @@ async fn a_key_has_so_many_requests_in_flight_and_so_many_pages_a_day() {
         StatusCode::OK
     );
     // The count is the store's: a server that starts again knows it.
-    let since = Utc::now() - chrono::Duration::hours(1);
+    let since = Timestamp::now() - jiff::SignedDuration::from_hours(1);
     assert_eq!(
         api.lab
             .store()

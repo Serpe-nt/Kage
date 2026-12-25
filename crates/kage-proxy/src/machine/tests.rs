@@ -4,7 +4,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp, civil, tz::TimeZone};
 use kage_core::config::Config;
 use kage_core::domain::{
     GeoRecord, HealthFailure, Proxy, ProxyReplacement, ProxyState, ReplaceReason,
@@ -33,7 +33,7 @@ fn rules() -> PoolRules {
     PoolRules::default()
 }
 
-fn ok(at: DateTime<Utc>) -> ProbeReport {
+fn ok(at: Timestamp) -> ProbeReport {
     ProbeReport {
         at,
         exit: Ok(ExitObservation {
@@ -47,7 +47,7 @@ fn ok(at: DateTime<Utc>) -> ProbeReport {
     }
 }
 
-fn failed(at: DateTime<Utc>) -> ProbeReport {
+fn failed(at: Timestamp) -> ProbeReport {
     ProbeReport {
         at,
         exit: Err(HealthFailure::Unreachable),
@@ -56,7 +56,7 @@ fn failed(at: DateTime<Utc>) -> ProbeReport {
     }
 }
 
-fn leaked(at: DateTime<Utc>) -> ProbeReport {
+fn leaked(at: Timestamp) -> ProbeReport {
     ProbeReport {
         at,
         exit: Ok(ExitObservation {
@@ -70,7 +70,7 @@ fn leaked(at: DateTime<Utc>) -> ProbeReport {
     }
 }
 
-fn geo(country: &str, at: DateTime<Utc>) -> GeoRecord {
+fn geo(country: &str, at: Timestamp) -> GeoRecord {
     GeoRecord {
         country: country.parse().unwrap(),
         city: Some("Vienna".to_owned()),
@@ -84,14 +84,14 @@ fn geo(country: &str, at: DateTime<Utc>) -> GeoRecord {
     }
 }
 
-fn with_geo(country: &str, at: DateTime<Utc>) -> ProbeReport {
+fn with_geo(country: &str, at: Timestamp) -> ProbeReport {
     ProbeReport {
         geo: Some(geo(country, at)),
         ..ok(at)
     }
 }
 
-fn healthy(at: DateTime<Utc>) -> Proxy {
+fn healthy(at: Timestamp) -> Proxy {
     let mut proxy = proxy("d-1");
     apply_probe(&mut proxy, &ok(at), false, MID, &rules());
     assert_eq!(proxy.state, ProxyState::Healthy);
@@ -105,7 +105,7 @@ fn changed(from: ProxyState, to: ProxyState) -> Effect {
 /// Fails the proxy at five-minute steps until it is in backoff, then lets
 /// each backoff run out and fails the probe that follows, until `until`.
 /// Returns the time of the last event.
-fn fail_until(proxy: &mut Proxy, start: DateTime<Utc>, until: DateTime<Utc>) -> DateTime<Utc> {
+fn fail_until(proxy: &mut Proxy, start: Timestamp, until: Timestamp) -> Timestamp {
     let rules = rules();
     let mut now = start;
     while now < until {
@@ -113,7 +113,7 @@ fn fail_until(proxy: &mut Proxy, start: DateTime<Utc>, until: DateTime<Utc>) -> 
             now = proxy.backoff_until.unwrap();
             expire_backoff(proxy, now, false);
         } else {
-            now += Duration::minutes(5);
+            now += SignedDuration::from_mins(5);
         }
         apply_probe(proxy, &failed(now), false, MID, &rules);
     }
@@ -141,7 +141,7 @@ fn a_new_proxy_is_healthy_after_its_first_passing_check() {
 fn failures_degrade_a_healthy_proxy_and_the_third_sends_it_into_backoff() {
     let mut proxy = healthy(noon());
     let rules = rules();
-    let at = |minutes| noon() + Duration::minutes(minutes);
+    let at = |minutes| noon() + SignedDuration::from_mins(minutes);
 
     let first = apply_probe(&mut proxy, &failed(at(5)), false, MID, &rules);
     assert_eq!(first, [changed(ProxyState::Healthy, ProxyState::Degraded)]);
@@ -164,7 +164,10 @@ fn failures_degrade_a_healthy_proxy_and_the_third_sends_it_into_backoff() {
     assert_eq!(proxy.consecutive_failures, 3);
     assert_eq!(proxy.backoff_count, 1);
     // The first backoff: one minute, jittered into its upper half.
-    assert_eq!(proxy.backoff_until, Some(at(15) + Duration::seconds(45)));
+    assert_eq!(
+        proxy.backoff_until,
+        Some(at(15) + SignedDuration::from_secs(45))
+    );
     // The run of failures began with the first one.
     assert_eq!(proxy.failing_since, Some(at(5)));
 }
@@ -175,14 +178,14 @@ fn a_passing_check_brings_a_degraded_proxy_back_and_resets_the_counters() {
     let rules = rules();
     apply_probe(
         &mut proxy,
-        &failed(noon() + Duration::minutes(5)),
+        &failed(noon() + SignedDuration::from_mins(5)),
         false,
         MID,
         &rules,
     );
     apply_probe(
         &mut proxy,
-        &failed(noon() + Duration::minutes(10)),
+        &failed(noon() + SignedDuration::from_mins(10)),
         false,
         MID,
         &rules,
@@ -190,7 +193,7 @@ fn a_passing_check_brings_a_degraded_proxy_back_and_resets_the_counters() {
 
     let effects = apply_probe(
         &mut proxy,
-        &ok(noon() + Duration::minutes(15)),
+        &ok(noon() + SignedDuration::from_mins(15)),
         false,
         MID,
         &rules,
@@ -213,7 +216,7 @@ fn a_proxy_that_never_worked_goes_from_new_to_backoff() {
     for step in 1..=2 {
         let effects = apply_probe(
             &mut proxy,
-            &failed(noon() + Duration::minutes(5 * step)),
+            &failed(noon() + SignedDuration::from_mins(5 * step)),
             false,
             MID,
             &rules,
@@ -223,7 +226,7 @@ fn a_proxy_that_never_worked_goes_from_new_to_backoff() {
     }
     let effects = apply_probe(
         &mut proxy,
-        &failed(noon() + Duration::minutes(15)),
+        &failed(noon() + SignedDuration::from_mins(15)),
         false,
         MID,
         &rules,
@@ -239,7 +242,7 @@ fn a_backoff_that_ran_out_gives_one_probe_and_one_failure_doubles_the_wait() {
     let rules = rules();
     let mut now = noon();
     for _ in 0..3 {
-        now += Duration::minutes(5);
+        now += SignedDuration::from_mins(5);
         apply_probe(&mut proxy, &failed(now), false, MID, &rules);
     }
     assert_eq!(proxy.state, ProxyState::Backoff);
@@ -247,7 +250,7 @@ fn a_backoff_that_ran_out_gives_one_probe_and_one_failure_doubles_the_wait() {
 
     // Not yet.
     assert_eq!(
-        expire_backoff(&mut proxy, until - Duration::seconds(1), false),
+        expire_backoff(&mut proxy, until - SignedDuration::from_secs(1), false),
         []
     );
     assert_eq!(proxy.state, ProxyState::Backoff);
@@ -267,7 +270,10 @@ fn a_backoff_that_ran_out_gives_one_probe_and_one_failure_doubles_the_wait() {
         [changed(ProxyState::Degraded, ProxyState::Backoff)]
     );
     assert_eq!(proxy.backoff_count, 2);
-    assert_eq!(proxy.backoff_until, Some(until + Duration::seconds(90)));
+    assert_eq!(
+        proxy.backoff_until,
+        Some(until + SignedDuration::from_secs(90))
+    );
 
     // A passing probe after the next expiry clears everything.
     let until = proxy.backoff_until.unwrap();
@@ -290,7 +296,7 @@ fn a_proxy_on_probation_counts_as_backoff_until_a_probe_passes() {
     assert_eq!(reported_state(&proxy), ProxyState::Healthy);
     let mut now = noon();
     for _ in 0..3 {
-        now += Duration::minutes(5);
+        now += SignedDuration::from_mins(5);
         apply_probe(&mut proxy, &failed(now), false, MID, &rules);
     }
     assert_eq!(proxy.state, ProxyState::Backoff);
@@ -321,7 +327,7 @@ fn a_proxy_on_probation_counts_as_backoff_until_a_probe_passes() {
     let mut shaky = healthy(noon());
     apply_probe(
         &mut shaky,
-        &failed(noon() + Duration::minutes(5)),
+        &failed(noon() + SignedDuration::from_mins(5)),
         false,
         MID,
         &rules,
@@ -347,7 +353,7 @@ fn proxy_in(state: ProxyState) -> Proxy {
 #[test]
 fn an_operator_can_end_a_backoff_early() {
     let mut proxy = healthy(noon());
-    fail_until(&mut proxy, noon(), noon() + Duration::minutes(15));
+    fail_until(&mut proxy, noon(), noon() + SignedDuration::from_mins(15));
     assert_eq!(proxy.state, ProxyState::Backoff);
 
     assert_eq!(
@@ -361,7 +367,7 @@ fn an_operator_can_end_a_backoff_early() {
 #[test]
 fn backoff_doubles_from_the_base_to_the_cap_and_jitters_into_the_upper_half() {
     let rules = rules();
-    let minutes = |cycle| backoff_delay(cycle, &rules, 1.0).num_minutes();
+    let minutes = |cycle| backoff_delay(cycle, &rules, 1.0).as_mins();
 
     // 1 min x 2^k, capped at 1 h.
     assert_eq!(
@@ -372,8 +378,8 @@ fn backoff_doubles_from_the_base_to_the_cap_and_jitters_into_the_upper_half() {
         let ceiling = backoff_delay(cycle, &rules, 1.0);
         assert_eq!(backoff_delay(cycle, &rules, 0.0), ceiling / 2);
         assert_eq!(
-            backoff_delay(cycle, &rules, 0.5).num_milliseconds(),
-            ceiling.num_milliseconds() * 3 / 4
+            backoff_delay(cycle, &rules, 0.5).as_millis(),
+            ceiling.as_millis() * 3 / 4
         );
         // Out-of-range jitter is clamped, never trusted.
         assert_eq!(backoff_delay(cycle, &rules, 7.0), ceiling);
@@ -390,19 +396,19 @@ fn replacement_needs_both_enough_cycles_and_enough_time() {
     let start = noon();
 
     // Three backoff cycles are over after about half an hour: far too early.
-    let now = fail_until(&mut proxy, start, start + Duration::minutes(40));
+    let now = fail_until(&mut proxy, start, start + SignedDuration::from_mins(40));
     assert_eq!(proxy.state, ProxyState::Backoff);
     assert!(proxy.backoff_count >= rules.backoff_cycles);
     assert_eq!(replacement_due(&proxy, now, &rules), None);
 
     // Still failing five hours in: not yet.
-    let now = fail_until(&mut proxy, now, start + Duration::hours(5));
+    let now = fail_until(&mut proxy, now, start + SignedDuration::from_hours(5));
     assert_eq!(replacement_due(&proxy, now, &rules), None);
 
     // Six hours of failing without a break, counted from the first failure.
     let failing_since = proxy.failing_since.unwrap();
-    assert_eq!(failing_since, start + Duration::minutes(5));
-    let just_before = failing_since + rules.replace_after - Duration::seconds(1);
+    assert_eq!(failing_since, start + SignedDuration::from_mins(5));
+    let just_before = failing_since + rules.replace_after - SignedDuration::from_secs(1);
     assert_eq!(replacement_due(&proxy, just_before, &rules), None);
     assert_eq!(
         replacement_due(&proxy, failing_since + rules.replace_after, &rules),
@@ -414,14 +420,26 @@ fn replacement_needs_both_enough_cycles_and_enough_time() {
     let mut slow = proxy.clone();
     slow.backoff_count = rules.backoff_cycles - 1;
     assert_eq!(
-        replacement_due(&slow, failing_since + Duration::days(1), &rules),
+        replacement_due(
+            &slow,
+            failing_since + SignedDuration::from_hours(24),
+            &rules
+        ),
         None
     );
     // Nor does one that is no longer in backoff.
     let mut probing = proxy.clone();
-    expire_backoff(&mut probing, failing_since + Duration::days(1), true);
+    expire_backoff(
+        &mut probing,
+        failing_since + SignedDuration::from_hours(24),
+        true,
+    );
     assert_eq!(
-        replacement_due(&probing, failing_since + Duration::days(1), &rules),
+        replacement_due(
+            &probing,
+            failing_since + SignedDuration::from_hours(24),
+            &rules
+        ),
         None
     );
 }
@@ -430,16 +448,16 @@ fn replacement_needs_both_enough_cycles_and_enough_time() {
 fn one_passing_check_restarts_the_six_hours() {
     let rules = rules();
     let mut proxy = healthy(noon());
-    let now = fail_until(&mut proxy, noon(), noon() + Duration::hours(5));
+    let now = fail_until(&mut proxy, noon(), noon() + SignedDuration::from_hours(5));
 
     // The address answers once, then fails again.
     let until = proxy.backoff_until.unwrap().max(now);
     expire_backoff(&mut proxy, until, false);
     apply_probe(&mut proxy, &ok(until), false, MID, &rules);
-    let now = fail_until(&mut proxy, until, until + Duration::hours(2));
+    let now = fail_until(&mut proxy, until, until + SignedDuration::from_hours(2));
 
     // Seven hours after the first failure, but only two since the break.
-    assert!(now >= noon() + Duration::hours(7));
+    assert!(now >= noon() + SignedDuration::from_hours(7));
     assert_eq!(replacement_due(&proxy, now, &rules), None);
 }
 
@@ -462,7 +480,7 @@ fn a_proxy_that_leaves_by_an_older_ones_address_is_degraded_while_it_lasts() {
     );
     assert!(!proxy.exit_shared());
 
-    let at = noon() + Duration::minutes(5);
+    let at = noon() + SignedDuration::from_mins(5);
     let effects = mark_shared_exit(&mut proxy, &ok(at), Some(older));
     assert_eq!(effects, [Effect::ExitShared { with: older }]);
     let effects = apply_probe(&mut proxy, &ok(at), false, MID, &rules());
@@ -476,13 +494,13 @@ fn a_proxy_that_leaves_by_an_older_ones_address_is_degraded_while_it_lasts() {
     // F195: it carries nothing, so the gauge does not count it as usable.
     assert_eq!(reported_state(&proxy), ProxyState::Backoff);
     // Still shared: nothing new is said.
-    let later = at + Duration::minutes(5);
+    let later = at + SignedDuration::from_mins(5);
     assert_eq!(mark_shared_exit(&mut proxy, &ok(later), Some(older)), []);
     apply_probe(&mut proxy, &ok(later), false, MID, &rules());
     assert_eq!(proxy.state, ProxyState::Degraded);
 
     // An address of its own again: cleared, and healthy at once.
-    let apart = later + Duration::minutes(5);
+    let apart = later + SignedDuration::from_mins(5);
     assert_eq!(
         mark_shared_exit(&mut proxy, &ok(apart), None),
         [Effect::ExitSharedCleared]
@@ -516,7 +534,7 @@ fn a_pool_wide_outage_freezes_the_counters() {
     for step in 1..=20 {
         let effects = apply_probe(
             &mut proxy,
-            &failed(noon() + Duration::minutes(5 * step)),
+            &failed(noon() + SignedDuration::from_mins(5 * step)),
             true,
             MID,
             &rules,
@@ -531,7 +549,7 @@ fn a_pool_wide_outage_freezes_the_counters() {
     // The failure itself is on record.
     let health = proxy.last_health.as_ref().unwrap();
     assert!(!health.reachable);
-    assert_eq!(health.checked_at, noon() + Duration::minutes(100));
+    assert_eq!(health.checked_at, noon() + SignedDuration::from_mins(100));
 
     // A passing probe is never frozen: it always counts.
     let mut degraded = healthy(noon());
@@ -591,13 +609,13 @@ fn a_leak_never_leads_to_a_replacement() {
         apply_probe(&mut proxy, &leaked(now), false, MID, &rules);
         assert_eq!(proxy.state, ProxyState::Backoff);
         assert_eq!(
-            replacement_due(&proxy, now + Duration::days(30), &rules),
+            replacement_due(&proxy, now + SignedDuration::from_hours(30 * 24), &rules),
             None
         );
         now = proxy.backoff_until.unwrap();
         expire_backoff(&mut proxy, now, false);
     }
-    assert!(now > noon() + Duration::days(2));
+    assert!(now > noon() + SignedDuration::from_hours(2 * 24));
     assert!(proxy.backoff_count >= rules.backoff_cycles);
 
     // Then it stops leaking and stops answering. The leak cycles do not
@@ -721,7 +739,7 @@ fn the_first_geo_lookup_is_recorded_and_fills_the_asn() {
 fn two_mismatching_lookups_in_a_row_degrade_the_proxy_and_a_match_clears_it() {
     let rules = rules();
     let mut proxy = healthy(noon());
-    let day = |days| noon() + Duration::days(days);
+    let day = |days: i64| noon() + SignedDuration::from_hours(days * 24);
 
     // One lookup that disagrees is not enough: geo databases lag.
     let first = apply_probe(&mut proxy, &with_geo("AT", day(1)), false, MID, &rules);
@@ -789,7 +807,7 @@ fn a_changed_geo_record_is_an_event_and_an_unchanged_one_is_not() {
     // The same place a day later: nothing to report.
     let same = apply_probe(
         &mut proxy,
-        &with_geo("DE", noon() + Duration::days(1)),
+        &with_geo("DE", noon() + SignedDuration::from_hours(24)),
         false,
         MID,
         &rules,
@@ -797,19 +815,19 @@ fn a_changed_geo_record_is_an_event_and_an_unchanged_one_is_not() {
     assert_eq!(same, []);
 
     // Another timezone in the same country: the persona's clock is at stake.
-    let mut moved = geo("DE", noon() + Duration::days(2));
+    let mut moved = geo("DE", noon() + SignedDuration::from_hours(2 * 24));
     moved.timezone = Some("Europe/Berlin".to_owned());
     moved.asn = None;
     moved.org = Some("Deutsche Telekom AG".to_owned());
     let report = ProbeReport {
         geo: Some(moved.clone()),
-        ..ok(noon() + Duration::days(2))
+        ..ok(noon() + SignedDuration::from_hours(2 * 24))
     };
     let effects = apply_probe(&mut proxy, &report, false, MID, &rules);
     assert_eq!(
         effects,
         [Effect::GeoChanged {
-            previous: geo("DE", noon() + Duration::days(1)),
+            previous: geo("DE", noon() + SignedDuration::from_hours(24)),
             current: moved
         }]
     );
@@ -822,7 +840,7 @@ fn a_changed_geo_record_is_an_event_and_an_unchanged_one_is_not() {
     for day in 1..=3 {
         apply_probe(
             &mut unknown,
-            &with_geo("AT", noon() + Duration::days(day)),
+            &with_geo("AT", noon() + SignedDuration::from_hours(day * 24)),
             false,
             MID,
             &rules,
@@ -850,8 +868,8 @@ fn a_geo_record_from_an_unreachable_probe_is_ignored() {
 fn a_bad_reputation_twice_in_a_row_degrades_and_qualifies_for_replacement() {
     let rules = rules();
     let mut proxy = healthy(noon());
-    let lookup = |days, score| ReputationReport {
-        at: noon() + Duration::days(days),
+    let lookup = |days: i64, score| ReputationReport {
+        at: noon() + SignedDuration::from_hours(days * 24),
         score,
         usage_type: Some("Fixed Line ISP".to_owned()),
     };
@@ -872,7 +890,7 @@ fn a_bad_reputation_twice_in_a_row_degrades_and_qualifies_for_replacement() {
     assert_eq!(health.reputation_score, Some(75));
     assert_eq!(
         health.reputation_checked_at,
-        Some(noon() + Duration::days(1))
+        Some(noon() + SignedDuration::from_hours(24))
     );
     assert_eq!(health.usage_type.as_deref(), Some("Fixed Line ISP"));
     assert_eq!(
@@ -882,7 +900,7 @@ fn a_bad_reputation_twice_in_a_row_degrades_and_qualifies_for_replacement() {
     // While it is bad a passing probe keeps it degraded, not healthy.
     apply_probe(
         &mut proxy,
-        &ok(noon() + Duration::days(1)),
+        &ok(noon() + SignedDuration::from_hours(24)),
         false,
         MID,
         &rules,
@@ -897,7 +915,7 @@ fn a_bad_reputation_twice_in_a_row_degrades_and_qualifies_for_replacement() {
     assert_eq!(replacement_due(&proxy, noon(), &rules), None);
     apply_probe(
         &mut proxy,
-        &ok(noon() + Duration::days(3)),
+        &ok(noon() + SignedDuration::from_hours(3 * 24)),
         false,
         MID,
         &rules,
@@ -1090,15 +1108,18 @@ fn a_finished_replacement_retires_and_a_failed_one_frees_its_slot() {
     start_replacement(&mut done, ReplaceReason::Operator, 0, None, noon(), &rules);
     let mut failed_one = done.clone();
 
-    assert!(finish_replacement(&mut done, noon() + Duration::minutes(2)));
+    assert!(finish_replacement(
+        &mut done,
+        noon() + SignedDuration::from_mins(2)
+    ));
     assert_eq!(done.state, ProxyState::Retired);
-    assert_eq!(done.retired_at, Some(noon() + Duration::minutes(2)));
+    assert_eq!(done.retired_at, Some(noon() + SignedDuration::from_mins(2)));
     // The record stays: it is what the monthly budget counts.
     assert!(done.replacement.is_some());
 
     assert!(fail_replacement(
         &mut failed_one,
-        noon() + Duration::minutes(2),
+        noon() + SignedDuration::from_mins(2),
         MID,
         &rules
     ));
@@ -1106,7 +1127,7 @@ fn a_finished_replacement_retires_and_a_failed_one_frees_its_slot() {
     assert_eq!(failed_one.replacement, None);
     assert_eq!(
         failed_one.backoff_until,
-        Some(noon() + Duration::minutes(2) + Duration::seconds(45))
+        Some(noon() + SignedDuration::from_mins(2) + SignedDuration::from_secs(45))
     );
     assert_eq!(failed_one.backoff_count, 0);
 }
@@ -1135,7 +1156,10 @@ fn a_proxy_gone_from_the_list_is_retired_from_any_state_and_stays_retired() {
     let mut retired = healthy(noon());
     retire(&mut retired, noon());
     let before = retired.clone();
-    assert!(!retire(&mut retired, noon() + Duration::days(1)));
+    assert!(!retire(
+        &mut retired,
+        noon() + SignedDuration::from_hours(24)
+    ));
     assert_eq!(expire_backoff(&mut retired, noon(), true), []);
     assert!(!finish_replacement(&mut retired, noon()));
     assert!(!fail_replacement(&mut retired, noon(), MID, &rules));
@@ -1191,20 +1215,24 @@ fn a_refused_login_counts_like_any_other_failure() {
 
 #[test]
 fn the_budget_window_is_the_utc_calendar_month() {
-    let at = |day, hour| Utc.with_ymd_and_hms(2026, 10, day, hour, 30, 15).unwrap();
-    let first = Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap();
+    let at = |day, hour| {
+        TimeZone::UTC
+            .to_timestamp(civil::date(2026, 10, day).at(hour, 30, 15, 0))
+            .unwrap()
+    };
+    let first = "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap();
 
     assert_eq!(month_start(at(1, 0)), first);
     assert_eq!(month_start(at(15, 12)), first);
     assert_eq!(month_start(at(31, 23)), first);
     assert_eq!(month_start(first), first);
     assert_eq!(
-        month_start(first - Duration::seconds(1)),
-        Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap()
+        month_start(first - SignedDuration::from_secs(1)),
+        "2026-09-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
     assert_eq!(
-        month_start(Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap()),
-        Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap()
+        month_start("2027-01-01T00:00:00Z".parse::<Timestamp>().unwrap()),
+        "2027-01-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
     // Without a term, or with one that says nothing, it is the month.
     let now = at(15, 12);
@@ -1213,7 +1241,10 @@ fn the_budget_window_is_the_utc_calendar_month() {
     assert_eq!(
         budget_window_start(
             now,
-            Some((now + Duration::days(1), now + Duration::days(31)))
+            Some((
+                now + SignedDuration::from_hours(24),
+                now + SignedDuration::from_hours(31 * 24)
+            ))
         ),
         first
     );
@@ -1222,37 +1253,40 @@ fn the_budget_window_is_the_utc_calendar_month() {
 #[test]
 fn the_budget_window_follows_the_providers_subscription_term() {
     // The owner's plan: bought on the 9th at 12:20, thirty days long.
-    let start = Utc.with_ymd_and_hms(2026, 10, 9, 12, 20, 31).unwrap();
-    let end = start + Duration::days(30);
+    let start = "2026-10-09T12:20:31Z".parse::<Timestamp>().unwrap();
+    let end = start + SignedDuration::from_hours(30 * 24);
     let term = Some((start, end));
 
     // Inside the term the window starts where the term does, across the
     // turn of the calendar month.
     for now in [
         start,
-        start + Duration::seconds(1),
-        Utc.with_ymd_and_hms(2026, 10, 31, 23, 59, 59).unwrap(),
-        Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap(),
-        end - Duration::seconds(1),
+        start + SignedDuration::from_secs(1),
+        "2026-10-31T23:59:59Z".parse::<Timestamp>().unwrap(),
+        "2026-11-01T00:00:00Z".parse::<Timestamp>().unwrap(),
+        end - SignedDuration::from_secs(1),
     ] {
         assert_eq!(budget_window_start(now, term), start, "{now}");
     }
     // An account read that is older than its term: the plan renewed, and
     // the window is the term the plan is in now.
     assert_eq!(budget_window_start(end, term), end);
-    assert_eq!(budget_window_start(end + Duration::days(29), term), end);
     assert_eq!(
-        budget_window_start(end + Duration::days(30), term),
-        end + Duration::days(30)
+        budget_window_start(end + SignedDuration::from_hours(29 * 24), term),
+        end
     );
     assert_eq!(
-        budget_window_start(start + Duration::days(95), term),
-        start + Duration::days(90)
+        budget_window_start(end + SignedDuration::from_hours(30 * 24), term),
+        end + SignedDuration::from_hours(30 * 24)
+    );
+    assert_eq!(
+        budget_window_start(start + SignedDuration::from_hours(95 * 24), term),
+        start + SignedDuration::from_hours(90 * 24)
     );
     // Before the term began the account says nothing about now.
     assert_eq!(
-        budget_window_start(start - Duration::seconds(1), term),
-        Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap()
+        budget_window_start(start - SignedDuration::from_secs(1), term),
+        "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap()
     );
 }
 
@@ -1322,13 +1356,13 @@ fn a_look_at_a_proxy_in_backoff_ends_it_only_when_it_passes() {
     let rules = rules();
     let mut now = noon();
     for _ in 0..3 {
-        now += Duration::minutes(5);
+        now += SignedDuration::from_mins(5);
         apply_probe(&mut proxy, &failed(now), false, MID, &rules);
     }
     assert_eq!(proxy.state, ProxyState::Backoff);
     let (until, count) = (proxy.backoff_until, proxy.backoff_count);
     for _ in 0..5 {
-        now += Duration::seconds(1);
+        now += SignedDuration::from_secs(1);
         let mut effects = end_backoff_on_pass(&mut proxy, &failed(now));
         effects.extend(apply_probe(&mut proxy, &failed(now), false, MID, &rules));
         assert_eq!(effects, []);
@@ -1340,7 +1374,7 @@ fn a_look_at_a_proxy_in_backoff_ends_it_only_when_it_passes() {
     assert_eq!(end_backoff_on_pass(&mut proxy, &leaked(now)), []);
     assert_eq!(proxy.state, ProxyState::Backoff);
 
-    now += Duration::seconds(1);
+    now += SignedDuration::from_secs(1);
     let mut effects = end_backoff_on_pass(&mut proxy, &ok(now));
     effects.extend(apply_probe(&mut proxy, &ok(now), false, MID, &rules));
     assert_eq!(
@@ -1441,10 +1475,10 @@ fn any_rules() -> impl Strategy<Value = PoolRules> {
             |(n, base_s, extra_s, m, replace_after_min, budget, geo, (bad_score, bad_lookups))| {
                 PoolRules {
                     failure_threshold: n,
-                    backoff_base: Duration::seconds(base_s),
-                    backoff_cap: Duration::seconds(base_s + extra_s),
+                    backoff_base: SignedDuration::from_secs(base_s),
+                    backoff_cap: SignedDuration::from_secs(base_s + extra_s),
                     backoff_cycles: m,
-                    replace_after: Duration::minutes(replace_after_min),
+                    replace_after: SignedDuration::from_mins(replace_after_min),
                     replacements_per_month: budget,
                     geo_mismatches: geo,
                     bad_score,
@@ -1458,7 +1492,7 @@ fn any_rules() -> impl Strategy<Value = PoolRules> {
 /// The number the store counts inside the replacement transaction:
 /// replacements requested in the calendar month of `now`, retired proxies
 /// included.
-fn used_this_month(pool: &[Proxy], now: DateTime<Utc>) -> u32 {
+fn used_this_month(pool: &[Proxy], now: Timestamp) -> u32 {
     let start = month_start(now);
     let used = pool
         .iter()
@@ -1469,14 +1503,7 @@ fn used_this_month(pool: &[Proxy], now: DateTime<Utc>) -> u32 {
 }
 
 /// Applies one operation to one proxy of the pool, the way the pool does.
-fn step(
-    pool: &mut [Proxy],
-    index: usize,
-    op: &Op,
-    jitter: f64,
-    now: DateTime<Utc>,
-    rules: &PoolRules,
-) {
+fn step(pool: &mut [Proxy], index: usize, op: &Op, jitter: f64, now: Timestamp, rules: &PoolRules) {
     let used = used_this_month(pool, now);
     let proxy = &mut pool[index];
     match op {
@@ -1556,7 +1583,7 @@ proptest! {
 
         for (pick, op, jitter) in &ops {
             if let Op::Wait { minutes } = op {
-                now += Duration::minutes(i64::from(*minutes));
+                now += SignedDuration::from_mins(i64::from(*minutes));
                 continue;
             }
             let index = pick.index(size);
@@ -1590,7 +1617,7 @@ proptest! {
                 prop_assert!(until.is_some(), "backoff without an end after {:?}", op);
                 if before.state != ProxyState::Backoff {
                     let wait = until.unwrap() - now;
-                    prop_assert!(wait >= Duration::zero(), "{wait}");
+                    prop_assert!(wait >= SignedDuration::ZERO, "{wait}");
                     prop_assert!(wait <= rules.backoff_cap, "{wait} > {}", rules.backoff_cap);
                 }
             } else {
@@ -1634,7 +1661,7 @@ proptest! {
 
         for (op, jitter) in &ops {
             if let Op::Wait { minutes } = op {
-                now += Duration::minutes(i64::from(*minutes));
+                now += SignedDuration::from_mins(i64::from(*minutes));
             } else {
                 step(&mut pool, 0, op, *jitter, now, &rules);
             }
@@ -1662,8 +1689,8 @@ proptest! {
         extra_s in 0_i64..1_000_000,
     ) {
         let rules = PoolRules {
-            backoff_base: Duration::seconds(base_s),
-            backoff_cap: Duration::seconds(base_s + extra_s),
+            backoff_base: SignedDuration::from_secs(base_s),
+            backoff_cap: SignedDuration::from_secs(base_s + extra_s),
             ..PoolRules::default()
         };
 
@@ -1672,8 +1699,8 @@ proptest! {
         prop_assert!(delay <= rules.backoff_cap, "{delay} > {}", rules.backoff_cap);
         let ceiling = backoff_delay(cycle, &rules, 1.0);
         prop_assert!(delay <= ceiling);
-        prop_assert!(delay >= ceiling / 2 - Duration::milliseconds(1));
-        prop_assert!(delay >= rules.backoff_base / 2 - Duration::milliseconds(1));
+        prop_assert!(delay >= ceiling / 2 - SignedDuration::from_millis(1));
+        prop_assert!(delay >= rules.backoff_base / 2 - SignedDuration::from_millis(1));
         // Later cycles never wait less than earlier ones at the same jitter.
         if cycle > 0 {
             prop_assert!(delay >= backoff_delay(cycle - 1, &rules, jitter));

@@ -66,10 +66,10 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use chrono::Utc;
 use futures_util::StreamExt;
 use http::header::LOCATION;
 use http::{HeaderMap, Method, StatusCode};
+use jiff::Timestamp;
 use kage_core::config::SubresourceScope;
 use kage_core::seed::Seed;
 use kage_core::ssrf::check_url;
@@ -621,7 +621,7 @@ impl AssetRun<'_> {
                 .client
                 .carried(&outgoing)
                 .map_err(|error| error.to_string())?;
-            let conditional = match self.client.assets.decide(&url, &sent, Utc::now()) {
+            let conditional = match self.client.assets.decide(&url, &sent, Timestamp::now()) {
                 CacheDecision::Fresh => {
                     record.from_cache = true;
                     return Ok(());
@@ -654,7 +654,7 @@ impl AssetRun<'_> {
             let headers = incoming.response.headers().clone();
             record.status = Some(status.as_u16());
             let remember = || {
-                (self.client.assets).record(&url, &sent, status, &headers, Utc::now());
+                (self.client.assets).record(&url, &sent, status, &headers, Timestamp::now());
             };
             let has_asset = status == StatusCode::OK || status == StatusCode::NOT_MODIFIED;
             if !has_asset {
@@ -736,7 +736,7 @@ impl HttpClient {
         );
 
         let seed = seed.unwrap_or_else(|| {
-            let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+            let nanos = i64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
             Seed::derive(
                 "http-subresources",
                 &[document.as_str().as_bytes(), &nanos.to_be_bytes()],
@@ -804,8 +804,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
-    use chrono::Utc;
     use http::header::{HOST, HeaderMap, HeaderName, HeaderValue};
+    use jiff::Timestamp;
     use kage_core::config::SubresourceScope;
     use kage_core::domain::{ClaimedOs, ProxyEndpoint, ProxyScheme};
     use kage_core::ids::ProxyId;
@@ -1184,9 +1184,11 @@ mod tests {
             let document = url(&format!("{own}/{}", visit.page));
             let client = factory.ephemeral(&spec, &nobody).unwrap();
             if cookie {
-                client
-                    .jar()
-                    .store(&document, &format!("visitor=7; Domain={host}"), Utc::now());
+                client.jar().store(
+                    &document,
+                    &format!("visitor=7; Domain={host}"),
+                    Timestamp::now(),
+                );
             }
             let run = AssetRun {
                 client: &client,

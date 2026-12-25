@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Why a duration string was rejected.
@@ -29,11 +29,36 @@ pub enum DurationParseError {
 /// The moment `wait` after `at`, or the last moment a timestamp has when
 /// that is beyond it: a sum of dates that never panics (QA round three
 /// api-08).
-pub fn after(at: DateTime<Utc>, wait: Duration) -> DateTime<Utc> {
-    TimeDelta::from_std(wait)
-        .ok()
-        .and_then(|wait| at.checked_add_signed(wait))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+pub fn after(at: Timestamp, wait: Duration) -> Timestamp {
+    at.checked_add(wait).unwrap_or(Timestamp::MAX)
+}
+
+/// The moment `span` before `at`, or the first moment a timestamp has when
+/// that is before it.
+pub fn before(at: Timestamp, span: Duration) -> Timestamp {
+    at.checked_sub(span).unwrap_or(Timestamp::MIN)
+}
+
+/// A moment as the store keeps it: to the microsecond.
+pub fn whole_micros(at: Timestamp) -> Timestamp {
+    Timestamp::from_microsecond(at.as_microsecond()).unwrap_or(at)
+}
+
+/// How long it is from `from` until `until`; nothing when that has passed.
+pub fn between(from: Timestamp, until: Timestamp) -> Duration {
+    unsigned(until.duration_since(from))
+}
+
+/// A duration that may be negative as one that may not: nothing for a
+/// negative one.
+pub fn unsigned(span: SignedDuration) -> Duration {
+    Duration::try_from(span).unwrap_or(Duration::ZERO)
+}
+
+/// A duration as one that differences of timestamps are compared with, or
+/// the longest there is.
+pub fn signed(span: Duration) -> SignedDuration {
+    SignedDuration::try_from(span).unwrap_or(SignedDuration::MAX)
 }
 
 /// The most days a duration, or a count of days in configuration, may
@@ -204,9 +229,11 @@ impl<'de> Deserialize<'de> for HumanDuration {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{DateTime, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
-    use super::{DurationParseError, HumanDuration, after};
+    use super::{
+        DurationParseError, HumanDuration, after, before, between, signed, unsigned, whole_micros,
+    };
 
     fn parse(text: &str) -> Result<Duration, DurationParseError> {
         text.parse::<HumanDuration>().map(HumanDuration::get)
@@ -269,23 +296,54 @@ mod tests {
             assert!(refused.to_string().contains("at most 3650d"), "{refused}");
         }
         // A date counted from now with the longest duration, many times
-        // over, stays in a timestamp's range.
-        let most = chrono::TimeDelta::from_std(HumanDuration::MAX.get()).unwrap() * 1000;
-        assert!(Utc::now().checked_add_signed(most).is_some());
+        // over, stays in a timestamp's range, which ends with the year 9999.
+        let most = signed(HumanDuration::MAX.get()) * 100;
+        assert!(Timestamp::now().checked_add(most).is_ok());
     }
 
     #[test]
     fn a_date_after_another_stops_at_the_last_a_timestamp_has() {
-        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let now = Timestamp::new(1_800_000_000, 0).unwrap();
         assert_eq!(
-            after(now, Duration::from_secs(60)).timestamp(),
+            after(now, Duration::from_secs(60)).as_second(),
             1_800_000_060
         );
-        assert_eq!(after(now, Duration::MAX), DateTime::<Utc>::MAX_UTC);
+        assert_eq!(after(now, Duration::MAX), Timestamp::MAX);
         assert_eq!(
             after(now, Duration::from_hours(200_000_000 * 24)),
-            DateTime::<Utc>::MAX_UTC
+            Timestamp::MAX
         );
+    }
+
+    #[test]
+    fn a_date_before_another_stops_at_the_first_a_timestamp_has() {
+        let now = Timestamp::new(1_800_000_000, 0).unwrap();
+        assert_eq!(
+            before(now, Duration::from_secs(60)).as_second(),
+            1_799_999_940
+        );
+        assert_eq!(before(now, Duration::MAX), Timestamp::MIN);
+    }
+
+    #[test]
+    fn the_store_keeps_microseconds() {
+        let at = Timestamp::new(1_800_000_000, 123_456_789).unwrap();
+        assert_eq!(
+            whole_micros(at),
+            Timestamp::new(1_800_000_000, 123_456_000).unwrap()
+        );
+        assert_eq!(whole_micros(whole_micros(at)), whole_micros(at));
+    }
+
+    #[test]
+    fn what_has_passed_is_no_time_to_wait() {
+        let now = Timestamp::new(1_800_000_000, 0).unwrap();
+        let later = after(now, Duration::from_millis(1500));
+        assert_eq!(between(now, later), Duration::from_millis(1500));
+        assert_eq!(between(later, now), Duration::ZERO);
+        assert_eq!(unsigned(SignedDuration::from_secs(-1)), Duration::ZERO);
+        assert_eq!(signed(Duration::from_secs(1)), SignedDuration::from_secs(1));
+        assert_eq!(signed(Duration::MAX), SignedDuration::MAX);
     }
 
     #[test]

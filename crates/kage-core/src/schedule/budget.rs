@@ -8,7 +8,7 @@
 //! day the cap would be reached at the rate so far. At the cap everything
 //! stops when the hard stop is on.
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use crate::macros::string_enum;
@@ -60,16 +60,16 @@ pub struct Budget {
     pub stop: bool,
     /// When the cap would be reached at the rate so far, if that is inside
     /// the term.
-    pub exhausted_at: Option<DateTime<Utc>>,
+    pub exhausted_at: Option<Timestamp>,
 }
 
 /// Judges the budget of the term that began at `term_start`.
 pub fn assess(
     counted_bytes: u64,
     provider_bytes: Option<u64>,
-    term_start: DateTime<Utc>,
-    term_end: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
+    term_start: Timestamp,
+    term_end: Option<Timestamp>,
+    now: Timestamp,
     rules: &BudgetRules,
 ) -> Budget {
     let used_bytes = counted_bytes.max(provider_bytes.unwrap_or(0));
@@ -88,7 +88,7 @@ pub fn assess(
     } else {
         BudgetLevel::Ok
     };
-    let elapsed = now.signed_duration_since(term_start).num_seconds();
+    let elapsed = now.duration_since(term_start).as_secs();
     let exhausted_at = if level == BudgetLevel::Exhausted {
         Some(now)
     } else if used_bytes == 0 || elapsed < PROJECTION_MIN_SECONDS {
@@ -96,8 +96,9 @@ pub fn assess(
     } else {
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
         let seconds_to_cap = (cap / used * elapsed as f64).ceil() as i64;
-        chrono::Duration::try_seconds(seconds_to_cap)
-            .and_then(|after| term_start.checked_add_signed(after))
+        term_start
+            .checked_add(SignedDuration::from_secs(seconds_to_cap))
+            .ok()
             .filter(|at| term_end.is_none_or(|end| *at < end))
     };
     Budget {
@@ -114,7 +115,7 @@ pub fn assess(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
     use super::{BudgetLevel, BudgetRules, assess};
     use crate::macros::test_support::assert_string_enum;
@@ -129,12 +130,14 @@ mod tests {
         }
     }
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        "2026-10-01T00:00:00Z".parse::<Timestamp>().unwrap()
     }
 
-    fn end() -> Option<DateTime<Utc>> {
-        start().checked_add_signed(Duration::days(30))
+    fn end() -> Option<Timestamp> {
+        start()
+            .checked_add(SignedDuration::from_hours(30 * 24))
+            .ok()
     }
 
     #[test]
@@ -148,7 +151,7 @@ mod tests {
 
     #[test]
     fn the_budget_is_judged_on_the_larger_count() {
-        let now = start() + Duration::days(10);
+        let now = start() + SignedDuration::from_hours(10 * 24);
 
         let own = assess(100 * GB, Some(60 * GB), start(), end(), now, &rules());
         assert_eq!(own.used_bytes, 100 * GB);
@@ -169,7 +172,7 @@ mod tests {
 
     #[test]
     fn eighty_percent_warns_and_the_cap_stops() {
-        let now = start() + Duration::days(20);
+        let now = start() + SignedDuration::from_hours(20 * 24);
         let at = |bytes| assess(bytes, None, start(), end(), now, &rules());
 
         assert_eq!(at(200 * GB - 1).level, BudgetLevel::Ok);
@@ -213,22 +216,28 @@ mod tests {
     #[test]
     fn the_projection_names_the_day_the_cap_is_reached() {
         // 100 GB in ten days is 10 GB a day: 250 GB on day 25.
-        let now = start() + Duration::days(10);
+        let now = start() + SignedDuration::from_hours(10 * 24);
         let budget = assess(100 * GB, None, start(), end(), now, &rules());
-        assert_eq!(budget.exhausted_at, Some(start() + Duration::days(25)));
+        assert_eq!(
+            budget.exhausted_at,
+            Some(start() + SignedDuration::from_hours(25 * 24))
+        );
 
         // 50 GB in ten days reaches the cap on day 50: not in this term.
         let slow = assess(50 * GB, None, start(), end(), now, &rules());
         assert_eq!(slow.exhausted_at, None);
         // Without a known end of the term the day is named all the same.
         let open = assess(50 * GB, None, start(), None, now, &rules());
-        assert_eq!(open.exhausted_at, Some(start() + Duration::days(50)));
+        assert_eq!(
+            open.exhausted_at,
+            Some(start() + SignedDuration::from_hours(50 * 24))
+        );
         // Exactly at the end of the term is not inside it.
         let edge = assess(
             100 * GB,
             None,
             start(),
-            Some(start() + Duration::days(25)),
+            Some(start() + SignedDuration::from_hours(25 * 24)),
             now,
             &rules(),
         );
@@ -239,12 +248,12 @@ mod tests {
             assess(0, None, start(), end(), now, &rules()).exhausted_at,
             None
         );
-        let early = start() + Duration::minutes(59);
+        let early = start() + SignedDuration::from_mins(59);
         assert_eq!(
             assess(GB, None, start(), end(), early, &rules()).exhausted_at,
             None
         );
-        let hour = start() + Duration::hours(1);
+        let hour = start() + SignedDuration::from_hours(1);
         assert!(
             assess(GB, None, start(), end(), hour, &rules())
                 .exhausted_at

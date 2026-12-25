@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{
     ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope, Session, SessionId,
 };
@@ -26,9 +27,9 @@ struct ApiKeyRow {
     requests_per_minute: i32,
     max_concurrent: i32,
     daily_page_budget: Option<i32>,
-    disabled_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    last_used_at: Option<DateTime<Utc>>,
+    disabled_at: Option<jiff_sqlx::Timestamp>,
+    created_at: Timestamp,
+    last_used_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<ApiKeyRow> for ApiKey {
@@ -65,9 +66,9 @@ impl TryFrom<ApiKeyRow> for ApiKey {
                     .map(|budget| to_u32((TABLE, "daily_page_budget"), budget))
                     .transpose()?,
             },
-            disabled_at: row.disabled_at,
+            disabled_at: row.disabled_at.map(jiff_sqlx::Timestamp::to_jiff),
             created_at: row.created_at,
-            last_used_at: row.last_used_at,
+            last_used_at: row.last_used_at.map(jiff_sqlx::Timestamp::to_jiff),
         })
     }
 }
@@ -103,9 +104,9 @@ impl ApiKeyRepo<'_> {
                 .daily_page_budget
                 .map(|budget| to_i32((TABLE, "daily_page_budget"), budget))
                 .transpose()?,
-            key.disabled_at,
-            key.created_at,
-            key.last_used_at,
+            key.disabled_at.map(Timestamp::to_sqlx),
+            key.created_at.to_sqlx(),
+            key.last_used_at.map(Timestamp::to_sqlx),
         )
         .execute(self.pool)
         .await?;
@@ -159,12 +160,12 @@ impl ApiKeyRepo<'_> {
     pub async fn set_disabled(
         &self,
         id: ApiKeyId,
-        at: Option<DateTime<Utc>>,
+        at: Option<Timestamp>,
     ) -> Result<bool, StoreError> {
         let done = sqlx::query!(
             "UPDATE api_keys SET disabled_at = $2 WHERE id = $1",
             id.as_uuid(),
-            at,
+            at.map(Timestamp::to_sqlx),
         )
         .execute(self.pool)
         .await?;
@@ -197,11 +198,11 @@ impl ApiKeyRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn touch(&self, id: ApiKeyId, at: DateTime<Utc>) -> Result<(), StoreError> {
+    pub async fn touch(&self, id: ApiKeyId, at: Timestamp) -> Result<(), StoreError> {
         sqlx::query!(
             "UPDATE api_keys SET last_used_at = $2 WHERE id = $1",
             id.as_uuid(),
-            at,
+            at.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
@@ -218,9 +219,9 @@ struct SessionRow {
     api_key_id: Uuid,
     id: String,
     persona_id: Uuid,
-    created_at: DateTime<Utc>,
-    last_used_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    last_used_at: Timestamp,
+    expires_at: Timestamp,
     domain: Option<String>,
 }
 
@@ -287,7 +288,7 @@ impl SessionRepo<'_> {
         &self,
         key: ApiKeyId,
         id: &SessionId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<OpenSessions, StoreError> {
         sessions_of(self.pool, key, id, now).await
     }
@@ -329,9 +330,9 @@ impl SessionRepo<'_> {
             session.api_key_id.as_uuid(),
             session.id.as_str(),
             session.persona_id.as_uuid(),
-            session.created_at,
-            session.last_used_at,
-            session.expires_at,
+            session.created_at.to_sqlx(),
+            session.last_used_at.to_sqlx(),
+            session.expires_at.to_sqlx(),
             session.domain.as_deref(),
         )
         .execute(&mut *transaction)
@@ -375,8 +376,8 @@ impl SessionRepo<'_> {
              WHERE api_key_id = $1 AND id = $2",
             session.api_key_id.as_uuid(),
             session.id.as_str(),
-            session.last_used_at,
-            session.expires_at,
+            session.last_used_at.to_sqlx(),
+            session.expires_at.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
@@ -404,9 +405,9 @@ impl SessionRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn delete_expired(&self, now: DateTime<Utc>) -> Result<u64, StoreError> {
+    pub async fn delete_expired(&self, now: Timestamp) -> Result<u64, StoreError> {
         let mut transaction = begin_unbounded(self.pool).await?;
-        let done = sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now)
+        let done = sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now.to_sqlx())
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
@@ -438,12 +439,12 @@ impl SessionRepo<'_> {
     pub async fn count_for_persona(
         &self,
         persona_id: PersonaId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<u64, StoreError> {
         let count = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM sessions WHERE persona_id = $1 AND expires_at > $2"#,
             persona_id.as_uuid(),
-            now,
+            now.to_sqlx(),
         )
         .fetch_one(self.pool)
         .await?;
@@ -466,7 +467,7 @@ impl SessionRepo<'_> {
     pub async fn personas_for_site(
         &self,
         site: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<HeldPersona>, StoreError> {
         let held = sqlx::query!(
             r#"SELECT persona_id,
@@ -481,7 +482,7 @@ impl SessionRepo<'_> {
                GROUP BY persona_id
                ORDER BY 2, 1"#,
             site,
-            now,
+            now.to_sqlx(),
         )
         .fetch_all(self.pool)
         .await?;
@@ -500,7 +501,7 @@ async fn sessions_of(
     executor: impl sqlx::PgExecutor<'_>,
     key: ApiKeyId,
     id: &SessionId,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<OpenSessions, StoreError> {
     let found = sqlx::query!(
         r#"SELECT count(*) FILTER (WHERE s.expires_at > $3 AND p.state <> 'retired') AS "open!",
@@ -509,7 +510,7 @@ async fn sessions_of(
            WHERE s.api_key_id = $1"#,
         key.as_uuid(),
         id.as_str(),
-        now,
+        now.to_sqlx(),
     )
     .fetch_one(executor)
     .await?;
@@ -526,7 +527,7 @@ repository!(
 
 struct AuditRow {
     id: Uuid,
-    at: DateTime<Utc>,
+    at: Timestamp,
     actor: String,
     api_key_id: Option<Uuid>,
     action: String,
@@ -577,7 +578,7 @@ impl AuditRepo<'_> {
             "INSERT INTO audit_events (id, at, actor, api_key_id, action, target, outcome, details)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             event.id.as_uuid(),
-            event.at,
+            event.at.to_sqlx(),
             event.actor.kind(),
             event.actor.api_key_id().map(|id| id.as_uuid()),
             event.action,
@@ -599,11 +600,7 @@ impl AuditRepo<'_> {
     /// # Errors
     ///
     /// Fails when a query fails; what earlier batches deleted stays deleted.
-    pub async fn delete_before(
-        &self,
-        before: DateTime<Utc>,
-        batch: u32,
-    ) -> Result<u64, StoreError> {
+    pub async fn delete_before(&self, before: Timestamp, batch: u32) -> Result<u64, StoreError> {
         let batch = i64::from(batch.max(1));
         let mut deleted = 0;
         loop {
@@ -611,7 +608,7 @@ impl AuditRepo<'_> {
                 "DELETE FROM audit_events WHERE id IN (
                      SELECT id FROM audit_events WHERE at < $1 LIMIT $2
                  )",
-                before,
+                before.to_sqlx(),
                 batch,
             )
             .execute(self.pool)

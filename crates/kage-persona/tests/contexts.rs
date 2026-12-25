@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::Duration as Span;
 use common::{Harness, Log};
+use jiff::SignedDuration;
 use kage_browser::contract::{ConsentOptions, ConsentSetting};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
@@ -23,6 +23,7 @@ use kage_core::duration::HumanDuration;
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
+use kage_core::persona::place;
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{BrowserGate, Held, Judged, Permit, PersonaError, Purpose, Via};
 use kage_proxy::Clock;
@@ -128,11 +129,11 @@ async fn a_full_engine_makes_room_by_closing_the_least_recently_used_context_not
     let first = lease(0).await.unwrap();
     let first_context = first.context().to_string();
     first.keep(false);
-    harness.clock.advance(Span::minutes(1));
+    harness.clock.advance(SignedDuration::from_mins(1));
     let second = lease(1).await.unwrap();
     let second_context = second.context().to_string();
     second.keep(true);
-    harness.clock.advance(Span::minutes(1));
+    harness.clock.advance(SignedDuration::from_mins(1));
 
     // The third needs a slot: the first one's window goes.
     let third = lease(2).await.unwrap();
@@ -140,7 +141,7 @@ async fn a_full_engine_makes_room_by_closing_the_least_recently_used_context_not
     assert_eq!(closed(&harness), std::slice::from_ref(&first_context));
     assert_eq!(contexts.open_on(Engine::Chromium), 2);
     third.keep(false);
-    harness.clock.advance(Span::minutes(1));
+    harness.clock.advance(SignedDuration::from_mins(1));
 
     // The first comes back: the third goes although the second was used
     // longer ago, because the second is in the middle of a visit.
@@ -148,7 +149,7 @@ async fn a_full_engine_makes_room_by_closing_the_least_recently_used_context_not
     assert!(!first.reused());
     assert_eq!(closed(&harness), [first_context, third_context]);
     first.keep(true);
-    harness.clock.advance(Span::minutes(1));
+    harness.clock.advance(SignedDuration::from_mins(1));
 
     // When everyone is visiting, the one used longest ago goes.
     let third = lease(2).await.unwrap();
@@ -265,12 +266,17 @@ async fn idle_contexts_are_closed_and_held_ones_never() {
     let held = contexts.acquire(&busy, &busy_endpoint).await.unwrap();
 
     // Not idle for long enough yet.
-    assert_eq!(contexts.close_idle(started - Span::seconds(1)).await, 0);
-    harness.clock.advance(Span::minutes(6));
+    assert_eq!(
+        contexts
+            .close_idle(started - SignedDuration::from_secs(1))
+            .await,
+        0
+    );
+    harness.clock.advance(SignedDuration::from_mins(6));
 
     // Five minutes without a page: the one nobody holds is closed,
     // visiting or not.
-    let limit = harness.clock.now() - Span::minutes(5);
+    let limit = harness.clock.now() - SignedDuration::from_mins(5);
     assert_eq!(contexts.close_idle(limit).await, 1);
     assert_eq!(contexts.open(), [busy.id]);
 
@@ -584,16 +590,13 @@ async fn a_warm_up_visit_the_sidecar_refuses_counts_for_nothing() {
     let due = harness.manager.warmup_plan(&persona)[0].due_at;
     // Noon of a later day in Germany: the active hours have not begun or
     // ended anywhere near the tries below.
-    let due = (due + Span::days(1))
-        .date_naive()
-        .and_hms_opt(11, 0, 0)
-        .unwrap()
-        .and_utc();
+    let due =
+        place::utc_instant(place::utc_day(due + SignedDuration::from_hours(24)).at(11, 0, 0, 0));
 
     // The sidecar was replaced once the browser was open: the visit never
     // began, and the next sweep tries again.
     refuse(Some((404, "context_not_found")));
-    harness.clock.set(due - Span::minutes(1));
+    harness.clock.set(due - SignedDuration::from_mins(1));
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
     assert_eq!(tries(), 1);
     assert_eq!(harness.reload(&persona).await.warmup_visits, 0);
@@ -628,16 +631,16 @@ async fn a_warm_up_visit_the_sidecar_refuses_counts_for_nothing() {
     assert_eq!(harness.chromium.with(|sidecar| sidecar.closed.len()), 2);
 
     // The sweeps of the wait leave it alone; the one after it tries again.
-    harness.clock.set(due + Span::minutes(9));
+    harness.clock.set(due + SignedDuration::from_mins(9));
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
     assert_eq!(tries(), 2);
-    harness.clock.set(due + Span::minutes(10));
+    harness.clock.set(due + SignedDuration::from_mins(10));
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
     assert_eq!(tries(), 3);
 
     // The sidecar was upgraded: the same visit is made and counts.
     refuse(None);
-    harness.clock.set(due + Span::minutes(20));
+    harness.clock.set(due + SignedDuration::from_mins(20));
     assert_eq!(harness.manager.warm_up_due().await.unwrap(), 1);
     let warmed = harness.reload(&persona).await;
     assert_eq!(warmed.warmup_visits, 1);
@@ -779,7 +782,7 @@ async fn self_tests_ask_the_gate_and_a_scheduled_one_waits_where_it_holds() {
     assert!(harness.manager.set_gate(as_gate));
     let (_, persona) = harness.persona("DE").await;
     let own_pages = pages(&harness.config.selftest.browser, false);
-    harness.clock.advance(Span::minutes(31));
+    harness.clock.advance(SignedDuration::from_mins(31));
 
     // Held: the scheduled run is not an error, it is tried at the next
     // sweep; an operator's run says why it cannot be made.

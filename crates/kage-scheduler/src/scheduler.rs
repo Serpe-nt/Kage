@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use kage_browser::{BrowserError, Navigation};
 use kage_core::domain::{Persona, Render};
 use kage_core::ids::PersonaId;
@@ -56,7 +56,7 @@ pub struct Refused {
     /// Why.
     pub reason: Refusal,
     /// When it would be worth asking again, when that is known.
-    pub retry_at: Option<DateTime<Utc>>,
+    pub retry_at: Option<Timestamp>,
 }
 
 enum Answer {
@@ -83,9 +83,9 @@ struct Booked {
     persona: PersonaId,
     domain: String,
     /// When it was counted.
-    at: DateTime<Utc>,
+    at: Timestamp,
     /// When the persona had last asked the site before that.
-    before: Option<DateTime<Utc>>,
+    before: Option<Timestamp>,
     /// Whether it is the trial of the site's half-open breaker.
     trial: bool,
 }
@@ -345,7 +345,7 @@ impl Scheduler {
     /// Until when a domain is paused after server errors in a row; `None`
     /// when it may be asked now.
     #[doc(hidden)] // For tests: the planner's pause, read where the scheduler runs it.
-    pub fn server_error_pause(&self, domain: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn server_error_pause(&self, domain: &str, now: Timestamp) -> Option<Timestamp> {
         self.inner().planner.server_error_pause(domain, now)
     }
 
@@ -556,7 +556,7 @@ impl Scheduler {
     }
 
     /// Books an attempt that leaves and hands it to its caller.
-    async fn leave(self: &Arc<Self>, dispatch: Dispatch, now: DateTime<Utc>) {
+    async fn leave(self: &Arc<Self>, dispatch: Dispatch, now: Timestamp) {
         let ticket = dispatch.work;
         let mut grant = Grant {
             dispatch,
@@ -578,7 +578,7 @@ impl Scheduler {
                 // took. The load test measures by this line (F84).
                 let dispatch = grant.dispatch();
                 tracing::debug!(
-                    at = %now.to_rfc3339_opts(SecondsFormat::Micros, true),
+                    at = %format_args!("{now:.6}"),
                     persona = %dispatch.persona,
                     domain = dispatch.domain,
                     "an attempt was granted"
@@ -604,7 +604,7 @@ impl Scheduler {
     /// refused as the planner would refuse it now (F451). The sites are
     /// taken by name, so that of two flows that cross each other's sites one
     /// gets every trial.
-    async fn book(&self, grant: &mut Grant, now: DateTime<Utc>) -> Result<(), Refused> {
+    async fn book(&self, grant: &mut Grant, now: Timestamp) -> Result<(), Refused> {
         let dispatch = &grant.dispatch;
         let own = (&dispatch.domain, dispatch.trial, dispatch.breaker);
         let legs = dispatch.legs.iter();
@@ -652,7 +652,7 @@ impl Scheduler {
                 Ok(()) => {
                     let wake = self.inner().planner.wake_at();
                     wake.map_or(REFRESH, |at| {
-                        (at - self.clock.now()).to_std().unwrap_or(Duration::ZERO)
+                        kage_core::duration::between(self.clock.now(), at)
                     })
                     .min(REFRESH)
                 }

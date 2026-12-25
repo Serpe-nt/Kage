@@ -47,12 +47,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use http::StatusCode;
 use http::header::{
     ETAG, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, VARY,
 };
+use jiff::Timestamp;
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_store::repo::{
     HttpAsset, MAX_ASSET_BYTES, MAX_ASSET_POLICY_BYTES, MAX_ASSET_URL_BYTES,
@@ -196,10 +196,10 @@ struct Entry {
     etag: Option<HeaderValue>,
     last_modified: Option<HeaderValue>,
     /// `None`: stored, but to be revalidated every time.
-    fresh_until: Option<DateTime<Utc>>,
+    fresh_until: Option<Timestamp>,
     policy: Policy,
     varied: Varied,
-    stored_at: DateTime<Utc>,
+    stored_at: Timestamp,
 }
 
 impl Entry {
@@ -214,7 +214,7 @@ impl Entry {
     }
 
     /// Whether the entry still spares anything.
-    fn is_useful(&self, now: DateTime<Utc>) -> bool {
+    fn is_useful(&self, now: Timestamp) -> bool {
         self.etag.is_some()
             || (!self.varied.any
                 && (self.last_modified.is_some()
@@ -359,7 +359,7 @@ impl State {
     /// Takes in what is stored, but for the addresses this cache has learnt
     /// something newer about. What spares nothing any more is left out and
     /// goes from the store at the next save.
-    fn fill(&mut self, stored: Vec<HttpAsset>, now: DateTime<Utc>) {
+    fn fill(&mut self, stored: Vec<HttpAsset>, now: Timestamp) {
         self.unread = false;
         for asset in stored {
             if self.entries.contains_key(&asset.url) || self.changed.contains_key(&asset.url) {
@@ -449,7 +449,7 @@ impl AssetCache {
             let _one_at_a_time = self.storing.lock().await;
             if self.lock().unread {
                 let stored = backend.load(owner).await?;
-                self.lock().fill(stored, Utc::now());
+                self.lock().fill(stored, Timestamp::now());
             }
             Ok::<(), AssetBackendError>(())
         };
@@ -518,7 +518,7 @@ impl AssetCache {
 
     /// What to do about an asset, whose request would carry `sent`, cookies
     /// included.
-    pub(crate) fn decide(&self, url: &Url, sent: &HeaderMap, now: DateTime<Utc>) -> CacheDecision {
+    pub(crate) fn decide(&self, url: &Url, sent: &HeaderMap, now: Timestamp) -> CacheDecision {
         let state = self.lock();
         let Some(entry) = state.entries.get(&address(url)) else {
             return CacheDecision::Fetch;
@@ -558,7 +558,7 @@ impl AssetCache {
         sent: &HeaderMap,
         status: StatusCode,
         headers: &HeaderMap,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         let url = address(url);
         let vary = joined(headers, VARY.as_str());
@@ -740,9 +740,9 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
-    use chrono::{DateTime, Duration, TimeZone, Utc};
     use http::StatusCode;
     use http::header::{HeaderMap, HeaderName, HeaderValue};
+    use jiff::{SignedDuration, Timestamp};
     use kage_core::ids::{PersonaId, ProxyId};
     use kage_store::repo::HttpAsset;
     use url::Url;
@@ -764,8 +764,8 @@ mod tests {
         Url::parse(text).unwrap()
     }
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-10-09T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     /// Two fetches of a persona ask for one asset at once: the answer to a
@@ -779,7 +779,7 @@ mod tests {
         };
         let fresh = |after: i64| {
             matches!(
-                cache.decide(&asset, &asked(), now() + Duration::seconds(after)),
+                cache.decide(&asset, &asked(), now() + SignedDuration::from_secs(after)),
                 CacheDecision::Fresh
             )
         };
@@ -920,11 +920,11 @@ mod tests {
         );
         assert_eq!(cache.len(), 1);
         assert_eq!(
-            cache.decide(&asset, &asked(), now() + Duration::seconds(599)),
+            cache.decide(&asset, &asked(), now() + SignedDuration::from_secs(599)),
             CacheDecision::Fresh
         );
 
-        let stale = cache.decide(&asset, &asked(), now() + Duration::seconds(600));
+        let stale = cache.decide(&asset, &asked(), now() + SignedDuration::from_secs(600));
         let CacheDecision::Revalidate(validators) = stale else {
             panic!("a stale asset with validators is revalidated, got {stale:?}");
         };
@@ -943,7 +943,7 @@ mod tests {
         );
 
         // A 304 without validators keeps the old ones and renews freshness.
-        let later = now() + Duration::seconds(700);
+        let later = now() + SignedDuration::from_secs(700);
         cache.record(
             &asset,
             &asked(),
@@ -952,11 +952,11 @@ mod tests {
             later,
         );
         assert_eq!(
-            cache.decide(&asset, &asked(), later + Duration::seconds(30)),
+            cache.decide(&asset, &asked(), later + SignedDuration::from_secs(30)),
             CacheDecision::Fresh
         );
         assert!(matches!(
-            cache.decide(&asset, &asked(), later + Duration::seconds(61)),
+            cache.decide(&asset, &asked(), later + SignedDuration::from_secs(61)),
             CacheDecision::Revalidate(validators) if validators.len() == 2
         ));
     }
@@ -1033,7 +1033,7 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct CapturedVisit {
         name: String,
-        at: DateTime<Utc>,
+        at: Timestamp,
         /// The headers of an ordinary request, by host.
         requests: BTreeMap<String, Vec<(String, String)>>,
     }
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[derive(serde::Deserialize)]
     struct CapturedRequest {
-        at: DateTime<Utc>,
+        at: Timestamp,
         added: Vec<(String, String)>,
         status: u16,
         response: BTreeMap<String, String>,
@@ -1114,12 +1114,12 @@ mod tests {
                 &asked(),
                 StatusCode::OK,
                 &fresh,
-                now() + Duration::seconds(i64::try_from(index).unwrap()),
+                now() + SignedDuration::from_secs(i64::try_from(index).unwrap()),
             );
         }
         assert_eq!(cache.len(), MAX_ASSETS);
 
-        let later = now() + Duration::hours(1);
+        let later = now() + SignedDuration::from_hours(1);
         cache.record(
             &url("https://www.example.org/new.js"),
             &asked(),
@@ -1147,7 +1147,7 @@ mod tests {
         let long = "e".repeat(1000);
         let mut last = 0;
         for index in 0..(MAX_ASSET_BYTES / 1000 + 10) {
-            let at = now() + Duration::seconds(i64::try_from(index).unwrap());
+            let at = now() + SignedDuration::from_secs(i64::try_from(index).unwrap());
             cache.record(
                 &url(&format!("https://www.example.org/{index}")),
                 &asked(),
@@ -1383,7 +1383,7 @@ mod tests {
         let etag = headers(&[("etag", "\"1\"")]);
         for index in 0..2 * MAX_ASSETS + 10 {
             let asset = url(&format!("https://www.example.org/{index}"));
-            let at = now() + Duration::seconds(i64::try_from(index).unwrap());
+            let at = now() + SignedDuration::from_secs(i64::try_from(index).unwrap());
             for cache in [&stored, &alone] {
                 cache.record(&asset, &asked(), StatusCode::OK, &etag, at);
             }
@@ -1412,12 +1412,12 @@ mod tests {
     async fn what_is_stored_comes_back_and_what_spares_nothing_is_let_go() {
         let shelf = Shelf::default();
         let owner = owner();
-        let day = Duration::days(1);
+        let day = SignedDuration::from_hours(24);
         let written = started(&shelf, owner).await;
         let record = |at: &str, pairs: &[(&str, &str)], when| {
             written.record(&url(at), &asked(), StatusCode::OK, &headers(pairs), when);
         };
-        let today = Utc::now();
+        let today = Timestamp::now();
         record(
             "https://www.example.org/fresh.js?v=1",
             &[("cache-control", "max-age=600"), ("vary", "Accept")],

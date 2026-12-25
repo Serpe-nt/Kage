@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::NaiveTime;
+use jiff::civil;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::domain::{CountryCode, SessionLimits};
@@ -27,32 +27,29 @@ pub const LANGUAGE_PLACEHOLDER: &str = "{language}";
 
 /// A time of day written as `HH:MM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ClockTime(NaiveTime);
+pub struct ClockTime(civil::Time);
 
 impl ClockTime {
     /// A time of day; `None` when the hour or the minute does not exist.
-    pub fn new(hour: u32, minute: u32) -> Option<Self> {
-        NaiveTime::from_hms_opt(hour, minute, 0).map(Self)
+    pub fn new(hour: i8, minute: i8) -> Option<Self> {
+        civil::Time::new(hour, minute, 0, 0).ok().map(Self)
     }
 
     /// A time of day, or midnight when the hour or the minute does not
     /// exist. For defaults written in the code, where both do.
-    pub(crate) const fn new_or_midnight(hour: u32, minute: u32) -> Self {
-        match NaiveTime::from_hms_opt(hour, minute, 0) {
-            Some(time) => Self(time),
-            None => Self(NaiveTime::MIN),
-        }
+    pub(crate) fn new_or_midnight(hour: i8, minute: i8) -> Self {
+        Self::new(hour, minute).unwrap_or(Self(civil::Time::midnight()))
     }
 
     /// The time.
-    pub const fn get(self) -> NaiveTime {
+    pub const fn get(self) -> civil::Time {
         self.0
     }
 }
 
 impl fmt::Display for ClockTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.format("%H:%M"))
+        write!(f, "{}", self.0.strftime("%H:%M"))
     }
 }
 
@@ -70,8 +67,8 @@ impl FromStr for ClockTime {
         if hour.len() != 2 || minute.len() != 2 {
             return Err(invalid());
         }
-        let hour: u32 = hour.parse().map_err(|_| invalid())?;
-        let minute: u32 = minute.parse().map_err(|_| invalid())?;
+        let hour: i8 = hour.parse().map_err(|_| invalid())?;
+        let minute: i8 = minute.parse().map_err(|_| invalid())?;
         Self::new(hour, minute).ok_or_else(invalid)
     }
 }
@@ -225,8 +222,8 @@ const fn default_gap() -> GapConfig {
 fn default_active_hours() -> ActiveHoursConfig {
     // Both times exist.
     ActiveHoursConfig {
-        from: ClockTime(NaiveTime::from_hms_opt(7, 0, 0).unwrap_or(NaiveTime::MIN)),
-        until: ClockTime(NaiveTime::from_hms_opt(23, 30, 0).unwrap_or(NaiveTime::MIN)),
+        from: ClockTime::new_or_midnight(7, 0),
+        until: ClockTime::new_or_midnight(23, 30),
     }
 }
 

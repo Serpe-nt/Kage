@@ -15,8 +15,8 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use common::{Echo, GeoFixture, MASTER_KEY_BYTES, TestDb, TestProxy, loopback};
+use jiff::Timestamp;
 use kage_core::alert::{AlertKind, MemoryAlertSink};
 use kage_core::config::{EgressMode, ProxyHealthConfig, ResolvedProvider, StaticProxy};
 use kage_core::domain::{
@@ -33,8 +33,8 @@ use kage_proxy::{
     PoolParts, PoolRules, ReplacementOutcome, StaticListProvider,
 };
 
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
+fn start() -> Timestamp {
+    "2026-10-15T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 struct Net {
@@ -49,14 +49,14 @@ struct Net {
 
 fn settings() -> HealthSettings {
     HealthSettings {
-        interval: chrono::Duration::minutes(5),
+        interval: jiff::SignedDuration::from_mins(5),
         jitter: 0.25,
         max_concurrent: 3,
-        startup_spread: chrono::Duration::minutes(2),
+        startup_spread: jiff::SignedDuration::from_mins(2),
         geo: true,
-        geo_interval: chrono::Duration::hours(24),
-        reputation_interval: chrono::Duration::hours(24),
-        host_ip_refresh: chrono::Duration::hours(1),
+        geo_interval: jiff::SignedDuration::from_hours(24),
+        reputation_interval: jiff::SignedDuration::from_hours(24),
+        host_ip_refresh: jiff::SignedDuration::from_hours(1),
         tick: Duration::from_secs(5),
     }
 }
@@ -433,14 +433,14 @@ async fn a_country_mismatch_degrades_after_two_lookups_and_lookups_are_rare() {
     // Probes go on every five minutes; the lookup service is not asked
     // again while the exit address stays the same.
     for _ in 0..12 {
-        net.clock.advance(chrono::Duration::minutes(5));
+        net.clock.advance(jiff::SignedDuration::from_mins(5));
         assert_eq!(net.check(0).await.state, ProxyState::Healthy);
     }
     assert_eq!(net.echo.count("/ip"), 13);
     assert_eq!(net.echo.count("/json"), 1);
 
     // A day later (the wait is jittered up to thirty hours) it is.
-    net.clock.advance(chrono::Duration::hours(30));
+    net.clock.advance(jiff::SignedDuration::from_hours(30));
     let second = net.check(0).await;
     assert_eq!(net.echo.count("/json"), 2);
     assert_eq!(second.state, ProxyState::Degraded);
@@ -469,7 +469,7 @@ async fn a_country_mismatch_degrades_after_two_lookups_and_lookups_are_rare() {
     // The exit address changes: looked up at once, whatever the schedule.
     net.proxies[0].set_exit(loopback(7));
     net.echo.set_geo(loopback(7), GeoFixture::berlin());
-    net.clock.advance(chrono::Duration::minutes(5));
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
     let moved = net.check(0).await;
     assert_eq!(net.echo.count("/json"), 3);
     assert_eq!(moved.state, ProxyState::Healthy);
@@ -511,23 +511,23 @@ async fn a_lookup_service_that_does_not_answer_is_left_alone_for_an_hour() {
 
     net.echo.set_down("/json", true);
     for _ in 0..6 {
-        net.clock.advance(chrono::Duration::minutes(5));
+        net.clock.advance(jiff::SignedDuration::from_mins(5));
         assert_eq!(net.check(0).await.state, ProxyState::Healthy);
     }
     assert_eq!(net.echo.count("/json"), 1);
 
-    net.clock.advance(chrono::Duration::minutes(31));
+    net.clock.advance(jiff::SignedDuration::from_mins(31));
     net.check(0).await;
     assert_eq!(net.echo.count("/json"), 2);
     // Failed again: another hour.
-    net.clock.advance(chrono::Duration::minutes(30));
+    net.clock.advance(jiff::SignedDuration::from_mins(30));
     net.check(0).await;
     assert_eq!(net.echo.count("/json"), 2);
 
     // It is back and knows the address.
     net.echo.set_down("/json", false);
     net.echo.set_geo(loopback(2), GeoFixture::berlin());
-    net.clock.advance(chrono::Duration::minutes(31));
+    net.clock.advance(jiff::SignedDuration::from_mins(31));
     let found = net.check(0).await;
     assert_eq!(net.echo.count("/json"), 3);
     assert_eq!(
@@ -549,7 +549,7 @@ async fn an_unreachable_proxy_is_degraded_then_parked_and_comes_back() {
     net.proxies[0].set_up(false);
     let mut states = Vec::new();
     for _ in 0..3 {
-        net.clock.advance(chrono::Duration::minutes(5));
+        net.clock.advance(jiff::SignedDuration::from_mins(5));
         // The scheduled pass, not an operator's check: a parked proxy is
         // left alone.
         let proxy = net.stored(0).await;
@@ -576,7 +576,7 @@ async fn an_unreachable_proxy_is_degraded_then_parked_and_comes_back() {
     assert_eq!(parked.consecutive_failures, 3);
     assert_eq!(
         parked.failing_since,
-        Some(start() + chrono::Duration::minutes(5))
+        Some(start() + jiff::SignedDuration::from_mins(5))
     );
     // Nobody saw a request from it: the proxy never forwarded one.
     assert_eq!(net.proxies[0].requests(), 2);
@@ -586,7 +586,7 @@ async fn an_unreachable_proxy_is_degraded_then_parked_and_comes_back() {
     }
 
     // The scheduled pass does not probe a parked proxy.
-    net.clock.advance(chrono::Duration::seconds(10));
+    net.clock.advance(jiff::SignedDuration::from_secs(10));
     net.checker.tick().await.unwrap();
     let still = net.stored(0).await;
     assert_eq!(still.state, ProxyState::Backoff);
@@ -636,7 +636,10 @@ async fn an_operators_probes_add_no_backoff_cycle() {
         vec![(ProxyState::Backoff, 1, Some(until)); 6][..],
         "{seen:?}"
     );
-    assert!(until <= start() + chrono::Duration::minutes(2), "{until}");
+    assert!(
+        until <= start() + jiff::SignedDuration::from_mins(2),
+        "{until}"
+    );
     // Every look is recorded: the latest one failed just now.
     let health = parked.last_health.as_ref().unwrap();
     assert!(!health.reachable);
@@ -645,7 +648,7 @@ async fn an_operators_probes_add_no_backoff_cycle() {
     // It answers again: the operator's next look ends the backoff, and
     // nothing is left of it.
     net.proxies[0].set_up(true);
-    net.clock.advance(chrono::Duration::seconds(30));
+    net.clock.advance(jiff::SignedDuration::from_secs(30));
     let back = net.check(0).await;
     assert_eq!(back.state, ProxyState::Healthy);
     assert_eq!(back.backoff_count, 0);
@@ -663,7 +666,7 @@ async fn a_failure_counts_only_when_a_second_echo_fails_too() {
 
     // The provider's echo is down; the proxies are fine.
     net.echo.set_down("/ip", true);
-    net.clock.advance(chrono::Duration::minutes(5));
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
     net.checker.check_now(None).await.unwrap();
 
     for index in 0..2 {
@@ -678,7 +681,7 @@ async fn a_failure_counts_only_when_a_second_echo_fails_too() {
 
     // Both echoes are down: now it counts, with nothing read.
     net.echo.set_down("/confirm", true);
-    net.clock.advance(chrono::Duration::minutes(5));
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
     let failed = net.check(0).await;
     assert_eq!(failed.state, ProxyState::Degraded);
     assert_eq!(
@@ -696,7 +699,7 @@ async fn refused_credentials_are_told_apart_from_a_dead_proxy() {
 
     // The account's proxy password was changed at the provider.
     net.proxies[0].set_credentials("wsuser", "rotated-91cc");
-    net.clock.advance(chrono::Duration::minutes(5));
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
     let refused = net.check(0).await;
 
     assert_eq!(refused.state, ProxyState::Degraded);
@@ -716,7 +719,7 @@ async fn probes_are_spread_over_time_and_never_run_in_step() {
         &exits,
         HealthSettings {
             max_concurrent: 2,
-            startup_spread: chrono::Duration::minutes(1),
+            startup_spread: jiff::SignedDuration::from_mins(1),
             ..settings()
         },
     )
@@ -726,7 +729,7 @@ async fn probes_are_spread_over_time_and_never_run_in_step() {
     }
 
     // Passes every five seconds for nine minutes.
-    let mut probes: HashMap<ProxyId, Vec<DateTime<Utc>>> = HashMap::new();
+    let mut probes: HashMap<ProxyId, Vec<Timestamp>> = HashMap::new();
     let mut busiest = 0;
     let mut ticks_with_first_probes = BTreeSet::new();
     for tick in 0..108 {
@@ -744,14 +747,14 @@ async fn probes_are_spread_over_time_and_never_run_in_step() {
                 seen.push(health.checked_at);
             }
         }
-        net.clock.advance(chrono::Duration::seconds(5));
+        net.clock.advance(jiff::SignedDuration::from_secs(5));
     }
 
     // Every proxy was probed, the first time within the startup spread.
     assert_eq!(probes.len(), 6);
     for times in probes.values() {
         assert!(
-            times[0] < start() + chrono::Duration::seconds(70),
+            times[0] < start() + jiff::SignedDuration::from_secs(70),
             "{times:?}"
         );
         // And again after five minutes, give or take a quarter, never
@@ -759,8 +762,8 @@ async fn probes_are_spread_over_time_and_never_run_in_step() {
         assert!(times.len() >= 2, "{times:?}");
         for pair in times.windows(2) {
             let gap = pair[1] - pair[0];
-            assert!(gap >= chrono::Duration::seconds(225), "{gap}");
-            assert!(gap <= chrono::Duration::seconds(390), "{gap}");
+            assert!(gap >= jiff::SignedDuration::from_secs(225), "{gap}");
+            assert!(gap <= jiff::SignedDuration::from_secs(390), "{gap}");
         }
     }
     // Never more than two at once, and not all six in the same passes.
@@ -773,7 +776,7 @@ async fn probes_are_spread_over_time_and_never_run_in_step() {
     // rhythm.
     let gaps: BTreeSet<i64> = probes
         .values()
-        .map(|times| (times[1] - times[0]).num_seconds())
+        .map(|times| (times[1] - times[0]).as_secs())
         .collect();
     assert!(gaps.len() >= 4, "{gaps:?}");
     for proxy in net.pool.live().await.unwrap() {
@@ -788,7 +791,7 @@ async fn real_traffic_postpones_a_probe_but_not_forever() {
     let id = net.check(0).await.id;
     let probes = || net.echo.count("/ip");
     assert_eq!(probes(), 1);
-    let minutes = chrono::Duration::minutes;
+    let minutes = jiff::SignedDuration::from_mins;
 
     // Three minutes in, a real request goes through the proxy.
     net.clock.advance(minutes(3));
@@ -799,7 +802,8 @@ async fn real_traffic_postpones_a_probe_but_not_forever() {
     assert_eq!(net.checker.tick().await.unwrap(), 0);
     assert_eq!(probes(), 1);
     // Five minutes after that request it is probed.
-    net.clock.advance(minutes(1) + chrono::Duration::seconds(5));
+    net.clock
+        .advance(minutes(1) + jiff::SignedDuration::from_secs(5));
     assert_eq!(net.checker.tick().await.unwrap(), 1);
     assert_eq!(probes(), 2);
 
@@ -817,7 +821,8 @@ async fn real_traffic_postpones_a_probe_but_not_forever() {
             net.clock.now() - last_probe
         );
     }
-    net.clock.advance(minutes(1) + chrono::Duration::seconds(5));
+    net.clock
+        .advance(minutes(1) + jiff::SignedDuration::from_secs(5));
     assert_eq!(net.checker.tick().await.unwrap(), 1);
     assert_eq!(probes(), 3);
 
@@ -849,12 +854,12 @@ async fn without_the_host_address_probes_run_and_an_alert_says_the_leak_check_ca
     assert_eq!(net.echo.count("/host"), 1);
 
     net.echo.set_down("/host", false);
-    net.clock.advance(chrono::Duration::minutes(2));
+    net.clock.advance(jiff::SignedDuration::from_mins(2));
     net.checker.tick().await.unwrap();
     assert_eq!(net.checker.host_ip(), Some(loopback(1)));
     assert_eq!(net.alerts_of(AlertKind::HostIpUnknown), 1);
     // From here on every probe is compared.
-    net.clock.advance(chrono::Duration::minutes(7));
+    net.clock.advance(jiff::SignedDuration::from_mins(7));
     net.checker.tick().await.unwrap();
     assert_eq!(
         net.stored(0).await.last_health.unwrap().leak_detected,
@@ -863,7 +868,7 @@ async fn without_the_host_address_probes_run_and_an_alert_says_the_leak_check_ca
 
     // An hour later it is read again; a failure then keeps the old address.
     net.echo.set_down("/host", true);
-    net.clock.advance(chrono::Duration::minutes(61));
+    net.clock.advance(jiff::SignedDuration::from_mins(61));
     net.checker.tick().await.unwrap();
     assert_eq!(net.echo.count("/host"), 3);
     assert_eq!(net.checker.host_ip(), Some(loopback(1)));
@@ -878,10 +883,10 @@ async fn spans_past_the_last_date_wait_forever_instead_of_panicking() {
     let net = net_with(
         &[(2, "DE")],
         HealthSettings {
-            interval: chrono::Duration::MAX,
-            startup_spread: chrono::Duration::MAX,
-            geo_interval: chrono::Duration::MAX,
-            reputation_interval: chrono::Duration::MAX,
+            interval: jiff::SignedDuration::MAX,
+            startup_spread: jiff::SignedDuration::MAX,
+            geo_interval: jiff::SignedDuration::MAX,
+            reputation_interval: jiff::SignedDuration::MAX,
             ..settings()
         },
     )
@@ -891,9 +896,10 @@ async fn spans_past_the_last_date_wait_forever_instead_of_panicking() {
     assert_eq!(net.echo.count("/ip"), 1);
     // Real traffic after the probe asks the schedule for "the last probe
     // plus three intervals".
-    net.clock.advance(chrono::Duration::minutes(1));
+    net.clock.advance(jiff::SignedDuration::from_mins(1));
     net.pool.report_traffic_ok(id);
-    net.clock.advance(chrono::Duration::days(365));
+    net.clock
+        .advance(jiff::SignedDuration::from_hours(365 * 24));
     assert_eq!(net.checker.tick().await.unwrap(), 0);
     assert_eq!(net.echo.count("/ip"), 1);
 }
@@ -903,7 +909,7 @@ async fn the_checker_runs_until_it_is_told_to_stop() {
     let net = net_with(
         &[(2, "DE"), (3, "DE")],
         HealthSettings {
-            startup_spread: chrono::Duration::zero(),
+            startup_spread: jiff::SignedDuration::ZERO,
             tick: Duration::from_millis(20),
             ..settings()
         },
@@ -971,9 +977,9 @@ async fn a_proxy_whose_credentials_do_not_open_is_skipped_not_probed() {
     assert_eq!(net.proxies[0].requests(), 0);
 
     // The scheduled pass skips it too, and does not try again at once.
-    net.clock.advance(chrono::Duration::minutes(3));
+    net.clock.advance(jiff::SignedDuration::from_mins(3));
     assert_eq!(net.checker.tick().await.unwrap(), 0);
-    net.clock.advance(chrono::Duration::seconds(5));
+    net.clock.advance(jiff::SignedDuration::from_secs(5));
     assert_eq!(net.checker.tick().await.unwrap(), 0);
     assert_eq!(net.proxies[0].requests(), 0);
 

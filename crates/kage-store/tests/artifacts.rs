@@ -9,8 +9,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration as StdDuration;
 
-use chrono::Duration;
 use common::{TestDb, now};
+use jiff::SignedDuration;
 use kage_core::config::ArtifactsConfig;
 use kage_core::domain::{ArtifactEncoding, ArtifactKind};
 use kage_core::duration::HumanDuration;
@@ -113,7 +113,7 @@ async fn large_text_is_stored_gzipped_under_its_content_hash() {
     assert_eq!(artifact.created_at, stored_at);
     assert_eq!(
         artifact.expires_at,
-        stored_at + Duration::days(i64::from(RETENTION_DAYS))
+        stored_at + SignedDuration::from_hours(i64::from(RETENTION_DAYS) * 24)
     );
 
     // On disk: <root>/<2 hex>/<2 hex>/<hash>.gz, and nothing else.
@@ -241,7 +241,7 @@ async fn a_result_from_the_cache_points_at_content_that_is_already_stored() {
     // its own: nothing is written.
     let request = common::request(None);
     db.store.requests().insert(&request).await.unwrap();
-    let later = stored_at + Duration::days(3);
+    let later = stored_at + SignedDuration::from_hours(3 * 24);
     let linked = store
         .link(first.id, request.id, later)
         .await
@@ -367,7 +367,7 @@ async fn the_retention_job_deletes_expired_artifacts_and_unreferenced_blobs() {
     let dir = TempDir::new().unwrap();
     let store = artifact_store(&db, &dir);
     let start = now();
-    let retention = Duration::days(i64::from(RETENTION_DAYS));
+    let retention = SignedDuration::from_hours(i64::from(RETENTION_DAYS) * 24);
     let shared = html(300);
     let lonely = html(301);
 
@@ -377,7 +377,7 @@ async fn the_retention_job_deletes_expired_artifacts_and_unreferenced_blobs() {
     let shared_b = store.put(text(&shared), start).await.unwrap();
     let lonely_a = store.put(text(&lonely), start).await.unwrap();
     let shared_late = store
-        .put(text(&shared), start + Duration::days(5))
+        .put(text(&shared), start + SignedDuration::from_hours(5 * 24))
         .await
         .unwrap();
     let shared_path = store.blob_path(&shared_a.content_hash, shared_a.encoding);
@@ -386,7 +386,7 @@ async fn the_retention_job_deletes_expired_artifacts_and_unreferenced_blobs() {
 
     // Just before the deadline nothing expires.
     let early = store
-        .sweep(start + retention - Duration::seconds(1))
+        .sweep(start + retention - SignedDuration::from_secs(1))
         .await
         .unwrap();
     assert_eq!(early, SweepReport::default());
@@ -419,7 +419,7 @@ async fn the_retention_job_deletes_expired_artifacts_and_unreferenced_blobs() {
 
     // Five days later the last reference expires and the blob goes too.
     let last = store
-        .sweep(start + retention + Duration::days(5))
+        .sweep(start + retention + SignedDuration::from_hours(5 * 24))
         .await
         .unwrap();
     assert_eq!(last.artifacts_deleted, 1);
@@ -437,7 +437,10 @@ async fn the_retention_job_survives_a_blob_that_is_already_gone() {
     let artifact = store.put(binary(&[1, 2, 3]), start).await.unwrap();
     std::fs::remove_file(store.blob_path(&artifact.content_hash, artifact.encoding)).unwrap();
 
-    let report = store.sweep(start + Duration::days(30)).await.unwrap();
+    let report = store
+        .sweep(start + SignedDuration::from_hours(30 * 24))
+        .await
+        .unwrap();
 
     // The row is deleted; there was no blob left to count.
     assert_eq!(
@@ -464,7 +467,10 @@ async fn the_retention_job_works_through_more_rows_than_one_batch() {
     }
     assert_eq!(files_under(store.root()).len(), 3);
 
-    let report = store.sweep(start + Duration::days(15)).await.unwrap();
+    let report = store
+        .sweep(start + SignedDuration::from_hours(15 * 24))
+        .await
+        .unwrap();
 
     assert_eq!(
         report,
@@ -486,7 +492,7 @@ async fn orphaned_blobs_and_stale_temp_files_are_collected() {
     // Before anything was stored there is no directory to scan.
     assert_eq!(
         store
-            .sweep_orphans(now() + Duration::hours(1))
+            .sweep_orphans(now() + SignedDuration::from_hours(1))
             .await
             .unwrap(),
         SweepReport::default()
@@ -517,14 +523,14 @@ async fn orphaned_blobs_and_stale_temp_files_are_collected() {
 
     // A cutoff before the files were written leaves writes in progress alone.
     let too_recent = store
-        .sweep_orphans(now() - Duration::hours(1))
+        .sweep_orphans(now() - SignedDuration::from_hours(1))
         .await
         .unwrap();
     assert_eq!(too_recent, SweepReport::default());
     assert!(orphan.exists() && orphan_gz.exists() && stale_temp.exists());
 
     let report = store
-        .sweep_orphans(now() + Duration::hours(1))
+        .sweep_orphans(now() + SignedDuration::from_hours(1))
         .await
         .unwrap();
 

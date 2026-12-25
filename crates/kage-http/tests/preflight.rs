@@ -637,7 +637,7 @@ async fn a_scripts_request_and_its_preflight_go_out_as_the_browsers_were_capture
     // is asked without credentials, so none is kept, as after any request
     // of a script to another origin.
     assert!(capture.cases.contains_key("answer__with_cookie"));
-    let jar = world.client.jar().snapshot(chrono::Utc::now());
+    let jar = world.client.jar().snapshot(jiff::Timestamp::now());
     let kept: BTreeSet<&str> = jar.iter().map(|cookie| cookie.name.as_str()).collect();
     assert_eq!(kept, BTreeSet::from(["visitor"]));
 }

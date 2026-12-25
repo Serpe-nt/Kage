@@ -18,14 +18,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use chrono::{DateTime, Utc};
 use common::sched::lab::{FAST, HIDDEN, OnFlow};
 use common::sched::proxy::TestProxy;
 use common::{Api, SITE, request};
+use jiff::Timestamp;
 use kage_core::config::Config;
 use kage_core::domain::{KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::{ApiKeyId, JobId, RequestId};
+use kage_core::persona::place::{utc_day, utc_midnight};
 use kage_core::schedule::breaker::BreakerRules;
 use kage_scheduler::Backend;
 use serde_json::{Value, json};
@@ -1720,7 +1721,7 @@ async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
     };
     api.lab
         .backend
-        .breaker_block(OTHER, &rules, Utc::now())
+        .breaker_block(OTHER, &rules, Timestamp::now())
         .await
         .unwrap();
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
@@ -1759,7 +1760,7 @@ async fn a_proxy_failure_on_another_site_asks_a_crawls_waiting_retry_again() {
         .id;
     api.lab
         .backend
-        .set_scout(&site, scout, Utc::now())
+        .set_scout(&site, scout, Timestamp::now())
         .await
         .unwrap();
 
@@ -1935,7 +1936,7 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let paused = api
         .job_until(&token, &id, |job| job["state"] == "paused")
         .await;
-    let time = |value: &Value| -> DateTime<Utc> { value.as_str().unwrap().parse().unwrap() };
+    let time = |value: &Value| -> Timestamp { value.as_str().unwrap().parse().unwrap() };
     let left = |items: &[Value], page: &str| {
         items
             .iter()
@@ -1946,7 +1947,7 @@ async fn a_crawl_given_back_gives_the_reason_of_the_time_it_gives() {
     let items = api.job_items(&token, &id).await;
     let (retry, next) = (left(&items, "/v1"), left(&items, "/v2"));
     let midnight = time(&next["not_before"]);
-    assert_eq!(midnight.time(), chrono::NaiveTime::MIN, "{items:?}");
+    assert_eq!(midnight, utc_midnight(utc_day(midnight)), "{items:?}");
     // In the day's last ten minutes the budget comes back first.
     let first = time(&retry["not_before"]);
     let (until, reason) = if first < midnight {
@@ -3375,7 +3376,7 @@ async fn a_sitemap_that_waits_is_counted_once() {
         trial_timeout: Duration::from_mins(10),
     };
     let backend = &api.lab.backend;
-    let change = backend.breaker_block(SITE, &rules, Utc::now());
+    let change = backend.breaker_block(SITE, &rules, Timestamp::now());
     change.await.unwrap();
     // As many pages a day as the crawl reads: the sitemap, "/" and "/listed".
     let limits = KeyLimits {
@@ -3397,7 +3398,7 @@ async fn a_sitemap_that_waits_is_counted_once() {
     let work = api.work();
     let waits = |job: &Value| {
         let until = job["paused"]["until"].as_str();
-        until.is_some_and(|until| until.parse::<DateTime<Utc>>().unwrap() > Utc::now())
+        until.is_some_and(|until| until.parse::<Timestamp>().unwrap() > Timestamp::now())
     };
     for turn in 1..=4 {
         let paused = api
@@ -3446,7 +3447,10 @@ async fn the_request_of_a_sitemap_that_waited_ends_with_it() {
             max_pause: Duration::from_hours(6),
             trial_timeout: Duration::from_mins(10),
         };
-        let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+        let blocked = api
+            .lab
+            .backend
+            .breaker_block(SITE, &rules, Timestamp::now());
         blocked.await.unwrap();
         let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
         let body = json!({
@@ -3684,7 +3688,10 @@ async fn put_off_at_its_sitemap(
         max_pause: Duration::from_hours(6),
         trial_timeout: Duration::from_mins(10),
     };
-    let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+    let blocked = api
+        .lab
+        .backend
+        .breaker_block(SITE, &rules, Timestamp::now());
     blocked.await.unwrap();
     let scopes = [Scope::Jobs, Scope::Crawl];
     let (key, token) = api.key_with(&scopes, common::ROOMY).await;
@@ -3858,7 +3865,10 @@ async fn a_sitemaps_request_that_could_not_be_ended_ends_at_the_next_claim() {
         max_pause: Duration::from_hours(6),
         trial_timeout: Duration::from_mins(10),
     };
-    let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+    let blocked = api
+        .lab
+        .backend
+        .breaker_block(SITE, &rules, Timestamp::now());
     blocked.await.unwrap();
     let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
     let body = json!({
@@ -3921,7 +3931,10 @@ async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
             max_pause: Duration::from_hours(6),
             trial_timeout: Duration::from_mins(10),
         };
-        let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+        let blocked = api
+            .lab
+            .backend
+            .breaker_block(SITE, &rules, Timestamp::now());
         blocked.await.unwrap();
         let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
         let body = json!({

@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{BodyEncoding, PageResult, ScrollEnd};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, BehaviorDone, ClaimedOs, ConsentDone, ConsoleEntry, Exit,
@@ -609,7 +609,8 @@ pub(crate) struct FetchResult {
     pub(crate) reason: Option<String>,
     /// When asking again is worth it, when Kage knows: the end of a
     /// domain's pause or of a persona's cooldown.
-    pub(crate) retry_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) retry_at: Option<Timestamp>,
     /// The level the request was made at (spec §25); null for an item of a
     /// job that ended before its request was stored.
     #[schema(minimum = 0, maximum = 3, example = 3)]
@@ -696,9 +697,11 @@ pub(crate) struct FetchResult {
     /// visit at `cached_at` got.
     pub(crate) cached: bool,
     /// When the page of a result served from the cache was fetched.
-    pub(crate) cached_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) cached_at: Option<Timestamp>,
     /// When the result was stored.
-    pub(crate) created_at: DateTime<Utc>,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) created_at: Timestamp,
     /// What the caller should know of the request; absent when there is
     /// nothing. `volume_over_a_day`: with this page the key has begun more
     /// pages of the site today than its visitors read there in a day. Only

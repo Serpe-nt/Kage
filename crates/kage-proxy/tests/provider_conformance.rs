@@ -39,8 +39,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use common::{MASTER_KEY_BYTES, MockWebshare, PROXY_PASS, PROXY_USER, TestDb, WEBSHARE_TOKEN};
+use jiff::Timestamp;
 use kage_core::alert::MemoryAlertSink;
 use kage_core::config::{ListSource, ListUrlConfig, ProxiesConfig, WebshareConfig};
 use kage_core::domain::{
@@ -61,8 +61,8 @@ use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// When the pool's clock starts in the state machine rule.
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
+fn start() -> Timestamp {
+    "2026-10-15T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 /// A source the provider cannot read, and how its error must look.
@@ -235,7 +235,7 @@ async fn credentials(world: &dyn World) -> Vec<String> {
         let state = provider.replace_status(&ticket).await;
         record(&mut texts, state.map(|state| format!("{state:?}")));
     }
-    let since = Utc::now() - chrono::Duration::days(1);
+    let since = Timestamp::now() - jiff::SignedDuration::from_hours(24);
     let log = provider.replaced(since).await;
     record(&mut texts, log.map(|log| format!("{log:?}")));
     let account = provider.account().await;
@@ -283,7 +283,7 @@ fn record(texts: &mut Vec<String>, result: Result<String, ProviderError>) {
 }
 
 /// A probe that answered, from an exit address of the proxy's own.
-fn answered(proxy: &Proxy, at: DateTime<Utc>) -> ProbeReport {
+fn answered(proxy: &Proxy, at: Timestamp) -> ProbeReport {
     ProbeReport {
         at,
         exit: Ok(ExitObservation {
@@ -298,14 +298,14 @@ fn answered(proxy: &Proxy, at: DateTime<Utc>) -> ProbeReport {
 }
 
 /// Makes a proxy due for a replacement for unreachability.
-async fn make_due(db: &TestDb, id: ProxyId, now: DateTime<Utc>) {
+async fn make_due(db: &TestDb, id: ProxyId, now: Timestamp) {
     db.store
         .proxies()
         .modify(id, |stored| {
             stored.state = ProxyState::Backoff;
             stored.backoff_count = 9;
-            stored.backoff_until = Some(now + chrono::Duration::hours(1));
-            stored.failing_since = Some(now - chrono::Duration::days(2));
+            stored.backoff_until = Some(now + jiff::SignedDuration::from_hours(1));
+            stored.failing_since = Some(now - jiff::SignedDuration::from_hours(2 * 24));
             stored.last_health = Some(ProxyHealth {
                 failure: Some(HealthFailure::Unreachable),
                 ..ProxyHealth::new(now, false)
@@ -396,7 +396,7 @@ async fn state_machine(world: &dyn World) -> Vec<String> {
         }
         let mut retired = false;
         for _ in 0..6 {
-            clock.advance(chrono::Duration::minutes(1));
+            clock.advance(jiff::SignedDuration::from_mins(1));
             pool.tick().await.unwrap();
             if pool
                 .get(due.id)
@@ -423,7 +423,7 @@ async fn state_machine(world: &dyn World) -> Vec<String> {
         }
         let mut back = false;
         for _ in 0..6 {
-            clock.advance(chrono::Duration::minutes(1));
+            clock.advance(jiff::SignedDuration::from_mins(1));
             let report = pool.tick().await.unwrap();
             if report.failed.contains(&next.id)
                 && pool
@@ -464,7 +464,7 @@ async fn state_machine(world: &dyn World) -> Vec<String> {
 async fn replaced_log(world: &dyn World) -> Vec<String> {
     let provider = world.provider();
     world.list(2);
-    let since = Utc::now() - chrono::Duration::hours(1);
+    let since = Timestamp::now() - jiff::SignedDuration::from_hours(1);
     if !provider.capabilities().replaced_log {
         return match provider.replaced(since).await {
             Err(ProviderError::Unsupported { operation, .. })
@@ -532,7 +532,7 @@ async fn typed_errors(world: &dyn World) -> Vec<String> {
         return vec!["nothing could be listed".to_owned()];
     };
     let proxy = as_proxy(kind, &first);
-    let since = Utc::now() - chrono::Duration::days(1);
+    let since = Timestamp::now() - jiff::SignedDuration::from_hours(24);
     let answers: Vec<(Operation, Result<(), ProviderError>)> = vec![
         (
             Operation::Replacement,
@@ -1058,7 +1058,7 @@ impl ProxyProvider for BrokenProvider {
         Ok(items)
     }
 
-    async fn replaced(&self, _since: DateTime<Utc>) -> Result<Vec<ReplacedProxy>, ProviderError> {
+    async fn replaced(&self, _since: Timestamp) -> Result<Vec<ReplacedProxy>, ProviderError> {
         Ok(Vec::new())
     }
 }

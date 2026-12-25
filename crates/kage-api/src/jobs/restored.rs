@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{FetchRecord, Job, JobItemState, Visit};
 use kage_core::ids::{RequestId, ResultId};
 use kage_core::outcome::Outcome;
@@ -51,7 +51,7 @@ async fn may_act_again(store: &Store, job: &Job) -> Result<bool, StoreError> {
 /// another run ends the rest.
 pub async fn end_flows_that_act(
     store: &Store,
-    now: DateTime<Utc>,
+    now: Timestamp,
     dry_run: bool,
 ) -> Result<Vec<Job>, StoreError> {
     let now = crate::stored(now);
@@ -71,7 +71,7 @@ pub async fn end_flows_that_act(
 /// Ends one flow: its request, its items, the job. Where this is cut on the
 /// way, the next run ends the flow, or the server does by its request's
 /// result.
-async fn end(store: &Store, job: &Job, now: DateTime<Utc>) -> Result<(), StoreError> {
+async fn end(store: &Store, job: &Job, now: Timestamp) -> Result<(), StoreError> {
     let lease = Lease::new(job.id, Uuid::now_v7());
     store.jobs().take(lease, now, now + HOLD).await?;
     let mut items = store.job_items().open(job.id).await?;
@@ -107,7 +107,7 @@ async fn end(store: &Store, job: &Job, now: DateTime<Utc>) -> Result<(), StoreEr
 }
 
 /// The result of a request that was not carried on.
-fn record(request_id: RequestId, now: DateTime<Utc>) -> FetchRecord {
+fn record(request_id: RequestId, now: Timestamp) -> FetchRecord {
     FetchRecord {
         id: ResultId::new(),
         request_id,

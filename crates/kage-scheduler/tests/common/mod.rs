@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::PageResult;
 use kage_core::alert::{AlertSink, MemoryAlertSink};
 use kage_core::classifier::Classification;
@@ -68,8 +68,8 @@ const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../policies");
 pub const DEFAULT_DOMAINS: &str = "defaults: {}\ndomains: {}\n";
 
 /// Noon in Berlin on a summer day: every persona there is awake.
-pub fn noon() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 7, 14, 10, 0, 0).unwrap()
+pub fn noon() -> Timestamp {
+    "2026-07-14T10:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 /// The configuration with every default, and the overrides a test names
@@ -145,8 +145,8 @@ pub fn persona(number: u8, http: bool) -> Persona {
         state: PersonaState::Active,
         cooling_reason: None,
         warmup_visits: 3,
-        warmed_at: Some(noon() - chrono::Duration::days(2)),
-        created_at: noon() - chrono::Duration::days(3),
+        warmed_at: Some(noon() - jiff::SignedDuration::from_hours(2 * 24)),
+        created_at: noon() - jiff::SignedDuration::from_hours(3 * 24),
         retired_at: None,
         retire_reason: None,
         profile_archived_at: None,
@@ -329,7 +329,7 @@ pub struct Seen {
     /// The attempt.
     pub job: AttemptJob,
     /// When it started.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 type Reply = Box<dyn FnOnce(&AttemptJob) -> AttemptOutput + Send>;
@@ -344,7 +344,7 @@ pub struct SeenPlain {
     /// The attempt.
     pub job: PlainJob,
     /// When it started.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// An executor that answers what a test scripted, in order, and a served
@@ -627,7 +627,7 @@ impl World {
     }
 
     /// The time on the world's clock.
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.clock.now()
     }
 

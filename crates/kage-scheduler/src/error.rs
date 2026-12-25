@@ -137,9 +137,10 @@ mod tests {
     #[tokio::test]
     async fn a_panicked_task_is_no_stop_and_a_cancelled_one_is() {
         // api-08: a panic was answered "the server is stopping".
-        let panicked = tokio::spawn(async { panic!("DateTime + TimeDelta overflowed") })
-            .await
-            .unwrap_err();
+        let panicked =
+            tokio::spawn(async { panic!("adding a duration to a timestamp overflowed") })
+                .await
+                .unwrap_err();
         let error = SchedulerError::of_join(&panicked);
         assert!(matches!(error, SchedulerError::Panicked(_)));
         // Where it panicked is in the log, its text is not.

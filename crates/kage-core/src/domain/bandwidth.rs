@@ -1,6 +1,6 @@
 //! Bytes through the forwarder (decision D5, spec §18).
 
-use chrono::{DateTime, DurationRound, TimeDelta, Utc};
+use jiff::Timestamp;
 
 use super::Exit;
 use crate::ids::PersonaId;
@@ -15,7 +15,7 @@ pub const IDLE_DOMAIN: &str = "(idle)";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BandwidthUsage {
     /// Start of the hour, UTC.
-    pub hour: DateTime<Utc>,
+    pub hour: Timestamp,
     /// The persona; `None` for a plain client's bytes (level 0).
     pub persona_id: Option<PersonaId>,
     /// The connection the bytes left through: the pool's are the provider's
@@ -37,13 +37,14 @@ impl BandwidthUsage {
 }
 
 /// The start of the hour an instant falls in.
-pub fn hour_of(at: DateTime<Utc>) -> DateTime<Utc> {
-    at.duration_trunc(TimeDelta::hours(1)).unwrap_or(at)
+pub fn hour_of(at: Timestamp) -> Timestamp {
+    let hour = at.as_second().div_euclid(3600) * 3600;
+    Timestamp::from_second(hour).unwrap_or(at)
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
 
     use super::{BandwidthUsage, IDLE_DOMAIN, hour_of};
     use crate::domain::Exit;
@@ -51,22 +52,22 @@ mod tests {
 
     #[test]
     fn an_hour_starts_on_the_hour() {
-        let at = Utc.with_ymd_and_hms(2026, 10, 10, 17, 59, 59).unwrap()
-            + chrono::Duration::milliseconds(999);
-        let hour = Utc.with_ymd_and_hms(2026, 10, 10, 17, 0, 0).unwrap();
+        let at = "2026-10-10T17:59:59Z".parse::<Timestamp>().unwrap()
+            + jiff::SignedDuration::from_millis(999);
+        let hour = "2026-10-10T17:00:00Z".parse::<Timestamp>().unwrap();
 
         assert_eq!(hour_of(at), hour);
         assert_eq!(hour_of(hour), hour);
         assert_eq!(
-            hour_of(hour - chrono::Duration::nanoseconds(1)),
-            hour - chrono::Duration::hours(1)
+            hour_of(hour - jiff::SignedDuration::from_nanos(1)),
+            hour - jiff::SignedDuration::from_hours(1)
         );
     }
 
     #[test]
     fn the_total_is_both_directions() {
         let usage = BandwidthUsage {
-            hour: hour_of(Utc::now()),
+            hour: hour_of(Timestamp::now()),
             persona_id: Some(PersonaId::new()),
             egress: Exit::Pool,
             domain: IDLE_DOMAIN.to_owned(),

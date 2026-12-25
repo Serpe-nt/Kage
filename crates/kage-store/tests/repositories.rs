@@ -5,8 +5,9 @@
 
 mod common;
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{TestDb, now};
+use jiff::{SignedDuration, Timestamp, civil};
+use jiff_sqlx::ToSqlx as _;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, AuditActor, AuditEvent, AuditOutcome, BehaviorDone,
@@ -72,8 +73,8 @@ async fn proxies_round_trip_filter_and_update() {
     updated.state = ProxyState::Backoff;
     updated.consecutive_failures = 3;
     updated.backoff_count = 2;
-    updated.backoff_until = Some(now() + Duration::minutes(4));
-    updated.failing_since = Some(now() - Duration::minutes(20));
+    updated.backoff_until = Some(now() + SignedDuration::from_mins(4));
+    updated.failing_since = Some(now() - SignedDuration::from_mins(20));
     updated.username = SealedSecret::new(vec![9, 8]);
     updated.password = SealedSecret::new(vec![1, 2, 3]);
     updated.asn = Some("AS3320".to_owned());
@@ -331,7 +332,7 @@ async fn a_proxy_is_modified_under_its_row_lock() {
 async fn the_replacement_budget_is_counted_and_spent_atomically() {
     let db = TestDb::migrated().await;
     let proxies = db.store.proxies();
-    let month_start = now() - Duration::days(3);
+    let month_start = now() - SignedDuration::from_hours(3 * 24);
     let budget = 5;
     let mut ids = Vec::new();
     for index in 0..12 {
@@ -343,9 +344,9 @@ async fn the_replacement_budget_is_counted_and_spent_atomically() {
     proxies
         .modify(ids[11], |stored| {
             stored.state = ProxyState::Retired;
-            stored.retired_at = Some(month_start - Duration::days(1));
+            stored.retired_at = Some(month_start - SignedDuration::from_hours(24));
             stored.replacement = Some(ProxyReplacement {
-                requested_at: month_start - Duration::days(2),
+                requested_at: month_start - SignedDuration::from_hours(2 * 24),
                 reason: ReplaceReason::Operator,
                 ticket: Some("1".to_owned()),
             });
@@ -355,7 +356,7 @@ async fn the_replacement_budget_is_counted_and_spent_atomically() {
     assert_eq!(proxies.replacements_since(month_start).await.unwrap(), 0);
     assert_eq!(
         proxies
-            .replacements_since(month_start - Duration::days(5))
+            .replacements_since(month_start - SignedDuration::from_hours(5 * 24))
             .await
             .unwrap(),
         1
@@ -603,7 +604,7 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
 
     // What follows the address, the warm-up and an engine upgrade can
     // change; the change is returned and read back whole.
-    let warmed = now() + Duration::hours(2);
+    let warmed = now() + SignedDuration::from_hours(2);
     let changed = personas
         .modify(persona.id, |stored| {
             stored.country = Some("AT".parse().unwrap());
@@ -681,7 +682,7 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
 
     // Retired with a time and a reason. The proxy may then get another
     // persona, and the retired one stays as history.
-    let retired_at = now() + Duration::hours(3);
+    let retired_at = now() + SignedDuration::from_hours(3);
     personas
         .modify(persona.id, |stored| {
             stored.state = PersonaState::Retired;
@@ -733,7 +734,7 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
     // retention.
     assert_eq!(
         personas
-            .list_archive_due(retired_at - Duration::seconds(1))
+            .list_archive_due(retired_at - SignedDuration::from_secs(1))
             .await
             .unwrap(),
         []
@@ -743,7 +744,7 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
         std::slice::from_ref(&retired)
     );
     assert_eq!(personas.list_delete_due(retired_at).await.unwrap(), []);
-    let archived_at = retired_at + Duration::minutes(10);
+    let archived_at = retired_at + SignedDuration::from_mins(10);
     personas
         .modify(persona.id, |stored| {
             stored.profile_archived_at = Some(archived_at);
@@ -753,14 +754,14 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
         .unwrap();
     assert_eq!(
         personas
-            .list_archive_due(archived_at + Duration::days(1))
+            .list_archive_due(archived_at + SignedDuration::from_hours(24))
             .await
             .unwrap(),
         []
     );
     assert_eq!(
         personas
-            .list_delete_due(archived_at - Duration::seconds(1))
+            .list_delete_due(archived_at - SignedDuration::from_secs(1))
             .await
             .unwrap(),
         []
@@ -773,13 +774,13 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
     );
     personas
         .modify(persona.id, |stored| {
-            stored.profile_deleted_at = Some(archived_at + Duration::days(7));
+            stored.profile_deleted_at = Some(archived_at + SignedDuration::from_hours(7 * 24));
         })
         .await
         .unwrap();
     assert_eq!(
         personas
-            .list_delete_due(archived_at + Duration::days(30))
+            .list_delete_due(archived_at + SignedDuration::from_hours(30 * 24))
             .await
             .unwrap(),
         []
@@ -827,7 +828,7 @@ async fn persona_domain_state_is_upserted_per_persona_and_domain() {
 
     let mut state = PersonaDomainState::new(persona.id, "example.org");
     state.requests_today = 12;
-    state.counter_day = NaiveDate::from_ymd_opt(2026, 10, 8);
+    state.counter_day = Some(civil::date(2026, 10, 8));
     state.last_request_at = Some(now());
     state.last_outcome = Some(Outcome::Ok);
     states.upsert(&state).await.unwrap();
@@ -837,7 +838,7 @@ async fn persona_domain_state_is_upserted_per_persona_and_domain() {
     );
 
     // A block: the same row is replaced, not duplicated.
-    state.cooldown_until = Some(now() + Duration::hours(24));
+    state.cooldown_until = Some(now() + SignedDuration::from_hours(24));
     state.requests_today = 13;
     state.last_outcome = Some(Outcome::Forbidden);
     state.block_count_24h = 1;
@@ -877,7 +878,7 @@ async fn persona_domain_state_is_upserted_per_persona_and_domain() {
 async fn domain_state_changes_are_counted_one_after_the_other() {
     let db = TestDb::migrated().await;
     let persona = common::seed_persona(&db.store).await;
-    let day = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+    let day = civil::date(2026, 10, 9);
     let at = now();
 
     // A first visit creates the row, and what the change returns comes
@@ -924,7 +925,11 @@ async fn domain_state_changes_are_counted_one_after_the_other() {
     db.store
         .persona_domain_state()
         .modify(persona.id, "example.org", |state| {
-            state.record_outcome(Outcome::RateLimited, at, Some(Duration::hours(2)));
+            state.record_outcome(
+                Outcome::RateLimited,
+                at,
+                Some(SignedDuration::from_hours(2)),
+            );
         })
         .await
         .unwrap();
@@ -935,7 +940,7 @@ async fn domain_state_changes_are_counted_one_after_the_other() {
         .await
         .unwrap()
         .unwrap();
-    assert!(blocked.is_cooling(at + Duration::minutes(119)));
+    assert!(blocked.is_cooling(at + SignedDuration::from_mins(119)));
     assert_eq!(blocked.blocks_in_window(at), 1);
     assert_eq!(blocked.block_window_started_at, Some(at));
 
@@ -1037,7 +1042,7 @@ async fn sessions_are_unique_per_key_and_expire() {
     );
 
     // Use extends the session.
-    session.touch(start + Duration::minutes(5), limits);
+    session.touch(start + SignedDuration::from_mins(5), limits);
     assert!(sessions.touch(&session).await.unwrap());
     assert_eq!(
         sessions.get(key.id, &id).await.unwrap(),
@@ -1047,7 +1052,7 @@ async fn sessions_are_unique_per_key_and_expire() {
     // The cleanup job removes only what has expired.
     assert_eq!(
         sessions
-            .delete_expired(start + Duration::minutes(11))
+            .delete_expired(start + SignedDuration::from_mins(11))
             .await
             .unwrap(),
         1
@@ -1084,7 +1089,7 @@ async fn sessions_are_unique_per_key_and_expire() {
     // Expired ones are not load.
     assert_eq!(
         sessions
-            .count_for_persona(persona.id, start + Duration::minutes(10))
+            .count_for_persona(persona.id, start + SignedDuration::from_mins(10))
             .await
             .unwrap(),
         0
@@ -1115,7 +1120,7 @@ async fn a_key_never_has_more_open_sessions_than_it_may_have() {
     let sessions = db.store.sessions();
     // One that expired, at the very moment the others are opened, and one
     // whose persona is gone.
-    let idle = Duration::from_std(limits.idle_ttl).unwrap();
+    let idle = SignedDuration::try_from(limits.idle_ttl).unwrap();
     sessions
         .insert(&open(key.id, persona.id, start - idle), 1)
         .await
@@ -1188,7 +1193,7 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
             "old",
             4,
             Some("www.example.org"),
-            start - Duration::hours(1),
+            start - SignedDuration::from_hours(1),
         ),
         // An address is its own site, written in brackets when it is v6.
         open("v6", 3, Some("[::1]"), start),
@@ -1259,7 +1264,7 @@ async fn the_personas_of_a_sites_open_sessions_are_known() {
     // Ten idle minutes later every session has ended.
     assert_eq!(
         sessions
-            .personas_for_site("example.org", start + Duration::minutes(10))
+            .personas_for_site("example.org", start + SignedDuration::from_mins(10))
             .await
             .unwrap(),
         []
@@ -1320,8 +1325,8 @@ async fn audit_events_page_newest_first_and_outlive_their_key() {
 async fn audit_events_older_than_the_retention_are_swept_in_batches() {
     let db = TestDb::migrated().await;
     let audit = db.store.audit_events();
-    let cutoff = now() - Duration::days(400);
-    let event = |at: DateTime<Utc>| AuditEvent {
+    let cutoff = now() - SignedDuration::from_hours(400 * 24);
+    let event = |at: Timestamp| AuditEvent {
         id: AuditEventId::new(),
         at,
         actor: AuditActor::Cli,
@@ -1334,11 +1339,11 @@ async fn audit_events_older_than_the_retention_are_swept_in_batches() {
     let mut kept = Vec::new();
     for days in 0..7 {
         audit
-            .insert(&event(cutoff - Duration::days(days + 1)))
+            .insert(&event(cutoff - SignedDuration::from_hours((days + 1) * 24)))
             .await
             .unwrap();
     }
-    for at in [cutoff, cutoff + Duration::days(1), now()] {
+    for at in [cutoff, cutoff + SignedDuration::from_hours(24), now()] {
         let inside = event(at);
         audit.insert(&inside).await.unwrap();
         kept.push(inside.id);
@@ -1379,11 +1384,11 @@ async fn a_keys_requests_are_counted_since_a_moment() {
     // Three requests of the key over two days, one of another key, and
     // one of Kage's own.
     for (owner, age) in [
-        (Some(key.id), Duration::hours(30)),
-        (Some(key.id), Duration::hours(2)),
-        (Some(key.id), Duration::zero()),
-        (Some(other.id), Duration::hours(1)),
-        (None, Duration::hours(1)),
+        (Some(key.id), SignedDuration::from_hours(30)),
+        (Some(key.id), SignedDuration::from_hours(2)),
+        (Some(key.id), SignedDuration::ZERO),
+        (Some(other.id), SignedDuration::from_hours(1)),
+        (None, SignedDuration::from_hours(1)),
     ] {
         let mut request = common::request(owner);
         request.created_at = at - age;
@@ -1391,7 +1396,7 @@ async fn a_keys_requests_are_counted_since_a_moment() {
     }
 
     let requests = store.requests();
-    let since = |hours: i64| at - Duration::hours(hours);
+    let since = |hours: i64| at - SignedDuration::from_hours(hours);
     assert_eq!(
         requests
             .count_for_key_since(key.id, since(48))
@@ -1410,7 +1415,7 @@ async fn a_keys_requests_are_counted_since_a_moment() {
     assert_eq!(requests.count_for_key_since(key.id, at).await.unwrap(), 1);
     assert_eq!(
         requests
-            .count_for_key_since(key.id, at + Duration::seconds(1))
+            .count_for_key_since(key.id, at + SignedDuration::from_secs(1))
             .await
             .unwrap(),
         0
@@ -1503,7 +1508,7 @@ async fn requests_attempts_and_results_round_trip() {
         exit: None,
         render: Render::Http,
         started_at: started,
-        finished_at: started + Duration::milliseconds(840),
+        finished_at: started + SignedDuration::from_millis(840),
         status: Some(403),
         final_url: Some("https://example.org/listing?page=2".to_owned()),
         redirects: vec!["https://example.org/listing".to_owned()],
@@ -1529,8 +1534,8 @@ async fn requests_attempts_and_results_round_trip() {
         n: 2,
         persona_id: Some(other_persona.id),
         render: Render::Browser,
-        started_at: started + Duration::seconds(5),
-        finished_at: started + Duration::seconds(14),
+        started_at: started + SignedDuration::from_secs(5),
+        finished_at: started + SignedDuration::from_secs(14),
         status: Some(200),
         outcome: Outcome::Ok,
         block: None,
@@ -2015,7 +2020,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
         near_duplicate_of: None,
         lastmod: None,
         item_id: None,
-        created_at: start + Duration::milliseconds(i64::try_from(seq).unwrap()),
+        created_at: start + SignedDuration::from_millis(i64::try_from(seq).unwrap()),
         fetched_at: None,
     };
 
@@ -2060,7 +2065,7 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
     from_sitemap.source = FrontierSource::Sitemap;
     from_sitemap.found_on = None;
     from_sitemap.discovered_from = None;
-    from_sitemap.lastmod = Some(start - Duration::days(3));
+    from_sitemap.lastmod = Some(start - SignedDuration::from_hours(3 * 24));
     // Nothing is written of a set that is empty; a set is written whole.
     frontier.save(mine, &[]).await.unwrap();
     frontier
@@ -2357,12 +2362,12 @@ async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
     db.store
         .persona_domain_state()
         .modify(reader.id, "[2001:db8::7]", |state| {
-            state.record_request(now(), now().date_naive());
+            state.record_request(now(), kage_core::persona::place::utc_day(now()));
         })
         .await
         .unwrap();
 
-    let lately = now() - Duration::days(30);
+    let lately = now() - SignedDuration::from_hours(30 * 24);
     let scouts = db.store.site_scouts();
     let exits = db.store.site_exits();
     for (site, found) in [("2001:db8::7", true), ("2001:db8::", false)] {
@@ -2385,7 +2390,7 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     let at = now();
     // Readers are those that asked since a moment: before it, a persona
     // may scout the site again (`egress.scout_quarantine`).
-    let lately = at - Duration::days(30);
+    let lately = at - SignedDuration::from_hours(30 * 24);
 
     assert_eq!(scouts.get("example.org").await.unwrap(), None);
     assert_eq!(scouts.readers("example.org", lately).await.unwrap(), []);
@@ -2396,15 +2401,15 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     // Said again, nothing changes: the persona has been the scout since
     // it first asked.
     scouts
-        .set("example.org", scout.id, at + Duration::hours(3))
+        .set("example.org", scout.id, at + SignedDuration::from_hours(3))
         .await
         .unwrap();
-    let since: DateTime<Utc> =
+    let since: jiff_sqlx::Timestamp =
         sqlx::query_scalar("SELECT since FROM site_scouts WHERE site = 'example.org'")
             .fetch_one(db.store.pool())
             .await
             .unwrap();
-    assert_eq!(since, at);
+    assert_eq!(since.to_jiff(), at);
 
     // Whoever asked a host of the site for a page is a reader of it; the
     // scout is not, though it asked too, and neither is a persona that
@@ -2437,7 +2442,7 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     // they asked, and not at the moment itself.
     assert_eq!(
         scouts
-            .readers("example.org", at - Duration::seconds(1))
+            .readers("example.org", at - SignedDuration::from_secs(1))
             .await
             .unwrap(),
         expected
@@ -2447,7 +2452,11 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     // Another persona takes the scout's place: the one before is a reader
     // like any other from then on, for it has asked.
     scouts
-        .set("example.org", stranger.id, at + Duration::hours(4))
+        .set(
+            "example.org",
+            stranger.id,
+            at + SignedDuration::from_hours(4),
+        )
         .await
         .unwrap();
     assert_eq!(scouts.get("example.org").await.unwrap(), Some(stranger.id));
@@ -2466,7 +2475,11 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     assert_eq!(scouts.get("example.org").await.unwrap(), None);
     scouts.clear("example.org", stranger.id).await.unwrap();
     scouts
-        .set("example.org", stranger.id, at + Duration::hours(5))
+        .set(
+            "example.org",
+            stranger.id,
+            at + SignedDuration::from_hours(5),
+        )
         .await
         .unwrap();
 
@@ -2529,7 +2542,7 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
         result_id: record.id,
         api_key_id: Some(key.id),
         cached_at: fetched_at,
-        expires_at: fetched_at + Duration::minutes(10),
+        expires_at: fetched_at + SignedDuration::from_mins(10),
     };
     responses.put(&cached).await.unwrap();
     assert_eq!(
@@ -2539,33 +2552,33 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
     assert_eq!(responses.get("k2", fetched_at).await.unwrap(), None);
     assert_eq!(
         responses
-            .get("k1", fetched_at + Duration::minutes(10))
+            .get("k1", fetched_at + SignedDuration::from_mins(10))
             .await
             .unwrap(),
         None
     );
     // A later visit replaces the entry; one that a policy shares between
     // keys is nobody's.
-    cached.expires_at = fetched_at + Duration::minutes(30);
+    cached.expires_at = fetched_at + SignedDuration::from_mins(30);
     cached.api_key_id = None;
     responses.put(&cached).await.unwrap();
     assert_eq!(
         responses
-            .get("k1", fetched_at + Duration::minutes(10))
+            .get("k1", fetched_at + SignedDuration::from_mins(10))
             .await
             .unwrap(),
         Some(cached.clone())
     );
     assert_eq!(
         responses
-            .delete_expired(fetched_at + Duration::minutes(10))
+            .delete_expired(fetched_at + SignedDuration::from_mins(10))
             .await
             .unwrap(),
         0
     );
     assert_eq!(
         responses
-            .delete_expired(fetched_at + Duration::minutes(30))
+            .delete_expired(fetched_at + SignedDuration::from_mins(30))
             .await
             .unwrap(),
         1
@@ -2576,7 +2589,11 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
     let (requests, _) = db
         .store
         .requests()
-        .delete_before(fetched_at + Duration::hours(1), Some(key.id), true)
+        .delete_before(
+            fetched_at + SignedDuration::from_hours(1),
+            Some(key.id),
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(requests, 1);
@@ -2701,8 +2718,8 @@ async fn selftest_runs_report_the_latest_per_path() {
         persona_id: persona.id,
         engine: Engine::Chromium,
         render,
-        started_at: start + Duration::minutes(minutes),
-        finished_at: start + Duration::minutes(minutes + 1),
+        started_at: start + SignedDuration::from_mins(minutes),
+        finished_at: start + SignedDuration::from_mins(minutes + 1),
         passed,
         score,
         findings: serde_json::json!({ "automation_flags": [] }),
@@ -2740,8 +2757,8 @@ async fn selftest_runs_report_the_latest_per_path() {
     assert_eq!(
         started,
         [
-            start + Duration::minutes(60),
-            start + Duration::minutes(30),
+            start + SignedDuration::from_mins(60),
+            start + SignedDuration::from_mins(30),
             start
         ]
     );
@@ -2773,13 +2790,13 @@ async fn domain_breakers_are_upserted_and_listed_when_open() {
     // The fifth block opens it for thirty minutes.
     breaker.state = BreakerState::Open;
     breaker.block_count_1h = 5;
-    breaker.paused_until = Some(at + Duration::minutes(30));
-    breaker.updated_at = at + Duration::minutes(1);
+    breaker.paused_until = Some(at + SignedDuration::from_mins(30));
+    breaker.updated_at = at + SignedDuration::from_mins(1);
     breakers.upsert(&breaker).await.unwrap();
     let stored = breakers.get("example.org").await.unwrap().unwrap();
     assert_eq!(stored, breaker);
-    assert!(stored.is_open(at + Duration::minutes(29)));
-    assert!(!stored.is_open(at + Duration::minutes(30)));
+    assert!(stored.is_open(at + SignedDuration::from_mins(29)));
+    assert!(!stored.is_open(at + SignedDuration::from_mins(30)));
 
     breakers
         .upsert(&DomainBreaker::closed("example.net", at))
@@ -3046,7 +3063,7 @@ async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
             "gone",
             Some(HeldCookie {
                 value: "v1".to_owned(),
-                expires_at: Some(now() + Duration::days(1)),
+                expires_at: Some(now() + SignedDuration::from_hours(24)),
             }),
         ),
         change(
@@ -3097,13 +3114,13 @@ async fn the_changes_of_a_jar_live_and_die_with_its_cookies() {
     assert_eq!(cookies.changes(proxy.id, persona).await.unwrap(), []);
 }
 
-fn http_asset(host: &str, at: &str, stored_at: DateTime<Utc>) -> HttpAsset {
+fn http_asset(host: &str, at: &str, stored_at: Timestamp) -> HttpAsset {
     HttpAsset {
         url: format!("https://{host}/{at}"),
         host: host.to_owned(),
         etag: Some("\"1\"".to_owned()),
         last_modified: Some("Mon, 05 Oct 2026 08:00:00 GMT".to_owned()),
-        fresh_until: Some(stored_at + Duration::hours(1)),
+        fresh_until: Some(stored_at + SignedDuration::from_hours(1)),
         policy: "cache-control: max-age=3600".to_owned(),
         varied_by: Some("cookie=0f0f origin".to_owned()),
         stored_at,
@@ -3125,12 +3142,20 @@ async fn a_personas_assets_are_written_by_change_and_never_anothers() {
     db.store.personas().insert(&two).await.unwrap();
 
     let old = http_asset("www.example.org", "a.js?token=1", now());
-    let newer = http_asset("cdn.example.org", "b.js", now() + Duration::seconds(1));
+    let newer = http_asset(
+        "cdn.example.org",
+        "b.js",
+        now() + SignedDuration::from_secs(1),
+    );
     let bare = HttpAsset {
         etag: None,
         last_modified: None,
         varied_by: None,
-        ..http_asset("notexample.org", "c.js", now() + Duration::seconds(2))
+        ..http_asset(
+            "notexample.org",
+            "c.js",
+            now() + SignedDuration::from_secs(2),
+        )
     };
     let all = [old.clone(), newer.clone(), bare.clone()];
     assert!(assets.save(one.id, first.id, &all, &[]).await.unwrap());
@@ -3156,7 +3181,7 @@ async fn a_personas_assets_are_written_by_change_and_never_anothers() {
     // A change touches what it names and nothing else.
     let renewed = HttpAsset {
         etag: Some("\"2\"".to_owned()),
-        stored_at: now() + Duration::seconds(9),
+        stored_at: now() + SignedDuration::from_secs(9),
         ..old.clone()
     };
     let gone = [newer.url.clone(), "https://never.example/".to_owned()];
@@ -3223,7 +3248,7 @@ async fn a_personas_assets_keep_to_their_limits() {
     db.store.proxies().insert(&proxy).await.unwrap();
     let persona = common::persona(proxy.id);
     db.store.personas().insert(&persona).await.unwrap();
-    let at = |index: usize| now() + Duration::seconds(i64::try_from(index).unwrap());
+    let at = |index: usize| now() + SignedDuration::from_secs(i64::try_from(index).unwrap());
 
     let many: Vec<HttpAsset> = (0..MAX_ASSETS)
         .map(|index| http_asset("www.example.org", &index.to_string(), at(index)))
@@ -3403,8 +3428,8 @@ async fn cookie_jars_are_kept_per_proxy_in_order_and_die_with_it() {
     lasting.path = "/shop".to_owned();
     lasting.secure = false;
     lasting.same_site = Some(CookieSameSite::None);
-    lasting.expires_at = Some(now() + Duration::days(30));
-    lasting.created_at = now() - Duration::days(2);
+    lasting.expires_at = Some(now() + SignedDuration::from_hours(30 * 24));
+    lasting.created_at = now() - SignedDuration::from_hours(2 * 24);
     // The same name under another path and scope is another cookie.
     let mut scoped = http_cookie("example.org", "theme");
     scoped.same_site = Some(CookieSameSite::Strict);
@@ -3721,7 +3746,7 @@ async fn a_level_zero_attempt_names_its_exit_and_no_persona() {
             exit,
             render: Render::Http,
             started_at: at,
-            finished_at: at + Duration::milliseconds(120),
+            finished_at: at + SignedDuration::from_millis(120),
             status: Some(200),
             final_url: Some("https://example.org/".to_owned()),
             redirects: Vec::new(),
@@ -4027,7 +4052,7 @@ async fn the_proxies_a_site_met_as_a_person_are_known_after_their_personas() {
         .unwrap();
     states
         .modify(persona.id, "www.shop.example", |state| {
-            state.record_request(now(), now().date_naive());
+            state.record_request(now(), kage_core::persona::place::utc_day(now()));
         })
         .await
         .unwrap();
@@ -4119,7 +4144,7 @@ async fn a_released_exit_leaves_its_record_whoever_chose_it() {
     sqlx::query("INSERT INTO site_exits (site, proxy_id, chosen_at) VALUES ($1, $2, $3)")
         .bind("shop.example")
         .bind(exit.id.as_uuid())
-        .bind(now())
+        .bind(now().to_sqlx())
         .execute(db.store.pool())
         .await
         .unwrap();

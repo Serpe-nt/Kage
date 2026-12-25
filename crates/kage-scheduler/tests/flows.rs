@@ -527,7 +527,7 @@ async fn taken_up(
     lab: &Lab,
     first: &FetchReport,
     steps: &Value,
-    acted: Option<chrono::DateTime<chrono::Utc>>,
+    acted: Option<jiff::Timestamp>,
     earlier: Vec<Attempt>,
 ) -> FetchReport {
     let (_keep, stop) = tokio::sync::watch::channel(false);
@@ -629,7 +629,7 @@ async fn a_flow_that_acted_is_not_run_again_when_it_is_taken_up() {
     let done = &first.attempts[0];
     let (during, after) = (
         done.finished_at,
-        done.finished_at + chrono::Duration::seconds(5),
+        done.finished_at + jiff::SignedDuration::from_secs(5),
     );
     let attempt = |outcome, reason: Option<&str>, is_final| {
         vec![Attempt {
@@ -1572,7 +1572,7 @@ async fn a_flows_later_site_with_one_seat_waits_for_another_personas_visit_to_en
     // reader's page", on #57). Before the page was asked for is no later
     // than that moment, so the flow begins three seconds after it at the
     // earliest.
-    let asked_at = chrono::Utc::now();
+    let asked_at = jiff::Timestamp::now();
     let read = lab
         .pipeline
         .fetch(FetchOrder {
@@ -1603,7 +1603,7 @@ async fn a_flows_later_site_with_one_seat_waits_for_another_personas_visit_to_en
     // would begin as soon as the reader's page was read, well within that.
     let began = report.attempts[0].started_at;
     assert!(
-        began - asked_at >= chrono::Duration::seconds(3),
+        began - asked_at >= jiff::SignedDuration::from_secs(3),
         "the flow began {} after the reader's page was asked for ({} after it began)",
         began - asked_at,
         began - read_at
@@ -1615,7 +1615,7 @@ async fn a_flows_later_site_with_one_seat_waits_for_another_personas_visit_to_en
 async fn a_persona_that_cools_at_a_flows_later_site_does_not_run_the_flow() {
     let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
     let (cooling, other) = (lab.personas[0].id, lab.personas[1].id);
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     lab.backend
         .record_outcome(
             cooling,
@@ -2231,7 +2231,7 @@ async fn the_wait_after_a_cut_runs_its_whole_bound_from_the_cut() {
         })
     };
     flows_asked(&lab, 1).await;
-    let cut = chrono::Utc::now();
+    let cut = jiff::Timestamp::now();
     cancel.send_replace(true);
     let fetched = running.await.unwrap().unwrap();
     assert!(matches!(fetched, JobFetch::Stopped), "{fetched:?}");
@@ -2251,7 +2251,8 @@ async fn the_wait_after_a_cut_runs_its_whole_bound_from_the_cut() {
         .unwrap();
     let started = page.attempts[0].started_at - cut;
     assert!(
-        started >= chrono::Duration::seconds(27) && started <= chrono::Duration::seconds(32),
+        started >= jiff::SignedDuration::from_secs(27)
+            && started <= jiff::SignedDuration::from_secs(32),
         "{started:?}"
     );
     lab.shut_down().await;
@@ -2278,7 +2279,7 @@ async fn the_wait_after_a_cut_ends_when_the_sidecar_cannot_say() {
         })
     };
     flows_asked(&lab, 1).await;
-    let cut = chrono::Utc::now();
+    let cut = jiff::Timestamp::now();
     cancel.send_replace(true);
     let fetched = running.await.unwrap().unwrap();
     assert!(matches!(fetched, JobFetch::Stopped), "{fetched:?}");
@@ -2306,7 +2307,7 @@ async fn the_wait_after_a_cut_ends_when_the_sidecar_cannot_say() {
         .await
         .unwrap();
     assert_eq!(page.outcome, Outcome::Ok, "{:?}", page.reason);
-    assert!(page.attempts[0].started_at - cut < chrono::Duration::seconds(12));
+    assert!(page.attempts[0].started_at - cut < jiff::SignedDuration::from_secs(12));
     lab.shut_down().await;
 }
 

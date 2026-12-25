@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::config::{Config, MAX_CRAWL_DEPTH, MAX_CRAWL_SEEDS};
 use kage_core::domain::Level;
 use kage_core::ids::{PersonaId, RequestId};
@@ -896,7 +896,8 @@ pub(crate) struct CrawlItemView {
     /// How its scrolling ended, for a page read in a browser.
     pub(crate) scroll: Option<ScrollView>,
     /// When the site's sitemap says the page last changed.
-    pub(crate) lastmod: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) lastmod: Option<Timestamp>,
 }
 
 impl CrawlItemView {

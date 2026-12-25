@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil};
 use kage_core::config::EnginesConfig;
 use kage_core::domain::{
     Attempt, CoolingReason, DomainBreaker, Exit, FetchRecord, Persona, PersonaDomainState,
@@ -55,7 +55,7 @@ pub struct CacheHit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dispatched {
     /// When the persona had last asked the domain before.
-    pub before: Option<DateTime<Utc>>,
+    pub before: Option<Timestamp>,
     /// What the domain's breaker said when the request was to be its trial,
     /// asked again in the step that takes the trial: another server's
     /// request may have taken it since the facts were read (F451). `None`
@@ -88,7 +88,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
         persona: PersonaId,
         domain: &str,
         trial: Option<BreakerRules>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Dispatched, SchedulerError>;
 
     /// Counts a page of `domain` that a persona was led to and has read in an
@@ -101,7 +101,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         persona: PersonaId,
         domain: &str,
-        attempt: (AttemptId, DateTime<Utc>),
+        attempt: (AttemptId, Timestamp),
     ) -> Result<(), SchedulerError>;
 
     /// Takes back the request [`Self::dispatched`] counted at `at` for an
@@ -113,8 +113,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
-        before: Option<DateTime<Utc>>,
+        at: Timestamp,
+        before: Option<Timestamp>,
     ) -> Result<(), SchedulerError>;
 
     /// Records how an attempt of a persona on a domain ended, with the
@@ -125,7 +125,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
         domain: &str,
         outcome: Outcome,
         cooldown: Option<Duration>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError>;
 
     /// Counts a block on the domain's breaker.
@@ -133,14 +133,14 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         domain: &str,
         rules: &BreakerRules,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError>;
 
     /// Tells the domain's breaker that its trial succeeded.
     async fn breaker_success(
         &self,
         domain: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError>;
 
     /// Gives back the trial of the domain's half-open breaker that a
@@ -150,8 +150,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn breaker_release(
         &self,
         domain: &str,
-        began: DateTime<Utc>,
-        at: DateTime<Utc>,
+        began: Timestamp,
+        at: Timestamp,
     ) -> Result<(), SchedulerError>;
 
     /// Stores a request as it was accepted; one of a job only while the job is
@@ -170,7 +170,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// Since when the flow of a request may have acted, when it may have
     /// (F388): written by whoever let it, before it did.
-    async fn acted_at(&self, request: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError>;
+    async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError>;
 
     /// Stores a finished attempt.
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError>;
@@ -220,7 +220,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         site: &str,
         proxy: ProxyId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError>;
 
     /// Takes a site's plain exit back, when it still is `proxy`.
@@ -249,7 +249,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
         &self,
         site: &str,
         persona: PersonaId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError>;
 
     /// Takes a persona off as the scout of a site, when it still is: a
@@ -258,11 +258,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// The personas that asked a host of a site for a page after `since`
     /// and are not its scout.
-    async fn readers(
-        &self,
-        site: &str,
-        since: DateTime<Utc>,
-    ) -> Result<Vec<PersonaId>, SchedulerError>;
+    async fn readers(&self, site: &str, since: Timestamp)
+    -> Result<Vec<PersonaId>, SchedulerError>;
 
     /// The personas of the sessions opened for a host of a site that are
     /// open at `now`: none of them may become its scout while anybody else
@@ -271,7 +268,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn session_personas(
         &self,
         site: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<HeldPersona>, SchedulerError>;
 
     /// The entry of the response cache under a key that has not expired
@@ -279,7 +276,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn cached(
         &self,
         cache_key: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<CacheHit>, SchedulerError>;
 
     /// Puts a result into the response cache, in place of what its key
@@ -368,8 +365,8 @@ impl StoreBackend {
     async fn day_of(
         &self,
         persona: PersonaId,
-        at: DateTime<Utc>,
-    ) -> Result<NaiveDate, SchedulerError> {
+        at: Timestamp,
+    ) -> Result<civil::Date, SchedulerError> {
         let zone = self
             .store
             .personas()
@@ -489,8 +486,8 @@ impl Backend for StoreBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        at: DateTime<Utc>,
-        before: Option<DateTime<Utc>>,
+        at: Timestamp,
+        before: Option<Timestamp>,
     ) -> Result<(), SchedulerError> {
         let Some(known) = self.store.personas().get(persona).await? else {
             // Its counts went with it.
@@ -510,7 +507,7 @@ impl Backend for StoreBackend {
         &self,
         persona: PersonaId,
         domain: &str,
-        (attempt, at): (AttemptId, DateTime<Utc>),
+        (attempt, at): (AttemptId, Timestamp),
     ) -> Result<(), SchedulerError> {
         let day = self.day_of(persona, at).await?;
         self.store
@@ -525,7 +522,7 @@ impl Backend for StoreBackend {
         persona: PersonaId,
         domain: &str,
         trial: Option<BreakerRules>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Dispatched, SchedulerError> {
         let today = self.day_of(persona, at).await?;
         let states = self.store.persona_domain_state();
@@ -555,9 +552,9 @@ impl Backend for StoreBackend {
         domain: &str,
         outcome: Outcome,
         cooldown: Option<Duration>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
-        let cooldown = cooldown.and_then(|cooldown| chrono::Duration::from_std(cooldown).ok());
+        let cooldown = cooldown.and_then(|cooldown| jiff::SignedDuration::try_from(cooldown).ok());
         self.store
             .persona_domain_state()
             .settle(persona, domain, |state| {
@@ -571,7 +568,7 @@ impl Backend for StoreBackend {
         &self,
         domain: &str,
         rules: &BreakerRules,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError> {
         Ok(self
             .store
@@ -583,7 +580,7 @@ impl Backend for StoreBackend {
     async fn breaker_success(
         &self,
         domain: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BreakerChange, SchedulerError> {
         // A domain that never counted a block has no breaker to tell.
         Ok(self
@@ -597,8 +594,8 @@ impl Backend for StoreBackend {
     async fn breaker_release(
         &self,
         domain: &str,
-        began: DateTime<Utc>,
-        at: DateTime<Utc>,
+        began: Timestamp,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
         self.store
             .domain_breakers()
@@ -624,7 +621,7 @@ impl Backend for StoreBackend {
         Ok(self.store.requests().insert_answered(request).await?)
     }
 
-    async fn acted_at(&self, request: RequestId) -> Result<Option<DateTime<Utc>>, SchedulerError> {
+    async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
         Ok(self.store.requests().acted_at(request).await?)
     }
 
@@ -696,7 +693,7 @@ impl Backend for StoreBackend {
         &self,
         site: &str,
         proxy: ProxyId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
         Ok(self.store.site_exits().set(site, proxy, at).await?)
     }
@@ -728,7 +725,7 @@ impl Backend for StoreBackend {
         &self,
         site: &str,
         persona: PersonaId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), SchedulerError> {
         Ok(self.store.site_scouts().set(site, persona, at).await?)
     }
@@ -740,7 +737,7 @@ impl Backend for StoreBackend {
     async fn readers(
         &self,
         site: &str,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<PersonaId>, SchedulerError> {
         Ok(self.store.site_scouts().readers(site, since).await?)
     }
@@ -748,7 +745,7 @@ impl Backend for StoreBackend {
     async fn session_personas(
         &self,
         site: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<HeldPersona>, SchedulerError> {
         Ok(self.store.sessions().personas_for_site(site, now).await?)
     }
@@ -756,7 +753,7 @@ impl Backend for StoreBackend {
     async fn cached(
         &self,
         cache_key: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<CacheHit>, SchedulerError> {
         let Some(entry) = self.store.response_cache().get(cache_key, now).await? else {
             return Ok(None);

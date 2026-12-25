@@ -95,7 +95,7 @@ async fn worked(db: &TestDb) -> Lease {
     .execute(db.store.pool())
     .await
     .unwrap();
-    hold(&db.store, job, now() - chrono::Duration::hours(2)).await
+    hold(&db.store, job, now() - jiff::SignedDuration::from_hours(2)).await
 }
 
 /// So many writes that follow a site's answer, all at once.
@@ -124,7 +124,7 @@ async fn a_lock_on_one_table_leaves_connections_for_the_rest() {
 
     let writes = write(&store, 24);
     until_waiting(&mut watcher, SHARE).await;
-    let until = now() + chrono::Duration::minutes(1);
+    let until = now() + jiff::SignedDuration::from_mins(1);
     assert!(
         store
             .jobs()
@@ -204,7 +204,7 @@ async fn jobs_whose_items_are_locked_leave_connections_for_the_rest() {
     }
     until_waiting(&mut watcher, RECORDS).await;
 
-    let until = now() + chrono::Duration::minutes(1);
+    let until = now() + jiff::SignedDuration::from_mins(1);
     let mut renewals = JoinSet::new();
     for lease in leases.clone() {
         let store = store.clone();

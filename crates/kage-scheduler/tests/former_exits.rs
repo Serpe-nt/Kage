@@ -301,7 +301,7 @@ async fn an_exit_on_record_is_weighed_as_well() {
         .move_plain_exit(exit, common::persona(0, true).proxy_id);
     let at = world
         .backend
-        .set_site_exit("shop.example", exit, chrono::Utc::now());
+        .set_site_exit("shop.example", exit, jiff::Timestamp::now());
     at.await.unwrap();
     assert!(world.backend.met_exit("shop.example", exit).await.unwrap());
     let report = world.pipeline.fetch(get(Level::Plain, url)).await.unwrap();

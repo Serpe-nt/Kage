@@ -125,6 +125,14 @@ version's date is the day, in UTC, its tag was made.
   else, no longer with every PDF. A page's styles for print see the paper's
   width.
 
+- **Times are written with the digits they need (D65).** A time in an answer,
+  a webhook or an extracted page that ended in zeros after the point loses
+  them: `…:45.1Z` where it was `…:45.100Z`. So the number of digits after the
+  point varies, from none to nine. All are RFC 3339: read a time with a parser
+  of dates, and never compare or sort it as text. The last
+  moment Kage can say is 9999-12-30T22:00:00Z, and a year before 0 has six
+  digits (`-004713-11-25T00:00:00Z`).
+
 ### Added
 
 - **The log warns when a sidecar runs another browser major than
@@ -355,7 +363,16 @@ version's date is the day, in UTC, its tag was made.
   standard error before, and `RUST_BACKTRACE` adds no backtrace to it now.
   What a panic ends is as it was.
 
+- **`jiff` carries every timestamp, in place of `chrono` (D65, ADR 0028).**
+  `chrono` and `chrono-tz` are unmaintained. The time zones stay compiled in
+  and do not depend on the image or the host.
+
 ### Fixed
+
+- **Personas in western and central Canada keep the right hours (F495).** The
+  time zones were those of 2025. Canada has kept summer time there since
+  November 2026, so such a persona woke, slept and began its day an hour off.
+  Morocco, Cuba and Moldova are up to date with it too.
 
 - **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**
   Every one of them was asked for in the same way. A module and an element

@@ -30,7 +30,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, LOCATION, RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::FlowAction;
 use kage_core::config::EnginesConfig;
 use kage_core::domain::{Level, Persona, Scope, SessionId};
@@ -314,14 +314,11 @@ async fn begin(
 
 /// When a session reads no more at the latest, as an advisory counts it:
 /// `sessions.max_lifetime` after it was opened.
-pub(crate) fn session_end(state: &ApiState, pinned: &Pinned, now: DateTime<Utc>) -> Horizon {
-    let lifetime = chrono::Duration::from_std(state.config().sessions.max_lifetime.get())
-        .unwrap_or(chrono::Duration::MAX);
-    let last = pinned
-        .session
-        .created_at
-        .checked_add_signed(lifetime)
-        .unwrap_or(DateTime::<Utc>::MAX_UTC);
+pub(crate) fn session_end(state: &ApiState, pinned: &Pinned, now: Timestamp) -> Horizon {
+    let last = kage_core::duration::after(
+        pinned.session.created_at,
+        state.config().sessions.max_lifetime.get(),
+    );
     Horizon::session(now, last, &pinned.persona.timezone)
 }
 

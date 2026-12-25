@@ -4,7 +4,7 @@
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code, unreachable_pub)]
 
-use chrono::{SubsecRound, Utc};
+use jiff::Timestamp;
 use kage_core::config::DatabaseConfig;
 use kage_core::domain::{
     ClaimedOs, Engine, Persona, PersonaState, Proxy, ProxyProviderKind, ProxyScheme, ProxyState,
@@ -72,8 +72,9 @@ impl TestDb {
             failing_since: None,
             replacement: None,
             last_health: None,
-            created_at: Utc::now().trunc_subsecs(6),
-            retired_at: (state == ProxyState::Retired).then(|| Utc::now().trunc_subsecs(6)),
+            created_at: kage_core::duration::whole_micros(Timestamp::now()),
+            retired_at: (state == ProxyState::Retired)
+                .then(|| kage_core::duration::whole_micros(Timestamp::now())),
         };
         self.store.proxies().insert(&proxy).await.unwrap();
     }
@@ -111,7 +112,7 @@ impl TestDb {
             cooling_reason: None,
             warmup_visits: 0,
             warmed_at: None,
-            created_at: Utc::now().trunc_subsecs(6),
+            created_at: kage_core::duration::whole_micros(Timestamp::now()),
             retired_at: None,
             retire_reason: None,
             profile_archived_at: None,
@@ -128,7 +129,7 @@ impl TestDb {
             .personas()
             .modify(persona, |persona| {
                 persona.state = PersonaState::Retired;
-                persona.retired_at = Some(Utc::now().trunc_subsecs(6));
+                persona.retired_at = Some(kage_core::duration::whole_micros(Timestamp::now()));
             })
             .await
             .unwrap();

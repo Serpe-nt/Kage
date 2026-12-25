@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::probe::{GeoLookup, parse_geo, parse_ip};
 
@@ -46,7 +46,7 @@ pub enum HostIpError {
 pub struct HostIp {
     client: wreq::Client,
     url: String,
-    current: RwLock<Option<(IpAddr, DateTime<Utc>)>>,
+    current: RwLock<Option<(IpAddr, Timestamp)>>,
 }
 
 impl std::fmt::Debug for HostIp {
@@ -88,7 +88,7 @@ impl HostIp {
     /// # Errors
     ///
     /// Fails when the HTTP client cannot be built.
-    pub fn fixed(ip: IpAddr, at: DateTime<Utc>) -> Result<Self, HostIpError> {
+    pub fn fixed(ip: IpAddr, at: Timestamp) -> Result<Self, HostIpError> {
         let host = Self::new("http://127.0.0.1:9/", Duration::from_secs(1))?;
         *host.current.write().unwrap_or_else(PoisonError::into_inner) = Some((ip, at));
         Ok(host)
@@ -100,11 +100,11 @@ impl HostIp {
     }
 
     /// When the address was last read.
-    pub fn learned_at(&self) -> Option<DateTime<Utc>> {
+    pub fn learned_at(&self) -> Option<Timestamp> {
         self.read().map(|(_, at)| at)
     }
 
-    fn read(&self) -> Option<(IpAddr, DateTime<Utc>)> {
+    fn read(&self) -> Option<(IpAddr, Timestamp)> {
         *self.current.read().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -115,7 +115,7 @@ impl HostIp {
     ///
     /// Fails when the echo cannot be read; [`HostIp::current`] is unchanged
     /// then.
-    pub async fn refresh(&self, now: DateTime<Utc>) -> Result<IpAddr, HostIpError> {
+    pub async fn refresh(&self, now: Timestamp) -> Result<IpAddr, HostIpError> {
         let body = self
             .read_text(&self.url)
             .await?
@@ -191,7 +191,7 @@ mod tests {
         let host = HostIp::fixed("192.0.2.77".parse().unwrap(), noon()).unwrap();
 
         let error = host
-            .refresh(noon() + chrono::Duration::hours(1))
+            .refresh(noon() + jiff::SignedDuration::from_hours(1))
             .await
             .unwrap_err();
 

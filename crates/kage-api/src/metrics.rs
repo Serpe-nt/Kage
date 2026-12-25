@@ -377,12 +377,12 @@ impl Drop for InFlight {
 /// of its last confirmation, and the metrics listener serves it all the
 /// while: its age tells an operator, before the server stops by itself,
 /// that it cannot confirm the lock (QA round four lock-03).
-pub fn server_lock(held: bool, at: chrono::DateTime<chrono::Utc>) {
+pub fn server_lock(held: bool, at: jiff::Timestamp) {
     metrics::gauge!("kage_server_lock_held").set(if held { 1.0 } else { 0.0 });
     if held {
         // Milliseconds are what a timestamp of the text format needs.
         #[allow(clippy::cast_precision_loss)]
-        let seconds = at.timestamp_millis() as f64 / 1000.0;
+        let seconds = at.as_millisecond() as f64 / 1000.0;
         metrics::gauge!("kage_server_lock_confirmed_timestamp_seconds").set(seconds);
     }
 }
@@ -521,7 +521,7 @@ mod tests {
     fn the_server_lock_says_whether_it_is_held_and_since_when() {
         // QA round three lock-02: no series said a lock was lost.
         let (recorder, handle) = local().unwrap();
-        let first = chrono::DateTime::from_timestamp(1_800_000_000, 500_000_000).unwrap();
+        let first = jiff::Timestamp::new(1_800_000_000, 500_000_000).unwrap();
         metrics::with_local_recorder(&recorder, || server_lock(true, first));
         let text = handle.render();
         assert!(text.contains("kage_server_lock_held 1"), "{text}");
@@ -531,7 +531,7 @@ mod tests {
         );
         // A look that did not find it: held is 0, and the last moment it
         // was seen held stays.
-        let later = first + chrono::TimeDelta::seconds(15);
+        let later = first + jiff::SignedDuration::from_secs(15);
         metrics::with_local_recorder(&recorder, || server_lock(false, later));
         let text = handle.render();
         assert!(text.contains("kage_server_lock_held 0"), "{text}");

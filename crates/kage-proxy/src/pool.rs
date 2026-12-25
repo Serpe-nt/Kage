@@ -38,7 +38,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use jiff::Timestamp;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
 use kage_core::config::{Config, ResolvedProvider};
 // `ProxyEndpoint` lives in kage-core so that the http path can take one
@@ -49,6 +49,7 @@ use kage_core::domain::{
     SubjectKind,
 };
 use kage_core::ids::{HealthEventId, ProxyId};
+use kage_core::persona::place::{next_local_midnight, utc_day, utc_midnight};
 use kage_core::seed::Seed;
 use kage_store::{Store, StoreError};
 use serde_json::json;
@@ -74,18 +75,18 @@ pub use self::unlisted::{ListRead, Unlisted};
 
 /// A replacement whose request left no trace at the provider is given up
 /// after this long, and its place in the budget freed.
-const UNTRACED_REPLACEMENT_GRACE: chrono::Duration = chrono::Duration::minutes(5);
+const UNTRACED_REPLACEMENT_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
 
 /// A replacement still pending at the provider after this long raises an
 /// alert. It is not given up: the provider may still finish it.
-const SLOW_REPLACEMENT: chrono::Duration = chrono::Duration::hours(1);
+const SLOW_REPLACEMENT: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// A replacement in flight is asked about at most this often.
-const REPLACEMENT_POLL: chrono::Duration = chrono::Duration::seconds(15);
+const REPLACEMENT_POLL: jiff::SignedDuration = jiff::SignedDuration::from_secs(15);
 
 /// How far back the provider's log of replaced proxies is read when a proxy
 /// is missing from its list.
-const REPLACED_LOOKBACK: chrono::Duration = chrono::Duration::days(31);
+const REPLACED_LOOKBACK: jiff::SignedDuration = jiff::SignedDuration::from_hours(31 * 24);
 
 /// The outage guard and the capacity alert only apply to pools of at least
 /// this many proxies: in a smaller pool a single proxy is already a large
@@ -244,7 +245,7 @@ pub struct PoolSummary {
     /// The budget of one window.
     pub replacements_per_month: u32,
     /// Where the current budget window began.
-    pub budget_window_start: DateTime<Utc>,
+    pub budget_window_start: Timestamp,
     /// What the window is: the provider's subscription term, or the UTC
     /// calendar month when the account reports none.
     pub budget_window: BudgetWindow,
@@ -324,13 +325,13 @@ struct Memory {
     /// Alerts that were raised and whose cause still stands.
     standing: HashSet<(AlertKind, Option<ProxyId>)>,
     /// When real traffic last went through each proxy.
-    traffic: HashMap<ProxyId, DateTime<Utc>>,
+    traffic: HashMap<ProxyId, Timestamp>,
     /// When real traffic last failed at each proxy.
-    traffic_failed: HashMap<ProxyId, DateTime<Utc>>,
+    traffic_failed: HashMap<ProxyId, Timestamp>,
     /// When each replacement in flight was last asked about.
-    polled: HashMap<ProxyId, DateTime<Utc>>,
+    polled: HashMap<ProxyId, Timestamp>,
     /// The budget window the budget alert was last raised for.
-    budget_alert: Option<DateTime<Utc>>,
+    budget_alert: Option<Timestamp>,
     /// The account problems last alerted on.
     account_problems: Vec<String>,
     /// The accepted automatic replacement settings last noted as on.
@@ -494,12 +495,12 @@ impl Pool {
         Seed::derive(label, &all).rng().unit()
     }
 
-    fn backoff_jitter(&self, proxy: ProxyId, at: DateTime<Utc>) -> f64 {
+    fn backoff_jitter(&self, proxy: ProxyId, at: Timestamp) -> f64 {
         self.unit(
             "proxy-backoff",
             &[
                 proxy.as_uuid().as_bytes(),
-                &at.timestamp_millis().to_le_bytes(),
+                &at.as_millisecond().to_le_bytes(),
             ],
         )
     }
@@ -609,7 +610,7 @@ impl Pool {
     /// the budget follows the term the account last reported (spec §7.2);
     /// before the account was read, or for a provider without terms, it is
     /// the UTC calendar month.
-    pub fn budget_window(&self, now: DateTime<Utc>) -> (DateTime<Utc>, BudgetWindow) {
+    pub fn budget_window(&self, now: Timestamp) -> (Timestamp, BudgetWindow) {
         let term = self
             .memory()
             .account
@@ -626,7 +627,7 @@ impl Pool {
 
     /// When the window of [`Pool::budget_window`] ends: the end of the
     /// provider's term, or the start of the next UTC month.
-    pub fn budget_window_end(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn budget_window_end(&self, now: Timestamp) -> Timestamp {
         let (start, kind) = self.budget_window(now);
         let term = self
             .memory()
@@ -637,14 +638,7 @@ impl Pool {
             return start + (to - from);
         }
         // The first day of the month after the one `start` is in.
-        let (year, month) = if start.month() == 12 {
-            (start.year() + 1, 1)
-        } else {
-            (start.year(), start.month() + 1)
-        };
-        Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0)
-            .single()
-            .unwrap_or(start + chrono::Duration::days(31))
+        next_local_midnight(utc_midnight(utc_day(start).last_of_month()), "UTC")
     }
 
     /// The bytes the provider counted for the whole account from `since`
@@ -654,10 +648,7 @@ impl Pool {
     /// # Errors
     ///
     /// Fails when the provider cannot be asked.
-    pub async fn provider_traffic_since(
-        &self,
-        since: DateTime<Utc>,
-    ) -> Result<Option<u64>, PoolError> {
+    pub async fn provider_traffic_since(&self, since: Timestamp) -> Result<Option<u64>, PoolError> {
         let Some(provider) = &self.provider else {
             return Ok(None);
         };
@@ -696,13 +687,13 @@ impl Pool {
 
     /// When real traffic last failed at a proxy, as reported with
     /// [`Pool::report_traffic_failed`].
-    pub fn last_traffic_failure(&self, proxy: ProxyId) -> Option<DateTime<Utc>> {
+    pub fn last_traffic_failure(&self, proxy: ProxyId) -> Option<Timestamp> {
         self.memory().traffic_failed.get(&proxy).copied()
     }
 
     /// When real traffic last succeeded through a proxy, as reported with
     /// [`Pool::report_traffic_ok`].
-    pub fn last_traffic(&self, proxy: ProxyId) -> Option<DateTime<Utc>> {
+    pub fn last_traffic(&self, proxy: ProxyId) -> Option<Timestamp> {
         self.memory().traffic.get(&proxy).copied()
     }
 
@@ -1413,7 +1404,7 @@ impl Pool {
         &self,
         kind: ProxyProviderKind,
         item: &ProviderProxy,
-        now: DateTime<Utc>,
+        now: Timestamp,
         report: &mut ReconcileReport,
     ) -> Result<(), PoolError> {
         let id = ProxyId::new();
@@ -1593,7 +1584,7 @@ impl Pool {
     async fn retire(
         &self,
         proxy: &Proxy,
-        now: DateTime<Utc>,
+        now: Timestamp,
         reason: &str,
         report: &mut ReconcileReport,
     ) -> Result<(), PoolError> {
@@ -1890,7 +1881,7 @@ impl Pool {
         reason: ReplaceReason,
         used: u32,
         budget: u32,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         // Once per budget window, however many proxies wait.
         let (window, kind) = self.budget_window(now);
@@ -1927,7 +1918,7 @@ impl Pool {
     }
 
     /// A replacement did not happen: back to `backoff`, slot freed, alert.
-    async fn give_up(&self, proxy: &Proxy, why: &str, now: DateTime<Utc>) -> Result<(), PoolError> {
+    async fn give_up(&self, proxy: &Proxy, why: &str, now: Timestamp) -> Result<(), PoolError> {
         let jitter = self.backoff_jitter(proxy.id, now);
         let rules = self.rules;
         self.store
@@ -1961,7 +1952,7 @@ impl Pool {
     async fn follow_replacement(
         &self,
         proxy: &Proxy,
-        now: DateTime<Utc>,
+        now: Timestamp,
         report: &mut TickReport,
     ) -> Result<(), PoolError> {
         let provider = self.provider()?;
@@ -1977,13 +1968,13 @@ impl Pool {
             if memory
                 .polled
                 .get(&proxy.id)
-                .is_some_and(|last| now.signed_duration_since(*last) < REPLACEMENT_POLL)
+                .is_some_and(|last| now.duration_since(*last) < REPLACEMENT_POLL)
             {
                 return Ok(());
             }
             memory.polled.insert(proxy.id, now);
         }
-        let age = now.signed_duration_since(replacement.requested_at);
+        let age = now.duration_since(replacement.requested_at);
 
         let state = match &replacement.ticket {
             Some(ticket) => match provider
@@ -1999,7 +1990,7 @@ impl Pool {
             // The request's outcome was unknown, or the process stopped
             // before the ticket was stored: the provider's log tells.
             None => match provider
-                .replaced(replacement.requested_at - chrono::Duration::minutes(1))
+                .replaced(replacement.requested_at - jiff::SignedDuration::from_mins(1))
                 .await
             {
                 Ok(replaced) if replaced.iter().any(|entry| replaced_this(entry, proxy)) => {
@@ -2403,14 +2394,14 @@ fn replaced_this(entry: &ReplacedProxy, proxy: &Proxy) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use jiff::SignedDuration;
     use kage_core::domain::ProxyState;
 
     use super::{outage_suspected, register_metrics, states_of};
     use crate::machine::{self, ExitObservation, PoolRules, ProbeReport};
     use crate::test_support::{noon, proxy};
 
-    fn failed(at: chrono::DateTime<chrono::Utc>) -> ProbeReport {
+    fn failed(at: jiff::Timestamp) -> ProbeReport {
         ProbeReport {
             at,
             exit: Err(kage_core::domain::HealthFailure::Unreachable),
@@ -2419,7 +2410,7 @@ mod tests {
         }
     }
 
-    fn passed(at: chrono::DateTime<chrono::Utc>) -> ProbeReport {
+    fn passed(at: jiff::Timestamp) -> ProbeReport {
         ProbeReport {
             at,
             exit: Ok(ExitObservation {
@@ -2455,7 +2446,7 @@ mod tests {
         // Every proxy fails three probes: all in backoff.
         let mut now = noon();
         for _ in 0..3 {
-            now += Duration::minutes(5);
+            now += SignedDuration::from_mins(5);
             for member in &mut pool {
                 machine::apply_probe(member, &failed(now), false, 0.5, &rules);
             }
@@ -2505,7 +2496,7 @@ mod tests {
         assert!(!outage_suspected(&pool));
         let mut now = noon();
         for _ in 0..4 {
-            now += Duration::minutes(5);
+            now += SignedDuration::from_mins(5);
             for member in &mut pool {
                 machine::apply_probe(member, &failed(now), true, 0.5, &rules);
             }
@@ -2526,7 +2517,7 @@ mod tests {
 
         // Two come back: three of five still fail, the guard holds, and
         // the two that answered carry again.
-        now += Duration::minutes(1);
+        now += SignedDuration::from_mins(1);
         for member in &mut pool[..2] {
             machine::apply_probe(member, &passed(now), false, 0.5, &rules);
         }
@@ -2553,7 +2544,7 @@ mod tests {
             machine::apply_probe(member, &passed(noon()), false, 0.5, &rules);
             machine::apply_probe(
                 member,
-                &failed(noon() + Duration::minutes(5)),
+                &failed(noon() + SignedDuration::from_mins(5)),
                 false,
                 0.5,
                 &rules,

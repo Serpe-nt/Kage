@@ -17,7 +17,7 @@ mod session;
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use access::{ApiKey, AuditActor, AuditEvent, AuditOutcome, KeyLimits, Scope};
@@ -46,8 +46,8 @@ use crate::macros::string_enum;
 
 /// Whether `stored` is `at` as a store gives it back, which keeps whole
 /// microseconds.
-pub(crate) fn same_moment(stored: DateTime<Utc>, at: DateTime<Utc>) -> bool {
-    stored.signed_duration_since(at).num_microseconds() == Some(0)
+pub(crate) fn same_moment(stored: Timestamp, at: Timestamp) -> bool {
+    stored.duration_since(at).as_micros() == 0
 }
 
 string_enum! {

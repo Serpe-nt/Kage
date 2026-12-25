@@ -9,9 +9,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use ego_tree::iter::Edge;
 use kage_crawl::html::{Document, MAX_ADDRESS, cut_to, text_of};
+use kage_crawl::written::{self, Written};
 use scraper::ElementRef;
 use serde_json::Value;
 
@@ -113,25 +113,11 @@ pub fn normalize_time(written: &str) -> Option<String> {
     if written.is_empty() || written.len() > 64 {
         return None;
     }
-    let spaced = written.replacen(' ', "T", 1);
-    let zoned = DateTime::parse_from_rfc3339(&spaced)
-        .or_else(|_| DateTime::parse_from_str(&spaced, "%Y-%m-%dT%H:%M:%S%.f%z"))
-        .or_else(|_| DateTime::parse_from_str(&spaced, "%Y-%m-%dT%H:%M%z"))
-        .or_else(|_| DateTime::parse_from_str(&spaced, "%Y-%m-%dT%H:%M%:z"));
-    if let Ok(time) = zoned {
-        return Some(
-            time.with_timezone(&Utc)
-                .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        );
-    }
-    let naive = NaiveDateTime::parse_from_str(&spaced, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| NaiveDateTime::parse_from_str(&spaced, "%Y-%m-%dT%H:%M"));
-    if let Ok(time) = naive {
-        return Some(time.format("%Y-%m-%dT%H:%M:%S%.f").to_string());
-    }
-    NaiveDate::parse_from_str(written, "%Y-%m-%d")
-        .ok()
-        .map(|date| date.format("%Y-%m-%d").to_string())
+    Some(match written::read(written)? {
+        Written::Date(date) => date.to_string(),
+        Written::Local(time) => time.to_string(),
+        Written::Moment(moment) => moment.to_string(),
+    })
 }
 
 /// The first time under `key` that a JSON-LD value of the page says of
@@ -496,7 +482,7 @@ mod tests {
             ("2026-03-12T06:30:00+00:00", "2026-03-12T06:30:00Z"),
             ("2026-03-12T07:30:00+01:00", "2026-03-12T06:30:00Z"),
             ("2026-03-12T06:30:00Z", "2026-03-12T06:30:00Z"),
-            ("2026-03-12T06:30:00.250Z", "2026-03-12T06:30:00.250Z"),
+            ("2026-03-12T06:30:00.250Z", "2026-03-12T06:30:00.25Z"),
             ("2026-03-12T08:30:00+0200", "2026-03-12T06:30:00Z"),
             ("2026-03-12 06:30:00+00:00", "2026-03-12T06:30:00Z"),
             ("2026-03-12T06:30+00:00", "2026-03-12T06:30:00Z"),

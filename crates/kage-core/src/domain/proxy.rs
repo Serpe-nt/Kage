@@ -2,7 +2,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::CountryCode;
@@ -189,7 +189,7 @@ pub struct GeoRecord {
     /// The address that was looked up.
     pub ip: IpAddr,
     /// When the lookup ran.
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: Timestamp,
 }
 
 impl GeoRecord {
@@ -224,7 +224,7 @@ impl GeoRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProxyHealth {
     /// When the last probe ran.
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: Timestamp,
     /// Whether an echo endpoint answered through the proxy.
     pub reachable: bool,
     /// Why the last probe failed.
@@ -275,7 +275,7 @@ pub struct ProxyHealth {
     pub usage_type: Option<String>,
     /// When the reputation was last looked up.
     #[serde(default)]
-    pub reputation_checked_at: Option<DateTime<Utc>>,
+    pub reputation_checked_at: Option<Timestamp>,
     /// Reputation lookups in a row at or above the bad score.
     #[serde(default)]
     pub reputation_bad_lookups: u32,
@@ -283,7 +283,7 @@ pub struct ProxyHealth {
 
 impl ProxyHealth {
     /// A record with nothing known but the time and reachability.
-    pub fn new(checked_at: DateTime<Utc>, reachable: bool) -> Self {
+    pub fn new(checked_at: Timestamp, reachable: bool) -> Self {
         Self {
             checked_at,
             reachable,
@@ -311,7 +311,7 @@ impl ProxyHealth {
 pub struct ProxyReplacement {
     /// When Kage asked. Replacements are counted against the monthly budget
     /// by this time.
-    pub requested_at: DateTime<Utc>,
+    pub requested_at: Timestamp,
     /// Why.
     pub reason: ReplaceReason,
     /// The provider's handle for the request, once it accepted it.
@@ -359,17 +359,17 @@ pub struct Proxy {
     /// Backoff cycles in a row without a passing check in between.
     pub backoff_count: u32,
     /// End of the current backoff, when in [`ProxyState::Backoff`].
-    pub backoff_until: Option<DateTime<Utc>>,
+    pub backoff_until: Option<Timestamp>,
     /// When the current run of failed checks began.
-    pub failing_since: Option<DateTime<Utc>>,
+    pub failing_since: Option<Timestamp>,
     /// The replacement requested for this proxy, if any.
     pub replacement: Option<ProxyReplacement>,
     /// What the health checks last found.
     pub last_health: Option<ProxyHealth>,
     /// When the record was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the proxy was retired.
-    pub retired_at: Option<DateTime<Utc>>,
+    pub retired_at: Option<Timestamp>,
 }
 
 impl Proxy {
@@ -458,7 +458,7 @@ impl Proxy {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{
         Declaration, GeoRecord, HealthFailure, Proxy, ProxyHealth, ProxyProviderKind, ProxyScheme,
@@ -478,7 +478,7 @@ mod tests {
             timezone: Some("Europe/Vienna".to_owned()),
             loc: Some("48.2085,16.3721".to_owned()),
             ip: "203.0.113.9".parse().unwrap(),
-            checked_at: Utc::now(),
+            checked_at: Timestamp::now(),
         }
     }
 
@@ -504,7 +504,7 @@ mod tests {
             failing_since: None,
             replacement: None,
             last_health: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             retired_at: None,
         }
     }
@@ -582,9 +582,9 @@ mod tests {
             geo_mismatches: 2,
             reputation_score: Some(3),
             usage_type: Some("Fixed Line ISP".to_owned()),
-            reputation_checked_at: Some(Utc::now()),
+            reputation_checked_at: Some(Timestamp::now()),
             reputation_bad_lookups: 1,
-            ..ProxyHealth::new(Utc::now(), true)
+            ..ProxyHealth::new(Timestamp::now(), true)
         };
         let json = serde_json::to_string(&full).unwrap();
         assert_eq!(serde_json::from_str::<ProxyHealth>(&json).unwrap(), full);
@@ -595,12 +595,12 @@ mod tests {
         let mut proxy = proxy();
         assert!(!proxy.has_answered());
         // Failed probes and a reputation lookup leave no exit address.
-        proxy.last_health = Some(ProxyHealth::new(Utc::now(), false));
+        proxy.last_health = Some(ProxyHealth::new(Timestamp::now(), false));
         assert!(!proxy.has_answered());
 
         proxy.last_health = Some(ProxyHealth {
             exit_ip: Some("203.0.113.9".parse().unwrap()),
-            ..ProxyHealth::new(Utc::now(), false)
+            ..ProxyHealth::new(Timestamp::now(), false)
         });
         assert!(proxy.has_answered());
 
@@ -618,12 +618,12 @@ mod tests {
         assert!(proxy.observed_geo().is_none());
 
         // A probe without a geo lookup changes nothing.
-        proxy.last_health = Some(ProxyHealth::new(Utc::now(), true));
+        proxy.last_health = Some(ProxyHealth::new(Timestamp::now(), true));
         assert_eq!(proxy.effective_country().unwrap().as_str(), "DE");
 
         proxy.last_health = Some(ProxyHealth {
             geo: Some(geo("AT")),
-            ..ProxyHealth::new(Utc::now(), true)
+            ..ProxyHealth::new(Timestamp::now(), true)
         });
         assert_eq!(proxy.effective_country().unwrap().as_str(), "AT");
         assert_eq!(
@@ -649,7 +649,7 @@ mod tests {
         let mut webshare = proxy();
         webshare.last_health = Some(ProxyHealth {
             geo: Some(geo("AT")),
-            ..ProxyHealth::new(Utc::now(), true)
+            ..ProxyHealth::new(Timestamp::now(), true)
         });
         assert_eq!(webshare.declaration(), None);
         assert_eq!(webshare.effective_country().unwrap().as_str(), "AT");
@@ -696,7 +696,7 @@ mod tests {
         assert!(!shared.exit_shared());
         shared.last_health = Some(ProxyHealth {
             exit_shared_with: Some(ProxyId::new()),
-            ..ProxyHealth::new(Utc::now(), true)
+            ..ProxyHealth::new(Timestamp::now(), true)
         });
         assert!(shared.exit_shared());
         assert!(!shared.carries_persona());
@@ -715,7 +715,7 @@ mod tests {
         for (flag, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
             proxy.last_health = Some(ProxyHealth {
                 leak_detected: flag,
-                ..ProxyHealth::new(Utc::now(), true)
+                ..ProxyHealth::new(Timestamp::now(), true)
             });
             assert_eq!(proxy.leak_detected(), expected, "{flag:?}");
         }
@@ -725,7 +725,7 @@ mod tests {
     fn geo_records_compare_by_place_not_by_time() {
         let first = geo("AT");
         let mut later = first.clone();
-        later.checked_at += chrono::Duration::hours(24);
+        later.checked_at += jiff::SignedDuration::from_hours(24);
         assert!(first.same_location(&later));
 
         let mut moved = first.clone();

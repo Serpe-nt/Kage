@@ -1,6 +1,6 @@
 //! Jobs, job items and the crawl frontier (spec §13, §16.6, §18).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::ids::{ApiKeyId, FrontierId, JobId, JobItemId, RequestId, WebhookDeliveryId};
 use crate::macros::string_enum;
@@ -78,7 +78,7 @@ pub struct Job {
     /// same key with another request is a mistake, not a repeat.
     pub idempotency_hash: Option<[u8; 32]>,
     /// Until when the idempotency key names this job.
-    pub idempotency_until: Option<DateTime<Utc>>,
+    pub idempotency_until: Option<Timestamp>,
     /// Where the job came from.
     pub origin: JobOrigin,
     /// Where to deliver webhook events.
@@ -103,17 +103,17 @@ pub struct Job {
     pub error: Option<String>,
     /// When the job stops waiting: the items left then fail with what they
     /// were waiting for.
-    pub deadline: Option<DateTime<Utc>>,
+    pub deadline: Option<Timestamp>,
     /// While the job is paused: when its waiting items may be tried again.
-    pub paused_until: Option<DateTime<Utc>>,
+    pub paused_until: Option<Timestamp>,
     /// While the job is paused: what its items wait for.
     pub paused_reason: Option<String>,
     /// When the job was accepted.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When work started.
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// When the job reached a terminal state.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
 }
 
 impl Job {
@@ -205,15 +205,15 @@ pub struct JobItem {
     pub error: Option<String>,
     /// Not to be taken up before this moment: what it waits for is not
     /// over (a paused site, its visitor's break).
-    pub not_before: Option<DateTime<Utc>>,
+    pub not_before: Option<Timestamp>,
     /// How often a worker took it up.
     pub claims: u32,
     /// When the item was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When a worker claimed it.
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// When it finished.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
 }
 
 string_enum! {
@@ -270,11 +270,11 @@ pub struct WebhookDelivery {
     /// Attempts made.
     pub attempts: u32,
     /// When the next attempt is due, while pending.
-    pub next_attempt_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Option<Timestamp>,
     /// When the event happened.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the delivery reached a terminal state.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
 }
 
 /// One attempt at delivering an event: a line of the delivery log.
@@ -285,7 +285,7 @@ pub struct WebhookAttempt {
     /// 1 for the first attempt.
     pub n: u32,
     /// When it was made.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// How long it took, in milliseconds.
     pub duration_ms: u32,
     /// The status the receiver answered with, when it answered.
@@ -380,18 +380,18 @@ pub struct FrontierEntry {
     /// many of the 64 bits of their fingerprints the two differ.
     pub near_duplicate_of: Option<(u64, u32)>,
     /// What a sitemap says about when the page changed.
-    pub lastmod: Option<DateTime<Utc>>,
+    pub lastmod: Option<Timestamp>,
     /// The job item that carries its page.
     pub item_id: Option<JobItemId>,
     /// When the URL was discovered.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When it was fetched.
-    pub fetched_at: Option<DateTime<Utc>>,
+    pub fetched_at: Option<Timestamp>,
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{
         DeliveryState, FrontierSource, FrontierState, Job, JobItemState, JobKind, JobOrigin,
@@ -501,7 +501,7 @@ mod tests {
             deadline: None,
             paused_until: None,
             paused_reason: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             started_at: None,
             finished_at: None,
         }

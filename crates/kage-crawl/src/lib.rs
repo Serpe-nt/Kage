@@ -11,6 +11,7 @@
 //! - [`scope`]: which addresses a crawl reads.
 //! - [`site`]: what a site is.
 //! - [`sitemap`]: the list of its pages a site publishes.
+//! - [`written`]: times as pages and sitemaps write them.
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +21,7 @@ pub mod scope;
 pub mod simhash;
 pub mod site;
 pub mod sitemap;
+pub mod written;
 
 /// Name of this crate as recorded in its manifest.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

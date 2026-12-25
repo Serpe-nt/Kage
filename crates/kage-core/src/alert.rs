@@ -8,7 +8,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -206,7 +206,7 @@ pub struct Alert {
     #[serde(default)]
     pub subject_kind: Option<SubjectKind>,
     /// When it was raised.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl Alert {
@@ -224,7 +224,7 @@ impl Alert {
             details,
             subject: None,
             subject_kind: None,
-            at: Utc::now(),
+            at: Timestamp::now(),
         }
     }
 
@@ -245,7 +245,7 @@ impl Alert {
 
     /// Stamps the alert with a given time instead of the current one.
     #[must_use]
-    pub fn at(mut self, at: DateTime<Utc>) -> Self {
+    pub fn at(mut self, at: Timestamp) -> Self {
         self.at = at;
         self
     }
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn an_alert_can_name_its_subject_and_its_time() {
         let proxy = ProxyId::new();
-        let at = chrono::Utc::now() - chrono::Duration::hours(1);
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
 
         let alert = sample(AlertSeverity::Warning).about(proxy).at(at);
 

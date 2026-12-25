@@ -76,11 +76,13 @@ sqlx = { version = "=0.9.1", default-features = false, features = [
     "postgres",
     "runtime-tokio",
     "tls-rustls-ring-webpki",
-    "chrono",
     "uuid",
     "json",
     "migrate",
     "macros",
+    # The macros read `sqlx.toml`: which types a moment and a day of the
+    # database are (ADR 0028).
+    "sqlx-toml",
 ] }
 
 # --- Serialization, errors, CLI -------------------------------------------
@@ -163,11 +165,16 @@ zeroize = { version = "=1.9.1" }
 rand = { version = "=0.10.3", default-features = false }
 secrecy = { version = "=0.10.3" }
 uuid = { version = "=1.27.0", features = ["v7", "serde"] }
-chrono = { version = "=0.4.45", default-features = false, features = ["clock", "serde", "std"] }
-# The IANA time zone database, compiled in: a persona's daily counters turn
-# at midnight of its own time zone, and nothing it does by itself happens at
-# night there. A newer database is a deliberate bump like any other pin.
-chrono-tz = { version = "=0.10.4" }
+# Time (ADR 0028). The IANA time zone database is the one compiled in, never
+# the system's: a persona's daily counters turn at midnight of its own time
+# zone, and nothing it does by itself happens at night there. Without
+# `tz-system` jiff looks for no other; clippy.toml bans what would.
+jiff = { version = "=1.1.1", default-features = false, features = ["serde", "std", "tzdb-bundle-always"] }
+# A moment as sqlx binds and reads it: kage-store, and tests that query.
+jiff-sqlx = { version = "=1.0.0", default-features = false, features = ["postgres"] }
+# The database jiff compiles in. Pinned, and its version tested in
+# kage-core: a newer one is a deliberate bump like any other pin.
+jiff-tzdb = { version = "=1.0.0" }
 
 # --- Artifact store -------------------------------------------------------
 # gzip for text bodies on disk. Default (pure Rust) backend.

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use anyhow::{Context, bail};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_api::jobs::restored::end_flows_that_act;
 use kage_core::config::Config;
 use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, Job, JobState};
@@ -42,7 +42,7 @@ pub(crate) struct ListOptions {
 }
 
 /// What a paused job waits for and until when.
-fn paused(job: &Job) -> Option<(&str, Option<DateTime<Utc>>)> {
+fn paused(job: &Job) -> Option<(&str, Option<Timestamp>)> {
     (job.state == JobState::Paused).then(|| {
         (
             job.paused_reason.as_deref().unwrap_or("waiting"),
@@ -76,10 +76,10 @@ fn document(job: &Job, key_name: Option<&str>) -> Value {
     })
 }
 
-fn time(at: Option<DateTime<Utc>>) -> String {
+fn time(at: Option<Timestamp>) -> String {
     at.map_or_else(
         || "-".to_owned(),
-        |at| at.format("%Y-%m-%d %H:%M").to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M").to_string(),
     )
 }
 
@@ -153,7 +153,7 @@ async fn end_flows_in(
     else {
         bail!(SERVER_RUNS);
     };
-    let ended = end_flows_that_act(store, Utc::now(), dry_run)
+    let ended = end_flows_that_act(store, Timestamp::now(), dry_run)
         .await
         .context("cannot end the flows; what was ended stays so, and another run ends the rest");
     if let Err(error) = lock.release().await {
@@ -164,7 +164,7 @@ async fn end_flows_in(
     if !dry_run {
         let event = AuditEvent {
             id: AuditEventId::new(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             actor: AuditActor::Cli,
             action: "jobs.end_flows".to_owned(),
             target: None,

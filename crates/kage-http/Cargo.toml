@@ -21,7 +21,6 @@ async-trait = { workspace = true }
 # (F170); the version wreq links.
 btls = { workspace = true }
 bytes = { workspace = true }
-chrono = { workspace = true }
 # Guesses the encoding of an undeclared page as Firefox does (F160).
 chardetng = { workspace = true }
 # Decodes a body by its declared or sniffed character encoding (F100).
@@ -32,6 +31,7 @@ hmac = { workspace = true }
 http = { workspace = true }
 # Reads a response body frame by frame, so the size cap can stop it.
 http-body-util = { workspace = true }
+jiff = { workspace = true }
 psl = { workspace = true }
 # The fingerprint echo: TLS termination and the JA4 hash.
 rustls = { workspace = true }

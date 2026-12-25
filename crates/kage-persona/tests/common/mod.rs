@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::EXAMPLES_JSON;
 use kage_core::alert::MemoryAlertSink;
 use kage_core::config::Config;
@@ -438,7 +438,7 @@ impl SidecarResponder {
 fn has_expired(cookie: &Value) -> bool {
     cookie["expires_at"]
         .as_str()
-        .is_some_and(|at| at.parse::<DateTime<Utc>>().unwrap() <= Utc::now())
+        .is_some_and(|at| at.parse::<Timestamp>().unwrap() <= Timestamp::now())
 }
 
 /// Puts imported cookies into a mock browser's: each replaces the same
@@ -689,12 +689,12 @@ impl MockSidecar {
 
 /// When the tests' clock starts: a Wednesday noon in UTC, inside the
 /// active hours of every European persona.
-pub fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap()
+pub fn start() -> Timestamp {
+    "2026-10-07T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 /// What a geo lookup of a test proxy says.
-pub fn geo(country: &str, city: &str, timezone: &str, loc: &str, at: DateTime<Utc>) -> GeoRecord {
+pub fn geo(country: &str, city: &str, timezone: &str, loc: &str, at: Timestamp) -> GeoRecord {
     GeoRecord {
         country: country.parse().unwrap(),
         city: Some(city.to_owned()),
@@ -709,7 +709,7 @@ pub fn geo(country: &str, city: &str, timezone: &str, loc: &str, at: DateTime<Ut
 }
 
 /// The capital of a country the tests place proxies in.
-pub fn capital(country: &str, at: DateTime<Utc>) -> GeoRecord {
+pub fn capital(country: &str, at: Timestamp) -> GeoRecord {
     let (city, timezone, loc) = match country {
         "AT" => ("Vienna", "Europe/Vienna", "48.2082,16.3738"),
         "DE" => ("Berlin", "Europe/Berlin", "52.5200,13.4050"),
@@ -1014,7 +1014,7 @@ impl Harness {
             if after.state == ProxyState::Backoff {
                 return after;
             }
-            self.clock.advance(chrono::Duration::minutes(5));
+            self.clock.advance(jiff::SignedDuration::from_mins(5));
         }
         panic!("the proxy never went into backoff");
     }
@@ -1039,7 +1039,7 @@ impl Harness {
                 daily_page_budget: None,
             },
             disabled_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             last_used_at: None,
         };
         self.store().api_keys().insert(&key).await.unwrap();

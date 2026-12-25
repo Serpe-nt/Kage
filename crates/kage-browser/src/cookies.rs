@@ -13,7 +13,7 @@
 
 use std::net::Ipv6Addr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{CookieSameSite, HttpCookie};
 use url::Host;
 
@@ -60,7 +60,7 @@ fn domain_to_contract(domain: &str) -> String {
 ///
 /// `now` becomes the row's `created_at` and `last_used_at`: the moment Kage
 /// learned of the cookie.
-pub fn to_row(cookie: Cookie, now: DateTime<Utc>) -> HttpCookie {
+pub fn to_row(cookie: Cookie, now: Timestamp) -> HttpCookie {
     HttpCookie {
         domain: domain_to_row(&cookie.domain),
         host_only: cookie.host_only,
@@ -93,14 +93,14 @@ pub fn from_row(row: &HttpCookie) -> Cookie {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use kage_core::domain::{CookieSameSite, HttpCookie};
 
     use super::{from_row, to_row};
     use crate::contract::{Cookie, SameSite};
 
     fn row() -> HttpCookie {
-        let stored = Utc.with_ymd_and_hms(2026, 10, 1, 8, 0, 0).unwrap();
+        let stored = "2026-10-01T08:00:00Z".parse::<Timestamp>().unwrap();
         HttpCookie {
             domain: "example.org".to_owned(),
             host_only: false,
@@ -110,7 +110,7 @@ mod tests {
             secure: true,
             http_only: true,
             same_site: Some(CookieSameSite::Lax),
-            expires_at: Some(Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap()),
+            expires_at: Some("2027-01-01T00:00:00Z".parse::<Timestamp>().unwrap()),
             created_at: stored,
             last_used_at: stored,
         }
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_row_goes_into_the_browser_and_comes_back_the_same_cookie() {
-        let now = Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap();
+        let now = "2026-10-09T12:00:00Z".parse::<Timestamp>().unwrap();
         let original = row();
         let back = to_row(from_row(&original), now);
         // Everything that makes the cookie is unchanged ...
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn every_same_site_value_and_its_absence_survive_both_ways() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for (row_value, contract_value) in [
             (Some(CookieSameSite::Strict), Some(SameSite::Strict)),
             (Some(CookieSameSite::Lax), Some(SameSite::Lax)),
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_session_cookie_stays_one_and_a_dotted_or_upper_case_domain_is_normalized() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let exported = Cookie {
             domain: ".Example.ORG".to_owned(),
             host_only: true,
@@ -190,7 +190,7 @@ mod tests {
                 ..row()
             });
             assert_eq!(sent.domain, contract);
-            assert_eq!(to_row(sent, Utc::now()).domain, table);
+            assert_eq!(to_row(sent, Timestamp::now()).domain, table);
         }
     }
 

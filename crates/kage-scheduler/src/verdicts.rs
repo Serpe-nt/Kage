@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{NavigationErrorCode, PageResult};
 use kage_browser::{BrowserError, Navigation};
 use kage_core::alert::{Alert, AlertKind, AlertSeverity, AlertSink};
@@ -342,7 +342,7 @@ impl Verdicts {
         persona: &Seed,
         domain: &str,
         verdict: &AttemptVerdict,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Option<Duration> {
         let policy = self.policies.current().domains.resolve(domain);
         cooldown_for(
@@ -457,7 +457,7 @@ impl Verdicts {
     pub async fn end_trial(
         &self,
         domain: &str,
-        began: DateTime<Utc>,
+        began: Timestamp,
         answered: bool,
     ) -> Result<(), SchedulerError> {
         let at = self.clock.now();

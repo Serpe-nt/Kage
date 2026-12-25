@@ -17,9 +17,9 @@ mod counted;
 
 use std::time::Duration;
 
-use chrono::Duration as Span;
 use common::lab::{Lab, article};
 use common::{DEFAULT_DOMAINS, World, blocked, ok, server_error, timed_out};
+use jiff::SignedDuration;
 use kage_core::domain::{Attempt, BreakerState, Level};
 use kage_core::ids::{JobId, RequestId};
 use kage_core::outcome::Outcome;
@@ -268,9 +268,9 @@ async fn a_batch_stays_with_its_visitor_and_is_told_when_it_is_back() {
                 // place, and the job is told when the visitor is back.
                 assert_eq!(wait.reason, Refusal::NoPersona);
                 let back = wait.retry_at.unwrap();
-                assert!(back > world.now() + Span::from_std(patience).unwrap());
+                assert!(back > world.now() + SignedDuration::try_from(patience).unwrap());
                 waits.push(back - world.now());
-                tokio::time::sleep((back - world.now()).to_std().unwrap()).await;
+                tokio::time::sleep(Duration::try_from(back - world.now()).unwrap()).await;
             }
             JobFetch::Stopped => panic!("nothing said stop"),
         }
@@ -280,7 +280,11 @@ async fn a_batch_stays_with_its_visitor_and_is_told_when_it_is_back() {
     let readers: std::collections::BTreeSet<_> = world.script.personas().into_iter().collect();
     assert_eq!(readers.len(), 1);
     assert_ne!(waits, Vec::new());
-    assert!(waits.iter().all(|wait| *wait < Span::hours(6)));
+    assert!(
+        waits
+            .iter()
+            .all(|wait| *wait < SignedDuration::from_hours(6))
+    );
 
     // Blocked, it is no longer waited for: another persona retries the
     // page (D38) and is the visitor from then on.
@@ -736,7 +740,7 @@ async fn a_job_waits_out_an_outage_of_the_pool_instead_of_failing_its_page() {
     assert!(!waiting.alone);
     let again = waiting.retry_at.unwrap();
     assert!(
-        again - asked <= Span::minutes(1) && again > asked,
+        again - asked <= SignedDuration::from_mins(1) && again > asked,
         "{again}"
     );
     assert_eq!(world.backend.records().len(), 0);
@@ -953,7 +957,10 @@ async fn a_carried_fetch_nobody_can_serve_within_a_jobs_patience_is_told_when() 
     assert_eq!(waiting.reason, Refusal::NoPersona);
     assert!(!waiting.alone);
     let up = waiting.retry_at.unwrap() - asked;
-    assert!(up > Span::hours(1) && up < Span::hours(12), "{up}");
+    assert!(
+        up > SignedDuration::from_hours(1) && up < SignedDuration::from_hours(12),
+        "{up}"
+    );
     assert_eq!(world.scheduler.depth(Priority::Sync), 0);
     assert_eq!(world.scheduler.depth(Priority::Job), 0);
     assert_eq!(world.script.urls(), Vec::<String>::new());
@@ -979,7 +986,7 @@ async fn a_carried_fetch_waits_out_a_short_cooling_like_a_jobs_page() {
     let Synchronous::Overflowed(running) = answer.await.unwrap() else {
         panic!("its persona is busy past the wall time");
     };
-    let back = asked + Span::minutes(5);
+    let back = asked + SignedDuration::from_mins(5);
     world
         .backend
         .with_domain_state(common::id(0), "cool.example", |state| {
@@ -1037,7 +1044,7 @@ async fn a_retry_that_may_not_have_the_sites_visitor_waits_by_itself() {
     assert_eq!(waiting.reason, Refusal::NoPersona);
     assert!(waiting.alone);
     let until = waiting.retry_at.unwrap();
-    assert!(until - asked >= Span::minutes(10), "{until}");
+    assert!(until - asked >= SignedDuration::from_mins(10), "{until}");
     let tried = world.script.personas();
     assert_eq!(tried.len(), 1);
 
@@ -1056,7 +1063,7 @@ async fn a_retry_that_may_not_have_the_sites_visitor_waits_by_itself() {
     assert_eq!(next.outcome, Outcome::Ok, "{:?}", next.reason);
     assert_eq!(next.attempts.len(), 1);
     assert_eq!(next.attempts[0].persona_id, Some(tried[0]));
-    assert!(world.now() - asked < Span::minutes(1));
+    assert!(world.now() - asked < SignedDuration::from_mins(1));
     world.shut_down().await;
 }
 

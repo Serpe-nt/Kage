@@ -37,11 +37,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::Utc;
 use http::header::{
     ACCEPT, ACCEPT_ENCODING, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
 };
 use http::{Method, Uri};
+use jiff::Timestamp;
 use kage_core::domain::{Header, ProxyEndpoint, Timing};
 use tokio::time::Instant;
 use url::Url;
@@ -277,14 +277,14 @@ struct ChainCookies {
 impl CookieStore for ChainCookies {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, _uri: &Uri) {
         self.jar
-            .store_headers(&self.url, cookie_headers, None, Utc::now());
+            .store_headers(&self.url, cookie_headers, None, Timestamp::now());
     }
 
     fn cookies(&self, _uri: &Uri, _version: http::Version) -> Cookies {
         if self.callers {
             return Cookies::Empty;
         }
-        let pairs = self.jar.matching(&self.url, self.context, Utc::now());
+        let pairs = self.jar.matching(&self.url, self.context, Timestamp::now());
         if pairs.is_empty() {
             return Cookies::Empty;
         }

@@ -5,14 +5,22 @@
 //! address, which is what a target's own geo database will most likely
 //! agree with; the provider's country is the fallback only while no lookup
 //! has succeeded.
+//!
+//! The rules of the time zones are the ones compiled in with `jiff-tzdb`,
+//! never those of the system Kage runs on (ADR 0028): they change with a
+//! pin in `Cargo.toml` and with nothing else.
 
-use std::str::FromStr;
+use std::sync::LazyLock;
 
-use chrono::{DateTime, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase};
+use jiff::{SignedDuration, Timestamp, civil};
 
 use crate::domain::{CountryCode, Geolocation};
 use crate::seed::Seed;
+
+/// The time zones Kage reckons with. Every lookup of a name goes through
+/// this one: `clippy.toml` refuses the ones that ask another database.
+static ZONES: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
 
 /// Where a persona's time zone came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,9 +62,21 @@ fn zone_of_country(country: CountryCode) -> Option<&'static str> {
     })
 }
 
+/// Names jiff knows for a zone that was never set or is not known. No place
+/// has them, so a geo record that says one says nothing.
+const NO_PLACE: [&str; 2] = ["Factory", "Etc/Unknown"];
+
+/// The rules of a time zone, by its name exactly as the database spells it.
+fn rules_of(name: &str) -> Option<TimeZone> {
+    ZONES
+        .get(name)
+        .ok()
+        .filter(|zone| zone.iana_name() == Some(name) && !NO_PLACE.contains(&name))
+}
+
 /// Whether a name is an IANA time zone.
 pub fn is_zone(name: &str) -> bool {
-    Tz::from_str(name).is_ok()
+    rules_of(name).is_some()
 }
 
 /// The time zone of a persona: the one the geo lookup observed when it is
@@ -71,61 +91,91 @@ pub fn timezone(observed: Option<&str>, country: Option<CountryCode>) -> (String
     }
 }
 
-fn zone(name: &str) -> Tz {
-    Tz::from_str(name).unwrap_or(Tz::UTC)
+fn zone(name: &str) -> TimeZone {
+    rules_of(name).unwrap_or(TimeZone::UTC)
 }
 
 /// The wall-clock time of an instant in a time zone. An unknown zone name
 /// reads as UTC.
-pub fn local_time(now: DateTime<Utc>, timezone: &str) -> NaiveDateTime {
-    now.with_timezone(&zone(timezone)).naive_local()
+pub fn local_time(now: Timestamp, timezone: &str) -> civil::DateTime {
+    zone(timezone).to_datetime(now)
 }
 
 /// The calendar day of an instant in a time zone: the day a persona's
 /// daily counters belong to (spec §5).
-pub fn local_day(now: DateTime<Utc>, timezone: &str) -> NaiveDate {
+pub fn local_day(now: Timestamp, timezone: &str) -> civil::Date {
     local_time(now, timezone).date()
+}
+
+/// The calendar day of an instant in UTC.
+pub fn utc_day(now: Timestamp) -> civil::Date {
+    TimeZone::UTC.to_datetime(now).date()
+}
+
+/// The first instant of a day in UTC.
+pub fn utc_midnight(day: civil::Date) -> Timestamp {
+    utc_instant(day.at(0, 0, 0, 0))
+}
+
+/// The instant of a wall-clock time in UTC, or the last one a timestamp has
+/// when that is beyond it: the last day of the year 9999.
+pub fn utc_instant(time: civil::DateTime) -> Timestamp {
+    TimeZone::UTC
+        .to_timestamp(time)
+        .unwrap_or(if time.year() < 0 {
+            Timestamp::MIN
+        } else {
+            Timestamp::MAX
+        })
 }
 
 /// The instant a wall-clock time stands for in a time zone. A time that
 /// exists twice (clocks set back) is the earlier one; a time that does not
 /// exist (clocks set forward) is the first instant after the gap.
-pub fn instant_of(local: NaiveDateTime, timezone: &str) -> DateTime<Utc> {
+pub fn instant_of(local: civil::DateTime, timezone: &str) -> Timestamp {
     let zone = zone(timezone);
     let mut candidate = local;
     // A gap is an hour at most almost everywhere; never more than a day.
     for _ in 0..(24 * 4) {
-        match zone.from_local_datetime(&candidate) {
-            LocalResult::Single(instant) | LocalResult::Ambiguous(instant, _) => {
-                return instant.with_timezone(&Utc);
+        let offset = match zone.to_ambiguous_timestamp(candidate).offset() {
+            AmbiguousOffset::Unambiguous { offset } => offset,
+            AmbiguousOffset::Fold { before, .. } => before,
+            AmbiguousOffset::Gap { .. } => {
+                let Ok(later) = candidate.checked_add(SignedDuration::from_mins(15)) else {
+                    break;
+                };
+                candidate = later;
+                continue;
             }
-            LocalResult::None => candidate += Duration::minutes(15),
-        }
+        };
+        return offset
+            .to_timestamp(candidate)
+            .unwrap_or_else(|_| utc_instant(candidate));
     }
-    Utc.from_utc_datetime(&local)
+    utc_instant(local)
 }
 
 /// The next local midnight after `now`: when a persona that reached a daily
 /// cap is eligible again (spec §6.3).
-pub fn next_local_midnight(now: DateTime<Utc>, timezone: &str) -> DateTime<Utc> {
+pub fn next_local_midnight(now: Timestamp, timezone: &str) -> Timestamp {
     let today = local_day(now, timezone);
-    let tomorrow = today.succ_opt().unwrap_or(today);
-    instant_of(tomorrow.and_time(NaiveTime::MIN), timezone)
+    let tomorrow = today.tomorrow().unwrap_or(today);
+    instant_of(tomorrow.at(0, 0, 0, 0), timezone)
 }
 
 /// The hours of the day in which a household is awake, in its own time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveHours {
     /// The first minute of the day something may happen.
-    pub from: NaiveTime,
+    pub from: civil::Time,
     /// The first minute after which nothing starts any more. Not before
     /// `from`.
-    pub until: NaiveTime,
+    pub until: civil::Time,
 }
 
 impl ActiveHours {
     /// Whether an instant falls into the active hours of a time zone.
-    pub fn contains(&self, at: DateTime<Utc>, timezone: &str) -> bool {
+    pub fn contains(&self, at: Timestamp, timezone: &str) -> bool {
         let time = local_time(at, timezone).time();
         time >= self.from && time < self.until
     }
@@ -133,7 +183,7 @@ impl ActiveHours {
     /// `at` when it falls into the active hours, else the start of the
     /// next active stretch plus `late`, so that not every persona begins
     /// its day on the minute.
-    pub fn at_or_after(&self, at: DateTime<Utc>, timezone: &str, late: Duration) -> DateTime<Utc> {
+    pub fn at_or_after(&self, at: Timestamp, timezone: &str, late: SignedDuration) -> Timestamp {
         if self.contains(at, timezone) {
             return at;
         }
@@ -141,9 +191,9 @@ impl ActiveHours {
         let day = if local.time() < self.from {
             local.date()
         } else {
-            local.date().succ_opt().unwrap_or(local.date())
+            local.date().tomorrow().unwrap_or(local.date())
         };
-        instant_of(day.and_time(self.from), timezone) + late
+        instant_of(day.to_datetime(self.from), timezone) + late
     }
 }
 
@@ -202,14 +252,19 @@ pub fn distance_km(from: (f64, f64), to: (f64, f64)) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, NaiveDate, NaiveTime, TimeZone, Utc};
+
+    use jiff::{SignedDuration, Timestamp, civil};
 
     use super::{
         ActiveHours, ZoneSource, distance_km, instant_of, is_zone, local_day, local_time,
-        next_local_midnight, position, timezone,
+        next_local_midnight, position, timezone, utc_day, utc_instant, utc_midnight,
     };
     use crate::domain::CountryCode;
     use crate::seed::Seed;
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
 
     fn country(code: &str) -> CountryCode {
         code.parse().unwrap()
@@ -252,84 +307,124 @@ mod tests {
     }
 
     #[test]
+    fn a_zone_is_named_as_the_database_spells_it() {
+        for name in ["UTC", "Europe/Vienna", "Asia/Calcutta", "America/Vancouver"] {
+            assert!(is_zone(name), "{name}");
+        }
+        for name in [
+            "",
+            "europe/vienna",
+            "utc",
+            "Factory",
+            "Etc/Unknown",
+            "Mars/Olympus",
+            "+01:00",
+        ] {
+            assert!(!is_zone(name), "{name}");
+        }
+    }
+
+    /// The rules come from what is compiled in (ADR 0028). When this fails,
+    /// `jiff-tzdb` was moved: read what the new data changes for the zones
+    /// personas live in, then write its version here and in
+    /// docs/versions.md.
+    #[test]
+    fn the_time_zone_data_is_the_one_that_was_chosen() {
+        assert_eq!(jiff_tzdb::VERSION, "2026f");
+        // F495: western Canada has kept summer time since November 2026.
+        assert_eq!(
+            local_time(at("2026-12-24T12:00:00Z"), "America/Vancouver"),
+            civil::date(2026, 12, 24).at(5, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_day_past_the_last_moment_begins_at_the_last_moment() {
+        assert_eq!(
+            utc_instant(civil::date(9999, 12, 31).at(23, 59, 59, 0)),
+            Timestamp::MAX
+        );
+        assert_eq!(
+            utc_midnight(civil::date(9999, 12, 30)),
+            at("9999-12-30T00:00:00Z")
+        );
+        assert_eq!(utc_day(Timestamp::MAX), civil::date(9999, 12, 30));
+        assert_eq!(next_local_midnight(Timestamp::MAX, "UTC"), Timestamp::MAX);
+    }
+
+    #[test]
     fn the_local_day_turns_at_local_midnight() {
         // 22:30 UTC on the 8th is 00:30 on the 9th in Vienna (summer time).
-        let late = Utc.with_ymd_and_hms(2026, 10, 8, 22, 30, 0).unwrap();
-        let ninth = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+        let late = at("2026-10-08T22:30:00Z");
+        let ninth = civil::date(2026, 10, 9);
         assert_eq!(local_day(late, "Europe/Vienna"), ninth);
-        assert_eq!(local_day(late, "Europe/London"), ninth.pred_opt().unwrap());
+        assert_eq!(local_day(late, "Europe/London"), ninth.yesterday().unwrap());
         assert_eq!(
             local_time(late, "Europe/Vienna").time(),
-            NaiveTime::from_hms_opt(0, 30, 0).unwrap()
+            civil::time(0, 30, 0, 0)
         );
         // An unknown zone reads as UTC.
         assert_eq!(
             local_day(late, "Nowhere/Nothing"),
-            ninth.pred_opt().unwrap()
+            ninth.yesterday().unwrap()
         );
 
         // The next midnight in Vienna is 22:00 UTC that evening.
-        let noon = Utc.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).unwrap();
+        let noon = at("2026-10-09T10:00:00Z");
         assert_eq!(
             next_local_midnight(noon, "Europe/Vienna"),
-            Utc.with_ymd_and_hms(2026, 10, 9, 22, 0, 0).unwrap()
+            at("2026-10-09T22:00:00Z")
         );
         // After the clocks went back it is 23:00 UTC.
-        let winter = Utc.with_ymd_and_hms(2026, 11, 2, 10, 0, 0).unwrap();
+        let winter = at("2026-11-02T10:00:00Z");
         assert_eq!(
             next_local_midnight(winter, "Europe/Vienna"),
-            Utc.with_ymd_and_hms(2026, 11, 2, 23, 0, 0).unwrap()
+            at("2026-11-02T23:00:00Z")
         );
     }
 
     #[test]
     fn wall_clock_times_that_exist_twice_or_not_at_all_have_an_instant() {
         // 25 October 2026, Europe: 02:30 exists twice. The earlier one.
-        let twice = NaiveDate::from_ymd_opt(2026, 10, 25)
-            .unwrap()
-            .and_hms_opt(2, 30, 0)
-            .unwrap();
+        let twice = civil::date(2026, 10, 25).at(2, 30, 0, 0);
         assert_eq!(
             instant_of(twice, "Europe/Berlin"),
-            Utc.with_ymd_and_hms(2026, 10, 25, 0, 30, 0).unwrap()
+            at("2026-10-25T00:30:00Z")
         );
         // 29 March 2026: 02:30 does not exist. The first instant after.
-        let never = NaiveDate::from_ymd_opt(2026, 3, 29)
-            .unwrap()
-            .and_hms_opt(2, 30, 0)
-            .unwrap();
+        let never = civil::date(2026, 3, 29).at(2, 30, 0, 0);
         assert_eq!(
             instant_of(never, "Europe/Berlin"),
-            Utc.with_ymd_and_hms(2026, 3, 29, 1, 0, 0).unwrap()
+            at("2026-03-29T01:00:00Z")
         );
     }
 
     #[test]
     fn nothing_starts_at_night_in_the_personas_own_time() {
         let hours = ActiveHours {
-            from: NaiveTime::from_hms_opt(7, 0, 0).unwrap(),
-            until: NaiveTime::from_hms_opt(23, 30, 0).unwrap(),
+            from: civil::time(7, 0, 0, 0),
+            until: civil::time(23, 30, 0, 0),
         };
-        let late = Duration::minutes(12);
+        let late = SignedDuration::from_mins(12);
         // 14:00 in Berlin: now.
-        let afternoon = Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap();
+        let afternoon = at("2026-10-09T12:00:00Z");
         assert!(hours.contains(afternoon, "Europe/Berlin"));
         assert_eq!(
             hours.at_or_after(afternoon, "Europe/Berlin", late),
             afternoon
         );
         // 23:45 in Berlin: tomorrow at 07:12.
-        let night = Utc.with_ymd_and_hms(2026, 10, 9, 21, 45, 0).unwrap();
+        let night = at("2026-10-09T21:45:00Z");
         assert!(!hours.contains(night, "Europe/Berlin"));
         assert_eq!(
             hours.at_or_after(night, "Europe/Berlin", late),
-            Utc.with_ymd_and_hms(2026, 10, 10, 5, 12, 0).unwrap()
+            at("2026-10-10T05:12:00Z")
         );
         // 04:00 in Berlin: today at 07:12.
-        let early = Utc.with_ymd_and_hms(2026, 10, 10, 2, 0, 0).unwrap();
+        let early = at("2026-10-10T02:00:00Z");
         assert_eq!(
             hours.at_or_after(early, "Europe/Berlin", late),
-            Utc.with_ymd_and_hms(2026, 10, 10, 5, 12, 0).unwrap()
+            at("2026-10-10T05:12:00Z")
         );
         // The same instant is a different hour in London.
         assert!(hours.contains(night, "Europe/London"));

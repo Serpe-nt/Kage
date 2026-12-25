@@ -1,7 +1,8 @@
 //! The `artifacts` table. The bytes themselves are handled by
 //! [`ArtifactStore`](crate::ArtifactStore).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::domain::{Artifact, ArtifactEncoding, ContentHash};
 use kage_core::ids::{ArtifactId, RequestId};
 use sqlx::PgConnection;
@@ -25,8 +26,8 @@ struct ArtifactRow {
     stored_bytes: i64,
     encoding: String,
     request_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 }
 
 impl TryFrom<ArtifactRow> for Artifact {
@@ -114,8 +115,8 @@ impl ArtifactRepo<'_> {
             to_i64((TABLE, "stored_bytes"), artifact.stored_bytes)?,
             artifact.encoding.as_str(),
             artifact.request_id.map(|id| id.as_uuid()),
-            artifact.created_at,
-            artifact.expires_at,
+            artifact.created_at.to_sqlx(),
+            artifact.expires_at.to_sqlx(),
         )
         .execute(connection)
         .await?;
@@ -126,7 +127,7 @@ impl ArtifactRepo<'_> {
     /// blob each one pointed at.
     pub(crate) async fn delete_expired(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         limit: i64,
     ) -> Result<Vec<BlobKey>, StoreError> {
         let rows = sqlx::query!(
@@ -134,7 +135,7 @@ impl ArtifactRepo<'_> {
              WHERE id IN (SELECT id FROM artifacts WHERE expires_at <= $1
                           ORDER BY expires_at LIMIT $2)
              RETURNING content_hash, encoding",
-            now,
+            now.to_sqlx(),
             limit,
         )
         .fetch_all(self.pool)

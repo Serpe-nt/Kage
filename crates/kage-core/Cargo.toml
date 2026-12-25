@@ -13,9 +13,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-chrono = { workspace = true }
-# A persona's local day and its waking hours (personas, pacing counters).
-chrono-tz = { workspace = true }
 # A link's query is written in the encoding of the document that names it
 # (`urlnorm::join_in`, F161).
 encoding_rs = { workspace = true }
@@ -23,6 +20,7 @@ encoding_rs = { workspace = true }
 # environment value as figment's own grammar.
 figment = { workspace = true, features = ["parse-value"] }
 ipnet = { workspace = true }
+jiff = { workspace = true }
 notify = { workspace = true }
 rand = { workspace = true, features = ["chacha"] }
 regex = { workspace = true }
@@ -39,6 +37,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+jiff-tzdb = { workspace = true }
 # Property tests of URL normalization (spec §13).
 proptest = { workspace = true }
 tempfile = { workspace = true }

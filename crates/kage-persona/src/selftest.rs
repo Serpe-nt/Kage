@@ -34,7 +34,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{
     EchoExpectation, ExpectedIdentity, FindingStatus, SelftestPage,
     SelftestPageKind as ContractPageKind, SelftestRequest, SelftestResponse,
@@ -42,6 +42,7 @@ use kage_browser::contract::{
 use kage_core::alert::{Alert, AlertKind, AlertSeverity};
 use kage_core::config::{BrowserSelftestConfig, SelftestPageKind};
 use kage_core::domain::{CoolingReason, Engine, Persona, PersonaState, Render, SelftestRun};
+use kage_core::duration::after;
 use kage_core::ids::{PersonaId, SelftestRunId};
 use kage_core::persona;
 use kage_core::seed::Seed;
@@ -218,12 +219,11 @@ pub fn next_due(
     latest: Option<&SelftestRun>,
     runs: u64,
     interval: Duration,
-) -> DateTime<Utc> {
+) -> Timestamp {
     let waits = persona.state == PersonaState::Cooling
         && persona
             .cooling_reason
             .is_some_and(CoolingReason::needs_selftest);
-    let span = |span: Duration| chrono::Duration::from_std(span).unwrap_or(chrono::Duration::MAX);
     match latest {
         // A persona that waits for its first self-test gets it now.
         None if waits => persona.created_at,
@@ -232,7 +232,10 @@ pub fn next_due(
             let first = Seed::derive(label(render), &[persona.seed.as_bytes()])
                 .rng()
                 .uniform(earliest.as_secs_f64(), latest.as_secs_f64());
-            persona.created_at + span(Duration::from_secs_f64(first).min(interval))
+            after(
+                persona.created_at,
+                Duration::from_secs_f64(first).min(interval),
+            )
         }
         Some(run) => {
             let base = if waits || Verdict::of(run) == Verdict::Inconclusive {
@@ -240,7 +243,10 @@ pub fn next_due(
             } else {
                 interval
             };
-            run.finished_at + span(persona::jittered(base, &persona.seed, label(render), runs))
+            after(
+                run.finished_at,
+                persona::jittered(base, &persona.seed, label(render), runs),
+            )
         }
     }
 }
@@ -712,7 +718,7 @@ impl PersonaManager {
 mod tests {
     use std::time::Duration;
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_browser::contract::{
         EXAMPLES_JSON, Finding, FindingStatus, SelftestPageKind as ContractPageKind,
         SelftestResponse,
@@ -858,7 +864,7 @@ mod tests {
             engine: persona.engine,
             render: Render::Browser,
             started_at: persona.created_at,
-            finished_at: persona.created_at + chrono::Duration::hours(1),
+            finished_at: persona.created_at + jiff::SignedDuration::from_hours(1),
             passed: verdict == Verdict::Passed,
             score: None,
             findings: json!({ "verdict": verdict.as_str() }),
@@ -868,10 +874,8 @@ mod tests {
     #[test]
     fn self_tests_are_a_day_apart_and_sooner_for_a_persona_that_waits() {
         let mut persona = persona(Engine::Firefox, 156);
-        persona.created_at = Utc::now();
-        let minutes = |at: chrono::DateTime<Utc>, from: chrono::DateTime<Utc>| {
-            at.signed_duration_since(from).num_minutes()
-        };
+        persona.created_at = Timestamp::now();
+        let minutes = |at: Timestamp, from: Timestamp| at.duration_since(from).as_mins();
 
         // The first run: a few minutes after generation, the same every
         // time it is asked, and not the same minute on both paths.

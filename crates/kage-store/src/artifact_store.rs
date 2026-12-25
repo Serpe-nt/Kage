@@ -23,10 +23,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use jiff::Timestamp;
 use kage_core::config::ArtifactsConfig;
 use kage_core::domain::{Artifact, ArtifactEncoding, ArtifactKind, ContentHash};
 use kage_core::ids::{ArtifactId, RequestId};
@@ -141,7 +141,7 @@ impl ArtifactStore {
     pub async fn put(
         &self,
         new: NewArtifact<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Artifact, ArtifactError> {
         let encoding = self.encoding_for(new.content_type, new.bytes.len());
         let bytes = new.bytes.to_vec();
@@ -191,7 +191,7 @@ impl ArtifactStore {
         &self,
         source: ArtifactId,
         request_id: RequestId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<Artifact>, ArtifactError> {
         let Some(found) = self.get(source).await? else {
             return Ok(None);
@@ -280,7 +280,7 @@ impl ArtifactStore {
     /// Fails when a query fails or a blob cannot be removed. Rows deleted
     /// before the failure stay deleted; their blobs are picked up by
     /// [`ArtifactStore::sweep_orphans`].
-    pub async fn sweep(&self, now: DateTime<Utc>) -> Result<SweepReport, ArtifactError> {
+    pub async fn sweep(&self, now: Timestamp) -> Result<SweepReport, ArtifactError> {
         let repo = self.store.artifacts();
         let mut report = SweepReport::default();
 
@@ -319,12 +319,11 @@ impl ArtifactStore {
     /// # Errors
     ///
     /// Fails when the directory cannot be read or a query fails.
-    pub async fn sweep_orphans(
-        &self,
-        older_than: DateTime<Utc>,
-    ) -> Result<SweepReport, ArtifactError> {
+    pub async fn sweep_orphans(&self, older_than: Timestamp) -> Result<SweepReport, ArtifactError> {
         let root = self.root.clone();
-        let cutoff = std::time::SystemTime::from(older_than);
+        // Nothing is older than a moment the system's clock cannot tell.
+        let cutoff = std::time::SystemTime::try_from(older_than)
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
         let candidates = run_blocking(move || list_blobs(&root, cutoff)).await?;
 
         let mut report = SweepReport::default();

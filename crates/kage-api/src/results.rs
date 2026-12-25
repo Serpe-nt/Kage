@@ -22,7 +22,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use chrono::Duration as Span;
+use jiff::SignedDuration;
 use kage_core::domain::{
     Artifact, ArtifactEncoding, ArtifactKind, FetchRecord, JobItem, JobItemState, RequestRecord,
     Scope, SessionId, Visit,
@@ -243,7 +243,7 @@ pub(crate) async fn result(
         // restart of the server.
         let carried = item.as_ref().filter(|item| !item.state.is_terminal());
         let age = state.clock().now() - request.created_at;
-        if carried.is_none() && age > Span::minutes(LOST_AFTER_MINUTES) {
+        if carried.is_none() && age > SignedDuration::from_mins(LOST_AFTER_MINUTES) {
             return Err(ApiError::new(
                 ErrorCode::ResultNotFound,
                 "the fetch never finished: the server stopped while it ran",

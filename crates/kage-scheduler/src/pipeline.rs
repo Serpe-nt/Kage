@@ -77,7 +77,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_browser::contract::{CaptureOptions, FlowAction, PageResult, Wait};
 use kage_core::classifier::Classification;
 use kage_core::config::{Config, MAX_ATTEMPT_TIMEOUT};
@@ -300,7 +300,7 @@ pub struct FetchReport {
     /// Why the fetch ended without the site's verdict, when it did.
     pub reason: Option<String>,
     /// When it would be worth asking again, when the scheduler knows.
-    pub retry_at: Option<DateTime<Utc>>,
+    pub retry_at: Option<Timestamp>,
     /// Every attempt, in order.
     pub attempts: Vec<Attempt>,
     /// What the last attempt came to; `None` when there was none.
@@ -314,7 +314,7 @@ pub struct FetchReport {
     /// The captured XHR and `fetch()` responses that were stored with it.
     pub xhr: Option<serde_json::Value>,
     /// When the result was stored.
-    pub finished_at: DateTime<Utc>,
+    pub finished_at: Timestamp,
     /// The persona of the last attempt.
     pub persona: Option<PersonaSummary>,
     /// The block report, when the outcome is a block.
@@ -424,7 +424,7 @@ pub struct Deferred {
     /// What stands in the way.
     pub reason: Refusal,
     /// When it would be worth asking again, when the scheduler knows.
-    pub retry_at: Option<DateTime<Utc>>,
+    pub retry_at: Option<Timestamp>,
     /// Whether what stands in the way may be this request's own: a retry
     /// that found no persona (`no_persona`) may not have the personas that
     /// tried it (§8.3), nor the one that stopped at a redirect to a site
@@ -802,9 +802,7 @@ fn note(
         level,
         attempt.outcome,
         vendor,
-        (attempt.finished_at - attempt.started_at)
-            .to_std()
-            .unwrap_or(Duration::ZERO),
+        kage_core::duration::between(attempt.started_at, attempt.finished_at),
     );
     tracing::info!(
         request = %attempt.request_id,
@@ -985,7 +983,7 @@ struct Course {
     avoid: Vec<Network>,
     /// The pause before the next attempt, when it is another persona's.
     retry: Option<RetryPause>,
-    give_up_at: Option<DateTime<Utc>>,
+    give_up_at: Option<Timestamp>,
     /// Whether the fetch was made for a job: what only says "not now"
     /// defers it, and the stop signal gives it back.
     job: bool,
@@ -993,7 +991,7 @@ struct Course {
     /// on as a job and waits where a job waits.
     overflowed: Option<Overflow>,
     /// When a synchronous fetch outlasts its wall time.
-    wall_ends: Option<DateTime<Utc>>,
+    wall_ends: Option<Timestamp>,
     /// The site the page belongs to: its registrable domain.
     site: String,
     /// The site's scout, which reads none of its pages.
@@ -1015,7 +1013,7 @@ struct Course {
     /// site's ([`Pipeline::abandon`]; QA round four F249, review of #113).
     fence: Option<Lease>,
     /// Since when the request's flow may have acted (F388).
-    acted: Option<DateTime<Utc>>,
+    acted: Option<Timestamp>,
     /// Whether the request was taken up again: a job's item after a wait,
     /// a pause or a restart. A refusal it meets was counted, if at all,
     /// when it first met one.
@@ -1248,7 +1246,7 @@ impl Pipeline {
         self.backend().personas().await
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.scheduler.clock().now()
     }
 
@@ -1342,9 +1340,7 @@ impl Pipeline {
         order: FetchOrder,
         patience: Duration,
     ) -> Result<FetchReport, SchedulerError> {
-        let give_up_at = chrono::Duration::from_std(patience)
-            .ok()
-            .and_then(|patience| self.now().checked_add_signed(patience));
+        let give_up_at = self.now().checked_add(patience).ok();
         self.fetch_as(RequestId::new(), order, give_up_at).await
     }
 
@@ -1390,7 +1386,7 @@ impl Pipeline {
         &self,
         id: RequestId,
         mut order: FetchOrder,
-        give_up_at: Option<DateTime<Utc>>,
+        give_up_at: Option<Timestamp>,
         earlier: Option<Vec<Attempt>>,
     ) -> Result<Course, SchedulerError> {
         // One normal form of a host (F104): `example.org.` is the site
@@ -1515,7 +1511,7 @@ impl Pipeline {
         &self,
         id: RequestId,
         order: FetchOrder,
-        give_up_at: Option<DateTime<Utc>>,
+        give_up_at: Option<Timestamp>,
     ) -> Result<FetchReport, SchedulerError> {
         let span = fetch_span(id, &order);
         let ran = async {
@@ -1890,9 +1886,7 @@ impl Pipeline {
             // persona's middle pace.
             if let Some(retry) = course.retry {
                 let pause = retry_pause(&retry.pause, 1.0, &retry.seed);
-                work.not_before = chrono::Duration::from_std(pause)
-                    .ok()
-                    .and_then(|pause| self.now().checked_add_signed(pause));
+                work.not_before = self.now().checked_add(pause).ok();
             }
             let overflow = course.overflow_watch();
             let acquiring = self
@@ -1919,7 +1913,7 @@ impl Pipeline {
             // site from (F74). Then the turn is given back, with nothing
             // asked of the site, and the request goes the way there is now.
             if self.plain_route(&course).await? != Some(route) {
-                course.waited += grant.dispatch().waited.to_std().unwrap_or(Duration::ZERO);
+                course.waited += kage_core::duration::unsigned(grant.dispatch().waited);
                 grant.complete(Courtesy::NotTheSite);
                 continue;
             }
@@ -1943,10 +1937,8 @@ impl Pipeline {
     }
 
     /// The moment `wait` from now.
-    fn later_by(&self, wait: Duration) -> Option<DateTime<Utc>> {
-        chrono::Duration::from_std(wait)
-            .ok()
-            .and_then(|wait| self.now().checked_add_signed(wait))
+    fn later_by(&self, wait: Duration) -> Option<Timestamp> {
+        self.now().checked_add(wait).ok()
     }
 
     /// Where a plain client's attempt leaves from: the host's connection;
@@ -2260,7 +2252,7 @@ impl Pipeline {
              the address of its former plain exit"
         );
         let dispatch = grant.dispatch().clone();
-        course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
+        course.waited += kage_core::duration::unsigned(dispatch.waited);
         grant.take_back().await?;
         // Its visit is over on each site it reads nothing more of, and on
         // each where this turn was to begin it: the seat there is free for
@@ -2383,8 +2375,7 @@ impl Pipeline {
             // and is then told when to come back (F130).
             give_up_at: course.give_up_at.or_else(|| {
                 let patience = order.patience.or_else(|| carried.then_some(JOB_PATIENCE))?;
-                let patience = chrono::Duration::from_std(patience).ok()?;
-                self.now().checked_add_signed(patience)
+                self.now().checked_add(patience).ok()
             }),
             // Refused at once is a fetch that asked nothing of the site; one
             // that tried waits for its retry as it did.
@@ -2467,7 +2458,7 @@ impl Pipeline {
         mut grant: Grant,
     ) -> Result<Ruling, SchedulerError> {
         let dispatch = grant.dispatch().clone();
-        course.waited += dispatch.waited.to_std().unwrap_or(Duration::ZERO);
+        course.waited += kage_core::duration::unsigned(dispatch.waited);
         let n = course.progress.attempts() + 1;
         let Some(persona) = self.backend().persona(dispatch.persona).await? else {
             // Retired between the plan and now: another persona's turn,
@@ -2818,7 +2809,7 @@ impl Pipeline {
         grant: PlainGrant,
         route: PlainRoute,
     ) -> Result<Ruling, SchedulerError> {
-        course.waited += grant.dispatch().waited.to_std().unwrap_or(Duration::ZERO);
+        course.waited += kage_core::duration::unsigned(grant.dispatch().waited);
         let n = course.progress.attempts() + 1;
         let job = PlainJob {
             request: course.request.id,
@@ -2976,7 +2967,7 @@ impl Pipeline {
         course: Course,
         outcome: Outcome,
         reason: Option<String>,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<FetchReport, SchedulerError> {
         let last = course.last;
         let persona = course.last_persona.as_ref().map(|persona| PersonaSummary {

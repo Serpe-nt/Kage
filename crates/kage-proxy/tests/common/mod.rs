@@ -33,7 +33,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_store::Store;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -177,7 +177,7 @@ pub struct WebshareState {
     pub stats: Vec<Value>,
     /// The time the mock stamps its log of replaced proxies with. Tests
     /// that run on a manual clock keep it in step.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub injected: VecDeque<Injected>,
     /// Every request seen: method, path, query.
     pub seen: Vec<(String, String, String)>,
@@ -205,7 +205,7 @@ impl WebshareState {
             polls_to_complete: 2,
             fail_replacement: None,
             stats: Vec::new(),
-            now: Utc::now(),
+            now: Timestamp::now(),
             injected: VecDeque::new(),
             seen: Vec::new(),
         }
@@ -290,7 +290,7 @@ impl WebshareState {
     /// The provider replaces a proxy by itself, as its automatic settings
     /// do: the address leaves the list, a new one arrives, and the log of
     /// replaced proxies says why.
-    pub fn auto_replace(&mut self, ip: &str, reason: &str, at: DateTime<Utc>) -> String {
+    pub fn auto_replace(&mut self, ip: &str, reason: &str, at: Timestamp) -> String {
         let index = self
             .proxies
             .iter()
@@ -310,7 +310,7 @@ impl WebshareState {
                 "replaced_with": new.ip,
                 "replaced_with_port": new.port,
                 "replaced_with_country_code": new.country,
-                "created_at": at.to_rfc3339(),
+                "created_at": at.to_string(),
             }),
         );
         new_ip
@@ -471,7 +471,7 @@ impl WebshareResponder {
                         "replaced_with": new_ip,
                         "replaced_with_port": new.port,
                         "replaced_with_country_code": new.country,
-                        "created_at": state.now.to_rfc3339(),
+                        "created_at": state.now.to_string(),
                     }),
                 );
                 state.replacements_used += 1;

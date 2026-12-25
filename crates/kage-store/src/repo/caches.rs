@@ -1,7 +1,8 @@
 //! The `site_scouts`, `site_exits` and `response_cache` tables (spec §14,
 //! §15, §25).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx as _;
 use kage_core::ids::{ApiKeyId, PersonaId, ProxyId, ResultId};
 
 use super::{begin_booking, begin_unbounded, repository};
@@ -42,7 +43,7 @@ impl SiteScoutRepo<'_> {
         &self,
         site: &str,
         persona: PersonaId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
         let mut transaction = begin_booking(self.places).await?;
         sqlx::query!(
@@ -52,7 +53,7 @@ impl SiteScoutRepo<'_> {
              WHERE site_scouts.persona_id <> EXCLUDED.persona_id",
             site,
             persona.as_uuid(),
-            now,
+            now.to_sqlx(),
         )
         .execute(&mut *transaction)
         .await?;
@@ -91,7 +92,7 @@ impl SiteScoutRepo<'_> {
     pub async fn readers(
         &self,
         site: &str,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<PersonaId>, StoreError> {
         let readers = sqlx::query_scalar!(
             "SELECT DISTINCT state.persona_id FROM persona_domain_state state
@@ -102,7 +103,7 @@ impl SiteScoutRepo<'_> {
                                WHERE scout.site = $1 AND scout.persona_id = state.persona_id)
              ORDER BY state.persona_id",
             site,
-            since,
+            since.to_sqlx(),
         )
         .fetch_all(self.pool)
         .await?;
@@ -150,12 +151,7 @@ impl SiteExitRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn set(
-        &self,
-        site: &str,
-        proxy: ProxyId,
-        now: DateTime<Utc>,
-    ) -> Result<(), StoreError> {
+    pub async fn set(&self, site: &str, proxy: ProxyId, now: Timestamp) -> Result<(), StoreError> {
         sqlx::query!(
             "WITH exit AS (
                  SELECT id, coalesce(last_health ->> 'exit_ip', '') AS exit_ip FROM proxies
@@ -173,7 +169,7 @@ impl SiteExitRepo<'_> {
              WHERE site_exits.proxy_id <> EXCLUDED.proxy_id",
             site,
             proxy.as_uuid(),
-            now,
+            now.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
@@ -452,9 +448,9 @@ pub struct ResponseCacheEntry {
     /// its pages between keys.
     pub api_key_id: Option<ApiKeyId>,
     /// When the page was fetched; reported as `cached_at`.
-    pub cached_at: DateTime<Utc>,
+    pub cached_at: Timestamp,
     /// When the entry stops being served.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 repository!(
@@ -481,8 +477,8 @@ impl ResponseCacheRepo<'_> {
             entry.url_key,
             entry.result_id.as_uuid(),
             entry.api_key_id.map(|key| key.as_uuid()),
-            entry.cached_at,
-            entry.expires_at,
+            entry.cached_at.to_sqlx(),
+            entry.expires_at.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
@@ -497,13 +493,13 @@ impl ResponseCacheRepo<'_> {
     pub async fn get(
         &self,
         cache_key: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<ResponseCacheEntry>, StoreError> {
         let row = sqlx::query!(
             "SELECT cache_key, url_key, result_id, api_key_id, cached_at, expires_at
              FROM response_cache WHERE cache_key = $1 AND expires_at > $2",
             cache_key,
-            now,
+            now.to_sqlx(),
         )
         .fetch_optional(self.pool)
         .await?;
@@ -512,8 +508,8 @@ impl ResponseCacheRepo<'_> {
             url_key: row.url_key,
             result_id: ResultId::from_uuid(row.result_id),
             api_key_id: row.api_key_id.map(ApiKeyId::from_uuid),
-            cached_at: row.cached_at,
-            expires_at: row.expires_at,
+            cached_at: row.cached_at.to_jiff(),
+            expires_at: row.expires_at.to_jiff(),
         }))
     }
 
@@ -522,11 +518,14 @@ impl ResponseCacheRepo<'_> {
     /// # Errors
     ///
     /// Fails when the query fails.
-    pub async fn delete_expired(&self, now: DateTime<Utc>) -> Result<u64, StoreError> {
+    pub async fn delete_expired(&self, now: Timestamp) -> Result<u64, StoreError> {
         let mut transaction = begin_unbounded(self.pool).await?;
-        let done = sqlx::query!("DELETE FROM response_cache WHERE expires_at <= $1", now)
-            .execute(&mut *transaction)
-            .await?;
+        let done = sqlx::query!(
+            "DELETE FROM response_cache WHERE expires_at <= $1",
+            now.to_sqlx()
+        )
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
         Ok(done.rows_affected())
     }

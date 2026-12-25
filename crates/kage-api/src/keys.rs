@@ -15,7 +15,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use kage_core::domain::{ApiKey, KeyLimits, Scope};
 use kage_core::ids::ApiKeyId;
 use sha2::{Digest, Sha256};
@@ -137,7 +137,7 @@ impl NewKey {
 ///
 /// Fails when the name, the scopes or a limit is not acceptable, or when
 /// the operating system gives no random bytes.
-pub fn mint(new: &NewKey, now: DateTime<Utc>) -> Result<(ApiKey, Token), KeyError> {
+pub fn mint(new: &NewKey, now: Timestamp) -> Result<(ApiKey, Token), KeyError> {
     new.validate()?;
     let id = ApiKeyId::new();
     let (secret_hash, token) = secret_for(id)?;
@@ -218,7 +218,7 @@ impl Presented {
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use kage_core::domain::{KeyLimits, Scope};
 
     use super::{
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_minted_key_is_opened_by_its_token_and_by_no_other() {
-        let (key, token) = mint(&new_key(), Utc::now()).unwrap();
+        let (key, token) = mint(&new_key(), Timestamp::now()).unwrap();
 
         assert_eq!(key.name, "project-a");
         assert!(key.is_active());
@@ -254,7 +254,7 @@ mod tests {
 
         // Another key's token does not open it, nor does its own id with
         // another secret.
-        let (other, other_token) = mint(&new_key(), Utc::now()).unwrap();
+        let (other, other_token) = mint(&new_key(), Timestamp::now()).unwrap();
         assert!(!Presented::parse(other_token.reveal()).unwrap().opens(&key));
         assert_ne!(other.secret_hash, key.secret_hash);
         let forged = format!(
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_rotated_secret_replaces_the_old_one() {
-        let (mut key, old) = mint(&new_key(), Utc::now()).unwrap();
+        let (mut key, old) = mint(&new_key(), Timestamp::now()).unwrap();
 
         let (hash, new) = rotate(key.id).unwrap();
         key.secret_hash = hash;
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn only_a_well_formed_token_is_read() {
-        let (key, token) = mint(&new_key(), Utc::now()).unwrap();
+        let (key, token) = mint(&new_key(), Timestamp::now()).unwrap();
         let text = token.reveal();
 
         for header in [
@@ -320,7 +320,7 @@ mod tests {
         let refused = |change: fn(&mut NewKey)| {
             let mut new = new_key();
             change(&mut new);
-            mint(&new, Utc::now()).unwrap_err()
+            mint(&new, Timestamp::now()).unwrap_err()
         };
 
         assert_eq!(refused(|new| new.name = "  ".to_owned()), KeyError::Name);
@@ -355,7 +355,7 @@ mod tests {
             ..new_key()
         };
         assert_eq!(
-            mint(&budgeted, Utc::now())
+            mint(&budgeted, Timestamp::now())
                 .unwrap()
                 .0
                 .limits

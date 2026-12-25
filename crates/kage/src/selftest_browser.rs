@@ -754,11 +754,11 @@ mod tests {
                     timezone: Some(timezone.to_owned()),
                     loc: None,
                     ip: "203.0.113.9".parse().expect("an address"),
-                    checked_at: chrono::Utc::now(),
+                    checked_at: jiff::Timestamp::now(),
                 }),
-                ..ProxyHealth::new(chrono::Utc::now(), true)
+                ..ProxyHealth::new(jiff::Timestamp::now(), true)
             }),
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
             retired_at: None,
         }
     }
