@@ -1596,25 +1596,6 @@ async fn requests_attempts_and_results_round_trip() {
     assert!(again.is_attempt_written(), "{again}");
     assert!(!taken.is_attempt_written());
 
-    let finished_at = now();
-    assert!(
-        store
-            .requests()
-            .finish(request.id, Outcome::Ok, finished_at)
-            .await
-            .unwrap()
-    );
-    let finished = store.requests().get(request.id).await.unwrap().unwrap();
-    assert_eq!(finished.outcome, Some(Outcome::Ok));
-    assert_eq!(finished.finished_at, Some(finished_at));
-    assert!(
-        !store
-            .requests()
-            .finish(RequestId::new(), Outcome::Ok, finished_at)
-            .await
-            .unwrap()
-    );
-
     let record = FetchRecord {
         id: ResultId::new(),
         request_id: request.id,
@@ -1695,7 +1676,26 @@ async fn requests_attempts_and_results_round_trip() {
         })),
         created_at: now(),
     };
+    // F498: a request ends with its result, or neither is written.
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse BEFORE UPDATE ON requests
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert!(store.results().insert(&record).await.is_err());
+    assert_eq!(store.results().get(record.id).await.unwrap(), None);
+    sqlx::raw_sql("DROP TRIGGER refuse ON requests")
+        .execute(store.pool())
+        .await
+        .unwrap();
     store.results().insert(&record).await.unwrap();
+    let finished = store.requests().get(request.id).await.unwrap().unwrap();
+    assert_eq!(finished.outcome, Some(Outcome::Ok));
+    assert_eq!(finished.finished_at, Some(record.created_at));
     assert_eq!(
         store.results().get(record.id).await.unwrap(),
         Some(record.clone())
@@ -2573,11 +2573,6 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
 
     // An entry goes with the result it serves, and so with the request.
     responses.put(&cached).await.unwrap();
-    db.store
-        .requests()
-        .finish(request.id, Outcome::Ok, fetched_at)
-        .await
-        .unwrap();
     let (requests, _) = db
         .store
         .requests()

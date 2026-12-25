@@ -137,31 +137,6 @@ impl RequestRepo<'_> {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
-    /// Records the final outcome of a request. Returns whether the request
-    /// exists.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the query fails.
-    pub async fn finish(
-        &self,
-        id: RequestId,
-        outcome: Outcome,
-        at: DateTime<Utc>,
-    ) -> Result<bool, StoreError> {
-        let mut transaction = begin_record(self.places).await?;
-        let done = sqlx::query!(
-            "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1",
-            id.as_uuid(),
-            outcome.as_str(),
-            at,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        Ok(done.rows_affected() == 1)
-    }
-
     /// Writes down that the flow of a request acts from `at` on, before it
     /// does (F388): `true` once that is written, and only then may the flow
     /// act. `false`, and nothing is written, when the request has ended, was
@@ -558,7 +533,8 @@ impl TryFrom<ResultRow> for FetchRecord {
 }
 
 impl ResultRepo<'_> {
-    /// Stores the result of a request.
+    /// Stores the result of a request and ends the request, both or neither:
+    /// one that has its result is never open (F498).
     ///
     /// # Errors
     ///
@@ -566,6 +542,14 @@ impl ResultRepo<'_> {
     pub async fn insert(&self, record: &FetchRecord) -> Result<(), StoreError> {
         let mut transaction = begin_record(self.places).await?;
         insert_result(&mut transaction, record).await?;
+        sqlx::query!(
+            "UPDATE requests SET outcome = $2, finished_at = $3 WHERE id = $1",
+            record.request_id.as_uuid(),
+            record.outcome.as_str(),
+            record.created_at,
+        )
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
         Ok(())
     }

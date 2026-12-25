@@ -1690,11 +1690,6 @@ async fn fetched(
         created_at: at,
     };
     store.results().insert(&record).await.unwrap();
-    store
-        .requests()
-        .finish(request.id, Outcome::Ok, at)
-        .await
-        .unwrap();
     sqlx::query(
         "INSERT INTO artifacts (id, content_hash, kind, content_type, size_bytes, stored_bytes,
                                 encoding, request_id, created_at, expires_at)
@@ -2641,7 +2636,12 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     // The request of no job needs no lease; one that has ended acts no more.
     assert!(requests.mark_acted(alone.id, None, start).await.unwrap());
     requests.unmark_acted(alone.id, None, start).await.unwrap();
-    requests.finish(alone.id, Outcome::Ok, start).await.unwrap();
+    sqlx::query("UPDATE requests SET outcome = 'ok', finished_at = $2 WHERE id = $1")
+        .bind(alone.id.as_uuid())
+        .bind(start)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
     assert!(!requests.mark_acted(alone.id, None, start).await.unwrap());
     // One nobody knows of has not acted.
     assert!(
@@ -3430,11 +3430,9 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
         created_at: at,
     };
     limits!(PATIENT, store.results().insert(&result_of(page.id)));
-    let requests = store.requests();
-    limits!(PATIENT, requests.finish(page.id, Outcome::Ok, at));
     let mut captured = common::request(Some(key.id));
     captured.job_id = Some(mine.id);
-    limits!(PATIENT, requests.insert_answered(&captured));
+    limits!(PATIENT, store.requests().insert_answered(&captured));
     let result = result_of(captured.id);
     limits!(PATIENT, store.results().insert_under(&result, lease));
     let dir = tempfile::tempdir().unwrap();
@@ -3498,8 +3496,10 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     // An operator who lets every statement run longer is not cut sooner here.
     for (own, limits) in [("20min", "w0_20min"), ("0", "w0_0")] {
         let store = server(&format!("?options[statement_timeout]={own}")).await;
-        let requests = store.requests();
-        limits!(limits, requests.finish(page.id, Outcome::Ok, at));
+        let page = common::request(Some(key.id));
+        store.requests().insert(&page).await.unwrap();
+        limits_seen(&db).await;
+        limits!(limits, store.results().insert(&result_of(page.id)));
     }
 }
 
