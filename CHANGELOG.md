@@ -373,7 +373,10 @@ version's date is the day, in UTC, its tag was made.
   time zones were those of 2025. Canada has kept summer time there since
   November 2026, so such a persona woke, slept and began its day an hour off.
   Morocco, Cuba and Moldova are up to date with it too.
-
+- **The first page of a new Chrome hears the keys without a click (F64).** The
+  browser's address bar kept them, so a flow whose first step at its page was
+  `press` pressed the key there. The first page is a fresh tab now, as every
+  later one was, and as in Firefox.
 - **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**
   Every one of them was asked for in the same way. A module and an element
   with `crossorigin` make a request of CORS now, `Priority` follows what the

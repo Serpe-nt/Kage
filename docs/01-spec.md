@@ -2311,6 +2311,12 @@ the start's blank tab is closed. A page reads `document.hasFocus()` true
 and `visible` from its first script, as one a person opened by its
 address (parity).
 
+Chrome's first page is such a tab, too (F64). Its driver has every page
+read `document.hasFocus()` true, whatever has the keys, and the tab the
+browser starts with keeps them in its address bar: a page loaded there
+heard no key before a click. In both engines a flow's first `press`
+reaches its page with no click before it (parity).
+
 Firefox's bar that offers to open the tabs of the session before is never
 shown (`browser.startup.couldRestoreSession.count` -1, as Firefox's own
 remote agent sets it). Firefox shows it once, on the second start of a
