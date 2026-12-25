@@ -3758,6 +3758,16 @@ What the lanes found beside their work (2026-12-23):
   request; `crawl.fetching` can stay at one or more for a crawl that was
   killed while it read and then ended; and a worker that stalls with a sitemap
   that was put off can ask its site once more.
+- **F504 (low, seen once in CI, fixed):** a runner heard that its
+  server stops only from the task that renews its job's lease, and that task
+  hears nothing while a renewal is with the database. A page or a sitemap that
+  the stop had cut came back to a runner that still went on, which asked for it
+  again. In `kage serve` the scheduler refuses that, except while it is giving
+  out turns as the signal comes. The runner hears the stop itself now, as the
+  signal comes and before anything is cut, and the worker begins no claim after
+  it. Left as it is: a turn that was given as the signal came is still used, and
+  a page or a flow of a job that the scheduler sends back just then can wait a
+  minute after the restart.
 
 ---
 
