@@ -88,12 +88,9 @@ curl http://127.0.0.1:8080/readyz
 
 `migrate` applies the schema and exits; `kage` starts after it. For an
 upgrade, follow [fetching.md](fetching.md#upgrading-kage) instead of this
-command: it has the backup, which is the only way back, the audit events
-older than 400 days, which the first start of 2.2 deletes, and the
-Firefox image, which is not published and has to be built again. On an
-upgrade `migrate` runs while the old `kage` still serves, and a migration that
-builds an index holds the writes to its table for that time: 2.1.0's
-0021 on `jobs`, about 0.35 s per million jobs on an SSD (F269). The API
+command: it has the backup, which is the only way back, the empty database
+that 3.0.0 starts with, and the Firefox image, which is not published and
+has to be built again. The API
 is published on `127.0.0.1:8080` only; to serve other machines, put a
 reverse proxy that terminates TLS in front of it
 ([api.md](api.md#where-it-listens)). `/readyz` says `ready` once the

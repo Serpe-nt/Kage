@@ -9,6 +9,16 @@ version's date is the day, in UTC, its tag was made.
 
 ### Breaking
 
+- **3.0.0 starts with an empty database.** It does not take over that of an
+  earlier release: `kage migrate` and every command that reads the database
+  refuse it, change nothing in it and say so. The migrations are one initial
+  schema now, and no command moves the data. The API keys, jobs, results,
+  sessions and the audit trail stay behind, and so do the personas: each
+  address gets a new one, so a site that knew the old one meets another
+  browser there, without its cookies. Kage also forgets which site had met
+  which address as a program. Let the open jobs end before you stop the old
+  release, and keep its backup: `docs/runbooks/fetching.md`, "Upgrading from
+  2.x".
 - **Kage and its sidecars must be of the same release.** The sidecar
   contract is 2.0.0, and Kage works only with a sidecar that speaks its own
   version, whether the other one is older or newer. Before, an older sidecar
@@ -33,12 +43,9 @@ version's date is the day, in UTC, its tag was made.
   typed, pressed a key or selected now ends with what stopped it, and the
   result's `reason` is `flow_acted` beside the outcome: whether it runs again
   is yours to say. Kage writes down that a flow acts before its first click
-  (`requests.acted_at`, migration 0033), so this holds for one whose server
-  died as well. Flows that only open, scroll and read pages are repeated as
-  before (D63, ADR 0026). **Before the upgrade, let the flows that click or
-  type end, or cancel them**: an older release did not write that down, and one
-  it had begun starts again at its first step (`docs/runbooks/fetching.md`,
-  "Upgrading Kage").
+  (`requests.acted_at`), so this holds for one whose server died as well.
+  Flows that only open, scroll and read pages are repeated as before (D63,
+  ADR 0026).
 - **The reason `flow_interrupted` is gone (F388).** An attempt whose browser
   ended says `browser_ended`, whether its flow had acted or not.
 - **Kage reads no `robots.txt` any more (D64).** No person's browser asks for
@@ -61,11 +68,9 @@ version's date is the day, in UTC, its tag was made.
   `site.scout`.
 - The Grafana dashboard `kage-cache-robots` is `kage-cache`.
 - **Every stored request has a level, and the column `requests.render` is
-  gone** (migration 0035). The level decides the path, so nothing else
-  stored it; a query of your own reads `requests.level`, or
-  `attempts.render` for the path an attempt took. A database that still
-  holds requests of 1.x, which had no level, is not migrated: the migration
-  stops and changes nothing.
+  gone.** The level decides the path, so nothing else stored it; a query of
+  your own reads `requests.level`, or `attempts.render` for the path an
+  attempt took.
 - **`render` in `domains.yaml` and `escalate` in a block signature are
   unknown keys like any other.** A file with one was refused before and
   still is; the message now names the key instead of saying what took its
@@ -76,10 +81,6 @@ version's date is the day, in UTC, its tag was made.
   `proxies.health.profile`, as `kage selftest http --profile`, and as the
   major of an engine, where `kage config check` refuses them.
   `http.exact_profiles` of that command lists one major per browser.
-- **What an older sidecar remembered of a page's headers is not read.** A
-  persona's `kept-heads.json` that 2.2.0 or an older version wrote is empty
-  to this version, so a revalidated page may be reported with its `304`
-  until the site answers it whole again.
 - **A Chromium persona claims Linux, and nothing else.**
   `engines.chromium.allow_cross_os_claims` and the sidecar's
   `SIDECAR_ALLOW_CROSS_OS_CLAIMS` are gone: a configuration that still names
@@ -88,8 +89,7 @@ version's date is the day, in UTC, its tag was made.
   script Kage put into the pages of such a persona, which its own workers
   contradicted (ADR 0009). In the sidecar's contract `inject`,
   `script_sha256` and the error `cross_os_claim_disabled` are gone; another
-  claim is `invalid_request`. A stored Chromium persona that claims Windows
-  or macOS no longer opens: end it with `kage persona retire`.
+  claim is `invalid_request`.
 - **An old copy of the probe page fails the self-test.** It got a warning for
   what it does not report. Now the new check `probe.complete` names every
   missing value and fails, and a persona whose self-test fails is cooled. If
@@ -152,10 +152,9 @@ version's date is the day, in UTC, its tag was made.
 - **A restart no longer empties the http path's asset cache (F26).** With
   `http.fetch_subresources` on, what a persona remembers of a site's
   stylesheets, scripts and icon (their validators and how long they stay
-  fresh, never a body) is stored in the new table `http_assets`
-  (migration 0028) and read back after a restart. It is one persona's alone,
-  at most 4096 assets and 2 MiB of text, and deleted when the persona
-  retires. No header of a request is stored, only a keyed digest of those
+  fresh, never a body) is stored in the new table `http_assets` and read
+  back after a restart. It is one persona's alone, at most 4096 assets and
+  2 MiB of text, and deleted when the persona retires. No header of a request is stored, only a keyed digest of those
   a response varies by. Level 0 keeps nothing there, and when the
   database does not answer, a page whose assets are wanted waits for this
   cache 2 s at most before it and as long after it. `kage cookies
@@ -568,10 +567,7 @@ version's date is the day, in UTC, its tag was made.
   job goes on (F456). Jobs given back
   by a stop or a wait do not count. Jobs that were running beside the one that
   took the server down do, and after four in a row each is worked apart from
-  the others, so that only the one at fault is ended (F449). Migration 0031
-  adds one column to `jobs`; it holds nobody up for longer than two seconds,
-  and gives up after five minutes when another session keeps the table (run
-  `migrate` again then).
+  the others, so that only the one at fault is ended (F449).
 - **A job that cannot be read takes no other with it (F466).** One row a later
   version wrote, or that was changed by hand, failed the whole claim, and the
   jobs claimed with it stood still for a lease and counted a lost worker. They
@@ -688,8 +684,7 @@ version's date is the day, in UTC, its tag was made.
   before, it could after a later attempt of somebody else's had failed.
 - **An item says what it waited for itself (F268).** `expired: <reason>`
   named what one wait of the job was for, whatever the item waited for. The
-  reason is now stored with each item (migration 0025, one column) and
-  survives a restart.
+  reason is now stored with each item and survives a restart.
 - **`kage_attempts_total` counts an attempt whose record was refused
   (F268)**, as that of a server whose job another had taken over.
 - **A site's scout that was led to one of its pages gives the role up in
@@ -733,16 +728,15 @@ version's date is the day, in UTC, its tag was made.
   a country is a plain exit; given a country later, its proxy carries a
   persona, and a site could see one address first as `kage/<version>` and
   then as a person. The sites an exit was ever chosen for are now
-  remembered with its address (migration 0026), and no persona on that
-  address reads any of them, for good, also after the entry was taken out
-  and put back: other personas do. A session whose persona has such an
+  remembered with its address, and no persona on that address reads any of
+  them, for good, also after the entry was taken out and put back: other personas do. A session whose persona has such an
   address is `409 session_persona_conflict` there, with the new constraint
   `egress.plain_exit`; a fetch nobody else could make ends with the new
   reason `known_as_plain_exit`; `kept_from` in `GET /v1/admin/proxies` and
   `kage persona show` name the sites. The other order is closed as well: an
   entry that loses its country is never the plain exit of a site a persona
-  read from its address. Exits that were released or retired before this
-  upgrade left no record. It is still better to add a new entry.
+  read from its address. What an exit did under an earlier release
+  left no record. It is still better to add a new entry.
 - **A declared list may be cut by more than half in one edit (F72).** The
   file is the operator's own word, so its entries are retired after
   `proxies.missing_syncs` syncs whatever share of the pool they are;

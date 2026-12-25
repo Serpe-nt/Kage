@@ -374,8 +374,8 @@ sites take another exit, or their scout's address.
 
 What this rule cannot know (F74):
 
-- An exit that was released or retired before the upgrade that brought
-  migration 0026 left no record of its sites.
+- What an exit did under a release before 3.0.0 left no record: the database
+  of that time is not taken over.
 - An entry that was taken out and put back is recognised by its `id` and by
   the exit address. After `proxies.provider` changed, only the address is
   left, unless the new list names the same proxy: that one keeps its row, and

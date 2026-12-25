@@ -5676,14 +5676,13 @@ keeps its lease (`worker`, the token of the claim that holds it, new for
 every claim, and `lease_until`; §16.6), its deadline, why and until
 when it is paused, the keyed fingerprint of the request its
 `Idempotency-Key` named, the visitors of each of its sites and how many
-workers in a row it lost (`lost_leases`, migration 0031; §16.6); an item its
+workers in a row it lost (`lost_leases`; §16.6); an item its
 site, the time before which it is not to be taken up, how often it was
 taken up, its outcome and what a flow's step reported. `job_items.request_id`
 is not a foreign key: an item names its request before the request is
-written (§16.6). A request says since when its flow may have acted (`acted_at`,
-migration 0033; §10.5). An attempt says whether none was to follow it
-(`is_final`, F455). It
-stores its seed (`attempts.seed`: the persona's, the request's id and the
+written (§16.6). A request says since when its flow may have acted
+(`acted_at`; §10.5). An attempt says whether none was to follow it
+(`is_final`, F455). It stores its seed (`attempts.seed`: the persona's, the request's id and the
 attempt's number, from which its behavior and its pauses are drawn), the
 patience it had with its page (`patience_ms`, so that a visit replays
 whatever the configuration says by then) and,
@@ -5700,14 +5699,14 @@ persona. `site_exits` names the proxy a site's plain traffic leaves from
 when it is one of the pool's own plain exits (§25): chosen once, the
 site's from then on; a row whose proxy is retired, or has a country,
 means "choose again", and the rows of a plain exit that is given a country are deleted.
-`plain_exit_sites` (migration 0026) keeps every site a proxy was ever
+`plain_exit_sites` keeps every site a proxy was ever
 chosen for, with the exit address it left by, and no end, so that a persona
 on that address reads none of them (§25, F74); it is written with the
 choice, while the proxy has no country, and again before the exit is used
 from another address; a site that has no record of the proxy at all gets one
 when the exit is released. The
 `proxies` row keeps what was declared besides the country: `locale` and
-`timezone` (migration 0018). `response_cache` points from a cache key to the result it
+`timezone`. `response_cache` points from a cache key to the result it
 serves, with the normalized URL, the API key the entry is for (null where
 a policy shares the site's pages), when the page was fetched and when the
 entry expires; an entry goes with its result and is swept when it
@@ -5777,10 +5776,7 @@ open items a job may have). Three kinds of work have limits of their own:
   addresses, but `crawl.max_frontier` has no largest value) 30 s, the end of
   a job's waiting items 10 minutes. The sweeps of audit events and artifact
   rows go in batches, under the 30 s.
-- **A migration** runs, and waits, without any limit. 0031 alone bounds its wait
-  for `jobs` itself, whatever `lock_timeout` says: two seconds at a time, and
-  five minutes in all, after which it fails without having changed anything
-  (F434).
+- **A migration** runs, and waits, without any limit.
 
 An operator sets another limit than the 30 s in `database.url`
 (`?options[statement_timeout]=2min`), and one longer than 10 minutes holds for
@@ -5792,7 +5788,12 @@ front of Postgres is not supported (§16.6: the server's lock needs a session
 of its own): PgBouncer refuses the `options` Kage connects with, the TCP
 keepalives' as well, and told to ignore them it drops the limit without a
 word. Migrations in `crates/kage-store/migrations`, applied by `kage migrate`
-and checked in CI (`sqlx migrate info`, offline query data committed). Bodies
+and checked in CI (`sqlx migrate info`, offline query data committed). The
+first is the whole schema of 3.0.0 and has the number 37, above those of every
+earlier release. A database with a lower one is of such a release and is not
+taken over: `kage migrate` and every command that reads the store refuse it,
+change nothing in it and say to start with an empty one
+(`docs/runbooks/fetching.md`, "Upgrading from 2.x"). Bodies
 and artifacts live on disk under `artifacts/` keyed by content hash with a
 retention job (`artifacts.retention_days`, default 14). Large text bodies are
 gzip-compressed on disk.
@@ -6413,8 +6414,8 @@ comes: a vendor may have moved it. The record has no end, unlike §14's
 quarantine. A browser follows a redirect before
 anybody can tell where it leads, as for a scout (§14); and where the one
 persona of a host is its own scout, and does both by design, the rule is off
-as the scout's is. An exit released or retired before migration 0026 left
-no record. A scout
+as the scout's is. What an exit did under a release before 3.0.0 left no
+record, since its database is not taken over (§18). A scout
 that was replaced (`POST
 /v1/admin/sites/{site}/scout`, or its persona retired, as by
 `exit_shared`) is an exception: its address may have said `kage`
