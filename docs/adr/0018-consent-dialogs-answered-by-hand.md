@@ -19,9 +19,9 @@ behind it was still captured (the dialog is part of the document), but a
 persona read the page with a box over it, scrolled under it, and met the
 same box on every later visit, because nothing was ever answered. A
 person who reads a site twice has answered its dialog; one who never
-answers, visit after visit, is not one. F64's typed address already
-reaches a page without a click on the site; it stays the fallback for
-whatever the dialog hides.
+answers, visit after visit, is not one. Loading an address (which the
+driver does; no address is typed, F64) already reaches a page without a
+click on the site; it stays the fallback for whatever the dialog hides.
 
 The owner's decision (F89) is that a persona answers the dialog like a
 person, before it starts reading, and refuses everything that is not

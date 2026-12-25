@@ -108,7 +108,6 @@ review.
 | `LanguageDetector`, `Summarizer` and `LanguageModel` answer `unavailable` (`OptimizationHints` off); a stock Chrome says `downloadable` | a page that asks | a page's `create()` after a click would otherwise download a model through the persona's proxy, for `LanguageModel` gigabytes; measured only offline |
 | no variations seed, no Safe Browsing list update, no `X-Client-Data` header to Google's properties (search, YouTube, reCAPTCHA's frames) | Google | `--disable-background-networking`; measured live, the switch saves about 50 kB per persona-hour and keeps two Google hosts quiet ("What an idle browser costs") |
 | Cast discovery off (`MediaRouter`, `DialMediaRouteProvider`) | nobody measured: `PresentationRequest.getAvailability()` and Remote Playback answer the same | no page can start multicast discovery on the sidecar's network |
-| after the driver's first typed navigation the address bar keeps the keyboard focus (a person who typed the address and pressed Enter has the page focused); `document.hasFocus()` says true either way | a page that waits for keys without a click first | follow-up F64: a typed navigation by the hand |
 | the pointer leaves the page (`pointerleave`, `mouseout`) while the page stays visible, focused and drawn at 60 frames a second, as when a tab it opened is in front of it | a page that listens to the pointer | the driver's focus emulation (`Emulation.setFocusEmulationEnabled`), which has every tab believe it has the focus; not of the engine's own doing (F280) |
 | two documents both say they have the focus: the page and a tab that loaded behind it | a same-origin opener that compares them | the driver's focus emulation, as above (F280) |
 | `history.length` counts the driver's `about:blank` start page | nobody: the same as for a person who opened a new tab and typed | — |
@@ -260,6 +259,15 @@ page refused: the step fails. Now and then the letter comes without its
 `keydown`: it counts as given where the field shows it. A step that fails with
 `something came in front of the page as the text was typed` says which of
 these it was, and never a letter (spec §10.5).
+
+The browser's first page is a tab the driver opens, as every later one is
+(F64). The tab Chrome starts with has the keyboard focus in its address bar
+and keeps it there while the driver loads a page, so that page heard no key
+before a click, and a flow's first `press` went into the address bar. The
+engine opens the fresh tab before any site is asked for, and closes the
+start's blank tab then. Kage types no address: measured beside a stock
+Chrome 155 that nobody drives, a page in a fresh tab of the driver's reads
+and hears what it does in a new tab a person typed its address into.
 
 The engine also gives a promise of the driver's that nobody waits for a
 handler (`driver-promise.ts`: `setRequestInterception(true)`, which
