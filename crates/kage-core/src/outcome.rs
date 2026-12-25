@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Unexpected;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::macros::string_enum;
@@ -227,7 +228,13 @@ macro_rules! define_slug {
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 let text = String::deserialize(deserializer)?;
-                Self::new(text).map_err(serde::de::Error::custom)
+                Self::new(text).map_err(|InvalidSlug(text)| {
+                    serde::de::Error::invalid_value(
+                        Unexpected::Str(&text),
+                        &"a lowercase slug (a-z, 0-9, _; starts with a letter; at most 64 \
+                          characters)",
+                    )
+                })
             }
         }
     };

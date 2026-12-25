@@ -3824,6 +3824,13 @@ What the lanes found beside their work (2026-12-23):
   proxy retire` says that a server ends them as it starts. It runs as long as a
   persona is to be ended or a profile to be deleted now. Until then the API
   answers as it does for a provider whose list is empty.
+- **F511 (low, by reading, fixed):** the refusal of a setting repeated the text
+  it was given, against F133: a missing space in `kage.yaml` makes a whole
+  section one text. A refusal of the configuration or of a policy file now
+  says the key and the kind of what was found and expected, never the value;
+  so do the checks after it, which name an entry of a list by its place. And
+  a section of the file that is none was dropped without a word where a
+  variable sets one of its keys: it is refused.
 
 ---
 
