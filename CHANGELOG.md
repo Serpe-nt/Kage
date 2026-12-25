@@ -54,6 +54,8 @@ version's date is the day, in UTC, its tag was made.
   page with or without `use_sitemaps`. Each is refused as a seed is.
 - **A crawl's `deny` holds for its sitemaps too**: Kage asks for no sitemap
   a pattern matches, and follows no redirect of one to such an address.
+- **A sitemap's name is checked like a page's (F490)** under
+  `security.resolve_on_host`: just before the crawl asks for it.
 - **A page's script can ask another origin at level 1 (F32).** A `fetch` or
   `xhr` that a browser would preflight is preceded by that preflight, as a
   Firefox persona's browser sends it, and takes the headers a script may

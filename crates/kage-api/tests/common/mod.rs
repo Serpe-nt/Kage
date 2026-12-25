@@ -424,6 +424,7 @@ impl Api {
                 bandwidth,
             }),
             metrics: None,
+            names: Some(Arc::<sched::lab::LabNames>::clone(&lab.names)),
         };
         let state = ApiState::new(parts.clone()).unwrap();
         let router = kage_api::router(state.clone());
