@@ -143,9 +143,9 @@ a pull request of its own; the decision below is as amended.
 
 ### Amendment, 2026-12-25 (F493): http2, for the weight of a request
 
-Status of the amendment: accepted on 2026-12-25 by the session that plans
-3.0.0, because the pinned browser's own value is the more human one. The owner
-was told of it and has not reviewed it yet.
+Status of the amendment: accepted by the owner on 2026-12-25 ("Yes it may",
+asked whether Kage may carry its own small change to the `http2` library).
+The pinned browser's own value is the more human one.
 
 http2 0.5.20 writes one priority into the `HEADERS` frame of every request
 of a connection. Firefox 156 gives a request the weight of what it asks for
