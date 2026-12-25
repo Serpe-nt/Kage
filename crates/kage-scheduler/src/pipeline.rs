@@ -1631,7 +1631,9 @@ impl Pipeline {
 
     /// Stores one capture point of a flow as a request and a result of its
     /// own, so that it is read, kept and deleted like any other result.
-    /// The flow's attempts stay with the flow's own request.
+    /// The flow's attempts stay with the flow's own request. The request is
+    /// stored as one that has ended, before what it keeps, which names it: a
+    /// server that is killed in between leaves none open (F501).
     ///
     /// # Errors
     ///
@@ -1644,6 +1646,8 @@ impl Pipeline {
             .ok()
             .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_else(|| "(none)".to_owned());
+        let classification = self.verdicts.judge_page(page);
+        let outcome = classification.outcome;
         let request = RequestRecord {
             id,
             api_key_id: capture.api_key,
@@ -1655,13 +1659,11 @@ impl Pipeline {
             level: capture.level,
             spec: capture.spec,
             created_at: now,
-            finished_at: None,
-            outcome: None,
+            finished_at: Some(now),
+            outcome: Some(outcome),
         };
         self.backend().save_answered(&request).await?;
 
-        let classification = self.verdicts.judge_page(page);
-        let outcome = classification.outcome;
         let block = classification.block.clone().filter(|_| outcome.is_block());
         let output = AttemptOutput::of_page(Box::new(page.clone()), classification);
         let headers = if self.settings.expose_set_cookie {
