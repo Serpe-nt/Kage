@@ -3692,9 +3692,12 @@ What the lanes found beside their work (2026-12-23):
   persona behind it. The command is to do the same, and to use
   `proxies.health.profile` only where no persona lives or its browser has no
   http path, as Chrome 155 has none.
-- **F489 (by reading, open):** the headers level 1 sends for a page's
-  stylesheets, scripts and images were never compared with a real Firefox's.
-  A recording of Firefox's own requests is written, and has not run yet.
+- **F489 (low, open, fix written):** level 1 asked for a page's stylesheets and
+  scripts otherwise than Firefox: the same `Priority` for all, no request of
+  CORS for a module or `crossorigin`, so that a visitor's cookie went to
+  another host of the site, no `modulepreload`, and another place of `Referer`
+  after a redirect. Held against six recordings of the pinned browser. It
+  concerns `http.fetch_subresources` only, which is off by default.
 - **F490 (low, open, fix written):** a sitemap's name is checked like a
   page's before it is asked for.
 - **F491 (low, by reading, open, fix written):** a sitemap that was put off
@@ -3710,6 +3713,16 @@ What the lanes found beside their work (2026-12-23):
   `fetchpriority` and preload (recorded with F489). The HTTP library takes
   one weight for each connection: a patch of it, in a pull request of its
   own.
+- **F494 (low, by reading, open):** the request of a sitemap stays open in the
+  database in three rarer cases: the server is killed during the file's first
+  fetch, since the crawl has not written down which request it is; the crawl
+  ends while the file waits, because its key was disabled or it lost its
+  workers; and the fetch fails inside Kage, for example by a panic.
+- **F495 (low, measured, open):** the time zones Kage reckons with are of 2025
+  (`chrono-tz` 0.10.4, data 2025b), and 15 zones are kept otherwise by now:
+  western and central Canada keeps its summer time all year since November
+  2026. The hours a persona of such a zone is awake are an hour off. The
+  browsers have zones of their own. `jiff` brings the data of 2026 (ADR 0028).
 
 ---
 
