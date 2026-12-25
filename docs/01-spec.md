@@ -2785,7 +2785,13 @@ pressing its arrows for as many options as it had to cross, into the next
 request's tab, another key's, and its `Enter` submitted that page's form,
 in both engines. A `press` of a character the layout
 makes with a dead key, or has no key for, is typed as `type` types it
-(§10.4). A human
+(§10.4). A `Tab` past the page's last field, or `Shift+Tab` before its
+first, takes the focus out of the page, as in any browser. After every
+`Tab`, also one inside a text and one of the driver's, the page is asked
+whether it still has the keys. Where it has not, nothing more is typed,
+the hand goes back with the same key the other way, and the step fails:
+`` `Tab` left the page ``. The page hears the `Tab`, a `blur` and then its
+focus coming back, as of a person who went one field too far. A human
 step is done by the behavior engine through the display: a `select` is
 opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the

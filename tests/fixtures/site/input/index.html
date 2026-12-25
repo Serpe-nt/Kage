@@ -149,6 +149,8 @@
           }
         });
         setInterval(window.__kagePublish, 250);
+        // At once where the page has the focus back: a flow may end right there.
+        addEventListener('focus', () => window.__kagePublish(), { capture: true });
         document.body.setAttribute('data-ready', '1');
       })();
     </script>

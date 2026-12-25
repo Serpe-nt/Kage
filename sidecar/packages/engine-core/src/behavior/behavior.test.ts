@@ -37,6 +37,7 @@ import {
 } from './pace.js';
 import { HUMAN_BOUNDS, MOTOR_PROFILE_LABEL, motorProfile, profileVector } from './profile.js';
 import { drawDwell, planFlick, readingPause, scrollsBack } from './scroll.js';
+import { TAB_LEFT, leftByTab, movesFocus } from './tab-left.js';
 import {
   REPRESS_MS,
   drawHandTravel,
@@ -1882,6 +1883,128 @@ describe('a page that is not given every key (F282)', () => {
     const list = () => losing([1], () => ({ is: 'list' }));
     await expect(list().human.press('ArrowDown')).rejects.toMatchObject({ reason: 'unheard' });
     await list().human.press('Enter');
+  });
+});
+
+describe('a Tab that leaves the page', () => {
+  /**
+   * A page with so many fields after the one that has the focus: one `Tab`
+   * more is the browser's, and one the other way the page's again.
+   */
+  const page = (fields: number, opens = false) => {
+    const state = { at: 0, came: 0, asked: 0 };
+    const given: string[] = [];
+    const held = new Set<string>();
+    const away = () => state.at > fields;
+    const cover: Cover = {
+      on: () => false,
+      lifted: () => Promise.resolve(),
+      random: () => stream('empty-tab:rig'),
+      came: () => state.came,
+      elsewhere: () => {
+        state.asked += 1;
+        // Held, it would be repeated.
+        expect(held.has('Tab')).toBe(false);
+        return Promise.resolve(away());
+      },
+    };
+    const rigged = rig({
+      cover,
+      ear: {
+        begin: () =>
+          Promise.resolve({ heard: () => Promise.resolve({ is: 'list' }), end: () => undefined }),
+      },
+      onKey: (key) => {
+        if (!away()) {
+          given.push(key);
+        }
+        if (key === 'Tab') {
+          state.at += held.has('Shift') ? -1 : 1;
+          state.came += opens ? 1 : 0;
+        }
+        held.add(key);
+      },
+      onKeyUp: (key) => held.delete(key),
+    });
+    const pressed = () =>
+      rigged.log.filter((line) => line.startsWith('key ')).map((line) => line.slice(4));
+    return { ...rigged, state, given, held, away, pressed };
+  };
+
+  it('ends a text there: nothing more is typed, and the hand goes back', async () => {
+    for (const [text, fields, typed] of [
+      ['a\tfix\n', 0, ['a', 'Tab']],
+      ['a\t\t\tfix\n', 1, ['a', 'Tab', 'Tab']],
+      ['a\t', 0, ['a', 'Tab']],
+      ['a\tFix\n', 0, ['a', 'Tab']],
+    ] as const) {
+      const { human, pressed, given, held, away, log } = page(fields);
+      await expect(human.type(text, { typos: false }), text).rejects.toMatchObject({
+        reason: 'tab_left',
+        message: TAB_LEFT,
+      });
+      expect(pressed(), text).toEqual([...typed, 'Shift', 'Tab']);
+      // The page was given what was typed up to there, and is asked for the keys again.
+      expect(given, text).toEqual([...typed]);
+      expect([away(), held.size], text).toEqual([false, 0]);
+      // The way back comes after the keys lent for the text are given back.
+      expect(log.findIndex((line) => line.startsWith('unprepare'))).toBeLessThan(
+        log.lastIndexOf('key Shift'),
+      );
+    }
+  });
+
+  it('types on where the page still has the keys', async () => {
+    const { human, pressed, given, state } = page(2);
+    await human.type('a\tB\tc', { typos: false });
+    expect(pressed()).toEqual(['a', 'Tab', 'Shift', 'B', 'Tab', 'c']);
+    expect(given).toEqual(pressed());
+    expect(state.asked).toBe(4);
+    // A text without one asks nothing.
+    const plain = page(2);
+    await plain.human.type('a b\n', { typos: false });
+    expect(plain.state.asked).toBe(0);
+  });
+
+  it('fails a lone one too, and goes back the other way it came', async () => {
+    const { human, pressed, away } = page(0);
+    await expect(human.press('Tab')).rejects.toMatchObject({ reason: 'tab_left' });
+    expect([pressed(), away()]).toEqual([['Tab', 'Shift', 'Tab'], false]);
+    const within = page(1);
+    await within.human.press('Tab');
+    expect(within.pressed()).toEqual(['Tab']);
+    const before = page(-1);
+    before.state.at = -1;
+    await before.human.backByTab(true);
+    expect(before.pressed()).toEqual(['Tab']);
+  });
+
+  it('takes no page for left that something came in front of', async () => {
+    const { human, pressed } = page(0, true);
+    await human.press('Tab').catch(() => undefined);
+    expect(pressed()).not.toContain('Shift');
+  });
+
+  it('asks until the page says the same often enough, and not for ever', async () => {
+    const looks = async (says: string, came = Number.POSITIVE_INFINITY) => {
+      let asked = 0;
+      const left = await leftByTab(
+        () => Promise.resolve(says[asked++ % says.length] === '-'),
+        () => asked >= came,
+        () => Promise.resolve(),
+      );
+      return [left, asked];
+    };
+    // `+`: the page has the keys.
+    expect(await looks('+')).toEqual([false, 2]);
+    expect(await looks('-')).toEqual([true, 4]);
+    // The browser took them only after the first answer.
+    expect(await looks('+-----')).toEqual([true, 5]);
+    // A page on its way to another document has them again soon.
+    expect(await looks('---++')).toEqual([false, 5]);
+    expect(await looks('+-')).toEqual([false, 12]);
+    expect(await looks('-', 4)).toEqual([false, 4]);
+    expect(['Tab', 'Shift+Tab', 'a', 'Tab+a', '+'].filter(movesFocus)).toEqual(['Tab', 'Shift+Tab']);
   });
 });
 

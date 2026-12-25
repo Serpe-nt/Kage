@@ -917,6 +917,10 @@ A flow is a script of steps in one browser, by one persona:
   itself are refused with `validation_failed`, which names the step: `F1`,
   `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
   held with them, `Alt` with nothing after it, and `Tab` with `Control`.
+- A `Tab` that leaves the page (past its last field) fails its step with
+  `` `Tab` left the page ``, in a `press` and inside the text of a `type`:
+  nothing after it is typed. The page may have fewer fields than the text
+  has tabs.
 - A `wait_for` of `ms` is done only when all of it was waited: one longer
   than its step's `timeout_ms`, or than what is left of the flow's
   `timeout_ms`, fails the step at once (jobs-11).
