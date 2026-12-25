@@ -330,11 +330,11 @@ fn webhook_origins(webhooks: &WebhooksConfig) -> Result<(), String> {
             }
         }
     }
-    for origin in &webhooks.private_origins {
+    for (index, origin) in webhooks.private_origins.iter().enumerate() {
         let listed = Url::parse(origin).is_ok_and(|url| webhooks.allows(&url));
         if !listed {
             return Err(format!(
-                "webhooks.private_origins: {origin:?} is not in webhooks.allowed_origins"
+                "webhooks.private_origins[{index}] is not in webhooks.allowed_origins"
             ));
         }
     }

@@ -5520,7 +5520,13 @@ of `server.cors_allowed_origins`, `webhooks.allowed_origins` or
 `webhooks.private_origins` (F133); a refused entry is named by its place
 (`webhooks.allowed_origins[1]`), never repeated (QA round three api-07);
 so is a warm-up site (`personas.warmup.sites[0]`), which carries no
-credentials either (QA round four api-01). An origin of either webhook
+credentials either (QA round four api-01). **No refusal of a setting repeats
+its value** (F511): a missing space in `kage.yaml` makes a secret part of a
+text. It names the key and says what was found and what was expected, both
+by their kind (`webshare: found a text, expected a section`), for the policy
+files too; a key that reads as no name is not said either. A section of the
+file that holds something else is refused even where a variable sets one of
+its keys, which would have replaced it. An origin of either webhook
 list on a port the browsers refuse is refused at load, and a job's
 webhook URL on one is `422 ssrf_denied` whatever list its origin is on:
 being the operator's own lifts the address check, not G3's port (QA round

@@ -392,6 +392,15 @@ version's date is the day, in UTC, its tag was made.
   every proxy retired and none configured, the server did not look after
   personas: they stayed active and their profiles were kept. It ends them and
   deletes the profiles after `personas.retention_days`, as it does otherwise.
+- **The refusal of a setting no longer repeats its value (F511).** Where a
+  space was missing after a key in `kage.yaml`, the text in the message, and so
+  in the log, could hold a secret. A refusal of the configuration or of a
+  policy file names the key and says what kind of value was found and expected:
+  `webshare: found a text, expected a section`. An entry of a list is named by
+  its place.
+- **A section of `kage.yaml` that is none is always refused (F511).** Where a
+  variable set one of its keys, what the file held there was dropped without a
+  word.
 - **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
   such a raw body out. `missing` lists it now as `not_kept`, as it does one
   the browser no longer held, or as `timeout` where it did not come in time,

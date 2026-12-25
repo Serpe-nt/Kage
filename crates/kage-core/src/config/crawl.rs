@@ -161,13 +161,13 @@ pub(super) fn validate(crawl: &CrawlConfig) -> Result<(), String> {
     if crawl.max_sitemap_urls == 0 {
         return Err("crawl.max_sitemap_urls must be at least 1".to_owned());
     }
-    if let Some(extension) = crawl.skipped_extensions.iter().find(|extension| {
+    if let Some(index) = crawl.skipped_extensions.iter().position(|extension| {
         extension.is_empty()
             || extension.len() > 16
             || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
     }) {
         return Err(format!(
-            "crawl.skipped_extensions holds {extension:?}: an ending is 1 to 16 letters and \
+            "crawl.skipped_extensions[{index}] is no ending: one is 1 to 16 letters and \
              digits, without the dot"
         ));
     }
