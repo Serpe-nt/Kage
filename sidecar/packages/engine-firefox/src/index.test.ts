@@ -912,7 +912,8 @@ describe('launchPlan', () => {
       const { config } = generatedOf(document);
       const plan = launchPlan(document, request(document), host, '/p/page.pdf');
       const dropped = Object.keys(config).filter((key) => !(key in plan.config));
-      // The ten keys Camoufox 156 no longer reads, and the two Firefox owns.
+      // The ten keys Camoufox 156 no longer reads, the screen's size, which
+      // the display has, and the two Firefox owns.
       expect(dropped.sort(), os).toEqual(
         [
           'canvas:aaCapOffset',
@@ -923,6 +924,8 @@ describe('launchPlan', () => {
           'navigator.appCodeName',
           'navigator.appName',
           'navigator.product',
+          'screen.height',
+          'screen.width',
           'webGl2:contextAttributes',
           'webGl:contextAttributes',
           ...NEVER_APPLIED.filter((key) => key in config),
@@ -1025,13 +1028,16 @@ describe('launchPlan', () => {
       const document = generate('windows', seedOf(n));
       const points = generatedOf(document).config['navigator.maxTouchPoints'];
       const { config } = launchPlan(document, request(document), host, '/p/page.pdf');
-      expect(config['navigator.maxTouchPoints'], String(n)).toBe(points === 0 ? 0 : 10);
+      // A device without a touch screen says nothing of one.
+      expect(config['navigator.maxTouchPoints'], String(n)).toBe(
+        points === undefined ? undefined : 10,
+      );
       // The document, a stored persona's too, keeps what was drawn.
       expect(generatedOf(document).config['navigator.maxTouchPoints']).toBe(points);
       drawn.add(points);
     }
     // The sample holds counts the rule changes, or it would prove nothing.
-    expect(drawn).toContain(0);
+    expect(drawn).toContain(undefined);
     expect([...drawn].some((points) => points === 1 || points === 2)).toBe(true);
 
     const count = 'navigator.maxTouchPoints';
