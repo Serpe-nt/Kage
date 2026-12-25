@@ -127,7 +127,8 @@ pub(crate) struct CrawlJob {
     /// of `use_sitemaps` are and before them; that one need not be set.
     /// Each is of the site of a seed (its registrable domain), at most
     /// `crawl.max_sitemaps` (10) of one site, and is refused as a seed is:
-    /// an address the guard denies or one that `deny` matches.
+    /// an address the guard denies or one that `deny` matches. A redirect
+    /// of one is held against the guard, not against `deny`: it is no page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(example = json!(["https://example.org/maps/news.xml"]))]
     pub(crate) sitemaps: Vec<String>,
@@ -474,7 +475,7 @@ async fn check_sitemaps(crawl: &CrawlJob, rules: &CrawlRules, checks: Checks<'_>
         if rules.scope.judge_seed(&key).is_err() {
             return Err(at(ApiError::field(
                 "sitemaps",
-                "a pattern of deny matches this sitemap: a crawl never reads what deny names",
+                "a pattern of deny matches this sitemap",
             )));
         }
         let Some(named) = site::of(sitemap).and_then(|site| of_site.get_mut(&site)) else {
