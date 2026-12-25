@@ -1,0 +1,58 @@
+name: measure
+
+# Shows what is stored of a site that a sitemap's redirect led its scout to, and
+# that the test of it fails without its change. This branch only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-f492-2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      - run: just boringssl
+      # Each of these says its own, whatever the one before it said.
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-rust
+      - name: What is stored of that site, with the change and without it
+        if: ${{ !cancelled() }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: measure/show.sh
+      - name: The tests of crawls
+        if: ${{ !cancelled() }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo test --workspace --all-features --locked --test crawl --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: just lint-rust
