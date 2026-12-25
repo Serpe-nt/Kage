@@ -1121,20 +1121,23 @@ describe('a flow that asks before it acts (F388)', () => {
     [{ action: 'type', selector: '#a', text: 'x', human: false }, 'driver.fill #a x'],
     [{ action: 'press', key: 'Enter', human: false }, 'driver.press Enter'],
     [{ action: 'select', selector: '#a', value: 'v', human: false }, 'driver.select #a v'],
-  ] as [FlowAction, string][])('asks right before the first input of %o, once', async (action, input) => {
-    const bench = rig();
-    bench.host.heeded = () => {
-      bench.calls.push('heeded');
-      return Promise.resolve();
-    };
-    const { ok, calls } = await asked([action, action], yes, bench);
-    expect(ok).toBe(true);
-    const at = calls.indexOf('ask 0');
-    expect(calls[at - 1]).toBe('heeded');
-    expect(calls[at + 1]).toMatch(new RegExp(`^${input}( \\d+)?$`));
-    expect(calls.slice(0, at).filter((call) => /^(human|driver)\./.test(call))).toEqual([]);
-    expect(calls.filter((call) => call.startsWith('ask'))).toEqual(['ask 0']);
-  });
+  ] as [FlowAction, string][])(
+    'asks right before the first input of %o, once',
+    async (action, input) => {
+      const bench = rig();
+      bench.host.heeded = () => {
+        bench.calls.push('heeded');
+        return Promise.resolve();
+      };
+      const { ok, calls } = await asked([action, action], yes, bench);
+      expect(ok).toBe(true);
+      const at = calls.indexOf('ask 0');
+      expect(calls[at - 1]).toBe('heeded');
+      expect(calls[at + 1]).toMatch(new RegExp(`^${input}( \\d+)?$`));
+      expect(calls.slice(0, at).filter((call) => /^(human|driver)\./.test(call))).toEqual([]);
+      expect(calls.filter((call) => call.startsWith('ask'))).toEqual(['ask 0']);
+    },
+  );
 
   it('does not ask for what a visit does by itself, by hand or by the driver', async () => {
     const steps: FlowAction[] = [

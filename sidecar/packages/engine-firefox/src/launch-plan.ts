@@ -451,7 +451,8 @@ export function launchPlan(
     ),
   );
   validateConfig(config, host.properties);
-  const paper = paperOf(document.claimed_os, String(locale['locale:region']));
+  const region = locale['locale:region'];
+  const paper = paperOf(document.claimed_os, typeof region === 'string' ? region : '');
   const preferences = {
     ...basePreferences(pdfPath),
     ...paperPreferences(paper),

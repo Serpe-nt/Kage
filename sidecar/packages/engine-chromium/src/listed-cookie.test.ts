@@ -1,12 +1,7 @@
 import { exportedCookies, unseenKeys } from '@kage/engine-core';
 import { describe, expect, it } from 'vitest';
 
-import {
-  addressesOf,
-  listedCookie,
-  withWholePaths,
-  type ListedCookie,
-} from './listed-cookie.js';
+import { addressesOf, listedCookie, withWholePaths, type ListedCookie } from './listed-cookie.js';
 
 const listed = (name: string, value: string, size: number) =>
   listedCookie({
@@ -81,7 +76,12 @@ describe('the path of a cookie as Chrome lists it (F428)', () => {
 
   it('makes a cookie Chrome does not send there another one, which stays with it', () => {
     const partitioned = { partitionKey: { topLevelSite: 'https://other.example' } };
-    const held = [at('sid', '/x'), at('cut', '/x'), at('own', '/\u00f6'), at('p', '/', partitioned)];
+    const held = [
+      at('sid', '/x'),
+      at('cut', '/x'),
+      at('own', '/\u00f6'),
+      at('p', '/', partitioned),
+    ];
     const sent = [at('sid', '/x', { value: 'renewed' }), at('cut', '/x', partitioned)];
     const listing = withWholePaths(held, sent);
     expect(listing.map(({ path }) => path)).toEqual(['/x', '/x\ud800', '/\u00f6', '/']);

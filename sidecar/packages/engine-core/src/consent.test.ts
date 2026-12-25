@@ -692,7 +692,7 @@ describe('the answer to a consent dialog (F89)', () => {
     await consent.first();
     expect(done.map((step) => step.split(' ')[0])).toEqual(['hover', 'covered', 'hover', 'press']);
     expect(once.asked.onControl).toHaveLength(2);
-    expect(consent.report.outcome).toBe('answered');
+    expect(consent.report?.outcome).toBe('answered');
     // One that comes each time ends the answer with its time, and nothing is pressed.
     const always = fakeHand({ covered: Infinity });
     const log = recording();
@@ -706,7 +706,7 @@ describe('the answer to a consent dialog (F89)', () => {
     );
     await given.first();
     expect(always.done).not.toContain('press');
-    expect(given.report.answered).toBeNull();
+    expect(given.report?.answered).toBeNull();
     expect(log.lines).toHaveLength(1);
     // One that stays: the hand says so, and nothing is pressed.
     const stays = fakeHand({ hover: new BehaviorError('window_stays', 'still open') });
@@ -1251,8 +1251,7 @@ describe('the answer to a consent dialog (F89)', () => {
       await consent.first();
       const labels = boxes.flatMap((box) => box.buttons);
       const pressed = done.flatMap((step, index) => {
-        const aim =
-          done[index + 1] === 'press' ? consentFindOf(step.slice('hover '.length)) : null;
+        const aim = done[index + 1] === 'press' ? consentFindOf(step.slice('hover '.length)) : null;
         const at =
           aim && (read(consentBoxExpression(aim.find, aim.host), boxes) as { x: number } | null);
         return at ? [labels[at.x / 10]] : [];

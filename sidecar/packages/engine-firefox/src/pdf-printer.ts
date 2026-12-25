@@ -281,6 +281,11 @@ export class PdfPrinter {
     );
   }
 
+  /** Why the browser prints nothing more, as it is now: it may change while a print waits. */
+  private lost(): string | null {
+    return this.gone;
+  }
+
   /** Ends the prints under way: the browser closes. */
   close(): void {
     this.closed = true;
@@ -375,8 +380,9 @@ export class PdfPrinter {
       );
       // Nothing of a print before is there to be taken for this one.
       await answer(this.drop(file));
-      if (this.gone !== null) {
-        throw new PrintUnavailable(this.gone);
+      const lost = this.lost();
+      if (lost !== null) {
+        throw new PrintUnavailable(lost);
       }
       const before = new Set(file.writing());
       const over = () => {

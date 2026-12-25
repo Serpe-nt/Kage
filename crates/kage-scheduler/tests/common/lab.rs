@@ -216,6 +216,7 @@ impl std::fmt::Debug for OnFlow {
 
 /// What a mock sidecar was asked, and what it answers.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // Independent answers a test sets one of.
 pub struct SidecarState {
     /// The browser major the engine bundles.
     pub major: u64,
@@ -519,7 +520,9 @@ impl SidecarResponder {
                     .and_then(|url| Url::parse(url).ok()),
             );
         }
-        asked.iter_mut().for_each(|url| url.set_fragment(None));
+        for url in &mut asked {
+            url.set_fragment(None);
+        }
         asked.retain(web);
         asked.dedup();
         asked.iter().map(Url::to_string).collect()
