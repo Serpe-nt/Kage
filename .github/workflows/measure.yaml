@@ -1,0 +1,74 @@
+name: measure
+
+# The warning of another browser major and what waited for a first build of
+# contract 2.0.0: the lints, the tests, and each of them red without what it
+# tests. This branch only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-major]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, red]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      - run: just boringssl
+      # Each of these says its own, whatever the one before it said.
+      - if: ${{ !cancelled() && matrix.part == 'tests' }}
+        run: just fmt-check-rust
+      - if: ${{ !cancelled() && matrix.part == 'tests' }}
+        run: just lint-rust
+      - name: The browser client, the core and the personas
+        if: ${{ !cancelled() && matrix.part == 'tests' }}
+        env:
+          # As the justfile exports it.
+          SQLX_OFFLINE: 'true'
+        run: cargo test --all-features --locked --no-fail-fast --package kage-core --package kage-browser --package kage-persona
+      - name: The scheduler, the API and the self-test's command
+        if: ${{ !cancelled() && matrix.part == 'tests' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: |
+          status=0
+          cargo test --all-features --locked --no-fail-fast --package kage-scheduler || status=1
+          cargo test --all-features --locked --no-fail-fast --package kage-api --lib --test security --test admin --test crawl --test extract || status=1
+          cargo test --all-features --locked --no-fail-fast --package kage --test selftest_cli || status=1
+          exit "${status}"
+      - name: Each test is red without what it tests
+        if: ${{ matrix.part == 'red' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: bash measure/red.sh
