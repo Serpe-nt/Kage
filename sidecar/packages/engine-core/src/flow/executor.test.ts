@@ -429,6 +429,39 @@ describe('the flow executor', () => {
     }
   });
 
+  it('fails a Tab of the driver’s that left the page, and has the hand go back', async () => {
+    for (const [key, left, back] of [
+      ['Tab', true, ['back false']],
+      ['Shift+Tab', true, ['back true']],
+      ['Tab', false, []],
+      ['Control+A', true, []],
+    ] as const) {
+      for (const paced of [false, true]) {
+        const { host } = rig();
+        const events: FlowEvent[] = [];
+        const did: string[] = [];
+        const human = {
+          backByTab: (forwards: boolean) => {
+            did.push(`back ${String(forwards)}`);
+            return Promise.resolve();
+          },
+        } as unknown as Human;
+        await runFlow(
+          {
+            actions: [{ action: 'press', key, human: false }],
+            capture,
+            ...(paced ? { behavior: { pace: {} } } : {}),
+          },
+          { ...host, human: () => Promise.resolve(human), tabLeft: () => Promise.resolve(left) },
+          (event) => events.push(event),
+        );
+        const errors = events.flatMap((event) => (event.type === 'step' ? [event.error] : []));
+        expect(errors, key).toEqual([back.length > 0 ? '`Tab` left the page' : null]);
+        expect(did, key).toEqual([...back]);
+      }
+    }
+  });
+
   it('fails a step whose input the host says did not reach the page, and ends the flow there (F413)', async () => {
     const lost = 'the page got none of it';
     const runs = async (fails: boolean) => {

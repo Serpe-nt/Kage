@@ -5750,6 +5750,77 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(report.field).toBe('');
     });
 
+    it('types no more of a text where a Tab leaves the page, and has the page back', async () => {
+      // `#choice`, after `#field`, is the last thing on the page that takes the focus.
+      const last: readonly FlowAction[] = [
+        { action: 'type', selector: '#field', text: 'a\t\tfix\n' },
+        { action: 'type', selector: '#field', text: 'a\t\t\t\tfix\n' },
+        { action: 'type', selector: '#field', text: 'a\t\t\t\t\t\tfix\n' },
+        { action: 'type', selector: '#field', text: 'a\t\t' },
+      ];
+      await withContext('tab-left', async (context) => {
+        const begins: readonly FlowAction[] = [
+          { action: 'goto', url: named('/input/') },
+          { action: 'wait_for', selector: 'body[data-ready]' },
+        ];
+        const heard = async (actions: readonly FlowAction[]) => {
+          const { steps, final } = await flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            capture: DOM,
+            timeout_ms: 90_000,
+            actions: [...begins, ...actions],
+          });
+          const report = inputReportOf(final.result?.dom_html ?? null);
+          const keys = (type: string) =>
+            report.events.filter((event) => event.type === type).map((event) => event.key);
+          measured('what a page heard of a Tab that left it', {
+            actions: JSON.stringify(actions),
+            events: report.events
+              .filter((event) => /^(key|focus|blur)/.test(event.type))
+              .map((event) => [event.type, event.key ?? event.target, Math.round(event.t)]),
+          });
+          return {
+            error: steps.at(-1)?.error,
+            address: final.result?.final_url,
+            focused: report.focused,
+            field: report.field,
+            downs: keys('keydown'),
+          };
+        };
+        for (const step of last) {
+          // The page has the focus again, and heard no key but those up to the one that left it.
+          expect(await heard([step]), JSON.stringify(step)).toEqual({
+            error: '`Tab` left the page',
+            address: named('/input/'),
+            focused: true,
+            field: 'a',
+            downs: ['a', 'Tab', 'Tab'],
+          });
+        }
+        for (const human of [true, false]) {
+          const pressed = await heard([
+            { action: 'click', selector: '#field' },
+            { action: 'press', key: 'Tab', human },
+            { action: 'press', key: 'Tab', human },
+          ]);
+          expect(pressed, String(human)).toMatchObject({
+            error: '`Tab` left the page',
+            focused: true,
+            downs: ['Tab', 'Tab'],
+          });
+        }
+        // Before the first field, which only the driver can do.
+        const before = await heard([
+          { action: 'click', selector: '#target' },
+          { action: 'press', key: 'Shift+Tab', human: false },
+        ]);
+        expect(before).toMatchObject({ error: '`Tab` left the page', focused: true });
+        // The context serves on, and a Tab inside the page is one as before.
+        const within = await heard([{ action: 'type', selector: '#field', text: 'a\t' }]);
+        expect(within).toMatchObject({ error: null, focused: true, downs: ['a', 'Tab'] });
+      });
+    }, 300_000);
+
     it('clicks, types and selects through the mouse and keyboard of its display', async () => {
       const text = 'Zürich y@web';
       const run = await withContext('flow-human', (context) =>

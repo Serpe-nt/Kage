@@ -111,6 +111,10 @@ version's date is the day, in UTC, its tag was made.
   are the browser's own. A flow that presses one is refused with
   `validation_failed`, which names the step; with `human: false` too
   (spec §10.5).
+- **A `Tab` that leaves the page fails its step.** Past a page's last field a
+  `Tab` takes the focus out of the page, as in any browser. A `press` or a
+  `type` now fails there with `` `Tab` left the page ``, types nothing more
+  and goes back to the page (spec §10.5).
 
 ### Added
 

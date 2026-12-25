@@ -3636,6 +3636,43 @@ describe('a tab a flow’s page opens (F184)', () => {
     return { steps, final };
   };
 
+  it('is none where a Tab of the driver’s left the page: the hand goes back, and the step says so', async () => {
+    for (const [key, back] of [
+      ['Tab', ['Shift', 'Tab']],
+      ['Shift+Tab', ['Tab']],
+    ] as const) {
+      const { session: on, tabs, driver } = session();
+      const pressed: string[] = [];
+      Object.assign(driver.page, {
+        keyboard: {
+          press: () => {
+            // The browser's own buttons have the keys now, not the page.
+            tabs.focused = false;
+            return Promise.resolve();
+          },
+        },
+      });
+      const device = await driver.openInput();
+      driver.openInput = () =>
+        Promise.resolve({
+          ...device,
+          keyDown: (down: string) => {
+            pressed.push(down);
+            tabs.focused = down === 'Tab';
+            return Promise.resolve();
+          },
+          keyUp: () => Promise.resolve(),
+        });
+      const run = await flow(on, [
+        { action: 'goto', url: site('/a') },
+        { action: 'press', key, human: false },
+        { action: 'press', key, human: false },
+      ]);
+      expect(run.steps.map((step) => step.error)).toEqual([null, '`Tab` left the page']);
+      expect([pressed, tabs.focused]).toEqual([[...back], true]);
+    }
+  });
+
   it('is reported by the step that opened it, kept behind the flow’s page, and closed with the flow', async () => {
     const { session: on, tabs } = session();
     // The round's flow (flows-02): a link that opens a tab, a wait, and

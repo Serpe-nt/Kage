@@ -14,5 +14,6 @@ export * from './mouse.js';
 export * from './pace.js';
 export * from './profile.js';
 export * from './scroll.js';
+export * from './tab-left.js';
 export * from './typing.js';
 export * from './input-gate.js';
