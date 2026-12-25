@@ -56,7 +56,7 @@ What it generates that ours does not:
    nor what it brings has an install script. `impit` stays in the image
    through `camoufox-js`, which today's generator needs and which this ADR
    does not change. No browser is started by the launcher either: the engine
-   starts the pinned build itself, with the driver's focus change of [ADR
+   starts the pinned build itself, with Kage's changes of the driver of [ADR
    0021](0021-camoufox-driver-no-forced-focus.md), whichever generator made
    the persona, and refuses any other.
 4. **The model by checksum.** `fpgen-js` holds no data. The image build and
