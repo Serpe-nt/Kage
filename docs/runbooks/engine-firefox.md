@@ -503,6 +503,12 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   on Windows or macOS, which most Camoufox personas claim, would name the
   second key `é` (not measured here, no such host): that difference is
   left, and it is smaller than a key no keyboard has.
+- The display gives a window the whole screen when Firefox asks, and its
+  place back afterwards (engine-core `x11/desktop.ts`); Firefox asks only a
+  desktop that says it does. The build's window script would undo that in a
+  window's first five seconds, so this needs the driver's statement of ADR
+  0021's addition: never run one without the other. No work area is
+  announced here, and none may be: a page would read it.
 - A character the layout cannot produce, with a key or a dead key, is
   typed through a spare key lent to it before the text's first key, so
   its press is as prompt as any other and held as long (`ñ` on a German

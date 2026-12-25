@@ -6,7 +6,7 @@ import type { ClaimedOs } from '@kage/contract';
 
 import { EngineError } from './engine.js';
 import { X11Connection } from './x11/connection.js';
-import { announceWorkArea, type WorkArea } from './x11/workarea.js';
+import { announceDesktop, type WorkArea } from './x11/desktop.js';
 
 const run = promisify(execFile);
 
@@ -236,7 +236,7 @@ export interface DisplayOptions {
   /**
    * The part of the screen a panel or a taskbar leaves free. Published as
    * the desktop's work area, so that the browser's `screen.avail*` values
-   * are smaller than the screen, as on a desktop. Absent: no hint.
+   * are smaller than the screen, as on a desktop. Absent: nothing is said of it.
    */
   readonly workArea?: WorkArea;
 }
@@ -417,7 +417,8 @@ export function setxkbmapArguments(layout: string): string[] {
  * Starts an X virtual framebuffer with one screen of the given geometry and
  * waits until it answers a client. It listens some time before it does:
  * until then it loads Mesa and compiles its keyboard, and heeds no
- * `SIGTERM` (F296).
+ * `SIGTERM` (F296). A window on it that asks for the whole screen gets it
+ * ({@link announceDesktop}).
  *
  * The server listens on its Unix socket only, never on TCP. The display is
  * up when its lock names this Xvfb and the server answers a client; a lock
@@ -519,7 +520,7 @@ export async function startXvfb(
     }
   })();
 
-  let hint: { close(): void } | null = null;
+  let desktop: { close(): void } | null = null;
   try {
     await Promise.race([ready, failure]);
     if (options.layout !== undefined) {
@@ -527,9 +528,7 @@ export async function startXvfb(
         timeout: 10_000,
       });
     }
-    if (options.workArea !== undefined) {
-      hint = await announceWorkArea(name, options.workArea);
-    }
+    desktop = await announceDesktop(name, options.workArea ?? null);
   } catch (error) {
     if (error instanceof DisplayNotUp) {
       // It serves nobody and would not heed a `SIGTERM` yet.
@@ -552,7 +551,7 @@ export async function startXvfb(
       { cause: error },
     );
   }
-  const held = hint;
+  const held = desktop;
   return {
     name,
     stop: async () => {

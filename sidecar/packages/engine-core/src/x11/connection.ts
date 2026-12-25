@@ -61,11 +61,27 @@ export const OPCODE = {
 
 /** What the server tells of a window directly below the root. */
 export interface WindowChange {
-  /** `created` as it is made, not shown yet; `shown` as it is mapped; `gone` as it is unmapped or destroyed. */
-  readonly kind: 'created' | 'shown' | 'gone';
+  /** `created` as it is made, not shown yet; `shown` as it is mapped; `hidden` as it is unmapped; `gone` as it is destroyed. */
+  readonly kind: 'created' | 'shown' | 'hidden' | 'gone';
   readonly window: number;
   /** A menu, a tooltip or a drop-down list: a window manager never focuses one. Told as it is created and as it is shown. */
   readonly overrideRedirect: boolean;
+}
+
+/** What a client asks of the desktop about a window directly below the root (a `ClientMessage` event). */
+export interface ClientMessage {
+  readonly window: number;
+  /** What is asked, by the number of its name. */
+  readonly type: number;
+  readonly data: readonly number[];
+}
+
+/** Where a window is on the screen, and its size, in pixels. */
+export interface Geometry {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 interface Pending {
@@ -132,6 +148,7 @@ export class X11Connection {
   private resources = 0;
   private closed = false;
   private onWindow: ((change: WindowChange) => void) | null = null;
+  private onMessage: ((message: ClientMessage) => void) | null = null;
   private onEnd: ((error: X11Error) => void) | null = null;
   private readonly pending: Pending[] = [];
   /** Errors of requests that have no reply; `sync` reports the first one. */
@@ -245,14 +262,23 @@ export class X11Connection {
     }
   }
 
-  /** Tells of a window below the root that came or went; reads no other event. */
+  /** Tells of a window below the root that came or went, and of what a client asks for one; reads no other event. */
   private heard(kind: number, packet: Buffer): void {
+    // ClientMessage (33), of 32-bit units.
+    if (kind === 33 && packet[1] === 32) {
+      this.onMessage?.({
+        window: packet.readUInt32LE(4),
+        type: packet.readUInt32LE(8),
+        data: [12, 16, 20, 24, 28].map((at) => packet.readUInt32LE(at)),
+      });
+      return;
+    }
     // CreateNotify (16), DestroyNotify (17), UnmapNotify (18), MapNotify (19), of a child of the root.
     if (kind < 16 || kind > 19 || packet.readUInt32LE(4) !== this.setup.root) {
       return;
     }
     this.onWindow?.({
-      kind: kind === 16 ? 'created' : kind === 19 ? 'shown' : 'gone',
+      kind: kind === 16 ? 'created' : kind === 17 ? 'gone' : kind === 18 ? 'hidden' : 'shown',
       window: packet.readUInt32LE(8),
       overrideRedirect: (kind === 19 && packet[12] === 1) || (kind === 16 && packet[22] === 1),
     });
@@ -415,17 +441,43 @@ export class X11Connection {
     const body = Buffer.alloc(4);
     body.writeUInt32LE(window, 0);
     const attributes = await this.request(OPCODE.getWindowAttributes, 0, body);
-    const geometry = await this.request(OPCODE.getGeometry, 0, body);
+    const { x, y, width, height } = await this.geometryOf(window);
     // Class 1 is InputOutput; map state 2 is Viewable.
     return {
       viewable: attributes.readUInt16LE(12) === 1 && attributes[26] === 2,
       // A menu, a tooltip or a drop-down list: a window manager never focuses one.
       overrideRedirect: attributes[27] === 1,
-      x: geometry.readInt16LE(12),
-      y: geometry.readInt16LE(14),
-      width: geometry.readUInt16LE(16),
-      height: geometry.readUInt16LE(18),
+      x,
+      y,
+      width,
+      height,
     };
+  }
+
+  /** Where a window is in its parent, and its size. */
+  async geometryOf(window: number): Promise<Geometry> {
+    const body = Buffer.alloc(4);
+    body.writeUInt32LE(window, 0);
+    const reply = await this.request(OPCODE.getGeometry, 0, body);
+    return {
+      x: reply.readInt16LE(12),
+      y: reply.readInt16LE(14),
+      width: reply.readUInt16LE(16),
+      height: reply.readUInt16LE(18),
+    };
+  }
+
+  /** Moves a window and gives it a size; its place among the others stays. */
+  placeWindow(window: number, { x, y, width, height }: Geometry): void {
+    const body = Buffer.alloc(24);
+    body.writeUInt32LE(window, 0);
+    // X (1), Y (2), Width (4) and Height (8).
+    body.writeUInt16LE(0xf, 4);
+    body.writeInt32LE(x, 8);
+    body.writeInt32LE(y, 12);
+    body.writeUInt32LE(width, 16);
+    body.writeUInt32LE(height, 20);
+    this.send(OPCODE.configureWindow, 0, body);
   }
 
   /**
@@ -447,10 +499,17 @@ export class X11Connection {
   /**
    * Tells of every window below the root that is made, shown or goes, from now on,
    * and once when the connection ends, by whatever way.
+   *
+   * @param onMessage told of what clients ask the desktop for. Everybody who watches a display hears it: one of them is to answer.
    */
-  watchWindows(onWindow: (change: WindowChange) => void, onEnd: (error: X11Error) => void): void {
+  watchWindows(
+    onWindow: (change: WindowChange) => void,
+    onEnd: (error: X11Error) => void,
+    onMessage: ((message: ClientMessage) => void) | null = null,
+  ): void {
     this.onWindow = onWindow;
     this.onEnd = onEnd;
+    this.onMessage = onMessage;
     const body = Buffer.alloc(12);
     body.writeUInt32LE(this.setup.root, 0);
     // The event mask (0x800): SubstructureNotify (0x80000).
