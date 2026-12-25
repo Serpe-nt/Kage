@@ -13,17 +13,16 @@
 //!
 //! # The client-factory seam
 //!
-//! A probe gets its HTTP client from a [`ProbeClientFactory`]. The server's
-//! is `PersonaProbeClients` of `kage-persona`: a client with the fingerprint
-//! of the persona bound to the proxy, so that a probe looks like that
-//! persona's other traffic. A proxy without a persona, or with one the http
-//! path does not serve, is probed by [`EmulatedClientFactory`], with the one
-//! emulation profile named in the configuration: the TLS, HTTP/2 and header
-//! fingerprint of a current browser. So is every proxy by the command
-//! `kage proxy health`, which knows no personas. Both build a fresh client
-//! of the http path (`kage-http`) per request, which means a fresh tunnel
-//! every time, without cookies, so the measured latency includes the
-//! `CONNECT` and the handshake.
+//! A probe gets its HTTP client from a [`ProbeClientFactory`]. The server
+//! and `kage proxy health` use `PersonaProbeClients` of `kage-persona`: a
+//! client with the fingerprint of the persona bound to the proxy, so that a
+//! probe looks like that persona's other traffic. A proxy without a persona,
+//! or with one the http path does not serve, is probed by
+//! [`EmulatedClientFactory`], with the one emulation profile named in the
+//! configuration: the TLS, HTTP/2 and header fingerprint of a current
+//! browser. Both build a fresh client of the http path (`kage-http`) per
+//! request, which means a fresh tunnel every time, without cookies, so the
+//! measured latency includes the `CONNECT` and the handshake.
 //!
 //! A factory must return a client whose every request goes through the
 //! given proxy and nowhere else: no environment proxy, no direct fallback.
