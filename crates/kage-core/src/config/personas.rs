@@ -668,7 +668,7 @@ mod tests {
                 countries: Vec::new(),
             });
             let index = personas.warmup.sites.len() - 1;
-            let error = validate(&personas, &SessionsConfig::default(), false).unwrap_err();
+            let error = validate(&personas, &SessionsConfig::default()).unwrap_err();
             assert!(
                 error.starts_with(&format!("personas.warmup.sites[{index}]")),
                 "{error}"
