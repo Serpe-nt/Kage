@@ -3711,7 +3711,9 @@ async fn a_flow_that_acted_as_its_server_went_away_is_not_run_again() {
 }
 
 /// F388: a flow of a job acts only while the job is held by whoever runs it.
-/// One whose job was taken over is not let, and is not marked.
+/// One whose job is taken over while it is under way is not let, and is not
+/// marked. A worker that does not hold the job as it begins asks no browser
+/// for anything (F497).
 #[tokio::test]
 async fn a_flow_acts_only_while_its_job_is_held() {
     let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
@@ -3719,19 +3721,20 @@ async fn a_flow_acts_only_while_its_job_is_held() {
     let created = api.post(&token, "/v1/jobs", &ordering()).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
     let job: JobId = created.json()["id"].as_str().unwrap().parse().unwrap();
-    let (taken_over, held) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
-    sqlx::query(
-        "UPDATE jobs SET state = 'running', worker = $2, started_at = now(),
-                lease_until = now() + interval '1 hour' WHERE id = $1",
-    )
-    .bind(job.as_uuid())
-    .bind(held)
-    .execute(api.lab.store().pool())
-    .await
-    .unwrap();
-    for (worker, acts) in [(taken_over, false), (held, true)] {
+    let [stranger, first, next] = [(); 3].map(|()| uuid::Uuid::now_v7());
+    let store = api.lab.store();
+    let hold = |worker: uuid::Uuid| {
+        sqlx::query(
+            "UPDATE jobs SET state = 'running', worker = $2, started_at = now(),
+                    lease_until = now() + interval '1 hour' WHERE id = $1",
+        )
+        .bind(job.as_uuid())
+        .bind(worker)
+        .execute(store.pool())
+    };
+    let run = |worker: uuid::Uuid| {
         let actions = serde_json::from_value(ordering()["actions"].clone()).unwrap();
-        let order = FetchOrder {
+        api.lab.pipeline.fetch(FetchOrder {
             job: Some(job),
             lease: Some(Lease::new(job, worker)),
             flow: Some(FlowPlan {
@@ -3739,13 +3742,31 @@ async fn a_flow_acts_only_while_its_job_is_held() {
                 typos: false,
             }),
             ..FetchOrder::get(Api::url("/start").parse().unwrap(), Priority::Job)
-        };
-        let report = api.lab.pipeline.fetch(order).await.unwrap();
-        let marked = api.lab.store().requests().acted_at(report.request).await;
+        })
+    };
+    hold(first).await.unwrap();
+    let lost = run(stranger).await.unwrap_err();
+    assert!(lost.is_lease_lost(), "{lost}");
+    assert_eq!(api.lab.chromium.with(|sidecar| sidecar.flows.len()), 0);
+
+    // The next worker takes the job while the first one's flow is under way.
+    let (wait, mut answer) = hold_back();
+    api.lab
+        .chromium
+        .with(|sidecar| sidecar.on_flow = Some(OnFlow(Box::new(wait))));
+    let (cut, ()) = tokio::join!(run(first), async {
+        answer.asked().await;
+        hold(next).await.unwrap();
+        answer.go();
+    });
+    let let_act = || api.lab.chromium.with(|sidecar| sidecar.permitted.len());
+    assert_eq!(let_act(), 0);
+    let kept = run(next).await;
+    assert_eq!(let_act(), 1);
+    for (report, acts) in [(cut.unwrap(), false), (kept.unwrap(), true)] {
+        let marked = store.requests().acted_at(report.request).await;
         assert_eq!(marked.unwrap().is_some(), acts);
         assert_eq!(report.last.unwrap().acted, acts);
-        let let_act = api.lab.chromium.with(|sidecar| sidecar.permitted.len());
-        assert_eq!(let_act, usize::from(acts));
     }
     api.shut_down().await;
 }

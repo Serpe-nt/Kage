@@ -3795,7 +3795,7 @@ async fn a_worker_that_lost_the_crawl_asks_for_no_sitemap() {
     let pool = api.lab.store().pool().clone();
     // The crawl is another's as soon as the request is written down, and stays
     // it until the test takes it away.
-    let taken = "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS
+    let trigger = "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS
          $$ BEGIN
              NEW.worker := gen_random_uuid();
              NEW.lease_until := now() + interval '1 hour';
@@ -3803,7 +3803,7 @@ async fn a_worker_that_lost_the_crawl_asks_for_no_sitemap() {
          END $$;
          CREATE TRIGGER taken BEFORE UPDATE OF crawl ON jobs FOR EACH ROW
          WHEN (NEW.crawl ? 'asking') EXECUTE FUNCTION taken()";
-    sqlx::raw_sql(taken).execute(&pool).await.unwrap();
+    sqlx::raw_sql(trigger).execute(&pool).await.unwrap();
     let scopes = [Scope::Jobs, Scope::Crawl];
     let (key, token) = api.key_with(&scopes, common::ROOMY).await;
     let body = json!({
