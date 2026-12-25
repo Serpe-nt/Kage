@@ -12,10 +12,11 @@
 !sidecar/
 # The fingerprint fixtures are compiled into the kage binary (kage-http).
 !tests/fixtures/fingerprints/
-# The BoringSSL patches and the script that derives the tree (ADR 0022).
+# Kage's patches of two crates and the scripts that derive them (ADR 0022).
 !.cargo/config.toml
 !patches/
 !scripts/boringssl-source.sh
+!scripts/http2-source.sh
 # The Firefox image applies Kage's changes of the driver while it is built (ADR 0021).
 !scripts/patch-camoufox-juggler.mjs
 

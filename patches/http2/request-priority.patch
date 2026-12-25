@@ -1,0 +1,42 @@
+Kage (ADR 0022): let one request carry the priority of its HEADERS frame.
+http2 has one for each connection, and a browser gives a request the weight
+of what it asks for. A request that carries none is sent as before. Applied by
+scripts/http2-source.sh to http2 0.5.20 as crates.io ships it.
+
+diff --git a/src/frame/priority.rs b/src/frame/priority.rs
+--- a/src/frame/priority.rs
++++ b/src/frame/priority.rs
+@@ -121,6 +121,12 @@ impl StreamDependency {
+         Ok(StreamDependency::new(dependency_id, weight, is_exclusive))
+     }
+ 
++    /// Kage: makes this the priority of the one request that gets these
++    /// extensions, in place of its connection's.
++    pub fn attach(self, extensions: &mut http::Extensions) {
++        extensions.insert(self);
++    }
++
+     #[inline]
+     pub fn dependency_id(&self) -> StreamId {
+         self.dependency_id
+diff --git a/src/proto/streams/streams.rs b/src/proto/streams/streams.rs
+--- a/src/proto/streams/streams.rs
++++ b/src/proto/streams/streams.rs
+@@ -246,6 +246,8 @@ where
+         use super::stream::ContentLength;
+ 
+         let protocol = request.extensions_mut().remove::<Protocol>();
++        // Kage: the request's own priority (`StreamDependency::attach`).
++        let stream_dependency = request.extensions_mut().remove::<StreamDependency>();
+ 
+         // Clear before taking lock, incase extensions contain a StreamRef.
+         request.extensions_mut().clear();
+@@ -312,7 +314,7 @@ where
+             protocol,
+             end_of_stream,
+             me.headers_pseudo_order.clone(),
+-            me.headers_stream_dependency,
++            stream_dependency.or(me.headers_stream_dependency),
+         )?;
+ 
+         let mut stream = me.store.insert(stream.id, stream);

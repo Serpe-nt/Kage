@@ -3,7 +3,8 @@
  * (F489 of docs/02-plan.md): stylesheets, scripts, modules, images, fonts and
  * the icon, from the page's own origin, another of its site and another site,
  * with a cookie and without, the first time and from the cache with a
- * condition. Of each request: its headers in their order, the priority of its
+ * condition; and a script's requests to another site, which are asked leave
+ * for first. Of each request: its headers in their order, the priority of its
  * HTTP/2 frame, its connection, and its place among the others.
  *
  *   node dist/testing/capture-assets-bin.js --out <file>
@@ -158,6 +159,16 @@ xhr.send();
 <script src="/o9.js"></script>
 <img src="${near}/o10.svg">
 </body></html>`,
+  // Requests of a script that need a preflight. It names no icon.
+  asks: ({ far }) => `<!doctype html><html><head><title>asks</title></head><body>
+<script>
+fetch('${far}/asks_fetch.json', { headers: { 'x-asks': '1' } });
+const xhr = new XMLHttpRequest();
+xhr.open('GET', '${far}/asks_xhr.json');
+xhr.setRequestHeader('x-asks', '1');
+xhr.send();
+</script>
+</body></html>`,
 };
 
 /** The media type and the body of an asset, by the end of its name. */
@@ -251,6 +262,7 @@ interface Connection {
 }
 
 interface Exchange {
+  readonly method: string;
   readonly file: string;
   readonly host: string;
   /** Whether a redirect led here. */
@@ -338,6 +350,9 @@ function answer(
         'cache-control': 'no-store',
       });
     }
+    if (request.method === 'OPTIONS') {
+      return reply(204, { ...allowed, 'access-control-allow-headers': 'x-asks' });
+    }
     const headers = { ...allowed, ...VALIDATORS, 'cache-control': 'max-age=1' };
     const [type, text] = body;
     return request.headers['if-none-match'] === undefined &&
@@ -352,6 +367,7 @@ function answer(
   const stream = 'stream' in request ? request.stream : undefined;
   const from = stream === undefined ? request.socket.remotePort : stream.session?.socket.remotePort;
   visit.exchanges.push({
+    method: request.method ?? 'GET',
     file,
     host,
     landed,
@@ -471,8 +487,8 @@ const usual = Object.fromEntries(
 const written = ([name, value]: Line): string =>
   usual[name.toLowerCase()] === value ? name : `${name}: ${value}`;
 
-const keyOf = ({ file, host, landed }: Exchange): string =>
-  `${host}/${file}${landed ? '?landed' : ''}`;
+const keyOf = ({ method, file, host, landed }: Exchange): string =>
+  `${method === 'GET' ? '' : `${method} `}${host}/${file}${landed ? '?landed' : ''}`;
 const priorityOf = ({ connection, stream }: Exchange) => ({
   frame: connection?.frames.priorities.get(stream ?? 0) ?? null,
   later: connection?.frames.later.get(stream ?? 0) ?? [],

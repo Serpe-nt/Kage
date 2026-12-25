@@ -136,11 +136,11 @@ pub struct OwnProfile {
     /// its order, in the names wreq's `TlsOptions::curves_list` takes;
     /// `None` keeps the base's.
     pub curves_list: Option<&'static str>,
-    /// The weight field of the priority in each request's HTTP/2 `HEADERS`
-    /// frame, as sent (one less than the weight it means), on no stream
-    /// and not exclusive; `None` keeps the base's. wreq takes one for
-    /// each connection, so it is the typed navigation's (ADR 0017, known
-    /// limits).
+    /// The weight field of the priority in the HTTP/2 `HEADERS` frame of a
+    /// navigation, as sent (one less than the weight it means), on no stream
+    /// and not exclusive; every other request then has the weight of its kind
+    /// (`Identity::weight` in [`crate::headers`]). `None` keeps the base's
+    /// for every request.
     pub headers_weight: Option<u8>,
 }
 
@@ -185,8 +185,9 @@ pub const FIREFOX_156_GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384:P-521";
 /// - **`firefox_156`** (2026-12-21): Firefox 156, which the Camoufox
 ///   156.0.1 build of the Firefox engine is. `firefox_151` with Firefox
 ///   156's 15 cipher suites, its five key exchange groups (no finite
-///   field groups) and the weight 42 (sent as 41) of a request's `HEADERS`
-///   frame, where `firefox_151` sends 22; its extensions and their order
+///   field groups) and the weight 42 (sent as 41) of a navigation's
+///   `HEADERS` frame, where `firefox_151` sends 22 for every request; its
+///   extensions and their order
 ///   and content, signature algorithms, key shares, HTTP/2 settings and
 ///   navigation headers are the base's, and its `Accept-Language` follows
 ///   the rule of Firefox 147 and later ([`crate::headers::accept_language`]).
