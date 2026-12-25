@@ -15,7 +15,8 @@ const WATCHED_MS = 6000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function call(method, path, body) {
+/** Asks the sidecar; an answer that is no success is an error. */
+async function send(method, path, body) {
   const response = await fetch(new URL(path, origin), {
     method,
     headers: {
@@ -25,11 +26,29 @@ async function call(method, path, body) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(60_000),
   });
-  const text = await response.text();
   if (!response.ok) {
-    throw new Error(`${method} ${path} answered ${response.status}: ${text}`);
+    throw new Error(`${method} ${path} answered ${response.status}: ${await response.text()}`);
   }
-  return text;
+  return response;
+}
+
+const call = async (method, path, body) => (await send(method, path, body)).text();
+
+/** Runs a flow, and lets it act when it asks in a line of its answer (F388). */
+async function runFlow(contextId, body) {
+  const path = `/v1/contexts/${contextId}/flow`;
+  const { body: answer } = await send('POST', path, body);
+  let unread = '';
+  for await (const part of answer.pipeThrough(new TextDecoderStream())) {
+    const lines = (unread + part).split('\n');
+    unread = lines.pop();
+    for (const line of lines) {
+      const event = JSON.parse(line);
+      if (event.type === 'acts') {
+        await call('POST', `${path}/permit`, { permit: event.permit });
+      }
+    }
+  }
 }
 
 /** Every process of the container, by its id: its command line as one string. */
@@ -91,6 +110,7 @@ const generated = JSON.parse(
     seed: randomBytes(32).toString('hex'),
     claimed_os: 'linux',
     languages: ['en-GB', 'en'],
+    generator: null,
   }),
 );
 
@@ -150,7 +170,7 @@ async function watch(name, itself, strangers) {
           capture,
         });
       } else {
-        await call('POST', `/v1/contexts/${opened.context_id}/flow`, {
+        await runFlow(opened.context_id, {
           actions: [
             { action: 'goto', url: page },
             { action: 'click', selector: '#link' },
