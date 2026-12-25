@@ -9,9 +9,12 @@
 // each; never a path, a query or an address, and the proxy's own address
 // is not a request's host. A NetLog Chrome had no time to finish (it ends
 // with an event and a comma) is read up to its last whole event. This is a
-// measurement, not a check: it always exits 0 and says when it could not
-// measure.
+// measurement, not a check of the hosts: it exits 0 whatever they are, and
+// also when the self-test never came to its pages. A log or a NetLog that
+// cannot be read is an error.
 import { readFileSync } from 'node:fs';
+
+import { idleWindow } from './sidecar-log.mjs';
 
 const [netlogFile, logFile] = process.argv.slice(2);
 if (!netlogFile || !logFile) {
@@ -33,19 +36,23 @@ function parseNetlog(text) {
   }
 }
 
-let opened = null;
-let asked = null;
-for (const line of readFileSync(logFile, 'utf8').split('\n')) {
-  let entry;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    continue;
-  }
-  if (typeof entry?.time !== 'number') continue;
-  if (opened === null && entry.msg === 'context opened') opened = entry.time;
-  else if (opened !== null && asked === null && String(entry.req?.url ?? '').endsWith('/selftest')) asked = entry.time;
+/** Ends with an error: there is something to measure, and it cannot be read. */
+function unreadable(why) {
+  console.error(`error: hosts: ${why}`);
+  process.exit(1);
 }
+
+let idle;
+try {
+  idle = idleWindow(readFileSync(logFile, 'utf8'));
+} catch (error) {
+  unreadable(error.message);
+}
+if (idle === null) {
+  console.log('    hosts: not measured (the self-test did not come to its pages)');
+  process.exit(0);
+}
+const { opened, asked } = idle;
 
 let netlog = null;
 try {
@@ -53,20 +60,21 @@ try {
 } catch {
   netlog = null;
 }
-if (netlog === null || !Array.isArray(netlog.events) || opened === null || asked === null) {
-  console.log('    hosts: not measured (no NetLog, or no window in the sidecar log)');
-  process.exit(0);
+const isRequest = (url) => typeof url === 'string' && /^(https?|wss?):\/\//.test(url);
+const offset = Number(netlog?.constants?.timeTickOffset ?? NaN);
+// The pages of the self-test are in it, whatever the idle window holds.
+if (!Number.isFinite(offset) || !Array.isArray(netlog.events) || !netlog.events.some((event) => isRequest(event?.params?.url))) {
+  unreadable('the NetLog cannot be read: it names no clock, or no request at all');
 }
-
-const offset = Number(netlog.constants?.timeTickOffset ?? 0);
 const address = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
 const inside = new Map();
 let addresses = 0;
 let requests = 0;
 for (const event of netlog.events) {
   const url = event?.params?.url;
-  if (typeof url !== 'string' || !/^(https?|wss?):\/\//.test(url)) continue;
+  if (!isRequest(url)) continue;
   const at = Number(event.time) + offset;
+  if (Number.isNaN(at)) unreadable('the NetLog cannot be read: a request in it has no time');
   if (at < opened || at > asked) continue;
   let host;
   try {

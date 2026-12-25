@@ -70,13 +70,11 @@ cleanup() {
         for log in "${workdir}"/serve-*.log; do
             [ -f "${log}" ] || continue
             echo "--- ${log##*/}: warnings and errors ---" >&2
-            grep -E '"level":"(WARN|ERROR)"' "${log}" | tail -n 25 \
-                | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/[address]/g' >&2 || true
+            tests/live/warnings.sh 25 < "${log}" >&2 || true
         done
         for sidecar in "${sidecars[@]}"; do
             echo "--- ${sidecar%-*}: warnings and errors ---" >&2
-            docker logs "${sidecar}" 2>&1 | grep -E '"level":(40|50|60)' | tail -n 15 \
-                | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/[address]/g' >&2 || true
+            docker logs "${sidecar}" 2>&1 | tests/live/warnings.sh 15 >&2 || true
         done
     fi
     # What a sidecar wrote into the shared directory is its user's: it
