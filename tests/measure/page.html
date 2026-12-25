@@ -1,0 +1,23 @@
+<!doctype html><meta charset=utf-8><title>focus</title>
+<style>body{margin:0}button{position:absolute;left:0;width:600px;height:90px;font-size:20px}</style>
+<button id=nothing style="top:0">nothing</button><button id=tab style="top:110px">tab</button>
+<button id=window style="top:220px">window</button><button id=self style="top:330px">self</button>
+<script>
+// Writes down what the page is told of its focus, and tells it to `/say`: the time, what, `hasFocus()`, `visibilityState`.
+const run = new URLSearchParams(location.search).get('run') ?? '';
+const log = []; const t0 = performance.now();
+const now = () => [document.hasFocus(), document.visibilityState];
+let last = JSON.stringify(now());
+const note = (what) => { last = JSON.stringify(now()); log.push([Math.round(performance.now() - t0), what, ...now()]); send(); };
+let timer = 0;
+// A beacon goes out of a page that is behind another one, too. `top`: where the page begins on the screen.
+const send = () => { clearTimeout(timer); timer = setTimeout(() => navigator.sendBeacon('/say?run=' + encodeURIComponent(run), JSON.stringify({ log, top: screenY + outerHeight - innerHeight })), 0); };
+for (const type of ['blur', 'focus']) addEventListener(type, (event) => { if (event.target === window) note(type); }, true);
+document.addEventListener('visibilitychange', () => note('visibilitychange'));
+for (const type of ['mousedown', 'mouseup', 'click']) addEventListener(type, () => note(type), true);
+setInterval(() => { if (JSON.stringify(now()) !== last) note('state'); }, 10);
+document.getElementById('tab').onclick = () => { open('/opened', '_blank'); };
+document.getElementById('window').onclick = () => { open('/opened', '_blank', 'width=500,height=400'); };
+document.getElementById('self').onclick = () => { open('/closes', '_blank', 'width=500,height=400'); };
+note('loaded');
+</script>

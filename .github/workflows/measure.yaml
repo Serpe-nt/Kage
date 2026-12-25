@@ -1,0 +1,268 @@
+name: measure
+
+# Never merged. It measures what a page is told of its focus, beside the same
+# Chrome with nobody driving it, and whose print a PDF of Firefox is, beside
+# an earlier commit. Kage's own pages on the runner itself, no site. A runner
+# is noisy: each case is repeated, and what is compared runs in one job.
+# tests/measure/ has the tools; the rows are in the artifacts.
+
+on:
+  push:
+    branches: [claude/measure-ff-loads]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure
+  cancel-in-progress: true
+
+env:
+  # The commit below the change of Chrome's focus, and main before the changes of Firefox's prints.
+  FOCUS_BEFORE: 84e91cfa64defe79db2bd9972490058704f2c2d9
+  PRINT_BEFORE: 49986eaffe6bfe5fb30f307e2daad7652adf60ab
+
+jobs:
+  # What the machine that wrote these commits could not run.
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Types and lint
+        run: just lint-node
+      - name: The unit tests next to the change
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-chromium/src/page-focus.test.ts
+          packages/engine-chromium/src/driver-crash.test.ts
+          packages/engine-chromium/src/index.test.ts
+          packages/engine-core/src/behavior
+          packages/engine-core/src/session.test.ts
+          packages/engine-core/src/x11
+      - name: What the formatter would change
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p measured
+          (cd sidecar && pnpm run format)
+          git diff -- sidecar > measured/format.patch
+          git diff --stat -- sidecar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: checks
+          path: measured/
+          if-no-files-found: ignore
+
+  # The tests of a page's focus, its tabs and its windows, in Chrome.
+  focus-suite:
+    name: focus suite ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project "parity-chromium-${{ matrix.part }}"
+          --testNamePattern "F280|F282|F338|F413|F474|a Tab leaves the page"
+
+  focus-cases:
+    name: focus, round ${{ matrix.round }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: scripts/apt.sh xdotool openbox
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/tree.sh "${FOCUS_BEFORE}" ../before
+      - run: mkdir -p measured
+      - name: Nobody drives it, under a window manager
+        run: tests/measure/reference.sh measured/rows.jsonl managed cases ${{ matrix.round }}
+      - name: Nobody drives it, on the display as Kage has it
+        run: tests/measure/reference.sh measured/rows.jsonl bare cases ${{ matrix.round }}
+      - name: Kage before
+        run: tests/measure/run.sh ../before chromium focus before
+        env:
+          MEASURE_WHAT: cases
+          MEASURE_NUMBER: ${{ matrix.round }}
+      - name: Kage after
+        run: tests/measure/run.sh . chromium focus after
+        env:
+          MEASURE_WHAT: cases
+          MEASURE_NUMBER: ${{ matrix.round }}
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: python3 tests/measure/compare.py measured/rows.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rows-focus-cases-${{ matrix.round }}
+          path: measured/
+
+  # A click that opens nothing is the one that happens most: 200 of each kind.
+  focus-clicks:
+    name: clicks, ${{ matrix.load }}, ${{ matrix.side }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [calm, starved]
+        side: [before, after]
+        part: [1, 2]
+    env:
+      MEASURE_WHAT: clicks
+      MEASURE_NUMBER: 100
+      SPIN: ${{ matrix.load == 'starved' && 'tests/measure/spin.sh' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: scripts/apt.sh xdotool openbox
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: The commit before
+        if: matrix.side == 'before'
+        run: tests/measure/tree.sh "${FOCUS_BEFORE}" ../before
+      - run: mkdir -p measured
+      - name: Nobody drives it
+        run: ${SPIN} tests/measure/reference.sh measured/rows.jsonl managed clicks "${MEASURE_NUMBER}"
+      - name: Kage
+        run: ${SPIN} tests/measure/run.sh "${TREE}" chromium focus ${{ matrix.side }}
+        env:
+          TREE: ${{ matrix.side == 'before' && '../before' || '.' }}
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: python3 tests/measure/compare.py measured/rows.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rows-focus-clicks-${{ matrix.load }}-${{ matrix.side }}-${{ matrix.part }}
+          path: measured/
+
+  # What Kage itself needs of a page that is behind a tab.
+  focus-behind:
+    name: a page behind a tab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MEASURE_WHAT: behind
+      MEASURE_NUMBER: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/tree.sh "${FOCUS_BEFORE}" ../before
+      - run: mkdir -p measured
+      - name: Kage before
+        run: tests/measure/run.sh ../before chromium focus before
+      - name: Kage after
+        run: tests/measure/run.sh . chromium focus after
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: python3 tests/measure/compare.py measured/rows.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rows-focus-behind
+          path: measured/
+
+  print:
+    name: print, ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: page, rounds: 4 }
+          - { what: windows, rounds: 4 }
+          - { what: together, rounds: 3 }
+          - { what: paper, rounds: 1 }
+    env:
+      MEASURE_WHAT: ${{ matrix.what }}
+      MEASURE_NUMBER: ${{ matrix.rounds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: scripts/apt.sh xdotool
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/tree.sh "${PRINT_BEFORE}" ../before
+      - name: The browser of the commit before
+        run: tests/measure/earlier-firefox.sh ../before
+        env:
+          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
+      - run: mkdir -p measured
+      - name: Kage before
+        run: tests/measure/run.sh ../before firefox print before
+      - name: Kage after
+        run: tests/measure/run.sh . firefox print after
+      - name: Beside each other
+        if: ${{ !cancelled() }}
+        run: python3 tests/measure/compare.py measured/rows.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rows-print-${{ matrix.what }}
+          path: measured/
+
+  print-without:
+    name: print, a browser without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/tree.sh "${PRINT_BEFORE}" ../before
+      - name: The browser of the commit before
+        run: tests/measure/earlier-firefox.sh ../before
+        env:
+          KAGE_CAMOUFOX_ARCHIVE: ${{ runner.temp }}/camoufox.zip
+      - run: tests/measure/run.sh . firefox without after
