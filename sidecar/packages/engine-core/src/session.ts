@@ -440,7 +440,7 @@ export interface SessionDriver {
    */
   setCookie(cookie: Cookie, ended: Cookie | null): Promise<boolean>;
   /** Where the browser window's top left corner really is on the display. */
-  windowOrigin(): Point;
+  windowOrigin(outer: { readonly width: number; readonly height: number }): Point;
   /** Opens the mouse and keyboard of the context's display. */
   openInput(): Promise<InputDevice>;
   /**
@@ -5264,7 +5264,7 @@ export class PageSession {
     metrics: async (): Promise<SurfaceMetrics> => {
       const m =
         await this.handRead<Record<'iw' | 'ih' | 'ow' | 'oh' | 'sy' | 'sh', number>>(READ_METRICS);
-      const window = this.parts.driver.windowOrigin();
+      const window = this.parts.driver.windowOrigin({ width: m.ow, height: m.oh });
       // A window has its side borders left and right and everything else
       // (title, tabs, toolbar) above the page.
       const border = Math.max(0, Math.round((m.ow - m.iw) / 2));
