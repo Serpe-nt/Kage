@@ -2757,9 +2757,13 @@ makes with a dead key, or has no key for, is typed as `type` types it
 first, takes the focus out of the page, as in any browser. After every
 `Tab`, also one inside a text and one of the driver's, the page is asked
 whether it still has the keys. Where it has not, nothing more is typed,
-the hand goes back with the same key the other way, and the step fails:
-`` `Tab` left the page ``. The page hears the `Tab`, a `blur` and then its
-focus coming back, as of a person who went one field too far. A human
+and the step fails: `` `Tab` left the page ``. In Chrome the hand goes back
+once, with the same key the other way: the page hears the `Tab`, a `blur`
+and then its focus coming back, as of a person who went one field too far.
+The pinned Firefox gives the page no keys for that, with nobody driving it
+either: it fires `focus`, `document.hasFocus()` stays `false`, and no key
+comes. There the hand does not go back, and the page hears the `blur` alone.
+The tab ends with the flow, as every flow's does. A human
 step is done by the behavior engine through the display: a `select` is
 opened with a click and chosen with the arrow keys and `Enter`, `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
