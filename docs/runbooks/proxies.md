@@ -434,6 +434,14 @@ retired) and the provider line. From then on `kage serve` keeps the pool by
 itself. A declared list needs no API: `kage proxy health` on it says which
 proxies are live and which are dead, from the echo.
 
+Like the server's probes, `health` presents as the persona that lives behind
+the proxy, with its stored browser and languages, and as
+`proxies.health.profile` where none does. A persona without an http path
+(every Chrome 155) cannot be presented: its proxy is probed as that profile
+too, and the last lines say for how many that was so. In the JSON each result
+has `probed_as`, `persona` or `profile`. When the personas cannot be read,
+nothing is probed.
+
 Next to the total latency, `health` shows how long the proxy took to open
 the tunnel (`TUNNEL`: TCP to the proxy plus its CONNECT) and how long the
 TLS handshake through it took (`TLS`). Every new connection a persona opens
