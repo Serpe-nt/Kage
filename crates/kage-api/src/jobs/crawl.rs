@@ -1005,7 +1005,7 @@ mod tests {
         );
         assert_eq!(run.limits.max_entries, 50_000);
         assert!(!run.use_sitemaps);
-        assert!(run.sitemaps.is_empty());
+        assert_eq!(run.sitemaps, [] as [url::Url; 0]);
         assert_eq!(run.visitors, 1);
         assert_eq!(plan_crawl(&asked, checks).await.unwrap().seeds.len(), 2);
 
