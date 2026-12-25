@@ -31,17 +31,20 @@ const OLD = [
   .map((line) => JSON.stringify(line))
   .join('\n');
 
-/** Runs one of the two readers on a measurement and a log. */
-function read(script, measured, log) {
-  writeFileSync(join(dir, 'measured'), measured);
-  writeFileSync(join(dir, 'log'), log);
-  return spawnSync(process.execPath, [repo(`tests/live/${script}`), join(dir, 'measured'), join(dir, 'log')], { encoding: 'utf8' });
+/** Runs one of the two readers on a measurement, a log and what the self-test printed. */
+function read(script, measured, log, report) {
+  const files = Object.entries({ measured, log, report }).map(([name, text]) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  });
+  return spawnSync(process.execPath, [repo(`tests/live/${script}`), ...files], { encoding: 'utf8' });
 }
 
 // A sample every five seconds, from a minute before the context opened to a
 // minute after it was asked: 1 kB in and 0.5 kB out between two.
 const SAMPLES = Array.from({ length: 100 }, (_, n) => `${OPENED - 60_000 + n * 5000} ${n * 1000} ${n * 500}`).join('\n');
-const traffic = (log, samples = SAMPLES) => read('background-traffic.mjs', samples, log);
+const RAN = '{ "passed": true }';
+const traffic = (log, samples = SAMPLES, report = RAN) => read('background-traffic.mjs', samples, log, report);
 
 // Chrome's clock begins somewhere; its events count from there.
 const event = (at, id, url) => ({ time: String(at - OPENED + 5000), source: { id }, params: { url } });
@@ -54,7 +57,8 @@ const NETLOG = {
     event(ASKED + 1000, 3, 'https://page.example/'),
   ],
 };
-const hosts = (log, netlog = NETLOG) => read('netlog-hosts.mjs', typeof netlog === 'string' ? netlog : JSON.stringify(netlog), log);
+const hosts = (log, netlog = NETLOG, report = RAN) =>
+  read('netlog-hosts.mjs', typeof netlog === 'string' ? netlog : JSON.stringify(netlog), log, report);
 
 test('the bytes of the idle window are counted from a recorded log', () => {
   const ran = traffic(LOG);
@@ -79,6 +83,8 @@ test('a log that cannot be read is an error, not an empty measurement', () => {
     ['', /cannot be read: no line/],
     [OLD, /cannot be read: no line/],
     [renamed, /cannot be read: a self-test ran/],
+    // The route has another name: the command says that it ran.
+    [LOG.replace('/selftest', '/check'), /cannot be read: a self-test ran/],
   ]) {
     for (const ran of [traffic(log), hosts(log)]) {
       assert.equal(ran.status, 1, ran.stdout);
@@ -86,6 +92,8 @@ test('a log that cannot be read is an error, not an empty measurement', () => {
       assert.equal(ran.stdout, '');
     }
   }
+  // The log alone says so too, where the command printed nothing.
+  assert.equal(traffic(renamed, SAMPLES, '').status, 1);
 });
 
 test('samples and a NetLog that cannot be read are errors too', () => {
@@ -117,7 +125,7 @@ test('samples and a NetLog that cannot be read are errors too', () => {
 
 test('a self-test that never came to its pages is said, and is no error', () => {
   for (const log of [without('/selftest'), without('/contexts').replace(/.*context opened.*\n/, '')]) {
-    for (const ran of [traffic(log), hosts(log)]) {
+    for (const ran of [traffic(log, SAMPLES, ''), hosts(log, NETLOG, '')]) {
       assert.equal(ran.status, 0, ran.stderr);
       assert.match(ran.stdout, /not measured \(the self-test did not come to its pages\)/);
     }
