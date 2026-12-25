@@ -122,7 +122,6 @@ fn record(request_id: RequestId, now: DateTime<Utc>) -> FetchRecord {
         artifacts: Vec::new(),
         persona: None,
         block: None,
-        robots: None,
         cached: false,
         cached_at: None,
         reason: Some(BACKUP_RESTORED.to_owned()),
