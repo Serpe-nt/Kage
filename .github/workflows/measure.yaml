@@ -1,0 +1,186 @@
+name: measure
+
+# Never merged. The bench of the QA round for 3.0.0: runs the tries of one
+# lane (tests/qa3/<lane>/NNN.*) against the release commit. BENCH.md in the
+# round's notes says how a try is written. A run is red when the bench itself broke; what
+# the tries found is in the table of its last job.
+
+on:
+  push:
+    branches: ["claude/measure-qa3-*"]
+
+permissions:
+  contents: read
+  # The finished images come from the artifact of another run.
+  actions: read
+
+# One run per lane; the next one waits.
+concurrency:
+  group: ${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # What is tried, and the CI run that built its images.
+  BASE: fd96b6a5ac7c3ea28ab4a8cca5ee4b63aaaccb13
+  CI_RUN: "51818629376"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      lane: ${{ steps.plan.outputs.lane }}
+      stack: ${{ steps.plan.outputs.stack }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tries: ${{ steps.plan.outputs.tries }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The branch is the release commit and tries, nothing else
+        run: |
+          git fetch --quiet --depth=1 origin "${BASE}"
+          changed="$(git diff --name-only "${BASE}" HEAD -- . ':!tests/qa' ':!tests/qa3' ':!.github/workflows/measure.yaml')"
+          if [ -n "${changed}" ]; then
+            echo "::error::this branch changes what is under review: ${changed//$'\n'/, }"
+            exit 1
+          fi
+      - id: plan
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: node tests/qa3/plan.mjs
+
+  # The images of the release commit without Firefox's, which holds fonts
+  # nobody may pass on (ADR 0008): each job builds that one itself. CI keeps
+  # its artifact for a day, so the first run of the bench takes it over.
+  images:
+    name: images
+    needs: plan
+    if: needs.plan.outputs.stack == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      run: ${{ steps.kept.outputs.run || github.run_id }}
+    steps:
+      - id: kept
+        name: Look for images an earlier run of the bench kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Of this repository's own runs only, never of a fork's.
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=qa3-images-${BASE}&per_page=100" --jq '
+            [.artifacts[]
+              | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            ] | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          echo "kept by run: ${run:-none}"
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.kept.outputs.run == ''
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-just
+        if: steps.kept.outputs.run == ''
+      - id: ci
+        name: Take CI's
+        if: steps.kept.outputs.run == ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: target/
+          run-id: ${{ env.CI_RUN }}
+          github-token: ${{ github.token }}
+      - name: Build them
+        if: steps.kept.outputs.run == '' && steps.ci.outcome != 'success'
+        run: |
+          echo "::warning title=images::CI's images cannot be had; building them"
+          rm -f target/images.tar.zst
+          just build-images kage browser-chromium
+          just save-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.kept.outputs.run == ''
+        with:
+          name: qa3-images-${{ env.BASE }}
+          path: target/images.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 10
+
+  tries:
+    name: ${{ matrix.name }} (${{ matrix.tries }})
+    needs: [plan, images]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.images.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      LANE: ${{ needs.plan.outputs.lane }}
+      KIND: ${{ matrix.kind }}
+      TRIES: ${{ matrix.tries }}
+      NEEDS: ${{ matrix.needs }}
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # With the history and the tags: 2.2.1 comes from its tag.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+        if: matrix.kind != 'rust'
+      - uses: ./.github/actions/setup-browsers
+        if: matrix.kind == 'sidecar'
+      - uses: ./.github/actions/setup-rust
+        if: matrix.kind == 'rust'
+        timeout-minutes: 15
+        with:
+          cache: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.kind == 'stack'
+        with:
+          name: qa3-images-${{ env.BASE }}
+          path: target/
+          run-id: ${{ needs.images.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Get everything a try needs, while there is a network
+        timeout-minutes: 90
+        run: bash tests/qa3/prepare.sh
+      - name: Close the world
+        run: bash tests/qa3/close.sh
+      - name: The tries, one after another
+        run: bash tests/qa3/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tries-${{ matrix.name }}
+          path: /out/qa3/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
+  table:
+    name: table
+    needs: [plan, tries]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: tries-*
+          merge-multiple: true
+          path: results/
+      - env:
+          TRIES: ${{ needs.plan.outputs.tries }}
+        run: node tests/qa3/table.mjs results

@@ -4,6 +4,11 @@
 //    "base64":false,"host":"other.qa.test","times":[{...answer for the first request},{...second}]}
 // (host is optional: an answer for that Host only; a path of "*" answers any
 // path without an answer of its own; "times" answers in turn, the last repeats)
+// Odd answers, one of:
+//   "never":true                        the request is taken and never answered
+//   "cut":N                             the whole length is announced, the connection breaks after N bytes
+//   "drip":{"bytes":N,"every_ms":M}     the body comes in pieces
+//   "raw":"HTTP/1.1 200 OK\r\n..."      these bytes and nothing else, then the connection closes
 // GET /__log returns every request received; POST /__reset forgets everything.
 // An unknown path answers 404.
 import http from 'node:http';
@@ -68,7 +73,32 @@ http
         counts.set(key, seen + 1);
         route = route.times[Math.min(seen, route.times.length - 1)];
       }
+      if (route.never) return;
       const answer = () => {
+        if (route.raw !== undefined) {
+          res.socket.end(route.base64 ? Buffer.from(route.raw, 'base64') : route.raw);
+          return;
+        }
+        if (route.cut !== undefined || route.drip) {
+          const whole = Buffer.from(route.body ?? '', route.base64 ? 'base64' : 'utf8');
+          res.writeHead(route.status ?? 200, { 'content-type': 'text/html; charset=utf-8', ...route.headers, 'content-length': whole.length });
+          res.flushHeaders();
+          if (route.cut !== undefined) {
+            res.write(whole.subarray(0, route.cut), () => res.socket.destroy());
+            return;
+          }
+          let sent = 0;
+          const timer = setInterval(() => {
+            res.write(whole.subarray(sent, sent + route.drip.bytes));
+            sent += route.drip.bytes;
+            if (sent >= whole.length) {
+              clearInterval(timer);
+              res.end();
+            }
+          }, route.drip.every_ms);
+          res.on('close', () => clearInterval(timer));
+          return;
+        }
         res.writeHead(route.status ?? 200, route.headers ?? { 'content-type': 'text/html; charset=utf-8' });
         res.end(route.base64 ? Buffer.from(route.body ?? '', 'base64') : (route.body ?? ''));
       };

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Closes the world: from here on nothing a try starts leaves this machine,
+# and the runner keeps its own connection to GitHub, without which the job
+# would be lost (tests/qa/stack.sh fw-on would take it too).
+#
+# - No container has a way out (DOCKER-USER), and Docker's resolver has
+#   nobody to ask about a name it does not know.
+# - A try runs in the group qa3 (as_try in run.sh), whose packets go no
+#   further than this machine and its containers.
+set -euo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on a runner of GitHub's: this takes the machine over" >&2; exit 2; }
+
+# An address of the documentation's own network (RFC 5737): nobody is there.
+resolver=192.0.2.53
+config=/etc/docker/daemon.json
+daemon="$(sudo cat "${config}" 2> /dev/null || echo '{}')"
+jq --arg resolver "${resolver}" '.dns = [$resolver]' <<< "${daemon}" | sudo tee "${config}" > /dev/null
+sudo systemctl restart docker
+
+out="$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
+[ -n "${out}" ] || { echo "::error::no way out was found to close" >&2; exit 1; }
+sudo groupadd --force qa3
+sudo iptables --insert DOCKER-USER --out-interface "${out}" --jump DROP
+sudo iptables --insert DOCKER-USER --destination "${resolver}" --jump REJECT
+sudo iptables --insert OUTPUT --destination "${resolver}" --jump REJECT
+for tables in iptables ip6tables; do
+    sudo "${tables}" --insert OUTPUT --out-interface "${out}" --match owner --gid-owner qa3 --jump DROP
+done
+
+# Closed? GitHub's own address is the one that is there for certain.
+github="$(getent ahostsv4 api.github.com | head -n 1 | cut -d ' ' -f 1)"
+[ -n "${github}" ] || { echo "::error::GitHub's address is not known, so nothing can be shown" >&2; exit 1; }
+if sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
+    curl --silent --output /dev/null --max-time 5 https://api.github.com; then
+    echo "::error::a try could reach the network" >&2
+    exit 1
+fi
+if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chromium:dev --eval \
+    "const s = require('node:net').connect(443, '${github}', () => process.exit(0)); s.on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)"; then
+    echo "::error::a container could reach the network" >&2
+    exit 1
+fi
+curl --silent --fail --output /dev/null --max-time 20 https://api.github.com/zen || echo "::warning::the runner itself did not reach GitHub just now"
+echo "the world is closed: nothing leaves through ${out}"
