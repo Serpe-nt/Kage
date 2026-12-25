@@ -90,10 +90,10 @@ pub(crate) struct CrawlJob {
     #[schema(max_items = 32, example = json!(["^https://example\\.org/articles/"]))]
     pub(crate) allow: Vec<String>,
     /// Regular expressions on the normalized address: a page one of them
-    /// matches is never read, whatever `allow` says. Nor is one reached by
-    /// way of a redirect to such an address: at levels 0 and 1 the address
-    /// is not asked for, a browser's page is dropped after the fact, and
-    /// the page ends `provider_error` with the reason `redirect_denied`.
+    /// matches is never read, whatever `allow` says, and neither is such a
+    /// sitemap. Nor is one reached by way of a redirect to such an address:
+    /// at levels 0 and 1 the address is not asked for, a browser's page is
+    /// dropped after the fact, and the page ends `provider_error` with the reason `redirect_denied`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 32, example = json!(["/login"]))]
     pub(crate) deny: Vec<String>,
@@ -127,8 +127,7 @@ pub(crate) struct CrawlJob {
     /// of `use_sitemaps` are and before them; that one need not be set.
     /// Each is of the site of a seed (its registrable domain), at most
     /// `crawl.max_sitemaps` (10) of one site, and is refused as a seed is:
-    /// an address the guard denies or one that `deny` matches. A redirect
-    /// of one is held against the guard, not against `deny`: it is no page.
+    /// an address the guard denies or one that `deny` matches.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(example = json!(["https://example.org/maps/news.xml"]))]
     pub(crate) sitemaps: Vec<String>,
@@ -626,11 +625,12 @@ pub(crate) struct SitemapView {
     /// `waiting`, `read` (a list of pages), `index` (a list of sitemaps),
     /// `missing` (the site has none there), `sitemap_unreadable` (the
     /// scout's browser cannot show what it is: a gzipped file in Chrome,
-    /// or no sitemap at all), `failed` (the request did not get through),
+    /// or no sitemap at all), `failed` (the request did not get through, or
+    /// was redirected to an address `deny` matches),
     /// `no_scout` (no persona but the site's reader could have asked: it
     /// was not asked for), or `not_read`
-    /// (the crawl ended first, or the site has more files than
-    /// `crawl.max_sitemaps`: up to 1000 of those are listed).
+    /// (the crawl ended first, `deny` matches the file, or the site has more
+    /// files than `crawl.max_sitemaps`: up to 1000 of those are listed).
     #[schema(example = "read")]
     pub(crate) state: String,
     /// The addresses it named that the crawl took in.
