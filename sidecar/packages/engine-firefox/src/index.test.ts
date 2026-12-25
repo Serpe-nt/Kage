@@ -749,8 +749,11 @@ describe('launchPlan', () => {
   it('adds what Kage says about language, time and place, and nothing it looked up', () => {
     const document = generate('windows');
     const plan = launchPlan(document, request(document), host, '/p/page.pdf');
-    const { 'screen.width': _width, 'screen.height': _height, ...recorded } =
-      generatedOf(document).config;
+    const {
+      'screen.width': _width,
+      'screen.height': _height,
+      ...recorded
+    } = generatedOf(document).config;
     const sent = Object.fromEntries(
       Object.entries(recorded).filter(
         ([key]) => !host.removedProperties.has(key) && !NEVER_APPLIED.includes(key),

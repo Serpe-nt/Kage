@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use kage_core::domain::{
-    ApiKey, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, KeyLimits, Level, RenderMode,
+    ApiKey, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState, KeyLimits, Level,
     RequestRecord, Scope,
 };
 use kage_core::ids::{ApiKeyId, JobId, JobItemId, RequestId};
@@ -163,8 +163,7 @@ async fn flow(store: &Store, key: &ApiKey, step: Value) -> (Job, [JobItem; 2]) {
         url: "https://shop.example/".to_owned(),
         method: "GET".to_owned(),
         domain: "shop.example".to_owned(),
-        render: RenderMode::Browser,
-        level: Some(Level::Human),
+        level: Level::Human,
         spec: flow.spec.clone(),
         created_at: at,
         finished_at: None,

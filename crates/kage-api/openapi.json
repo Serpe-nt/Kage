@@ -116,7 +116,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "Readiness probe: the database answers, at least one persona is ready\nbehind a usable proxy, and at least one sidecar answers (spec §16.1).\n`503` otherwise, and from the moment the server is told to stop. A\nsidecar with an older contract than Kage's is named in\n`outdated_sidecars`, and Kage is ready all the same.",
+        "summary": "Readiness probe: the database answers, at least one persona is ready\nbehind a usable proxy, and at least one sidecar answers that speaks\nKage's own contract (spec §16.1). `503` otherwise, and from the moment\nthe server is told to stop. A sidecar that speaks another contract is\nnamed in `mismatched_sidecars`; with the other engine's of this release\nbeside it, Kage is ready all the same.",
         "operationId": "readyz",
         "responses": {
           "200": {
@@ -1522,7 +1522,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Give a site another scout: the persona that asks it for its\n`robots.txt` and its sitemaps. For a site whose scout is not ready (its\nproxy is down, it is cooling) and that enforces its file, so is closed\nuntil the scout is back. The new one is chosen as Kage chooses a scout,\nnever the one the site had: one address more has then asked the site.",
+        "summary": "Give a site another scout: the persona that asks it for its sitemaps,\nand whose proxy is the site's level 0 exit where the pool has no plain\nexit of its own. For a site whose scout is not ready (its proxy is down,\nit is cooling), so that crawls go without its sitemaps, or level 0\nwaits, until the scout is back. The new one is chosen as Kage chooses a scout,\nnever the one the site had: one address more has then asked the site.",
         "operationId": "replace_site_scout",
         "parameters": [
           {
@@ -2658,7 +2658,7 @@
           "sessions"
         ],
         "summary": "Open a session, or return the open one.",
-        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the `robots.txt` scout of\nthe domain's site, which reads none of its pages (`robots.scout`), nor\none whose address was the site's level 0 exit before\n(`egress.plain_exit`). Where\nthe domain's policy enforces `robots.txt` and its site has no scout, one\nis chosen first, so that a session never takes the last persona that\ncould ask. While a session for a domain is open its persona becomes the\nscout of the domain's site only if the site cannot do without one (its\nfile is enforced, or level 0 leaves by the scout's proxy) and nobody\nelse is left; it is then one the fewest keys hold, the key with the most\nsessions for the site not counted, so where that key puts its sessions\ndoes not move the draw (other keys can still raise the odds against one\npersona by opening sessions on the others: its session is then refused\nonce, and another is opened). One that was open keeps the domain it\nwas opened for, if any. A key has at most `sessions.max_open_per_key`\nsessions open; naming one that is open is never refused for it.",
+        "description": "`201` for a new session, `200` for one that is open under the id. The\npersona is the ready one with the fewest open sessions among those the\nhints and the domain's policy allow, and never the scout of the domain's\nsite, the persona that asks it for sitemaps and reads none of its pages\n(`site.scout`), nor one whose address was the site's level 0 exit before\n(`egress.plain_exit`). While a session for a domain is open its persona\nbecomes the scout of the domain's site only if the site cannot do\nwithout one (level 0 leaves by the scout's proxy) and nobody else is\nleft; it is then one the fewest keys hold, the key with the most\nsessions for the site not counted, so where that key puts its sessions\ndoes not move the draw (other keys can still raise the odds against one\npersona by opening sessions on the others: its session is then refused\nonce, and another is opened). One that was open keeps the domain it\nwas opened for, if any. A key has at most `sessions.max_open_per_key`\nsessions open; naming one that is open is never refused for it.",
         "operationId": "open_session",
         "requestBody": {
           "content": {
@@ -3094,7 +3094,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), `redirect_denied` (a\nredirect to an address a crawl's `deny` names: not followed at\nlevels 0 and 1), `robots_unavailable` (a redirect to a site whose\nenforced `robots.txt` was not known: not followed, and the attempt\nmade again once it is), `redirect_scout` (a level-1 redirect to a\nsite whose `robots.txt` scout the persona is, or that knows its\naddress as a plain exit: not followed, and the attempt made again by\nanother persona), `cors_refused` (the site does not let the page's\nscript send its request, or follow its redirect, to another origin, or\na redirect leads a page on `https` to plain `http`: not tried again),\n`answer_too_large` (what a browser captured is more than Kage reads\nof it, 128 MiB: not tried again), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
+            "description": "Why it ended as it did when the site did not say, for example\n`proxy_failed`, `proxy_refused` (the persona's proxy refused the\ntunnel to the target, as a provider that will not carry a site\ndoes: neither the site's answer nor a failure of the proxy),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented: neither the site's answer nor the\nproxy's), `too_many_redirects` (more redirects than\n`http.max_redirects`, at every level), `redirect_denied` (a\nredirect to an address a crawl's `deny` names: not followed at\nlevels 0 and 1), `redirect_scout` (a level-1 redirect to a site whose\nscout, which reads none of its pages, the persona is, or that knows its\naddress as a plain exit: not followed, and the attempt made again by\nanother persona), `cors_refused` (the site does not let the page's\nscript send its request, or follow its redirect, to another origin, or\na redirect leads a page on `https` to plain `http`: not tried again),\n`answer_too_large` (what a browser captured is more than Kage reads\nof it, 128 MiB: not tried again), or\n`hop_exit_unavailable` (a level-0 redirect to another site whose\nown plain exit could not carry traffic: the hop was not asked for)."
           },
           "render": {
             "$ref": "#/components/schemas/RenderTaken",
@@ -3370,10 +3370,6 @@
             "$ref": "#/components/schemas/RequestKindField",
             "description": "What the request is on the http path; anything but `navigation`\nneeds level 1 and a `Referer` header naming the page that makes the\nrequest."
           },
-          "robots": {
-            "$ref": "#/components/schemas/RobotsField",
-            "description": "What to do about the site's `robots.txt`."
-          },
           "screenshot": {
             "oneOf": [
               {
@@ -3565,17 +3561,6 @@
             "maximum": 60000,
             "minimum": 0
           },
-          "referer_strategy": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/RefererStrategyField",
-                "description": "How the page is arrived at. Default: the policy's."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "scroll_depth": {
             "type": [
               "number",
@@ -3604,7 +3589,6 @@
         "required": [
           "applied",
           "request_ignored",
-          "referer_strategy",
           "dwell_ms",
           "moves",
           "notches",
@@ -3622,7 +3606,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ConsentView",
-                "description": "What the persona saw of a consent dialog and what it answered (F89);\nleft out where none was looked for: the site's policy says\n`consent: leave`, the policy directory recognises no dialog, the\nvisit was still (level 2), a flow, or a result of before 2.2."
+                "description": "What the persona saw of a consent dialog and what it answered (F89);\nleft out where none was looked for: the policy of the site the page\nis of says `consent: leave`, the policy directory recognises no dialog,\nthe visit was still (level 2), or a flow."
               },
               {
                 "type": "null"
@@ -3664,10 +3648,6 @@
             "format": "int64",
             "description": "The patience the persona had with this page, in milliseconds: how\nlong it would have gone on scrolling at most. Kage draws it anew\nfor every page; `timeout_ms` bounds reaching the page and nothing\nafter it. Null for a flow, which scrolls where its steps say.",
             "minimum": 0
-          },
-          "referer_strategy": {
-            "$ref": "#/components/schemas/RefererStrategyField",
-            "description": "How the page was arrived at."
           },
           "request_ignored": {
             "type": "boolean",
@@ -3791,7 +3771,7 @@
           },
           "sidecar": {
             "type": "boolean",
-            "description": "At least one browser sidecar answers."
+            "description": "At least one browser sidecar answers, and speaks the contract of\nthis Kage."
           }
         }
       },
@@ -4102,7 +4082,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Regular expressions on the normalized address: a page one of them\nmatches is never read, whatever `allow` says. Nor is one reached by\nway of a redirect to such an address: at levels 0 and 1 the address\nis not asked for, a browser's page is dropped after the fact, and\nthe page ends `provider_error` with the reason `redirect_denied`.",
+            "description": "Regular expressions on the normalized address: a page one of them\nmatches is never read, whatever `allow` says, and neither is such a\nsitemap. Nor is one reached by way of a redirect to such an address:\nwhere Kage's own client asks (a page at levels 0 and 1, a sitemap at\nlevel 0) the address is not asked for; a browser follows by itself,\nand what it read is dropped after the fact. Such a page ends\n`provider_error` with the reason `redirect_denied`, such a sitemap\n`failed`.",
             "example": [
               "/login"
             ],
@@ -4156,12 +4136,22 @@
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9_.-]{1,64}$"
           },
+          "sitemaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sitemaps to read first, wherever a seed's site keeps them, as those\nof `use_sitemaps` are and before them; that one need not be set.\nEach is of the site of a seed (its registrable domain), at most\n`crawl.max_sitemaps` (10) of one site, and is refused as a seed is:\nan address the guard denies or one that `deny` matches.",
+            "example": [
+              "https://example.org/maps/news.xml"
+            ]
+          },
           "use_sitemaps": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Whether the sitemaps of the seeds' sites are read first and the\npages they name become places to start from; false unless said. A\nreader does not ask for `/sitemap.xml`: a site that watches for the\nrequest sees it. It is therefore made by another persona than the\none that reads the site (a scout), and never when there is none."
+            "description": "Whether the `/sitemap.xml` of every seed's origin is read first and\nthe pages it names become places to start from; false unless said. A\nreader does not ask for `/sitemap.xml`: a site that watches for the\nrequest sees it. It is therefore made by another persona than the\none that reads the site (a scout), and never when there is none."
           },
           "visitors": {
             "type": [
@@ -4311,11 +4301,11 @@
             "items": {
               "$ref": "#/components/schemas/SitemapView"
             },
-            "description": "The sitemaps of a crawl with `use_sitemaps`."
+            "description": "The sitemaps of a crawl that reads them (`use_sitemaps`,\n`sitemaps`)."
           },
           "skipped": {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "Addresses the crawl knows and does not read, by reason: `off_site`,\n`too_deep`, `denied`, `not_allowed`, `not_a_page` (a file),\n`hidden` (no reader can see the link), `already_read` (another\naddress redirected there), `ssrf_denied`, `robots_denied` (the\nsite's `robots.txt` disallows it and its policy keeps to the file),\n`invalid_url` (no request can be made for it: longer than 8192\nbytes)."
+            "description": "Addresses the crawl knows and does not read, by reason: `off_site`,\n`too_deep`, `denied`, `not_allowed`, `not_a_page` (a file),\n`hidden` (no reader can see the link), `already_read` (another\naddress redirected there), `ssrf_denied`,\n`invalid_url` (no request can be made for it: longer than 8192\nbytes)."
           },
           "waiting": {
             "type": "integer",
@@ -4481,8 +4471,6 @@
           "preflight_required",
           "mixed_content",
           "timeout_too_short",
-          "robots_enforced",
-          "robots_ignored",
           "cache_ttl_too_long",
           "invalid_pacing",
           "invalid_session_id",
@@ -4935,10 +4923,6 @@
             "$ref": "#/components/schemas/RequestKindField",
             "description": "What the request is on the http path; anything but `navigation`\nneeds level 1 and a `Referer` header naming the page that makes the\nrequest."
           },
-          "robots": {
-            "$ref": "#/components/schemas/RobotsField",
-            "description": "What to do about the site's `robots.txt`."
-          },
           "screenshot": {
             "oneOf": [
               {
@@ -5059,7 +5043,6 @@
           "raw_body",
           "reason",
           "retry_at",
-          "robots",
           "session_id",
           "status",
           "xhr"
@@ -5252,7 +5235,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`known_as_plain_exit` (the site knows the address of every persona\nthat could read it as a plain exit of level 0, never asked again:\nadd a proxy with an address of its own),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end), `crawl_delay` (level 0 keeps to\nthe `Crawl-delay` of the site's enforced robots.txt, and the next\npage may start only after the fetch would have waited),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`robots_unavailable` (the `robots.txt` of an address the request\nreached, `final_url`, could not be had; a `POST` that a redirect\nled to one whose file nobody had ends so at once: it is never sent\nagain), `redirect_scout` (a redirect led to a site whose\n`robots.txt` scout the persona is, or that knows its address as a\nplain exit: the request was a `POST`, or no other persona could make\nit),\n`cors_refused` (the site does not let the page's script send its\nrequest, or follow its redirect, to another origin, or a redirect\nleads a page on `https` to plain `http`),\n`tab_closed` (a flow whose tab closed before it was done, as a page\ncan in Firefox: not tried again), `flow_interrupted` (a flow cut off\nunder it once it had acted on a page: not tried again, so that\nnothing is sent twice), `browser_ended` (the same before it had),\n`answer_too_large` (what the browser captured of the page, or of all\nthe steps of a flow, is more than the 128 MiB Kage reads of it: nothing\nof it is kept, and it is not tried again. The site was asked, and what\na flow had clicked or sent by then is done. Ask for less: fewer steps\nthat capture, a smaller `xhr.max_bytes`),\n`timeout`, `interrupted`\n(the server stopped while the page was being read), `worker_lost`\n(its job lost five workers in a row),\n`hop_exit_unavailable` (a level-0 redirect to another site whose own\nplain exit could not carry traffic now: the hop was not asked for,\nand never from another address) and others."
+            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`known_as_plain_exit` (the site knows the address of every persona\nthat could read it as a plain exit of level 0, never asked again:\nadd a proxy with an address of its own),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`redirect_scout` (a redirect led to a site whose scout the persona is,\nor that knows its address as a plain exit: the request was a `POST`, or\nno other persona could make it), `cors_refused` (the site does not let\nthe page's script send its request, or follow its redirect, to another\norigin, or a redirect leads a page on `https` to plain `http`),\n`tab_closed` (a flow whose tab closed before it was done, as a page\ncan in Firefox: not tried again), `browser_ended` (the browser ended\nunder a flow), `flow_acted` (a flow that had clicked, typed, pressed\na key or selected was stopped, by what `outcome` says: it is never\nrun again by itself, so that nothing is sent twice; whether to send\nthe job again is the caller's to say), `flow_not_permitted` (Kage\ncould not write down in time that a flow was about to act: it sent\nnothing), `backup_restored` (the operator ended the open flows of a\nrestored backup: whether this one had acted is not known),\n`answer_too_large` (what the browser captured of the page, or of all\nthe steps of a flow, is more than the 128 MiB Kage reads of it: nothing\nof it is kept, and it is not tried again. The site was asked, and what\na flow had clicked or sent by then is done. Ask for less: fewer steps\nthat capture, a smaller `xhr.max_bytes`), `timeout`, `interrupted` (the\nserver stopped while the page was being read), `worker_lost` (its job\nlost five workers in a row), `hop_exit_unavailable` (a level-0 redirect\nto another site whose own plain exit could not carry traffic now: the\nhop was not asked for, and never from another address) and others."
           },
           "redirects": {
             "type": "array",
@@ -5268,17 +5251,6 @@
             ],
             "format": "date-time",
             "description": "When asking again is worth it, when Kage knows: the end of a\ndomain's pause or of a persona's cooldown."
-          },
-          "robots": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/RobotsView",
-                "description": "What the site's `robots.txt` says of the address. Null for a\nrequest that ended before it was looked at (a refused URL)."
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "session_id": {
             "type": [
@@ -5354,7 +5326,7 @@
       },
       "FlowJob": {
         "type": "object",
-        "description": "A flow: a script of steps one persona performs in its browser, as one\nvisit, at level 2 or 3.\n\nThe persona arrives by a typed navigation, stays on every page it comes\nto for a while with its pointer moving, and pauses between its actions\nas a person does, so a flow takes longer than its steps: plan about ten\nseconds for every page it visits. Every `goto` meets the policy of its\nown site as a fetch of that address would: its floor (`min_level`, at\nacceptance), its enforced `robots.txt`, its breaker, its pacing and its\nhours. A flow whose page turns out to be a wall is a blocked attempt,\nbooked to the site that showed the wall: the persona leaves, and another\none runs the flow again from its first step, inside the policy's retry\nbudget (never in a session). A step that fails on a page that is no wall\nis the script's failure and is not retried. The job's items are the\nsteps, in order, and one last item for the page the flow ended on.",
+        "description": "A flow: a script of steps one persona performs in its browser, as one\nvisit, at level 2 or 3.\n\nThe persona arrives by a typed navigation, stays on every page it comes\nto for a while with its pointer moving, and pauses between its actions\nas a person does, so a flow takes longer than its steps: plan about ten\nseconds for every page it visits. Every `goto` meets the policy of its\nown site as a fetch of that address would: its floor (`min_level`, at\nacceptance), its breaker, its pacing and its hours. A flow whose page turns\nout to be a wall is a blocked attempt, booked to the site that showed the\nwall: the persona leaves, and another one runs the flow again from its\nfirst step, inside the policy's retry budget (never in a session). A step\nthat fails on a page that is no wall is the script's failure and is not\nretried. The job's items are the steps, in order, and one last item for the\npage the flow ended on.",
         "required": [
           "level",
           "actions"
@@ -6607,6 +6579,31 @@
           "ok"
         ]
       },
+      "MismatchedSidecar": {
+        "type": "object",
+        "description": "A sidecar that speaks another contract than Kage.",
+        "required": [
+          "engine",
+          "sidecar_contract",
+          "kage_contract"
+        ],
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/EngineField",
+            "description": "The engine it runs."
+          },
+          "kage_contract": {
+            "type": "string",
+            "description": "The contract version this Kage speaks.",
+            "example": "2.0.0"
+          },
+          "sidecar_contract": {
+            "type": "string",
+            "description": "The contract version it says it speaks.",
+            "example": "2.1.0"
+          }
+        }
+      },
       "MissingView": {
         "type": "object",
         "description": "One part a request asked for and its result does not have.",
@@ -6658,8 +6655,7 @@
           "soft_block",
           "provider_error",
           "timeout",
-          "ssrf_denied",
-          "robots_denied"
+          "ssrf_denied"
         ]
       },
       "PacingField": {
@@ -6731,7 +6727,7 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "What stands in the way: `domain_paused`, `bandwidth_exhausted`,\n`egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor\nis on a break or asleep, or no persona is ready), `server_errors`\n(the site paused itself with its own 5xx and timeouts in a row, at\nany level; nothing of Kage's is wrong), `crawl_delay` (level 0\nkeeps to the `Crawl-delay` of the site's enforced robots.txt),\n`request_under_way` (a page's request was being run by a worker\nthat lost the job, which ends it within its attempt), `store` (the\ndatabase could not be read or written) or `error` (the job's worker\nfailed inside and the job is tried again in 30 s).",
+            "description": "What stands in the way: `domain_paused`, `bandwidth_exhausted`,\n`egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor\nis on a break or asleep, or no persona is ready), `server_errors`\n(the site paused itself with its own 5xx and timeouts in a row, at\nany level; nothing of Kage's is wrong),\n`request_under_way` (a page's request was being run by a worker\nthat lost the job, which ends it within its attempt), `store` (the\ndatabase could not be read or written) or `error` (the job's worker\nfailed inside and the job is tried again in 30 s).",
             "example": "domain_paused"
           },
           "until": {
@@ -6750,11 +6746,11 @@
         "properties": {
           "format": {
             "$ref": "#/components/schemas/PaperFormatField",
-            "description": "The paper size. A firefox persona's browser ignores it: its page has\nthe size of the persona's screen, and `capture_notes` of the result\nsays so."
+            "description": "The paper size. A firefox persona's browser prints on its own paper\ninstead: US Letter where it claims Windows or macOS, by the country\nof its locale where it claims Linux. `capture_notes` of the result\nsays so where that is not the one asked for."
           },
           "landscape": {
             "type": "boolean",
-            "description": "Landscape orientation. Ignored by a firefox persona's browser, as\n`format` is."
+            "description": "Landscape orientation. A firefox persona's browser always prints\nupright, and it is said so where this was true."
           },
           "print_background": {
             "type": "boolean",
@@ -7112,7 +7108,7 @@
           },
           "policy": {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "Every field of the policy as it resolves for the host: `host`,\n`matched` (the entry that applies), `inherits`, `min_level`,\n`countries`, `engines`, `pacing`, `pacing_locked`, `robots`, `cache` (as it\nholds under the configuration's `cache.max_ttl`),\n`referer_strategy`, `consent` (what a persona answers a consent\ndialog), `active_hours`, `min_dwell`, `behavior_locked`,\n`retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`."
+            "description": "Every field of the policy as it resolves for the host: `host`,\n`matched` (the entry that applies), `inherits`, `min_level`,\n`countries`, `engines`, `pacing`, `pacing_locked`, `cache` (as it\nholds under the configuration's `cache.max_ttl`),\n`consent` (what a persona answers a consent\ndialog), `active_hours`, `min_dwell`, `behavior_locked`,\n`retries`, `breaker_threshold`, `breaker_pause`, `cooldowns`."
           }
         }
       },
@@ -7520,19 +7516,19 @@
         "required": [
           "status",
           "checks",
-          "outdated_sidecars"
+          "mismatched_sidecars"
         ],
         "properties": {
           "checks": {
             "$ref": "#/components/schemas/Checks",
             "description": "What was checked."
           },
-          "outdated_sidecars": {
+          "mismatched_sidecars": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EngineField"
+              "$ref": "#/components/schemas/MismatchedSidecar"
             },
-            "description": "The engines whose sidecar answers with an older contract than this\nKage was built against: a container left behind at an upgrade, which\nrefuses requests that use what it does not know. Empty when there is\nnone. It does not change `status`."
+            "description": "The sidecars that answer and speak another contract than this Kage: a\ncontainer left behind at an upgrade, or one that is ahead. Kage asks\nnothing of such a sidecar and fetches nothing with it: build and\nstart the one of this release. Empty when there is none."
           },
           "status": {
             "$ref": "#/components/schemas/ReadyStatus",
@@ -7547,15 +7543,6 @@
           "ready",
           "not_ready",
           "stopping"
-        ]
-      },
-      "RefererStrategyField": {
-        "type": "string",
-        "description": "How a page is arrived at.",
-        "enum": [
-          "direct",
-          "none",
-          "search_engine"
         ]
       },
       "RenderTaken": {
@@ -7600,59 +7587,6 @@
           "running",
           "finished"
         ]
-      },
-      "RobotsField": {
-        "type": "string",
-        "description": "What to do about the site's `robots.txt`. Whether the file is asked\nfor at all is the site's policy (`ignore` unless the operator says\notherwise): a reader never asks for it, so asking marks an address. A\nrequest may ask for more care than the policy takes and never for\nless, and never makes Kage ask a site its policy leaves alone.",
-        "enum": [
-          "policy",
-          "report",
-          "enforce",
-          "ignore"
-        ]
-      },
-      "RobotsView": {
-        "type": "object",
-        "description": "What the site's `robots.txt` says of the address (spec §14).",
-        "required": [
-          "fetched",
-          "allowed",
-          "crawl_delay",
-          "matched_rule"
-        ],
-        "properties": {
-          "allowed": {
-            "type": "boolean",
-            "description": "Whether the file allows the address; true when nothing is known,\nfalse when the file could not be had (RFC 9309 §2.3.1.4): every page\nrefused `robots_unavailable` or `robots_no_scout` where the file is\nenforced, and a page of a site that reports a file kept as\nunreachable. Under `report` a page that is not allowed is fetched all\nthe same."
-          },
-          "crawl_delay": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The `Crawl-delay` of the group that applies, in seconds. Kept to\nonly where the file is enforced."
-          },
-          "fetched": {
-            "type": "boolean",
-            "description": "Whether the verdict is the file's. False when nothing is known of\nit: the site's policy never asks for it (the default), the request\nsaid `ignore`, or the site's scout has not brought it yet; and when\nthe file could not be had (it is kept as unreachable for\n`robots.error_ttl`, or no scout could bring it), which disallows the\naddress."
-          },
-          "matched_rule": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The line that decided, as `Allow: <pattern>` or `Disallow:\n<pattern>`; null when no rule matched.",
-            "example": "Disallow: /private"
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The address the verdict is about, when it is not the one that was\nasked for: one a redirect led to, a later `goto` of a flow, or\nwhere the flow ended. Left out otherwise."
-          }
-        }
       },
       "ScopeField": {
         "type": "string",
@@ -8020,7 +7954,7 @@
           "scout": {
             "type": "string",
             "format": "uuid",
-            "description": "The persona that asks the site for its `robots.txt` and its\nsitemaps from now on."
+            "description": "The persona that asks the site for its sitemaps from now on."
           },
           "site": {
             "type": "string",
@@ -8127,7 +8061,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`waiting`, `read` (a list of pages), `index` (a list of sitemaps),\n`missing` (the site has none there), `sitemap_unreadable` (the\nscout's browser cannot show what it is: a gzipped file in Chrome,\nor no sitemap at all), `failed` (the request did not get through),\n`no_scout` (no persona but the site's reader could have asked: it\nwas not asked for), `robots_denied` (the site's `robots.txt`\ndisallows it under `enforce`: it was not asked for), or `not_read`\n(the crawl ended first, or the site has more files than\n`crawl.max_sitemaps`: up to 1000 of those are listed).",
+            "description": "`waiting`, `read` (a list of pages), `index` (a list of sitemaps),\n`missing` (the site has none there), `sitemap_unreadable` (the\nscout's browser cannot show what it is: a gzipped file in Chrome,\nor no sitemap at all), `failed` (the request did not get through, was\nredirected to an address `deny` matches, or was not made as the guard\nrefuses the address),\n`no_scout` (no persona but the site's reader could have asked: it\nwas not asked for), or `not_read`\n(the crawl ended first, or the site has more files than\n`crawl.max_sitemaps`: up to 1000 of those are listed). A file `deny`\nmatches is not listed.",
             "example": "read"
           },
           "url": {

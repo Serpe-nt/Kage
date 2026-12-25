@@ -495,7 +495,7 @@ async fn a_sidecar_of_another_contract_generates_no_persona() {
     harness
         .chromium
         .with(|sidecar| "1.18.0".clone_into(&mut sidecar.contract));
-    let proxy = harness.proxy("DE").await;
+    let proxy = harness.healthy_proxy("DE").await;
     let refused = harness.manager.ensure(proxy.id).await.unwrap_err();
     let said = refused.to_string();
     for version in ["1.18.0", kage_browser::contract::CONTRACT_VERSION] {

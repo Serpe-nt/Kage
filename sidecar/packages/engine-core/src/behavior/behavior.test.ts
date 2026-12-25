@@ -2031,7 +2031,10 @@ describe('a Tab that leaves the page', () => {
     expect(await looks('---++')).toEqual([false, 5]);
     expect(await looks('+-')).toEqual([false, 12]);
     expect(await looks('-', 4)).toEqual([false, 4]);
-    expect(['Tab', 'Shift+Tab', 'a', 'Tab+a', '+'].filter(movesFocus)).toEqual(['Tab', 'Shift+Tab']);
+    expect(['Tab', 'Shift+Tab', 'a', 'Tab+a', '+'].filter(movesFocus)).toEqual([
+      'Tab',
+      'Shift+Tab',
+    ]);
   });
 });
 
