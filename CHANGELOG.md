@@ -340,6 +340,10 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **The request of a sitemap that waited ends with it (F491).** Where nobody
+  asked for the file any more (its address was refused by then, no scout was
+  left, or the crawl was cancelled or expired), the request stayed open in the
+  database for good.
 - **A page that failed for good is not asked for again after a restart
   (F455).** Where the server went away between such an attempt and its result,
   the next one asked the site once more. It ends with what that attempt came

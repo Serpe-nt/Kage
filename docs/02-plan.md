@@ -3692,9 +3692,10 @@ What the lanes found beside their work (2026-12-23):
   A recording of Firefox's own requests is written, and has not run yet.
 - **F490 (low, open, fix written):** a sitemap's name is checked like a
   page's before it is asked for.
-- **F491 (low, by reading, open):** a sitemap that was put off and whose
-  address is then refused leaves its request open in the database, as one
-  that finds no scout does.
+- **F491 (low, by reading, open, fix written):** a sitemap that was put off
+  and whose address is then refused left its request open in the database, as
+  one that finds no scout did, and one that waits as its crawl is cancelled or
+  expires. The request ends with the reason now.
 
 ---
 

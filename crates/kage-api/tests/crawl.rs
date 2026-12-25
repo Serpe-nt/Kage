@@ -3423,6 +3423,65 @@ async fn a_sitemap_that_waits_is_counted_once() {
     api.shut_down().await;
 }
 
+/// F491: a sitemap that waits has a request, which ends where nobody asks for
+/// the file any more: its name is refused by then, or the crawl is cancelled.
+#[tokio::test]
+async fn the_request_of_a_sitemap_that_waited_ends_with_it() {
+    for (how, reason) in [("refused", "ssrf_denied"), ("cancelled", "cancelled")] {
+        let mut api = Api::start_with(3, 149, FAST, |config| {
+            quick(config);
+            config.security.resolve_on_host = true;
+        })
+        .await;
+        let rules = BreakerRules {
+            threshold: 1,
+            pause: Duration::from_hours(1),
+            max_pause: Duration::from_hours(6),
+            trial_timeout: Duration::from_mins(10),
+        };
+        let blocked = api.lab.backend.breaker_block(SITE, &rules, Utc::now());
+        blocked.await.unwrap();
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+            "defaults": { "level": 0 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let work = api.work();
+        let waits = |job: &Value| job["paused"]["reason"] == "domain_paused" || ended(job);
+        let paused = api.job_until(&token, &id, waits).await;
+        assert_eq!(paused["state"], "paused", "{how}: {paused}");
+        let pool = api.lab.store().pool().clone();
+        let open = "SELECT count(*) FROM requests WHERE finished_at IS NULL";
+        let before: i64 = sqlx::query_scalar(open).fetch_one(&pool).await.unwrap();
+        assert_eq!(before, 1, "{how}");
+        if how == "refused" {
+            api.lab.names.moved.lock().unwrap().push(SITE.to_owned());
+            sqlx::query("UPDATE jobs SET paused_until = now() - interval '1 second'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        } else {
+            let cancel = format!("/v1/jobs/{id}/cancel");
+            let reply = api.post(&token, &cancel, &json!({})).await;
+            assert_eq!(reply.json()["cancel_requested"], true);
+        }
+        let done = api.job_until(&token, &id, ended).await;
+        let after: i64 = sqlx::query_scalar(open).fetch_one(&pool).await.unwrap();
+        assert_eq!(after, 0, "{how}: a request nobody attempts is open: {done}");
+        let said: Vec<Option<String>> = sqlx::query_scalar("SELECT reason FROM results")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(said, [Some(reason.to_owned())], "{how}: {done}");
+        assert_eq!(asked(&api).await, [""; 0], "{how}");
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// F468: a sitemap whose fetch was cut with its server is asked for anew: the
 /// request that was cut has no attempt left and would end without the file.
 #[tokio::test]
