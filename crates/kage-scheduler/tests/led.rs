@@ -536,6 +536,13 @@ async fn next_visit_after(output: AttemptOutput, away: bool) -> impl PartialEq +
     assert_eq!(stored.count(), 1);
     assert_eq!(known(OTHER), states.1, "counted once");
     world.shut_down().await;
+    // Each run has attempts of its own: how many led there is compared.
+    let states = [states.0, states.1].map(|state| {
+        state.map(|mut state| {
+            let led = std::mem::take(&mut state.led_by).len();
+            (state, led)
+        })
+    });
     (left, next.retry_at, states, breaker, scout)
 }
 

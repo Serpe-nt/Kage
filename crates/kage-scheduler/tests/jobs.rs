@@ -423,8 +423,10 @@ async fn a_request_that_is_taken_up_again_keeps_its_attempts_and_its_budget() {
     };
     assert_eq!(before.attempts.len(), 1);
     let blocked_persona = before.attempts[0].persona_id;
-    let earlier = world.backend.attempts();
+    let mut earlier = world.backend.attempts();
     assert_eq!(earlier.len(), 1);
+    // It was not the last one: the process went away before its retry.
+    earlier[0].is_final = false;
 
     // Taken up again with the policy's two retries: two attempts are left,
     // by other personas, numbered on, and the first one's block still

@@ -2764,6 +2764,7 @@
               },
               "pdf": null,
               "side_effects": [],
+              "capture_notes": [],
               "error": null,
               "behavior": {
                 "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -2815,7 +2816,6 @@
                 }
               ],
               "links_truncated": false,
-              "capture_notes": [],
               "unanswered_url": null,
               "documents": [
                 "https://example.org/listing?page=2",
@@ -2894,6 +2894,7 @@
               "screenshot": null,
               "pdf": null,
               "side_effects": [],
+              "capture_notes": [],
               "error": {
                 "code": "timeout",
                 "message": "the navigation did not finish within 60000 ms",
@@ -2902,7 +2903,6 @@
               "behavior": null,
               "links": null,
               "links_truncated": false,
-              "capture_notes": [],
               "unanswered_url": null,
               "documents": [
                 "https://example.org/listing?page=2"
@@ -4747,6 +4747,7 @@
             },
             "pdf": null,
             "side_effects": [],
+            "capture_notes": [],
             "error": null,
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -4798,7 +4799,6 @@
               }
             ],
             "links_truncated": false,
-            "capture_notes": [],
             "unanswered_url": null,
             "documents": [
               "https://example.org/listing?page=2",
@@ -4844,6 +4844,7 @@
             "screenshot": null,
             "pdf": null,
             "side_effects": [],
+            "capture_notes": [],
             "error": {
               "code": "timeout",
               "message": "the navigation did not finish within 60000 ms",
@@ -4852,7 +4853,6 @@
             "behavior": null,
             "links": null,
             "links_truncated": false,
-            "capture_notes": [],
             "unanswered_url": null,
             "documents": [
               "https://example.org/listing?page=2"
@@ -4913,6 +4913,7 @@
             "screenshot": null,
             "pdf": null,
             "side_effects": [],
+            "capture_notes": [],
             "error": {
               "code": "aborted",
               "message": "Download is starting",
@@ -4921,7 +4922,6 @@
             "behavior": null,
             "links": null,
             "links_truncated": false,
-            "capture_notes": [],
             "unanswered_url": null,
             "documents": [
               "https://example.org/report"
@@ -5023,6 +5023,13 @@
             },
             "pdf": null,
             "side_effects": [],
+            "capture_notes": [
+              {
+                "capture": "pdf",
+                "kind": "not_taken",
+                "message": "the browser could not print the page"
+              }
+            ],
             "error": null,
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
@@ -5074,13 +5081,6 @@
               }
             ],
             "links_truncated": false,
-            "capture_notes": [
-              {
-                "capture": "pdf",
-                "kind": "not_taken",
-                "message": "the browser could not print the page"
-              }
-            ],
             "unanswered_url": null,
             "documents": [
               "https://example.org/listing?page=2",
