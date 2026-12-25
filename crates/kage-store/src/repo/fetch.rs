@@ -79,6 +79,27 @@ impl RequestRepo<'_> {
         insert_request(self.pool, request).await
     }
 
+    /// As [`Self::insert`], for a request of a job, only while the job is held
+    /// under `lease`: a worker that stalled and lost the job begins none that
+    /// the next one, which has ended the open ones, knows nothing of (F497).
+    /// The job's row is locked first, as every write under a lease locks it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseLost`], and nothing is written, when the job is not
+    /// held under `lease`; fails when a query fails.
+    pub async fn insert_under(
+        &self,
+        request: &RequestRecord,
+        lease: Lease,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        super::jobs::hold(&mut transaction, lease).await?;
+        insert_request(&mut *transaction, request).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     /// As [`Self::insert`], for a request whose page a site has answered
     /// already (a page a flow captured): the write waits as those of an
     /// answer do.

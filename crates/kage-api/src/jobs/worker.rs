@@ -1178,7 +1178,7 @@ impl Work {
     async fn fetch(
         &self,
         (request, taken_up): (RequestId, bool),
-        order: FetchOrder,
+        mut order: FetchOrder,
         earlier: Option<Vec<kage_core::domain::Attempt>>,
         (stop, cancel): (Stop, Option<Stop>),
         counts_on: &[String],
@@ -1191,6 +1191,7 @@ impl Work {
             request = %request,
         );
         let pipeline = &self.engine.pipeline;
+        order.lease = Some(self.lease());
         // A flow's cancel cuts the flow under way (F175).
         // A panic is this page's failure and no more: taken for the job's, it
         // would have the job given back and the site asked again, without an
@@ -2589,7 +2590,6 @@ impl Runner {
             priority: Priority::Job,
             api_key: Some(work.key.id),
             job: Some(work.job),
-            lease: Some(work.lease()),
             spec,
             patience: Some(work.patience()),
             ..planned.planned.order
