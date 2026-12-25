@@ -3645,6 +3645,7 @@ async fn the_request_of_a_sitemap_whose_server_was_killed_ends() {
         if reason == "worker_lost" {
             assert_eq!(done["error"], reason, "{done}");
             assert_eq!(sitemap_requests(&api).await, [cut], "{done}");
+            assert_eq!(done["crawl"]["sitemaps"][0]["state"], "not_read", "{done}");
             assert_eq!(asked, ["/sitemap.xml"], "{done}");
         } else {
             assert_eq!(done["state"], "succeeded", "{done}");
@@ -3779,8 +3780,9 @@ async fn a_sitemaps_request_that_could_not_be_ended_ends_at_the_next_claim() {
     api.shut_down().await;
 }
 
-/// F494: a crawl that is ended as a whole while a sitemap of it waits ends the
-/// file's request with its own reason, and asks for nothing.
+/// F494, F499: a crawl that is ended as a whole while a sitemap of it waits
+/// ends the file's request with its own reason, asks for nothing, and does not
+/// show the file as waiting.
 #[tokio::test]
 async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
     for (how, change) in [
@@ -3834,6 +3836,12 @@ async fn a_crawl_that_is_ended_as_a_whole_ends_its_sitemaps_request() {
         assert!(error.is_some(), "{how}: the crawl did not end as a whole");
         let ended = (false, 0, Some("provider_error".to_owned()), error);
         assert_eq!(sitemap_requests(&api).await, [ended], "{how}");
+        let shown: Option<String> =
+            sqlx::query_scalar("SELECT crawl #>> '{progress,sitemaps,0,state}' FROM jobs")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(shown.as_deref(), Some("not_read"), "{how}");
         assert_eq!(asked(&api).await, [""; 0], "{how}");
         work.stop().await;
         api.shut_down().await;

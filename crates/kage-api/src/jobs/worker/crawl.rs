@@ -2183,11 +2183,7 @@ impl Crawl {
                 // The request of a sitemap that waited is nobody's either (F491).
                 runner.end_sitemaps(&self.kept.put_off, reason).await?;
                 self.kept.put_off.clear();
-                for one in &mut self.kept.progress.sitemaps {
-                    if one.state == WAITING {
-                        NOT_READ.clone_into(&mut one.state);
-                    }
-                }
+                leave_unread(&mut self.kept.progress.sitemaps);
                 // A crawl that was stopped before it was through says
                 // so, and is cancelled whatever its pages so far came to;
                 // one that had nothing left ended as it would have. One that
@@ -2302,6 +2298,17 @@ fn report_url(report: &FetchReport) -> Option<Url> {
         .and_then(|url| Url::parse(url).ok())
 }
 
+/// Notes the sitemaps that wait as not read: their crawl has ended. Returns
+/// whether there were any.
+fn leave_unread(sitemaps: &mut [SitemapView]) -> bool {
+    let mut any = false;
+    for one in sitemaps.iter_mut().filter(|one| one.state == WAITING) {
+        NOT_READ.clone_into(&mut one.state);
+        any = true;
+    }
+    any
+}
+
 impl Runner {
     /// Ends the open requests of sitemaps, by the file, with `reason`. One
     /// that has ended is left as it is: after an error all are tried again.
@@ -2320,11 +2327,18 @@ impl Runner {
     }
 
     /// The same for a crawl that is ended as a whole: of the sitemaps that
-    /// wait, and of those its last server was asking for (F494).
+    /// wait, and of those its last server was asking for (F494). None of them
+    /// waits any more (F499).
     pub(super) async fn end_stored_sitemaps(&self, reason: &str) -> Result<(), WorkError> {
-        let kept = Kept::read(self.store().jobs().crawl(self.job.id).await?);
+        let jobs = self.store().jobs();
+        let mut kept = Kept::read(jobs.crawl(self.job.id).await?);
         self.end_sitemaps(&kept.put_off, reason).await?;
-        self.end_sitemaps(&kept.asking, reason).await
+        self.end_sitemaps(&kept.asking, reason).await?;
+        if leave_unread(&mut kept.progress.sitemaps) {
+            let kept = serde_json::to_value(&kept).unwrap_or(Value::Null);
+            jobs.set_crawl(self.lease(), &kept).await?;
+        }
+        Ok(())
     }
 
     /// Works a crawl: see the module documentation.
