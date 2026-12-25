@@ -785,6 +785,8 @@ async fn personas_round_trip_and_follow_their_lifecycle() {
             .unwrap(),
         []
     );
+    // Two others are live.
+    assert!(personas.any_to_end().await.unwrap());
     // An archive needs a retired persona and a date.
     assert!(
         personas

@@ -1126,9 +1126,11 @@ pub(crate) async fn serve(
 /// follows the pool (spec §6): it generates a persona for every usable
 /// proxy, retires it with its proxy, and runs warm-up visits and scheduled
 /// self-tests, each of which asks the scheduler first. A health probe
-/// presents as the persona behind the proxy it checks. Without a provider
-/// nothing is started, and every fetch will fail: under `egress.mode:
-/// proxies` Kage never connects to a target from the host's own address.
+/// presents as the persona behind the proxy it checks. Without a provider and
+/// without anything of an earlier one's to look after
+/// ([`without_a_provider`]) nothing is started, and every fetch will fail:
+/// under `egress.mode: proxies` Kage never connects to a target from the
+/// host's own address.
 /// Under `direct` see [`start_direct`].
 async fn start_proxy_pool(
     config: &Config,
@@ -1159,32 +1161,11 @@ async fn start_proxy_pool(
         );
     }
     warn_of_the_declared_list(config);
-    if pool.provider_kind().is_none() {
-        let stored = pool
-            .live()
-            .await
-            .context("cannot read the proxy pool")?
-            .len();
-        if stored == 0 {
-            tracing::warn!(
-                "no proxy provider is configured (KAGE__WEBSHARE__API_KEY, \
-                 KAGE__PROXIES__STATIC_LIST or KAGE__LIST_URL__SOURCES): the proxy pool is empty and nothing can be \
-                 fetched"
-            );
-            return Ok(Started {
-                tasks: Vec::new(),
-                engine: None,
-            });
-        }
-        // Proxies of an earlier provider are still in the pool and may be
-        // used, so they are still checked: a leak must not go unseen because
-        // a key went missing.
-        tracing::warn!(
-            stored,
-            "no proxy provider is configured: the stored proxies are still health-checked, but \
-             the pool is not synced with a provider and nothing is replaced; `kage proxy retire` \
-             shows them and retires them"
-        );
+    if pool.provider_kind().is_none() && !without_a_provider(store, &pool).await? {
+        return Ok(Started {
+            tasks: Vec::new(),
+            engine: None,
+        });
     }
     if pool
         .egress_unsafe()
@@ -1238,6 +1219,40 @@ async fn start_proxy_pool(
         tasks,
         engine: Some((engine, checker)),
     })
+}
+
+/// Warns at start that no provider is configured. Returns whether the pool
+/// and its personas have to run all the same.
+///
+/// Proxies of an earlier provider may still be used, so they are still
+/// checked: a leak must not go unseen because a key went missing. And where
+/// every proxy is retired, its persona may not be: `kage proxy retire` leaves
+/// that to the server, which also deletes the profile when its time has come
+/// (F510).
+async fn without_a_provider(store: &Store, pool: &Pool) -> anyhow::Result<bool> {
+    let stored = pool
+        .live()
+        .await
+        .context("cannot read the proxy pool")?
+        .len();
+    if stored > 0 {
+        tracing::warn!(
+            stored,
+            "no proxy provider is configured: the stored proxies are still health-checked, but \
+             the pool is not synced with a provider and nothing is replaced; `kage proxy retire` \
+             shows them and retires them"
+        );
+        return Ok(true);
+    }
+    tracing::warn!(
+        "no proxy provider is configured (KAGE__WEBSHARE__API_KEY, KAGE__PROXIES__STATIC_LIST or \
+         KAGE__LIST_URL__SOURCES): the proxy pool is empty and nothing can be fetched"
+    );
+    store
+        .personas()
+        .any_to_end()
+        .await
+        .context("cannot read the stored personas")
 }
 
 /// Warns at start about a declared list that names no proxy (F508), and about

@@ -760,7 +760,9 @@ picks Webshare when its key is set, else the declared list, else the lists
 at a URL, else none. Without a
 provider `kage serve` still starts, warns, and keeps health-checking stored
 proxies (a leak must not go unseen because a key went missing) but never
-syncs or replaces.
+syncs or replaces. With every proxy retired it still ends their personas and
+deletes the profiles when their time has come (§6.3), and runs nothing of the
+pool once that is done (F510).
 
 A changed provider (F343): the former one's live proxies stay in use and
 nothing syncs, replaces or retires them by itself; a replacement it was
