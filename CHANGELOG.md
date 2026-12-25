@@ -461,8 +461,8 @@ version's date is the day, in UTC, its tag was made.
   reason `tab_closed`, not tried again and not booked to the site. Where the
   whole browser ended, the flow is tried again (`browser_ended`) only if it
   had not yet clicked, typed or done anything else on a page; else it ends
-  with the new reason `flow_interrupted`. The step says what went, and one
-  whose renderer crashed says that.
+  (`flow_acted`, F388). The step says what went, and one whose renderer
+  crashed says that.
 - **A flow closes Firefox's window to choose a file in (F292).** A click
   that opened it left it there: the flow's later clicks and text did not
   reach the page, though the steps said `ok`, nor the next page in the same
