@@ -1,6 +1,7 @@
 //! The migrations: they apply from an empty database, applying them again
-//! changes nothing, the schema they build is the one spec §18 lists, and a
-//! migration builds an index on a table in use without holding its writes.
+//! changes nothing, a database of a release before 3.0.0 is refused as it is,
+//! the schema they build is the one spec §18 lists, and a migration builds an
+//! index on a table in use without holding its writes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -9,14 +10,11 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use common::{TestDb, now};
+use common::TestDb;
 use kage_core::config::Config;
 use kage_store::{Store, StoreError};
 
-/// Every table spec §18 names. Milestone M6 added columns, no table; M7
-/// added `bandwidth_usage`, M9 the two tables of the webhook deliveries,
-/// M15 `site_exits`, 2.2.0 `http_cookie_changes`, F74 `plain_exit_sites`,
-/// F26 `http_assets`.
+/// Every table spec §18 names.
 const SPEC_TABLES: [&str; 26] = [
     "api_keys",
     "artifacts",
@@ -46,6 +44,10 @@ const SPEC_TABLES: [&str; 26] = [
     "webhook_deliveries",
 ];
 
+/// The first migration there is. Those of the releases before 3.0.0 went up to
+/// 24, and those `main` had after them to 36.
+const FIRST: i64 = 37;
+
 async fn tables(store: &Store) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables
@@ -74,7 +76,7 @@ async fn migrations_apply_from_an_empty_database() {
     assert!(!before.is_clean());
     assert_eq!(before.pending().len(), before.migrations.len());
     assert!(before.migrations.iter().all(|migration| !migration.applied));
-    assert!(before.migrations.len() >= 7);
+    assert!(!before.is_of_an_older_release());
 
     db.store.migrate().await.unwrap();
 
@@ -91,13 +93,14 @@ async fn migrations_apply_from_an_empty_database() {
             .iter()
             .all(|migration| migration.applied && migration.checksum_matches == Some(true))
     );
-    // Versions are consecutive from 1, so none was skipped or renumbered.
+    // Versions are consecutive from the first schema of 3.0.0, so none was
+    // skipped or renumbered.
     let versions: Vec<i64> = after
         .migrations
         .iter()
         .map(|migration| migration.version)
         .collect();
-    let expected: Vec<i64> = (1..=i64::try_from(versions.len()).unwrap()).collect();
+    let expected: Vec<i64> = (FIRST..).take(versions.len()).collect();
     assert_eq!(versions, expected);
     assert!(
         after
@@ -146,18 +149,62 @@ async fn status_reports_a_database_that_is_ahead_or_was_modified() {
         .unwrap();
 
     // An applied migration whose file changed afterwards.
-    sqlx::query("UPDATE _sqlx_migrations SET checksum = '\\x00' WHERE version = 1")
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = '\\x00' WHERE version = $1")
+        .bind(FIRST)
         .execute(db.store.pool())
         .await
         .unwrap();
     let modified = db.store.migration_status().await.unwrap();
-    assert_eq!(modified.modified(), [1]);
+    assert_eq!(modified.modified(), [FIRST]);
     assert!(!modified.is_clean());
     // Running the migrations refuses to continue on top of it.
     assert!(matches!(
         db.store.migrate().await,
         Err(StoreError::Migrate(_))
     ));
+}
+
+/// A database of 2.x: nothing of it is touched, and what is said tells to start
+/// with an empty one.
+#[tokio::test]
+async fn a_database_of_before_3_0_is_refused_as_it_is() {
+    let db = TestDb::empty().await;
+    // sqlx's own table with the 24 versions of 2.2.1, and a table of Kage's.
+    sqlx::raw_sql(
+        "CREATE TABLE _sqlx_migrations (
+             version BIGINT PRIMARY KEY,
+             description TEXT NOT NULL,
+             installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+             success BOOLEAN NOT NULL,
+             checksum BYTEA NOT NULL,
+             execution_time BIGINT NOT NULL
+         );
+         INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         SELECT version, 'of 2.2.1', true, '\\x00', 0 FROM generate_series(1, 24) AS version;
+         CREATE TABLE jobs (id bigint PRIMARY KEY);
+         INSERT INTO jobs VALUES (7);",
+    )
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+
+    let status = db.store.migration_status().await.unwrap();
+    assert!(status.is_of_an_older_release());
+    assert!(!status.is_clean());
+    let refused = db.store.migrate().await.unwrap_err();
+
+    assert!(matches!(refused, StoreError::OlderRelease), "{refused}");
+    assert!(
+        refused.to_string().contains("start with an empty database"),
+        "{refused}"
+    );
+    assert_eq!(tables(&db.store).await, ["jobs"]);
+    assert_eq!(applied_count(&db.store).await, 24);
+    let kept: Vec<i64> = sqlx::query_scalar("SELECT id FROM jobs")
+        .fetch_all(db.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(kept, [7]);
 }
 
 async fn rejects(store: &Store, sql: &'static str) -> bool {
@@ -276,209 +323,6 @@ async fn the_store_connects_from_configuration() {
     // The error never repeats the password from the URL.
     assert!(!error.to_string().contains(":pw@"));
 }
-
-/// F74: the sites that have a plain exit when the upgrade comes have seen
-/// its address as one, and that is remembered from then on.
-#[tokio::test]
-async fn the_upgrade_remembers_the_plain_exits_the_sites_have() {
-    let db = TestDb::migrated().await;
-    let store = &db.store;
-    for back in [
-        "DROP TABLE plain_exit_sites",
-        "DELETE FROM _sqlx_migrations WHERE version = 26",
-    ] {
-        sqlx::query(back).execute(store.pool()).await.unwrap();
-    }
-    let mut proxy = common::proxy("ref-1");
-    proxy.country = None;
-    proxy.last_health = serde_json::from_value(serde_json::json!({
-        "checked_at": now(), "reachable": true, "exit_ip": "203.0.113.7",
-    }))
-    .unwrap();
-    store.proxies().insert(&proxy).await.unwrap();
-    sqlx::query("INSERT INTO site_exits (site, proxy_id, chosen_at) VALUES ($1, $2, $3)")
-        .bind("shop.example")
-        .bind(proxy.id.as_uuid())
-        .bind(now())
-        .execute(store.pool())
-        .await
-        .unwrap();
-
-    store.migrate().await.unwrap();
-
-    let persona = common::persona(proxy.id);
-    store.personas().insert(&persona).await.unwrap();
-    let sites = ["other.example", "shop.example"].map(str::to_owned);
-    assert_eq!(
-        store.site_exits().former(&sites).await.unwrap(),
-        [("shop.example".to_owned(), persona.id)]
-    );
-    let address: String =
-        sqlx::query_scalar("SELECT exit_ip FROM plain_exit_sites WHERE site = 'shop.example'")
-            .fetch_one(store.pool())
-            .await
-            .unwrap();
-    assert_eq!(address, "203.0.113.7");
-    let exit = store.site_exits().get("shop.example").await.unwrap();
-    assert_eq!(exit, Some(proxy.id));
-}
-
-/// F434: 0031 needs `jobs` to itself for a moment. While another session holds
-/// the table it lets everybody else through, and it is applied once that one is
-/// done.
-#[tokio::test]
-async fn the_column_on_jobs_holds_nobody_up_while_it_waits() {
-    let db = TestDb::migrated().await;
-    let store = &db.store;
-    let key = common::seed_key(store).await;
-    for back in [
-        "ALTER TABLE jobs DROP COLUMN lost_leases",
-        "DELETE FROM _sqlx_migrations WHERE version = 31",
-    ] {
-        sqlx::query(back).execute(store.pool()).await.unwrap();
-    }
-    sqlx::query(
-        "INSERT INTO jobs (id, api_key_id, kind, state, spec, items_total, created_at)
-         VALUES (gen_random_uuid(), $1, 'batch', 'queued', '{}', 1, now())",
-    )
-    .bind(key.id.as_uuid())
-    .execute(store.pool())
-    .await
-    .unwrap();
-
-    // A long read, as a backup's.
-    let mut reader = store.pool().begin().await.unwrap();
-    sqlx::query("SELECT id FROM jobs")
-        .execute(&mut *reader)
-        .await
-        .unwrap();
-    let migrating = tokio::spawn({
-        let store = store.clone();
-        async move { store.migrate().await }
-    });
-    // Each time it is seen to wait, a write of the server's comes after it.
-    for _ in 0..2 {
-        let mut waits = false;
-        for _ in 0..1000 {
-            waits = sqlx::query_scalar(
-                "SELECT count(*) > 0 FROM pg_locks
-                 WHERE NOT granted AND relation = 'jobs'::regclass",
-            )
-            .fetch_one(store.pool())
-            .await
-            .unwrap();
-            if waits {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert!(waits, "the migration does not wait for the reader");
-        let mut writer = store.pool().begin().await.unwrap();
-        sqlx::raw_sql("SET LOCAL lock_timeout = '30s'; UPDATE jobs SET state = 'running'")
-            .execute(&mut *writer)
-            .await
-            .unwrap();
-        writer.commit().await.unwrap();
-    }
-    assert!(!migrating.is_finished());
-    reader.rollback().await.unwrap();
-
-    migrating.await.unwrap().unwrap();
-    assert!(store.migration_status().await.unwrap().is_clean());
-    let lost: Vec<i32> = sqlx::query_scalar("SELECT lost_leases FROM jobs")
-        .fetch_all(store.pool())
-        .await
-        .unwrap();
-    assert_eq!(lost, [0]);
-}
-
-/// F447: 0032 lets everybody through while it waits for `http_cookie_changes`,
-/// and a change of before kept its place.
-#[tokio::test]
-async fn the_column_on_cookie_changes_holds_nobody_up_while_it_waits() {
-    let db = TestDb::migrated().await;
-    let store = &db.store;
-    let proxy = common::proxy("ref-1");
-    store.proxies().insert(&proxy).await.unwrap();
-    let persona = common::persona(proxy.id);
-    store.personas().insert(&persona).await.unwrap();
-    for back in [
-        "ALTER TABLE http_cookie_changes DROP COLUMN moved",
-        "DELETE FROM _sqlx_migrations WHERE version = 32",
-    ] {
-        sqlx::query(back).execute(store.pool()).await.unwrap();
-    }
-
-    let mut reader = store.pool().begin().await.unwrap();
-    sqlx::query("SELECT name FROM http_cookie_changes")
-        .execute(&mut *reader)
-        .await
-        .unwrap();
-    let migrating = tokio::spawn({
-        let store = store.clone();
-        async move { store.migrate().await }
-    });
-    let mut waits = false;
-    for _ in 0..1000 {
-        waits = sqlx::query_scalar(
-            "SELECT count(*) > 0 FROM pg_locks
-             WHERE NOT granted AND relation = 'http_cookie_changes'::regclass",
-        )
-        .fetch_one(store.pool())
-        .await
-        .unwrap();
-        if waits {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(waits, "the migration does not wait for the reader");
-    let mut writer = store.pool().begin().await.unwrap();
-    sqlx::query("SET LOCAL lock_timeout = '30s'")
-        .execute(&mut *writer)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO http_cookie_changes
-             (proxy_id, persona_id, domain, host_only, path, name, secure, offered)
-         VALUES ($1, $2, 'shop.example', false, '/', 'sid', true, false)",
-    )
-    .bind(proxy.id.as_uuid())
-    .bind(persona.id.as_uuid())
-    .execute(&mut *writer)
-    .await
-    .unwrap();
-    writer.commit().await.unwrap();
-    assert!(!migrating.is_finished());
-    reader.rollback().await.unwrap();
-
-    migrating.await.unwrap().unwrap();
-    assert!(store.migration_status().await.unwrap().is_clean());
-    let moved: Vec<bool> = sqlx::query_scalar("SELECT moved FROM http_cookie_changes")
-        .fetch_all(store.pool())
-        .await
-        .unwrap();
-    assert_eq!(moved, [false]);
-}
-
-/// The migrations that build an index on a table they did not create
-/// without `CONCURRENTLY`, which holds every write to the table while the
-/// index is built, and every read too for a constraint's index (0014 and
-/// 0017; F269). They are kept as they shipped: changing one would change
-/// its checksum, which a migrated database refuses. Every migration after
-/// them builds such an index concurrently.
-const BUILT_WHILE_WRITES_WAIT: [&str; 7] = [
-    "0008_proxy_pool_state.sql",
-    "0010_personas.sql",
-    "0012_api.sql",
-    "0013_jobs_and_webhooks.sql",
-    "0014_crawl.sql",
-    "0017_levels_and_egress.sql",
-    "0021_jobs_open_carried_idx.sql",
-];
-
-/// The last migration the recorded exceptions may come from.
-const LAST_RECORDED: usize = 22;
 
 /// How an index is built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -740,57 +584,14 @@ fn an_index_on_a_table_in_use_is_built_concurrently() {
         })
         .collect();
     files.sort();
-    assert!(files.len() >= LAST_RECORDED, "{files:?}");
-    let mut holding = Vec::new();
+    assert!(!files.is_empty());
     for file in &files {
-        let number: usize = file[..4].parse().unwrap();
         let problems = index_problems(&std::fs::read_to_string(dir.join(file)).unwrap());
-        if problems.is_empty() {
-            continue;
-        }
         assert!(
-            number <= LAST_RECORDED,
+            problems.is_empty(),
             "migration {file}: {problems:?} (F269: build it with CREATE INDEX CONCURRENTLY, \
              alone in a file that begins with `-- no-transaction`; a build that fails leaves \
              an INVALID index that IF NOT EXISTS would keep: drop it CONCURRENTLY first)"
         );
-        holding.push(file.as_str());
-    }
-    // The exceptions are the migrations that shipped so, no more and no
-    // fewer.
-    assert_eq!(holding, BUILT_WHILE_WRITES_WAIT);
-}
-
-/// 0036 takes `inject` out of the stored fingerprints and leaves the rest of
-/// each as it was.
-#[tokio::test]
-async fn the_upgrade_takes_inject_out_of_the_stored_fingerprints() {
-    let db = TestDb::migrated().await;
-    let store = &db.store;
-    let kept = serde_json::json!({
-        "schema": 1, "claimed_os": "linux", "native": { "hardware_concurrency": 8 },
-    });
-    let mut before = kept.clone();
-    before["inject"] = "none".into();
-    let mut ids = Vec::new();
-    for (reference, fingerprint) in [("ref-1", &before), ("ref-2", &kept)] {
-        let proxy = common::proxy(reference);
-        store.proxies().insert(&proxy).await.unwrap();
-        let mut persona = common::persona(proxy.id);
-        persona.fingerprint = fingerprint.clone();
-        store.personas().insert(&persona).await.unwrap();
-        ids.push(persona.id);
-    }
-    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 36")
-        .execute(store.pool())
-        .await
-        .unwrap();
-
-    store.migrate().await.unwrap();
-
-    assert!(store.migration_status().await.unwrap().is_clean());
-    for id in ids {
-        let stored = store.personas().get(id).await.unwrap().unwrap();
-        assert_eq!(stored.fingerprint, kept);
     }
 }
