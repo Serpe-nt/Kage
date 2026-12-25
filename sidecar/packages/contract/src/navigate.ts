@@ -592,13 +592,11 @@ export const CaptureNoteSchema = z
 export type CaptureNote = z.infer<typeof CaptureNoteSchema>;
 
 /** How an entry ended. */
-export const EntryOutcomeSchema = z
-  .enum(['arrived', 'fell_back', 'blocked'])
-  .meta({
-    id: 'EntryOutcome',
-    description:
-      'How an entry ended. `arrived`: the link was clicked and the target came. `fell_back`: the tab did not hold the page, or the page no such link, or the link led nowhere, and the target was loaded as a typed navigation instead. `blocked`: the page with the link came back as an error or shows a wall; nothing was clicked on it and nothing else was loaded.',
-  });
+export const EntryOutcomeSchema = z.enum(['arrived', 'fell_back', 'blocked']).meta({
+  id: 'EntryOutcome',
+  description:
+    'How an entry ended. `arrived`: the link was clicked and the target came. `fell_back`: the tab did not hold the page, or the page no such link, or the link led nowhere, and the target was loaded as a typed navigation instead. `blocked`: the page with the link came back as an error or shows a wall; nothing was clicked on it and nothing else was loaded.',
+});
 export type EntryOutcome = z.infer<typeof EntryOutcomeSchema>;
 
 /** What the entry of a navigation did. */

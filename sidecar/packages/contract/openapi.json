@@ -166,16 +166,6 @@
               }
             }
           },
-          "422": {
-            "description": "Error codes: `cross_os_claim_disabled`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "500": {
             "description": "Error codes: `internal`.",
             "content": {
@@ -324,16 +314,6 @@
           },
           "409": {
             "description": "Error codes: `context_limit`, `context_conflict`, `context_busy`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error codes: `cross_os_claim_disabled`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -541,7 +521,7 @@
     "/v1/contexts/{id}/flow": {
       "post": {
         "operationId": "flow",
-        "summary": "Run a scripted flow; answers with one NDJSON line per step and a final line.",
+        "summary": "Run a scripted flow; answers with one NDJSON line per step, one before it first acts, and a final line.",
         "parameters": [
           {
             "name": "id",
@@ -627,6 +607,86 @@
           },
           "501": {
             "description": "Error codes: `not_implemented`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contexts/{id}/flow/permit": {
+      "post": {
+        "operationId": "permit_flow",
+        "summary": "Let the flow that runs on the context act; answered while the flow runs, and the same each time.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The context id returned by `POST /v1/contexts`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermitFlowRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the flow was let act.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitFlowResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error codes: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error codes: `unauthorized`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error codes: `context_not_found`, `permit_unknown`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error codes: `internal`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -984,22 +1044,6 @@
           "gl": {
             "description": "Where WebGL comes from in this context.",
             "$ref": "#/components/schemas/GlMode"
-          },
-          "inject": {
-            "description": "How the fingerprint reaches pages in this context.",
-            "$ref": "#/components/schemas/InjectMode"
-          },
-          "script_sha256": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "SHA-256 of the injected script; null when nothing is injected. The same fingerprint always gives the same value."
           }
         },
         "required": [
@@ -1009,9 +1053,7 @@
           "timezone",
           "languages",
           "hardware_concurrency",
-          "gl",
-          "inject",
-          "script_sha256"
+          "gl"
         ],
         "additionalProperties": false,
         "description": "What the engine applied when it opened a context."
@@ -1140,11 +1182,11 @@
             "pattern": "^[0-9a-f]{64}$"
           },
           "mode": {
-            "description": "What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation (`entry` absent, `direct` or `none`), dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human`, an entry by `link` or `search_engine`, or `from_open_page: true` is refused. Its report has the seed, the profile of the persona, the entry, the dwell, and every count 0.",
+            "description": "What kind of visit this is; default `human`. `still`: a visit that sends no input at all (no pointer, no wheel, no key), arrives by a typed navigation, dwells for the fixed `dwell_ms`, and neither scrolls, wanders nor waits with patience; a request that also names `scroll_depth`, `patience_ms`, `wander: true`, `dwell: human` or an `entry` is refused. Its report has the seed, the profile of the persona, the dwell, and every count 0.",
             "$ref": "#/components/schemas/BehaviorMode"
           },
           "entry": {
-            "description": "How the target is arrived at; default a typed navigation.",
+            "description": "The link the target is arrived at by. Absent: a typed navigation, with no `Referer`, `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`.",
             "$ref": "#/components/schemas/Entry"
           },
           "scroll_depth": {
@@ -1197,7 +1239,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the entry did; null when the request named none."
+            "description": "What the entry did; null when the request named none, and where the click was answered with a file."
           },
           "dwell_ms": {
             "type": "integer",
@@ -1299,7 +1341,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the persona saw of a consent dialog and what it answered; null when the request asked nothing of it (`behavior.consent` absent), and for a flow."
+            "description": "What the persona saw of a consent dialog and what it answered; null when nothing was asked of it (`behavior.consent` absent, or `leave` on the site it last looked at, with no dialog seen before), and for a flow."
           }
         },
         "required": [
@@ -1450,7 +1492,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Size of the whole decoded body in bytes. Of a file the browser saved (`download`) that was cut: how much of it the browser had written when it was cut, more than `data` holds; nobody waited for its whole size."
+            "description": "Size of the whole decoded body in bytes. Of one that was cut (`truncated`): how many it has at least, more than `data` holds, since nobody reads on to learn its whole size; of a file the browser saved (`download`), how much of it the browser had written by then."
           },
           "truncated": {
             "type": "boolean",
@@ -1588,8 +1630,16 @@
         "type": "object",
         "properties": {
           "answer": {
-            "description": "What the persona answers a dialog it sees.",
-            "$ref": "#/components/schemas/ConsentAnswer"
+            "description": "What the persona does about the dialogs of a site that `sites` does not name.",
+            "$ref": "#/components/schemas/ConsentSetting"
+          },
+          "sites": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentSite"
+            },
+            "description": "The sites with a setting of their own. A dialog belongs to the site that shows it (the host of the document in the tab as the persona looks), whatever site the request asked for: after a redirect, a client redirect included, the setting is that of the site the tab came to. The nearest `domain` counts, whatever the order."
           },
           "platforms": {
             "maxItems": 64,
@@ -1619,11 +1669,12 @@
         },
         "required": [
           "answer",
+          "sites",
           "platforms",
           "text"
         ],
         "additionalProperties": false,
-        "description": "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that `answer` names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where the answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog."
+        "description": "What the persona does about a consent dialog (spec §10.4, F89): before its first scroll it looks for one, between two turns of the wheel until it has acted on one, and once after the last; one it sees is answered by a click of the persona's own hand on the control that the answer of the site names, as on any link: the pointer travels there, rests, and the button goes down only where what the pointer rests on is that control. Where that answer is `reject` and the first layer shows no refusal, the persona opens the settings layer by hand and clicks a plain refusal there, else a save with every choice shown off; it never turns a choice, and with neither it leaves the dialog (owner, 2026-12-21). Nothing is clicked by a script and nothing of the page is changed. What the site keeps of the answer (its cookie, its storage) stays in the persona's profile, so that the next visit sees no dialog."
       },
       "ConsentOutcome": {
         "type": "string",
@@ -1793,7 +1844,7 @@
             "description": "The platform whose dialog showed, by its `id`, or `text` for the fallback by visible text; null when none showed."
           },
           "asked": {
-            "description": "The answer the request asked for.",
+            "description": "The answer the request asked for on the site the persona looked at.",
             "$ref": "#/components/schemas/ConsentAnswer"
           },
           "answered": {
@@ -1830,6 +1881,36 @@
         ],
         "additionalProperties": false,
         "description": "What the persona saw of a consent dialog during a navigation, and what it answered. It names the platform and the answer, never what the dialog said."
+      },
+      "ConsentSetting": {
+        "type": "string",
+        "enum": [
+          "reject",
+          "accept",
+          "leave"
+        ],
+        "description": "What the persona does about the consent dialogs of a site: `reject` and `accept` as `ConsentAnswer`; `leave`: it looks for none there and answers none."
+      },
+      "ConsentSite": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "A host as an address shows it (lower case, an international name in its ASCII form, an IPv6 address in brackets, no trailing dot). It stands for its subdomains too, unless a nearer one is named; an IP address stands for itself."
+          },
+          "answer": {
+            "description": "What the persona does there.",
+            "$ref": "#/components/schemas/ConsentSetting"
+          }
+        },
+        "required": [
+          "domain",
+          "answer"
+        ],
+        "additionalProperties": false,
+        "description": "What the persona does about the consent dialogs of one site."
       },
       "ConsentText": {
         "type": "object",
@@ -2111,81 +2192,45 @@
       "Entry": {
         "type": "object",
         "properties": {
-          "strategy": {
-            "description": "The strategy.",
-            "$ref": "#/components/schemas/EntryStrategy"
-          },
           "from_url": {
-            "description": "The page to start from: required for `link` and `search_engine`, ignored otherwise. For `search_engine` it is the results URL Kage built from its policy template.",
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 8192,
-                "pattern": "^https?:\\/\\/[^\\s/?#]+[^\\s]*$",
-                "description": "The page to start from."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "fallback": {
-            "description": "What to do without a link to the target; default `stop`.",
-            "$ref": "#/components/schemas/EntryFallback"
-          },
-          "from_open_page": {
-            "description": "Only with `link`. True: `from_url` is a page the persona has been reading, and nothing is loaded to start from. When it is the page that is open, its link to the target is clicked there. When it is one of the `max_backs` pages before it in the tab, the persona goes back to it with the keyboard first (the browser's own way back: no request when the browser kept the page) and clicks there. When the tab does not hold it, or it holds no such link, `fallback` decides; a link no reader could click there (one that is not rendered, lies under something else, or opens another tab) is none. The report says how many entries back the page was. Default false.",
-            "type": "boolean"
+            "type": "string",
+            "maxLength": 8192,
+            "pattern": "^https?:\\/\\/[^\\s/?#]+[^\\s]*$",
+            "description": "A page the persona has been reading, whose link to the target is clicked. Nothing is loaded to start from."
           },
           "max_backs": {
-            "description": "With `from_open_page`: how many entries of the tab the persona goes back at most to find `from_url`; default 0, the open page only.",
             "type": "integer",
             "minimum": 0,
-            "maximum": 10
+            "maximum": 10,
+            "description": "How many entries of the tab the persona goes back at most to find `from_url`; 0: the open page only."
           }
         },
         "required": [
-          "strategy"
+          "from_url",
+          "max_backs"
         ],
         "additionalProperties": false,
-        "description": "How a navigation arrives at its target."
-      },
-      "EntryFallback": {
-        "type": "string",
-        "enum": [
-          "stop",
-          "none"
-        ],
-        "description": "What to do when the link or result is not there. `stop`: load nothing else and say so. `none`: load the target as a typed navigation."
+        "description": "Arrives at the target by a click on its link. When `from_url` is the page that is open, the link is clicked there. When it is one of the `max_backs` pages before it in the tab, the persona goes back to it with the keyboard first (the browser's own way back: no request when the browser kept the page) and clicks there. When the tab does not hold it, or it holds no such link, the target is loaded as a typed navigation; a link no reader could click there (one that is not rendered, lies under something else, or opens another tab) is none. A referer is never forged: it is whatever the browser sends for the click."
       },
       "EntryOutcome": {
         "type": "string",
         "enum": [
           "arrived",
           "fell_back",
-          "link_not_found",
-          "result_not_found",
           "blocked"
         ],
-        "description": "How an entry ended. `arrived`: the target was reached the way the strategy says. `fell_back`: no link was there and the target was loaded as a typed navigation instead. `link_not_found`, `result_not_found`: no link or result led to the target and nothing else was loaded. `blocked`: the page to start from did not load or showed a wall; nothing was typed into it."
+        "description": "How an entry ended. `arrived`: the link was clicked and the target came. `fell_back`: the tab did not hold the page, or the page no such link, or the link led nowhere, and the target was loaded as a typed navigation instead. `blocked`: the page with the link came back as an error or shows a wall; nothing was clicked on it and nothing else was loaded."
       },
       "EntryReport": {
         "type": "object",
         "properties": {
-          "strategy": {
-            "description": "The strategy that was asked for.",
-            "$ref": "#/components/schemas/EntryStrategy"
-          },
           "outcome": {
             "description": "How it ended.",
             "$ref": "#/components/schemas/EntryOutcome"
           },
           "from_url": {
-            "description": "The page the entry started from; null for a typed navigation.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "description": "The page whose link was to be clicked."
           },
           "referer": {
             "description": "The `Referer` the browser sent with the request for the target; null when it sent none.",
@@ -2205,11 +2250,10 @@
                 "type": "null"
               }
             ],
-            "description": "With `from_open_page`: how many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`link_not_found`, `fell_back`). Null for these two outcomes where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for every other entry and outcome."
+            "description": "How many entries the persona went back in the tab before it clicked, 0 when the page that was open held the link; also where it stood on the page and the page held no such link (`fell_back`). Null for `fell_back` where what the tab holds is not known: the persona did not find the page, whether or not it went back to look for it, or its hand went to a link there, which the page may have answered with entries of its own: the link led nowhere, or the hand did not come to rest on it and did not click. Null for `blocked`."
           }
         },
         "required": [
-          "strategy",
           "outcome",
           "from_url",
           "referer",
@@ -2217,16 +2261,6 @@
         ],
         "additionalProperties": false,
         "description": "How a navigation arrived at its target."
-      },
-      "EntryStrategy": {
-        "type": "string",
-        "enum": [
-          "none",
-          "direct",
-          "link",
-          "search_engine"
-        ],
-        "description": "How the target is arrived at. `none` and `direct`: a typed navigation, with no `Referer`, `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`; the two names are equal on the wire. `link`: the link to the target is found on `from_url` and clicked; `from_url` is loaded as a typed navigation first or, with `from_open_page`, looked for in the tab. `search_engine`: `from_url` is a results page; the first result that leads to the target's host is clicked. A referer is never forged: it is whatever the browser sends for the click."
       },
       "ErrorCode": {
         "type": "string",
@@ -2238,14 +2272,14 @@
           "context_limit",
           "context_conflict",
           "context_busy",
-          "cross_os_claim_disabled",
+          "permit_unknown",
           "browser_major_mismatch",
           "browser_launch_failed",
           "not_implemented",
           "payload_too_large",
           "internal"
         ],
-        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing: nothing was opened, and the same call may be made again. `cross_os_claim_disabled`: the engine may only claim the operating system it runs on. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
+        "description": "Stable error code of a refused or failed request. `unauthorized`: the shared secret is missing or wrong. `invalid_request`: the body, a parameter or the URL does not match the contract. `not_found`: no such route. `context_not_found`: no open context has this id. `context_limit`: the container already runs its maximum number of contexts. `context_conflict`: the persona has an open context that was opened with different parameters. `context_busy`: the context is running another operation, or, at an open, the browser the persona had before is still closing: nothing was opened, and the same call may be made again. `permit_unknown`: the last flow of this context that asked to act did not ask with this permit, or none asked since the sidecar started: whether that flow was let act is not known here. `browser_major_mismatch`: the request names a browser major the engine does not bundle. `browser_launch_failed`: the browser or its display did not start. `not_implemented`: the engine does not implement this endpoint yet. `payload_too_large`: the request body is over the limit. `internal`: an unexpected failure, see the logs."
       },
       "ErrorResponse": {
         "type": "object",
@@ -2562,6 +2596,34 @@
         ],
         "description": "One step of a flow, chosen by `action`."
       },
+      "FlowActsEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "acts",
+            "description": "Always `acts`."
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Position in `actions` of the step that is about to act."
+          },
+          "permit": {
+            "type": "string",
+            "format": "uuid",
+            "description": "What `POST /v1/contexts/{id}/flow/permit` lets this run go on with; new for every run."
+          }
+        },
+        "required": [
+          "type",
+          "index",
+          "permit"
+        ],
+        "additionalProperties": false,
+        "description": "A flow is about to act for the first time: the next thing is the first input of a `click`, `type`, `press` or `select`, by the persona's hand or by the driver, whose element was found. The flow sends no input until it is let act (`POST /v1/contexts/{id}/flow/permit`), so that Kage has written down that it acts before it does. It waits 10 s, or what the step has left where that is less; then the step fails with an `error` that begins with `flow_not_permitted: `, and no such step of the flow has sent any input. Sent once at most: a flow that was let act asks no more, and one without such a step never does."
+      },
       "FlowBehavior": {
         "type": "object",
         "properties": {
@@ -2586,6 +2648,9 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/FlowStepEvent"
+          },
+          {
+            "$ref": "#/components/schemas/FlowActsEvent"
           },
           {
             "$ref": "#/components/schemas/FlowFinalEvent"
@@ -2704,7 +2769,6 @@
                 "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
                 "profile_id": "3451761c17e3a615",
                 "entry": {
-                  "strategy": "link",
                   "outcome": "arrived",
                   "from_url": "https://www.example.org/",
                   "referer": "https://www.example.org/",
@@ -2766,7 +2830,6 @@
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
               "profile_id": "3451761c17e3a615",
               "entry": {
-                "strategy": "link",
                 "outcome": "arrived",
                 "from_url": "https://www.example.org/",
                 "referer": "https://www.example.org/",
@@ -2887,6 +2950,11 @@
             "error": null,
             "capture": null,
             "opened_tabs": []
+          },
+          {
+            "type": "acts",
+            "index": 5,
+            "permit": "0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f"
           }
         ]
       },
@@ -3304,7 +3372,7 @@
             "description": "The persona's recorded seed. The same seed, constraints and sidecar build give the same fingerprint, byte for byte."
           },
           "claimed_os": {
-            "description": "The operating system the persona claims. An engine that may not claim another system than its host's answers `cross_os_claim_disabled`.",
+            "description": "The operating system the persona claims. The chromium engine runs on Linux and claims linux only: another one is `invalid_request`.",
             "$ref": "#/components/schemas/ClaimedOs"
           },
           "languages": {
@@ -3432,8 +3500,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             },
             "summary": {
               "engine": "chromium",
@@ -3456,8 +3523,7 @@
                 "en"
               ],
               "generator": "fingerprint-generator@2.1.88",
-              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
-              "inject": "none"
+              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac"
             }
           }
         ]
@@ -3741,14 +3807,6 @@
           }
         ]
       },
-      "InjectMode": {
-        "type": "string",
-        "enum": [
-          "none",
-          "window"
-        ],
-        "description": "How a persisted fingerprint reaches a page. `none`: nothing is injected, launch parameters make the persona. `window`: one script built from the fingerprint runs in every document before the page (cross-OS claims only)."
-      },
       "MissingPart": {
         "type": "object",
         "properties": {
@@ -3778,7 +3836,7 @@
           "timeout",
           "download_held"
         ],
-        "description": "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body. `print_unavailable`: the browser could not print the page. `timeout`: the request's time was over before the body was read. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it."
+        "description": "Why a part of a page result is missing. `no_document`: the site answered with no page to show, a file or no content, so there was nothing to read, picture or print. `unreadable`: the page did not let itself be read or pictured. `not_kept`: the browser no longer held the body, or it is too large to be read. `print_unavailable`: the browser could not print the page. `timeout`: the request's time was over before the body was read. `download_held`: the browser held the file back for the person to decide on, and wrote nothing of it."
       },
       "NavigateRequest": {
         "type": "object",
@@ -3838,7 +3896,7 @@
             "$ref": "#/components/schemas/BehaviorOptions"
           },
           "tab": {
-            "description": "The tab the navigation runs in, named by whoever knows which pages belong together: Kage names a crawl's job, so that the crawl reaches its next page by a click on the page it left open, or on one it goes back to (`behavior.entry.from_open_page`). A navigation that names the tab the context's open tab was last used under continues in it, with its pages and history. One that names another tab, or none, first replaces the open tab by a fresh one: no page before the one it loads, no history, an empty session storage; cookies and local storage are the profile's and stay. Every flow and every self-test starts in a fresh tab and leaves it nobody's. Default: none, a fresh tab.",
+            "description": "The tab the navigation runs in, named by whoever knows which pages belong together: Kage names a crawl's job, so that the crawl reaches its next page by a click on the page it left open, or on one it goes back to (`behavior.entry`). A navigation that names the tab the context's open tab was last used under continues in it, with its pages and history. One that names another tab, or none, first replaces the open tab by a fresh one: no page before the one it loads, no history, an empty session storage; cookies and local storage are the profile's and stay. Every flow and every self-test starts in a fresh tab and leaves it nobody's. Default: none, a fresh tab.",
             "type": "string",
             "minLength": 1,
             "maxLength": 128
@@ -3902,15 +3960,20 @@
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
               "entry": {
-                "strategy": "link",
                 "from_url": "https://www.example.org/",
-                "fallback": "stop"
+                "max_backs": 0
               },
               "scroll_depth": 0.8,
               "dwell": "human",
               "wander": true,
               "consent": {
                 "answer": "reject",
+                "sites": [
+                  {
+                    "domain": "shop.example",
+                    "answer": "accept"
+                  }
+                ],
                 "platforms": [
                   {
                     "id": "onetrust",
@@ -3987,10 +4050,7 @@
             "dwell_ms": 2400,
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
-              "mode": "still",
-              "entry": {
-                "strategy": "direct"
-              }
+              "mode": "still"
             }
           },
           {
@@ -4010,10 +4070,7 @@
             "behavior": {
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
               "entry": {
-                "strategy": "link",
                 "from_url": "https://example.org/listing?page=2",
-                "fallback": "none",
-                "from_open_page": true,
                 "max_backs": 3
               }
             },
@@ -4056,7 +4113,7 @@
           "proxy_failed",
           "aborted"
         ],
-        "description": "Why a navigation did not arrive. `timeout`: the budget ran out. `proxy_failed`: the proxy refused, failed or could not be reached. `navigation_failed`: the browser reported a network error for the target. `aborted`: the page turned into a download or was closed, or the entry did not find its link (`behavior.entry.outcome` says so)."
+        "description": "Why a navigation did not arrive. `timeout`: the budget ran out. `proxy_failed`: the proxy refused, failed or could not be reached. `navigation_failed`: the browser reported a network error for the target. `aborted`: the page turned into a download or was closed, or the page whose link was to be clicked showed an error or a wall (`behavior.entry.outcome` is `blocked`)."
       },
       "NotedCapture": {
         "type": "string",
@@ -4160,8 +4217,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             },
             "proxy": {
               "server": "http://203.0.113.10:6540",
@@ -4205,8 +4261,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             },
             "proxy": {
               "server": "http://203.0.113.10:6540",
@@ -4294,9 +4349,7 @@
                 "en"
               ],
               "hardware_concurrency": 4,
-              "gl": "llvmpipe",
-              "inject": "none",
-              "script_sha256": null
+              "gl": "llvmpipe"
             },
             "opened_at": "2026-10-09T15:04:05.123Z"
           }
@@ -4542,7 +4595,7 @@
               "type": "string",
               "maxLength": 8192
             },
-            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry by `link` or `search_engine` that loads the page it starts from, they begin with the click on its link, or with the typed navigation it fell back to. With an entry from a page the tab holds, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53)."
+            "description": "The documents the tab's main frame went through, in order, since the request began: each web address the frame asked for, by a redirect, a script, a `meta` refresh, a form or a step of a flow. With an entry, the documents the browser asked for on the way back to it come first. The last is the document the page was read from, also where the browser showed one without asking for it (one it had prerendered, or kept in its cache) or stayed on its page (the document asked for was a file). Where nothing of the page was read because its tab waits for the next document, the last is that one, `unanswered_url`; where the page moved on while it was read, the last is where it went, the document that was read stands before it and `documents_truncated` is true; where it moved on more often than the list has places, the first of these documents and the last are listed and words that are no address stand between them, since nobody can say which was read. The same address twice in a row is listed once, and fragments are left out. A change of the address that makes no other document (`history.pushState`, `replaceState`) is not listed: `final_url` can then be none of them. A redirect Chrome refused to follow is not listed: its driver names no request for it, and `redirects` does (F167). Empty when the tab went through none. Kage judges every one of them against its SSRF rules (F53)."
           },
           "documents_truncated": {
             "type": "boolean",
@@ -4699,7 +4752,6 @@
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
               "profile_id": "3451761c17e3a615",
               "entry": {
-                "strategy": "link",
                 "outcome": "arrived",
                 "from_url": "https://www.example.org/",
                 "referer": "https://www.example.org/",
@@ -4976,7 +5028,6 @@
               "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
               "profile_id": "3451761c17e3a615",
               "entry": {
-                "strategy": "link",
                 "outcome": "arrived",
                 "from_url": "https://www.example.org/",
                 "referer": "https://www.example.org/",
@@ -5104,6 +5155,48 @@
         "additionalProperties": false,
         "description": "How a PDF is printed. Printing fires `beforeprint` and `afterprint` in the page, as printing by hand does; the result names both."
       },
+      "PermitFlowRequest": {
+        "type": "object",
+        "properties": {
+          "permit": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The `permit` of the line the flow asked with."
+          }
+        },
+        "required": [
+          "permit"
+        ],
+        "additionalProperties": false,
+        "description": "Lets the flow that asked go on and act.",
+        "examples": [
+          {
+            "permit": "0199c1f3-5d2e-7b1a-9c4f-6a7b8c9d0e1f"
+          }
+        ]
+      },
+      "PermitFlowResponse": {
+        "type": "object",
+        "properties": {
+          "taken": {
+            "type": "boolean",
+            "description": "Whether the flow that asked with this `permit` was let act, by this call or an earlier one, also when it is over by now. False: it was not and never will be, as it had given up waiting. The answer to one `permit` never changes. Any other answer, or none, says nothing of the flow: it may have acted."
+          }
+        },
+        "required": [
+          "taken"
+        ],
+        "additionalProperties": false,
+        "description": "Whether the flow was let act.",
+        "examples": [
+          {
+            "taken": true
+          },
+          {
+            "taken": false
+          }
+        ]
+      },
       "PersonaGenerator": {
         "type": "string",
         "enum": [
@@ -5166,10 +5259,6 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "The seed the fingerprint was generated from."
-          },
-          "inject": {
-            "description": "How the fingerprint will reach pages.",
-            "$ref": "#/components/schemas/InjectMode"
           }
         },
         "required": [
@@ -5183,8 +5272,7 @@
           "hardware_concurrency",
           "languages",
           "generator",
-          "seed",
-          "inject"
+          "seed"
         ],
         "additionalProperties": false,
         "description": "What a fingerprint says, in a few fields."
@@ -5201,7 +5289,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40,
-            "description": "The key, as `KeyboardEvent.key` names it, for example `Enter`."
+            "description": "The key, as `KeyboardEvent.key` names it, for example `Enter`. With `human` false also a combination, for example `Control+A`. Refused are the keys the browser takes for itself: `F1`, `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is held with them, `Alt` with nothing after it, and `Tab` with `Control`."
           },
           "human": {
             "description": "Perform the step the way a person would (mouse path, key cadence); default true.",
@@ -6131,8 +6219,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             }
           }
         ]
@@ -6180,8 +6267,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             },
             "summary": {
               "engine": "chromium",
@@ -6204,8 +6290,7 @@
                 "en"
               ],
               "generator": "fingerprint-generator@2.1.88",
-              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
-              "inject": "none"
+              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac"
             },
             "upgraded": true
           },
@@ -6224,8 +6309,7 @@
                   "color_depth": 24
                 },
                 "hardware_concurrency": 8
-              },
-              "inject": "none"
+              }
             },
             "summary": {
               "engine": "chromium",
@@ -6248,8 +6332,7 @@
                 "en"
               ],
               "generator": "fingerprint-generator@2.1.88",
-              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac",
-              "inject": "none"
+              "seed": "5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac"
             },
             "upgraded": false
           }
@@ -6446,7 +6529,7 @@
                 "type": "null"
               }
             ],
-            "description": "The response body; null when the browser no longer held it."
+            "description": "The response body; null when the browser no longer held it, or it is too large to be read."
           }
         },
         "required": [

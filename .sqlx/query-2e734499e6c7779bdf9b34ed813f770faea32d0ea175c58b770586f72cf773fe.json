@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT acted_at FROM requests WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "acted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "acted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2e734499e6c7779bdf9b34ed813f770faea32d0ea175c58b770586f72cf773fe"
+}
