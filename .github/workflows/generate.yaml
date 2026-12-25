@@ -1,0 +1,115 @@
+# Temporary, on the branch claude/generate-3 alone: what a machine without
+# room for a build cannot generate itself. Never merged.
+name: generate
+on:
+  push:
+    branches: [claude/generate-3]
+permissions:
+  contents: read
+concurrency:
+  group: generate-3
+  cancel-in-progress: true
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-node
+      - name: format
+        run: just fmt > /tmp/fmt.log 2>&1 || true
+      - name: the sidecar's contract
+        run: |
+          cd sidecar
+          { pnpm --filter @kage/contract run build && pnpm --filter @kage/contract run emit; } 2>&1 | tee /tmp/contract.log
+      - run: just setup-sqlx
+      - run: just boringssl
+      - name: the queries, and every Rust error at once
+        run: |
+          sed -i 's/--prepare --workspace/&/; s/cargo sqlx prepare --workspace -- --all-targets --all-features$/cargo sqlx prepare --workspace -- --all-targets --all-features --keep-going/' scripts/check-migrations.sh
+          scripts/check-migrations.sh --prepare > /tmp/sqlx.log 2>&1 && echo ok > /tmp/sqlx.ok || true
+          git checkout -- scripts/check-migrations.sh
+          grep -E '^(error|warning: unused)' /tmp/sqlx.log | sort | uniq -c | sort -rn | head -60
+      - name: the public API's document and its client
+        run: |
+          set +e
+          cargo run --quiet --locked --package kage -- openapi > /tmp/openapi.json 2> /tmp/openapi.log && cp /tmp/openapi.json crates/kage-api/openapi.json
+          (cd tests/api-client && pnpm install --frozen-lockfile && { pnpm run build; pnpm run generate && pnpm run build; }) > /tmp/client.log 2>&1
+          (cd sidecar && pnpm exec prettier --version) > /dev/null 2>&1
+          just fmt >> /tmp/fmt.log 2>&1
+          true
+      - name: every lint of the Rust code
+        if: always()
+        run: SQLX_OFFLINE=true cargo clippy --workspace --all-targets --all-features --locked --keep-going > /tmp/clippy.log 2>&1 || true
+      - name: the sidecar's types
+        if: always()
+        run: (cd sidecar && pnpm run build && pnpm -r --no-bail exec tsc --noEmit; pnpm exec eslint .) > /tmp/tsc.log 2>&1 || true
+      - name: what changed
+        if: always()
+        run: |
+          git add -A && git diff --cached --binary > /tmp/generated.patch
+          git diff --cached --stat | tail -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: generated
+          path: |
+            /tmp/*.log
+            /tmp/generated.patch
+          retention-days: 3
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - run: just setup-sqlx
+      - run: just boringssl
+      - name: the queries, and every Rust error at once
+        run: |
+          sed -i 's/--prepare --workspace/&/; s/cargo sqlx prepare --workspace -- --all-targets --all-features$/cargo sqlx prepare --workspace -- --all-targets --all-features --keep-going/' scripts/check-migrations.sh
+          scripts/check-migrations.sh --prepare > /tmp/sqlx.log 2>&1 && echo ok > /tmp/sqlx.ok || true
+          git checkout -- scripts/check-migrations.sh
+          grep -E '^(error|warning: unused)' /tmp/sqlx.log | sort | uniq -c | sort -rn | head -60
+      - name: every Rust test
+        if: always()
+        timeout-minutes: 60
+        run: |
+          SQLX_OFFLINE=true cargo test --workspace --all-features --locked --no-fail-fast > /tmp/rust-tests.log 2>&1 || true
+          grep -E '^(error|test .*FAILED)|test result: FAILED|panicked at' /tmp/rust-tests.log | sort | uniq -c | head -80
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rust-tests
+          path: /tmp/*.log
+          retention-days: 3
+  sidecar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: the suite but for the browsers' parts, and the scripts' own tests
+        run: |
+          (cd sidecar && pnpm run build) > /tmp/build.log 2>&1 || true
+          just test-node-part rest > /tmp/node-rest.log 2>&1 || true
+          just test-scripts > /tmp/scripts.log 2>&1 || true
+          grep -E 'FAIL|Tests |AssertionError|not ok' /tmp/node-rest.log /tmp/scripts.log | head -60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sidecar-tests
+          path: /tmp/*.log
+          retention-days: 3
