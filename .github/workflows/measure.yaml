@@ -50,7 +50,10 @@ jobs:
       - if: ${{ !cancelled() && matrix.part == 'tests' }}
         run: just fmt-check-rust
       - if: ${{ !cancelled() && matrix.part == 'tests' }}
-        run: just lint-rust
+        env:
+          SQLX_OFFLINE: 'true'
+        # `just lint-rust`, but every crate says its own.
+        run: cargo clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings
       - name: The browser client, the core and the personas
         if: ${{ !cancelled() && matrix.part == 'tests' }}
         env:
