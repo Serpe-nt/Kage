@@ -7,6 +7,7 @@
 //! result on stdout, as a table or with `--json` as one JSON document; logs
 //! go to stderr. Commands that change something write an audit event.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use kage_core::alert::{AlertSink, MemoryAlertSink, TracingAlertSink};
 use kage_core::config::{Config, EgressMode};
 use kage_core::domain::{AuditActor, AuditEvent, AuditOutcome, Proxy, ProxyState, ReplaceReason};
 use kage_core::ids::{AuditEventId, ProxyId};
+use kage_persona::{Directory, PersonaProbeClients};
 use kage_proxy::{
     AccountInfo, AutoReplace, BudgetWindow, CheckResult, HealthChecker, Operation, Pool, PoolError,
     PoolSummary, ReconcileReport, ReplacementOutcome,
@@ -546,6 +548,22 @@ pub(crate) async fn health(
     result
 }
 
+/// Who lives behind the proxies: the proxies with a persona, and how each
+/// persona that has an http path presents itself. The echo is to see the
+/// browser it always sees from an address, so `kage proxy health` probes as
+/// the persona, as the server does (F488), and without the personas not at
+/// all.
+async fn inhabitants(session: &Session) -> anyhow::Result<(HashSet<ProxyId>, Arc<Directory>)> {
+    let personas = session
+        .store
+        .personas()
+        .list_live()
+        .await
+        .context("cannot read the stored personas, so nothing was probed")?;
+    let inhabited = personas.iter().map(|persona| persona.proxy_id).collect();
+    Ok((inhabited, Arc::new(Directory::of_stored(personas))))
+}
+
 async fn health_in(
     session: &Session,
     config: &Config,
@@ -570,8 +588,11 @@ async fn health_in(
             bail!("there is no proxy {id}");
         }
     }
+    let (inhabited, directory) = inhabitants(session).await?;
+    let clients = PersonaProbeClients::from_config(Arc::clone(&directory), config)
+        .context("cannot set up the probe clients")?;
     let checker = Arc::new(
-        HealthChecker::from_config(config, Arc::clone(pool))
+        HealthChecker::with_clients(config, Arc::clone(pool), clients)
             .context("cannot set up the health checks")?,
     );
     let only = (!options.ids.is_empty()).then_some(options.ids.as_slice());
@@ -582,6 +603,12 @@ async fn health_in(
     let live = results
         .iter()
         .filter(|result| result.report.exit.is_ok())
+        .count();
+    let as_persona = |result: &CheckResult| directory.spec(result.proxy.id).is_some();
+    // A persona without an http path cannot be presented by a probe.
+    let stand_ins = results
+        .iter()
+        .filter(|result| inhabited.contains(&result.proxy.id) && !as_persona(result))
         .count();
     session
         .audit(
@@ -600,6 +627,8 @@ async fn health_in(
                     let mut value = proxy_json(&result.proxy, None);
                     if let Some(object) = value.as_object_mut() {
                         object.insert("verdict".to_owned(), json!(verdict(result)));
+                        let probed_as = if as_persona(result) { "persona" } else { "profile" };
+                        object.insert("probed_as".to_owned(), json!(probed_as));
                     }
                     value
                 })
@@ -625,6 +654,14 @@ async fn health_in(
     .context("cannot write the result")?;
     writeln!(out, "pool: {}", summary_line(&summary)).context("cannot write the result")?;
     writeln!(out, "{}", provider_line(pool)).context("cannot write the result")?;
+    if stand_ins > 0 {
+        writeln!(
+            out,
+            "{stand_ins} probed as {}, not as the persona behind the proxy: it has no http path",
+            config.proxies.health.profile,
+        )
+        .context("cannot write the result")?;
+    }
     if !host_known {
         writeln!(
             out,

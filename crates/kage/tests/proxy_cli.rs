@@ -17,6 +17,8 @@ use common::{
     Echo, GeoFixture, MASTER_KEY, MockWebshare, PROXY_PASS, PROXY_USER, TestDb, TestProxy,
     WEBSHARE_TOKEN, loopback,
 };
+use kage_core::domain::{ClaimedOs, Engine, Persona, PersonaState, Screen};
+use kage_core::ids::{PersonaId, ProxyId};
 use serde_json::Value;
 
 const TOKEN: &str = "sidecar-token-77c1";
@@ -474,6 +476,151 @@ async fn without_a_provider_the_commands_say_what_is_missing() {
         text(&stale.stderr).contains("run `kage migrate`"),
         "{}",
         text(&stale.stderr)
+    );
+}
+
+/// A stored persona behind a proxy, as the server generates it on Linux.
+fn persona(proxy: ProxyId, engine: Engine) -> Persona {
+    let id = PersonaId::new();
+    let (browser_major, user_agent, wreq_profile) = match engine {
+        Engine::Firefox => (
+            156,
+            "Mozilla/5.0 (X11; Linux x86_64; rv:156.0) Gecko/20100101 Firefox/156.0",
+            Some("firefox_156".to_owned()),
+        ),
+        // Browser-only: no profile fits Chrome 155.
+        Engine::Chromium => (
+            155,
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/155.0.0.0 Safari/537.36",
+            None,
+        ),
+    };
+    Persona {
+        id,
+        proxy_id: proxy,
+        engine,
+        claimed_os: ClaimedOs::Linux,
+        browser_major,
+        seed: kage_core::persona::seed_for(id),
+        fingerprint: serde_json::json!({ "schema": 1 }),
+        user_agent: user_agent.to_owned(),
+        hardware_concurrency: 8,
+        wreq_profile,
+        country: Some("DE".parse().unwrap()),
+        locale: "de-DE".to_owned(),
+        languages: vec!["de-DE".to_owned(), "de".to_owned()],
+        timezone: "Europe/Berlin".to_owned(),
+        geolocation: None,
+        screen: Screen {
+            width: 1920,
+            height: 1080,
+            dpr: 1.0,
+            color_depth: 24,
+        },
+        tables_version: kage_core::persona::TABLES_VERSION.to_owned(),
+        profile_dir: kage_core::persona::profile_dir(engine, id),
+        state: PersonaState::Active,
+        cooling_reason: None,
+        warmup_visits: 0,
+        warmed_at: None,
+        created_at: chrono::Utc::now(),
+        retired_at: None,
+        retire_reason: None,
+        profile_archived_at: None,
+        profile_archive: None,
+        profile_deleted_at: None,
+    }
+}
+
+/// F488: a probe by hand shows the echo the browser that lives behind the
+/// proxy, as the server's probes do, and says where it could not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_probe_by_hand_presents_as_the_persona_behind_the_proxy() {
+    let db = TestDb::migrated().await;
+    let mock = MockWebshare::start().await;
+    let echo = Echo::start().await;
+    let mut proxies = Vec::new();
+    for host in 2..=4 {
+        let proxy = TestProxy::with_exit(host).await;
+        echo.set_geo(loopback(host), GeoFixture::berlin());
+        mock.with(|state| state.add_local_proxy(&proxy, "DE"));
+        proxies.push(proxy);
+    }
+    let mut env = base_env(&db);
+    env.extend(echo_env(&echo));
+    env.push((
+        "KAGE__WEBSHARE__API_KEY".to_owned(),
+        WEBSHARE_TOKEN.to_owned(),
+    ));
+    env.push(("KAGE__WEBSHARE__BASE_URL".to_owned(), mock.base_url()));
+
+    // Nobody lives there yet: the configured profile, and nothing to add.
+    let table = ok(&env, &["proxy", "health"]).await;
+    assert!(!table.contains("probed as"), "{table}");
+    let agents = |from: usize| -> Vec<(std::net::IpAddr, String)> {
+        echo.hits()[from..]
+            .iter()
+            .filter(|hit| hit.path != "/host")
+            .map(|hit| {
+                let agent = hit.headers["user-agent"].to_str().unwrap();
+                (hit.peer, agent.to_owned())
+            })
+            .collect()
+    };
+    let first = agents(0);
+    assert!(first.len() >= 3, "{first:?}");
+    for (_, agent) in &first {
+        assert!(agent.contains("Chrome/149."), "{agent}");
+    }
+
+    // A Firefox moves in behind the first, a browser-only Chrome behind the
+    // second. The rows are matched by the exit the probes found.
+    let listed = json(&env, &["proxy", "list"]).await;
+    let behind = |host: u8| -> ProxyId {
+        listed["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|proxy| proxy["last_health"]["exit_ip"] == loopback(host).to_string())
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let firefox = persona(behind(2), Engine::Firefox);
+    let chrome = persona(behind(3), Engine::Chromium);
+    for stored in [&firefox, &chrome] {
+        db.store.personas().insert(stored).await.unwrap();
+    }
+
+    let before = echo.hits().len();
+    let health = json(&env, &["proxy", "health", "--no-sync"]).await;
+    let mut seen = std::collections::BTreeSet::new();
+    for (peer, agent) in agents(before) {
+        if peer == loopback(2) {
+            assert_eq!(agent, firefox.user_agent);
+        } else {
+            assert!(agent.contains("Chrome/149."), "{peer}: {agent}");
+        }
+        seen.insert(peer);
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    for result in health["results"].as_array().unwrap() {
+        assert_eq!(result["verdict"], "ok", "{result}");
+        let of_firefox = result["id"] == firefox.proxy_id.to_string();
+        assert_eq!(
+            result["probed_as"],
+            if of_firefox { "persona" } else { "profile" },
+            "{result}"
+        );
+    }
+
+    let table = ok(&env, &["proxy", "health", "--no-sync"]).await;
+    assert!(
+        table.contains("1 probed as chrome_149, not as the persona behind the proxy"),
+        "{table}"
     );
 }
 
