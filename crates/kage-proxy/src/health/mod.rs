@@ -508,7 +508,7 @@ impl HealthChecker {
                 Ok(Err((proxy, error))) => {
                     tracing::error!(%proxy, %error, "cannot probe the proxy");
                 }
-                Err(error) => tracing::error!(%error, "a probe task failed"),
+                Err(error) => tracing::error!(panicked = error.is_panic(), "a probe task failed"),
             }
         }
         results.sort_by_key(|result| result.proxy.id);
@@ -625,7 +625,7 @@ impl HealthChecker {
                         store_error = Some(error);
                     }
                 }
-                Err(error) => tracing::error!(%error, "a probe task failed"),
+                Err(error) => tracing::error!(panicked = error.is_panic(), "a probe task failed"),
             }
         }
         if let Some(error) = store_error {
