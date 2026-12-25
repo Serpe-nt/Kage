@@ -1,0 +1,81 @@
+name: measure
+
+# Never merged. The whole Firefox parity suite, the prints and the rest of the
+# sidecar's suite on the commit before this one, and its three new tests without
+# the changes they are for. Kage's own pages on the runner itself, no site.
+
+on:
+  push:
+    branches: [claude/measure-ff-dead-keys-2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-ff-dead-keys-2
+  cancel-in-progress: true
+
+jobs:
+  parts:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [parity-firefox-1, parity-firefox-2, parity-firefox-3, print, rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just test-node-part ${{ matrix.part }}
+        env:
+          KAGE_PARITY_NOTES: ${{ runner.temp }}/parity-notes.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: parity-notes-${{ matrix.part }}
+          path: ${{ runner.temp }}/parity-notes.jsonl
+          if-no-files-found: ignore
+
+  tests:
+    name: the new tests, with the changes and without them
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEW: gives the windows of a browser that starts|watches the windows of the display before|where the launch found no window
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # This commit, the three of the change, and what was before them.
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just lint-node
+      - name: With the changes
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: pnpm exec vitest run --project rest --testNamePattern "${NEW}"
+      - name: Without them
+        if: ${{ !cancelled() }}
+        run: |
+          # The first commit alone fails the third test; what was before it, the other two.
+          for case in 'HEAD~3 1' 'HEAD~4 2'; do
+            read -r commit failed <<< "${case}"
+            git checkout "${commit}" -- sidecar/packages/engine-core/src/x11/focus.ts sidecar/packages/engine-firefox/src/engine.ts
+            if (cd sidecar && pnpm exec vitest run --project rest --testNamePattern "${NEW}") > without.log 2>&1; then
+              cat without.log
+              exit 1
+            fi
+            cat without.log
+            grep -E "Tests +${failed} failed \| $((3 - failed)) passed" without.log
+          done
+      - name: The format
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout HEAD -- sidecar
+          just fmt-check-node
