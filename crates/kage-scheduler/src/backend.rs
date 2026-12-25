@@ -169,7 +169,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// Stores a finished attempt.
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError>;
 
-    /// Stores the result of a request and marks the request finished.
+    /// Stores the result of a request and marks the request finished, in one
+    /// write.
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError>;
 
     /// As [`Backend::finish`], only while the request's job is held under
@@ -639,12 +640,7 @@ impl Backend for StoreBackend {
     }
 
     async fn finish(&self, record: &FetchRecord) -> Result<(), SchedulerError> {
-        self.store.results().insert(record).await?;
-        self.store
-            .requests()
-            .finish(record.request_id, record.outcome, record.created_at)
-            .await?;
-        Ok(())
+        Ok(self.store.results().insert(record).await?)
     }
 
     async fn finish_under(&self, record: &FetchRecord, lease: Lease) -> Result<(), SchedulerError> {
