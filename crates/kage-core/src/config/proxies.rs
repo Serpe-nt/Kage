@@ -943,7 +943,7 @@ fn accepted_settings(accepted: &[String]) -> Result<(), String> {
     for (index, name) in accepted.iter().enumerate() {
         if !WEBSHARE_AUTO_REPLACE_SETTINGS.contains(&name.as_str()) {
             return Err(format!(
-                "webshare.accepted_auto_replace: {name:?} is not one of {}",
+                "webshare.accepted_auto_replace[{index}] is not one of {}",
                 WEBSHARE_AUTO_REPLACE_SETTINGS.join(", ")
             ));
         }
@@ -1225,7 +1225,7 @@ mod tests {
             }),
             ("webshare.max_retries", |w, _, _| w.max_retries = 11),
             (
-                "webshare.accepted_auto_replace: \"auto_replace_everything\"",
+                "webshare.accepted_auto_replace[0] is not one of",
                 |w, _, _| {
                     w.accepted_auto_replace = vec!["auto_replace_everything".to_owned()];
                 },
