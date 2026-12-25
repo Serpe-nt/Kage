@@ -92,8 +92,11 @@ pub(crate) struct CrawlJob {
     /// Regular expressions on the normalized address: a page one of them
     /// matches is never read, whatever `allow` says, and neither is such a
     /// sitemap. Nor is one reached by way of a redirect to such an address:
-    /// at levels 0 and 1 the address is not asked for, a browser's page is
-    /// dropped after the fact, and the page ends `provider_error` with the reason `redirect_denied`.
+    /// where Kage's own client asks (a page at levels 0 and 1, a sitemap at
+    /// level 0) the address is not asked for; a browser follows by itself,
+    /// and what it read is dropped after the fact. Such a page ends
+    /// `provider_error` with the reason `redirect_denied`, such a sitemap
+    /// `failed`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 32, example = json!(["/login"]))]
     pub(crate) deny: Vec<String>,
@@ -630,8 +633,9 @@ pub(crate) struct SitemapView {
     /// refuses the address),
     /// `no_scout` (no persona but the site's reader could have asked: it
     /// was not asked for), or `not_read`
-    /// (the crawl ended first, `deny` matches the file, or the site has more
-    /// files than `crawl.max_sitemaps`: up to 1000 of those are listed).
+    /// (the crawl ended first, or the site has more files than
+    /// `crawl.max_sitemaps`: up to 1000 of those are listed). A file `deny`
+    /// matches is not listed.
     #[schema(example = "read")]
     pub(crate) state: String,
     /// The addresses it named that the crawl took in.

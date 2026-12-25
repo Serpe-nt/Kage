@@ -794,11 +794,9 @@ impl Crawl {
             let Ok(file) = seed.join("/sitemap.xml") else {
                 continue;
             };
-            let state = if self.denies(&file) {
-                NOT_READ
-            } else {
-                WAITING
-            };
+            if self.denies(&file) {
+                continue;
+            }
             let sitemaps = &mut self.kept.progress.sitemaps;
             let known = sitemaps.iter().any(|one| one.url == file.as_str());
             let of_site = sitemaps.iter().filter(|one| one.site == site).count();
@@ -806,7 +804,7 @@ impl Crawl {
                 sitemaps.push(SitemapView {
                     site,
                     url: file.to_string(),
-                    state: state.to_owned(),
+                    state: WAITING.to_owned(),
                     urls: 0,
                 });
             }

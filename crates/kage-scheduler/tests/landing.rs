@@ -127,14 +127,22 @@ async fn count(site: &MockServer, at: &str) -> usize {
 
 #[tokio::test]
 async fn kages_own_clients_stop_before_a_hop_that_deny_names() {
-    for level in [Level::Plain, Level::Emulated] {
+    // A page's at both levels, and a crawl's sitemap (`scout`) at level 0.
+    for (level, scout) in [
+        (Level::Plain, false),
+        (Level::Plain, true),
+        (Level::Emulated, false),
+    ] {
         let mut lab = Lab::start(3, 149, SITES).await;
         let other = other_site(&lab).await;
         let private = format!("http://{OTHER}/private/ledger");
 
         let denied = lab
             .pipeline
-            .fetch(judged(level, &format!("http://{SITE}/to-private")))
+            .fetch(FetchOrder {
+                scout,
+                ..judged(level, &format!("http://{SITE}/to-private"))
+            })
             .await
             .unwrap();
         assert_eq!(
@@ -151,7 +159,10 @@ async fn kages_own_clients_stop_before_a_hop_that_deny_names() {
 
         let read = lab
             .pipeline
-            .fetch(judged(level, &format!("http://{SITE}/to-open")))
+            .fetch(FetchOrder {
+                scout,
+                ..judged(level, &format!("http://{SITE}/to-open"))
+            })
             .await
             .unwrap();
         assert_eq!(read.outcome, Outcome::Ok, "{level:?}: {:?}", read.reason);
@@ -187,34 +198,40 @@ const PRIVATE: &str = "https://enforced.example/private/ledger";
 
 #[tokio::test(start_paused = true)]
 async fn a_browsers_page_behind_a_disallowed_redirect_is_dropped() {
-    let mut world = World::new(4, SITES);
-    world.script.then(led(START, PRIVATE));
+    // As a page of a crawl, and as a sitemap its scout asks for.
+    for scout in [false, true] {
+        let mut world = World::new(4, SITES);
+        world.script.then(led(START, PRIVATE));
+        let mut order = judged(Level::Human, START);
+        if scout {
+            let who = world.pipeline.scout_for(&order.url, &[], 1, Level::Human);
+            order.pin = Some(who.await.unwrap().unwrap());
+            order.scout = true;
+            order.arrival = Some(Arrival::Typed);
+        }
 
-    let denied = world
-        .pipeline
-        .fetch(judged(Level::Human, START))
-        .await
-        .unwrap();
+        let denied = world.pipeline.fetch(order).await.unwrap();
 
-    assert_barred(&denied, PRIVATE, "the page was handed on");
-    assert_eq!(denied.retry_at, None);
-    // Nothing of the page is kept, and nobody goes there again.
-    let last = denied.last.as_ref().unwrap();
-    let page = last.page.as_ref().unwrap();
-    assert_eq!((last.status, &page.dom_html), (None, &None));
-    assert_eq!(last.redirects, [START]);
-    assert_eq!(pages(&world), [START]);
-    // The attempt keeps what the site answered.
-    assert_eq!(denied.attempts.len(), 1);
-    assert_eq!(denied.attempts[0].outcome, Outcome::Ok);
-    let records = world.backend.records();
-    let stored = records
-        .iter()
-        .find(|record| record.request_id == denied.request)
-        .unwrap();
-    assert_eq!(stored.reason.as_deref(), Some(REDIRECT_DENIED));
-    assert_eq!(stored.final_url.as_deref(), Some(PRIVATE));
-    world.shut_down().await;
+        assert_barred(&denied, PRIVATE, "the page was handed on");
+        assert_eq!(denied.retry_at, None);
+        // Nothing of the page is kept, and nobody goes there again.
+        let last = denied.last.as_ref().unwrap();
+        let page = last.page.as_ref().unwrap();
+        assert_eq!((last.status, &page.dom_html), (None, &None));
+        assert_eq!(last.redirects, [START]);
+        assert_eq!(pages(&world), [START]);
+        // The attempt keeps what the site answered.
+        assert_eq!(denied.attempts.len(), 1);
+        assert_eq!(denied.attempts[0].outcome, Outcome::Ok);
+        let records = world.backend.records();
+        let stored = records
+            .iter()
+            .find(|record| record.request_id == denied.request)
+            .unwrap();
+        assert_eq!(stored.reason.as_deref(), Some(REDIRECT_DENIED));
+        assert_eq!(stored.final_url.as_deref(), Some(PRIVATE));
+        world.shut_down().await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
