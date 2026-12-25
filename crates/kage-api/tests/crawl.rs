@@ -779,12 +779,17 @@ async fn sitemaps_are_read_by_a_scout_and_never_by_the_sites_reader() {
 }
 
 /// What `deny` names is not asked for as a sitemap either: not at
-/// `/sitemap.xml`, not where an index names it, and not by way of a redirect,
+/// `/sitemap.xml`, not where an index names it (neither takes the place of a
+/// file that may be read), and not by way of a redirect,
 /// which a plain client does not follow and a browser's file is dropped after.
 #[tokio::test]
 async fn no_sitemap_that_deny_names_is_read() {
     for level in [0, 3] {
-        let mut api = Api::start_with(3, 149, BROWSER_FAST, quick).await;
+        let mut api = Api::start_with(3, 149, BROWSER_FAST, |config| {
+            quick(config);
+            config.crawl.max_sitemaps = 3;
+        })
+        .await;
         let site = [leaf("/", &[]), leaf("/open", &[]), leaf("/shut", &[])];
         serve(&api, &site, Duration::ZERO).await;
         show(&api, &site);
@@ -861,7 +866,6 @@ async fn no_sitemap_that_deny_names_is_read() {
             [
                 ("/maps/index.xml".to_owned(), &json!("index")),
                 ("/maps/moved.xml".to_owned(), &json!("failed")),
-                ("/sitemap.xml".to_owned(), &json!("not_read")),
                 ("/maps/open.xml".to_owned(), &json!("read")),
             ],
             "level {level}: {done}"
