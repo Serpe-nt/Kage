@@ -1623,11 +1623,19 @@ one job's, begun once and ended once (QA round three's flows-03).
   TLS library's own error).
 - **Subresource emulation** (`http.fetch_subresources`, default off): after
   a `200` HTML document fetched with GET, up to `http.subresources.max`
-  (default 12) stylesheets, scripts and preloads of the document's own site,
-  never another site's, in document order, at most 6 in flight, starting 5
-  to 40 ms after the body arrived, then the favicon 100 to 600 ms after the
-  last of them. The pauses come from a recorded seed. Each request carries
-  its kind's `Sec-Fetch-Dest` and header table. An asset the client already
+  (default 12) stylesheets, scripts and preloads (`modulepreload` too) of the
+  document's own site, never another site's, in document order, at most 6 in
+  flight, starting 5 to 40 ms after the body arrived, then the stylesheets
+  for another medium than the screen, then the favicon 100 to 600 ms after
+  the last of them. The pauses come from a recorded seed. Each request
+  carries its kind's `Sec-Fetch-Dest` and header table, and what its markup
+  says of it: a module and an element with `crossorigin` ask with CORS (mode
+  `cors`; to another origin the page's `Origin` and, but for
+  `use-credentials`, no cookies either way; a redirect the page's origin may
+  not read is not followed), and `Priority` follows the element, its
+  `fetchpriority`, and whether the page waits for it. A `media` with a
+  condition is taken to hold. The headers and their order are those captured
+  from the pinned Camoufox (`tests/fixtures/http-assets/`, F489). An asset the client already
   holds fresh is not fetched again and a stale one is revalidated ("What a
   persona remembers of its assets" below). Bodies
   are read to the end and dropped (2 MB each, 8 MB per page); a failing
