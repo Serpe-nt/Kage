@@ -3701,9 +3701,9 @@ What the lanes found beside their work (2026-12-23):
   and whose address is then refused left its request open in the database, as
   one that finds no scout did, and one that waits as its crawl is cancelled or
   expires. The request ends with the reason now.
-- **F492 (low, by reading, open):** a sitemap whose fetch the server's stop cut
-  off is asked for again under a new request, and the old one probably stays
-  open in the database.
+- **F492 (low, open, fix written):** a sitemap whose fetch the server's stop cut
+  off is asked for again under a new request, and the old one stayed open in the
+  database. It ends as `interrupted` now, before the site is asked again.
 - **F493 (low, open):** level 1 gives every request of a connection the
   HTTP/2 weight of a navigation (42). The pinned Firefox gives 22 to
   stylesheets, scripts, the icon and `fetch()`, and 42, 32 or 12 by
