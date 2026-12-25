@@ -16,7 +16,7 @@ the same in the window, in every iframe and in every worker.
 |---|---|
 | operating system, `User-Agent`, Client Hints | the Chrome in the image: Linux x86_64 (ADR 0009) |
 | screen and window size | the persona's own Xvfb display, sized from its fingerprint |
-| work area (`screen.avail*`) | the display announces a desktop's top bar of 32 px (the `_NET_WORKAREA` hint) and the window sits below it, as a maximized window on GNOME does |
+| work area (`screen.avail*`) | the display announces a desktop's top bar of 32 px (the `_NET_WORKAREA` hint) and the window sits below it, as a maximized window on GNOME does; its place is written into the profile (`browser.window_placement`) before each start, since the switches `--window-position` and `--window-size` would hold for every popup too (F506) |
 | a window on the whole screen | the display gives it to a window that asks, and the window's place back afterwards (engine-core `x11/desktop.ts`), as a window manager does; the hand then finds the page from the top of the screen, not below the bar |
 | keyboard (`KeyboardEvent.code` against `key`) | the display's layout, set from the persona's locale, its language and country together (`fr-CA` on Canadian French, `fr-CH` on Swiss French; F243), with `setxkbmap` |
 | time zone | `TZ` of the browser process, the persona's zone |
@@ -57,7 +57,7 @@ and the echo.
 | `--disable-blink-features=AutomationControlled` | the driver's `--remote-debugging-pipe` turns Chrome's automation flag on; without this `navigator.webdriver` is `true` |
 | `--test-type` (Kage's) | suppresses Chrome's startup bars, among them the one about the switch above ("an unsupported command-line flag", 56 px of the viewport on every start); it changed nothing a page reads |
 | `--disable-features=MediaRouter,DialMediaRouteProvider,OptimizationHints` (Kage's) | known tells kept on purpose (below) |
-| the window, `--lang`, the GL switches | the persona (above) |
+| `--lang`, the GL switches | the persona (above) |
 | `--proxy-server`, `--proxy-bypass-list=<-loopback>`, `--user-data-dir`, `--remote-debugging-pipe`, `about:blank` | the driver's connection and the proxy |
 
 Left to Chrome since 1.0.2, among others: `ThirdPartyStoragePartitioning`,
