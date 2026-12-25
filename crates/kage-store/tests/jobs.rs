@@ -2644,7 +2644,13 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     requests.finish(alone.id, Outcome::Ok, start).await.unwrap();
     assert!(!requests.mark_acted(alone.id, None, start).await.unwrap());
     // One nobody knows of has not acted.
-    assert!(requests.acted_at(RequestId::new()).await.unwrap().is_none());
+    assert!(
+        requests
+            .acted_at(kage_core::ids::RequestId::new())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Review of #113's third round: a job created under its lease (a fetch

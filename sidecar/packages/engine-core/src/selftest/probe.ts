@@ -214,9 +214,7 @@ function missingValues(schema: unknown, value: unknown, path: readonly string[] 
   }
   const sent = value as Record<string, unknown>;
   return Object.entries(inner.shape).flatMap(([key, child]) =>
-    key in sent
-      ? missingValues(child, sent[key], [...path, key])
-      : [[...path, key].join('.')],
+    key in sent ? missingValues(child, sent[key], [...path, key]) : [[...path, key].join('.')],
   );
 }
 

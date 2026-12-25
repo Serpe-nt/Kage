@@ -69,7 +69,7 @@ export const GeneratePersonaRequestSchema = z
       "The persona's recorded seed. The same seed, constraints and sidecar build give the same fingerprint, byte for byte.",
     ),
     claimed_os: ClaimedOsSchema.describe(
-      "The operating system the persona claims. The chromium engine runs on Linux and claims linux only: another one is `invalid_request`.",
+      'The operating system the persona claims. The chromium engine runs on Linux and claims linux only: another one is `invalid_request`.',
     ),
     languages: z
       .array(languageTag('A BCP 47 language tag.'))

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, api_key_id, job_id, session_id, url, method, domain, render, level, spec,\n                    created_at, finished_at, outcome\n             FROM requests WHERE id = $1",
+  "query": "SELECT id, api_key_id, job_id, session_id, url, method, domain, level, spec,\n                    created_at, finished_at, outcome\n             FROM requests WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -82,17 +82,6 @@
       },
       {
         "ordinal": 7,
-        "name": "render",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "requests",
-            "name": "render"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
         "name": "level",
         "type_info": "Int2",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "spec",
         "type_info": "Jsonb",
         "origin": {
@@ -114,7 +103,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +114,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +125,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "outcome",
         "type_info": "Text",
         "origin": {
@@ -161,12 +150,11 @@
       false,
       false,
       false,
-      true,
       false,
       false,
       true,
       true
     ]
   },
-  "hash": "0bed01d0afbb5a645f9e3791217aa96ab1dae06e739ee7eac538a6fc5d776e12"
+  "hash": "fb1403a99fe210acf4838a23539255d0a28c8ba84b443d592a38279304384fcd"
 }
