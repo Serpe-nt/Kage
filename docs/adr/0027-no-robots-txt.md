@@ -54,5 +54,4 @@ and a choice of the scout that reached into sessions.
   loses its persona to one.
 - A site sees less than before: no request for `/robots.txt` from any
   address.
-- The kept files and verdicts go with their table and column (migration
-  0034).
+- The kept files and verdicts go with their table and column.

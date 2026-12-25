@@ -281,9 +281,9 @@ deploy/compose.override.yaml ...` ([first-start.md](first-start.md)). One
 that names only `compose.yaml`, as they are written here, starts Kage
 without your settings and without a policy directory of your own.
 
-1. Read the release's notes in `CHANGELOG.md`, and below the list
-   "Before the first start" of every release newer than yours. Then check
-   out the new tag and build its images. Kage goes on serving meanwhile:
+1. Read the release's notes in `CHANGELOG.md`; from a release before 3.0.0,
+   read "Upgrading from 2.x" below too. Then check out the new tag and
+   build its images. Kage goes on serving meanwhile:
 
    ```bash
    git checkout <new tag>
@@ -313,7 +313,8 @@ without your settings and without a policy directory of your own.
    `docker volume ls`) are not touched by a migration; copy them too for
    the same moment in time.
 
-3. Start the stack. `migrate` applies what is new (a second or so), then
+3. From a release before 3.0.0, make room for an empty database now
+   ("Upgrading from 2.x" below). Start the stack. `migrate` applies what is new (a second or so), then
    `kage` starts:
 
    ```bash
@@ -335,105 +336,92 @@ the sidecar in `mismatched_sidecars`; with no sidecar of the release it is
 curl -s http://127.0.0.1:8080/readyz   # "mismatched_sidecars": [] after a complete upgrade
 ```
 
-**Before the first start of 2.2** (step 3):
+**A migration** may take as long as it needs and is never cut. With `docker
+compose up` of a new release and no step 2, `migrate` runs while the old
+`kage` still serves: Compose replaces `kage` only once `migrate` has ended.
+An index on a table in use is built with `CONCURRENTLY`, which holds no
+writes (a test of the store checks every migration, F269). When such a build
+is cut off, the next `migrate` says that the index exists already. Once
+`pg_stat_activity` shows no build any more, drop it (`DROP INDEX CONCURRENTLY`
+and the index's name) and run `migrate` again; never run two at once.
 
-- **Audit events older than 400 days are deleted at that start** (F227).
-  To keep them on the trail, set `server.audit_retention_days` first (up
-  to 3650), in `kage.yaml` or, with compose, as
-  `KAGE__SERVER__AUDIT_RETENTION_DAYS` of the `kage` service in an
-  override file. The command of step 3 must then name that file too, or
-  the events go all the same. To keep them elsewhere, export
-  them while Kage is stopped and Postgres runs (the backup of step 2 has
-  them too):
+### Upgrading from 2.x
+
+**3.0.0 starts with an empty database.** It does not take over that of an
+earlier release: `migrate`, `kage serve` and every other command that reads
+the database refuse it and change nothing in it.
+
+```
+the database is of a release before 3.0.0, which this one does not take over, and nothing in it was changed: start with an empty database (docs/runbooks/fetching.md, "Upgrading from 2.x")
+```
+
+There is no command that moves the data. What goes with the old database:
+
+- **The API keys.** Make new ones (`kage key create`) and hand them out.
+- **Jobs, results, stored pages, sessions and the response cache.** Let the
+  open jobs end, or cancel them, and fetch what you still want of their
+  results before step 2.
+- **The audit trail.** To keep it, export it before step 2, while Postgres
+  runs (the backup of step 2 has it too):
 
   ```bash
-  docker compose --file deploy/compose.yaml exec -T postgres psql --username kage --dbname kage --command "COPY (SELECT * FROM audit_events WHERE at < now() - interval '400 days') TO STDOUT CSV HEADER" > audit.csv
+  docker compose --file deploy/compose.yaml exec -T postgres psql --username kage --dbname kage --command "COPY audit_events TO STDOUT CSV HEADER" > audit.csv
   ```
 
-- **A policy directory of your own** needs a copy of
-  `policies/consent-dialogs.yaml`. Without the file no consent dialog is
-  answered: `kage config check`, the line `policies loaded` in the log of
-  the start and the answer of `POST /v1/admin/policies/reload` say
-  `consent_platforms` 0. The images carry the shipped directory.
-- **A caller's `Authorization` header goes at level 0 only.** Level 1,
-  where an installation had it, took the header; it now refuses it
-  (`422 header_denied`). Send such a request at level 0.
+- **The personas, with their cookies and browser profiles.** Each address gets
+  a new one, which warms up first. A site that knew the old one meets another
+  browser on the same address, without the cookies it had set, as after
+  `kage persona regenerate`.
+- **What Kage knew of its addresses.** The pool itself comes back from your
+  provider or list. Which site had met which address as a program (level 0, a
+  scout) is forgotten: a site may be read as a person from an address that has
+  said `kage` to it, or the other way round. Only addresses the sites have not
+  met yet avoid that.
 
-**Before the first start of the release after 2.2** (the first one with
-migration 0025; step 3):
+Step 2 comes first, with the copies of `personas` and `artifacts`: they and
+the database's backup are the only way back. Then, in place of the old
+volumes, step 3 makes empty ones. **This deletes the old installation's
+database, profiles and stored pages for good:**
 
-- **Build both sidecars** (step 1). Those of 2.2 refuse warm-up visits and
-  some pages (above).
-- **The response cache starts empty in effect.** Its key is at version 4
-  (2.2.0 had 3), so no entry of before is served: a page that was cached is
-  asked for once more. Nothing needs to be done.
-- **Three settings are new, and none has to be set:** `list_url`,
-  `engines.firefox.generator` and `selftest.browser.like_headless_warn`.
-  2.2.0 does not start with them ("Going back").
+```bash
+docker compose --file deploy/compose.yaml down
+docker volume rm <project>_pgdata <project>_personas <project>_artifacts
+```
 
-**Before the first start of 3.0.0**:
+With a Postgres of your own, make a new empty database and name it in
+`database.url` instead; the old one can stay as it is.
 
-- **Let the flows that click or type end, or cancel them, before you stop the
-  old release** (before step 2; `POST /v1/jobs/{id}/cancel`). An older release
-  did not write down that a flow had acted. One it was running, or had begun,
-  is taken up by 3.0.0 from its first step, and what it had clicked or sent is
-  clicked and sent again. Flows that only read, batches and crawls can stay
-  open.
+Your own files need a look as well:
 
-**A migration holds writes while it builds an index.** `docker compose up` of
-a new release without step 2 runs `migrate` while the old `kage` still serves:
-Compose replaces `kage` only once `migrate` has ended. A migration that builds
-an index on a table holds every write to that table until the index is built;
-reads go on. In 2.1.0, `0021_jobs_open_carried_idx` builds one on `jobs`
-(F269): it reads the whole table once, which took 0.1 s with the table in
-memory and 0.35 s from an SSD for one million jobs (a 780 MB table) in
-Postgres 17.11, so about 8 s per million jobs on a disk that reads 100 MB/s.
-Meanwhile a request that writes a job (`POST /v1/jobs`, a fetch carried on as
-a job, a job's progress) waits that long, and longer when a transaction that
-writes `jobs` was open as the build began: the build waits for it first, and
-the writes after it queue behind the build. A `kage` of 2.2.0 or older waits
-without end. A later one answers such a `POST /v1/jobs` with `500 internal`
-after 30 s (`options[statement_timeout]` in `database.url` sets another
-limit), and gives up what it writes of a site's answer after 10 minutes. A
-page that could not be written by then is asked for again. A migration itself
-is never cut, however long it takes. On a large `jobs` table, stop
-`kage` before the upgrade (step 2) or expect that wait. Do not make the index
-beforehand: 0021 has no `IF NOT EXISTS`, and the migration would then fail.
-Later migrations build their indexes with `CONCURRENTLY`, which holds no
-writes (a test of the store checks every migration after 0022). When such a
-build is cut off, the next `migrate` says that the index exists already. Once
-`pg_stat_activity` shows no build any more, drop it (0029's with `DROP INDEX
-CONCURRENTLY job_items_open_site_idx`, 0030's with `DROP INDEX CONCURRENTLY
-response_cache_result_idx`) and run `migrate` again; never run two at once. An
-upgrade from 1.x also runs 0014 and 0017, which add a unique constraint to
-`crawl_frontier` and `bandwidth_usage`: those hold reads of the table as well
-while the index is built, one more reason to stop `kage` first. 0031 adds a
-column to `jobs`, at once whatever the table's size, but needs the table to
-itself for that moment. It asks for it two seconds at a time, so that nobody
-waits behind it for longer, and gives up after five minutes when another
-session holds `jobs` all along (a backup, a long statement): nothing is
-changed then, and `migrate` can be run again once that session is done.
+- **`kage.yaml`, the environment and your policies**: every setting that is
+  gone or has another name is under "Breaking" in `CHANGELOG.md`. A file that
+  still has one is refused, and the message names it.
+- **A policy directory of your own** needs `policies/consent-dialogs.yaml`,
+  which came with 2.2. Without the file no consent dialog is answered: `kage
+  config check`, the line `policies loaded` in the log of the start and the
+  answer of `POST /v1/admin/policies/reload` say `consent_platforms` 0. The
+  images carry the shipped directory.
+- **A caller's `Authorization` header goes at level 0 only**, since 2.2. At
+  level 1 it is refused (`422 header_denied`).
 
 **Going back.** The older release's `migrate` refuses the newer schema and
 the stack does not start:
 
 ```
-migration error: migration 20 was previously applied but is missing in the resolved migrations
+migration error: migration 37 was previously applied but is missing in the resolved migrations
 ```
 
 (`kage serve` of the older release says "the database has migrations
-[20] that this version of kage does not know; it was migrated by a newer
+[37] that this version of kage does not know; it was migrated by a newer
 version".) The backup is the only way back.
 
 First take out of your own files what the older release does not know, or
-it does not start. 2.1.0 refuses a configuration with
-`server.audit_retention_days` (in `kage.yaml` or the environment) and a
-`domains.yaml` with `consent:`. 2.2.0 refuses a configuration with
-`list_url` (`KAGE__LIST_URL__SOURCES` too), `engines.firefox.generator` or
-`selftest.browser.like_headless_warn`, and it knows neither
-`proxies.provider: list_url` nor a declared proxy without a login. The
-shipped policies need nothing: they are in the image, and the older image
-has its own.
+it does not start. For 2.2 that is `egress.scout_quarantine` (there
+`robots.scout_quarantine`), `list_url` (`KAGE__LIST_URL__SOURCES` too),
+`engines.firefox.generator` and `selftest.browser.like_headless_warn`; it
+knows neither `proxies.provider: list_url` nor a declared proxy without a
+login. The shipped policies need nothing: they are in the image, and the
+older image has its own.
 
 Then restore the backup into an empty database and start the older
 release with its own images. Do not leave out the build: without it the
@@ -460,7 +448,8 @@ release before it.
 
 If you copied `personas` and `artifacts` in step 2, put the copies back
 before the last command. Without them the browser profiles and the stored
-pages stay as the newer release left them.
+pages stay as the newer release left them; those of a release before 3.0.0
+are gone if you removed the volumes.
 
 What was fetched after the upgrade is not in the backup, and what was still
 to do when it was taken is done again. A job that was open then goes on from
