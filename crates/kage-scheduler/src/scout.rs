@@ -202,7 +202,7 @@ mod tests {
     use kage_core::seed::Seed;
     use uuid::Uuid;
 
-    use super::{Desk, ScoutSettings, Scouted, lone_scout, pick_scout};
+    use super::{Desk, ScoutSettings, Scouted, pick_scout};
 
     fn id(number: u8) -> PersonaId {
         PersonaId::from_uuid(Uuid::from_u128(u128::from(number) + 1))
