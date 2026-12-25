@@ -1703,6 +1703,118 @@ describe('the keyboard focus of a display', () => {
     }
   });
 
+  it('gives the windows of a browser that starts the focus as they are shown, and counts none of them beside the open tab’s', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    const windows = new WindowFocus(started.display.name, log);
+    const units = (value: number) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32LE(value, 0);
+      return data;
+    };
+    const has = (window: number) =>
+      vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    const rest = async () => {
+      await other.sync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    };
+    try {
+      const make = windowMaker(other);
+      await windows.watch();
+      const blank = make(400, 300, true);
+      await other.sync();
+      await has(blank);
+      // A menu, and a window that asks for no focus, take none now either.
+      make(200, 100, true, true);
+      const quiet = make(200, 100, false);
+      other.changeProperty(quiet, await other.internAtom('_NET_WM_USER_TIME'), 6, 32, units(0));
+      // MapWindow (8).
+      other.send(8, 0, units(quiet));
+      await rest();
+      expect(await other.inputFocus()).toBe(blank);
+      // It goes before another is shown: the one that wants no focus is not taken for the tab's.
+      // DestroyWindow (4).
+      other.send(4, 0, units(blank));
+      await rest();
+      expect(await other.inputFocus()).toBe(0);
+      expect(windows.current).toBeNull();
+      expect(warned).toEqual([]);
+      // Another of the browser's, which stays.
+      const second = make(300, 100, true);
+      await other.sync();
+      await has(second);
+      const tab = make(400, 300, true);
+      await other.sync();
+      await has(tab);
+      // One the browser keeps for itself and never shows.
+      make(10, 10, false);
+      await rest();
+      expect(await other.inputFocus()).toBe(tab);
+      expect(windows.current).toBeNull();
+      expect(await windows.activate()).toBe(tab);
+      expect(windows.beside).toBe(false);
+      expect(windows.awaited).toBe(false);
+      expect(await windows.keys()).toBe(true);
+      // From now on one that opens is beside it.
+      const popup = make(200, 100, true);
+      await other.sync();
+      await has(popup);
+      expect(windows.beside).toBe(true);
+      other.send(4, 0, units(popup));
+      await other.sync();
+      await has(tab);
+      expect(warned).toEqual([]);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
+  it('gives the focus back also where the launch found no window in time', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const { warned, log } = warnedLog();
+    const windows = new WindowFocus(started.display.name, log);
+    const has = (window: number) =>
+      vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    try {
+      const make = windowMaker(other);
+      await windows.watch();
+      expect(await windows.activate(0)).toBeNull();
+      expect(warned).toEqual(['no window was shown to give the keyboard focus']);
+      // The tab's comes late, and a page opens one that goes.
+      const tab = make(400, 300, true);
+      await other.sync();
+      await has(tab);
+      const popup = make(200, 100, true);
+      await other.sync();
+      await has(popup);
+      const gone = Buffer.alloc(4);
+      gone.writeUInt32LE(popup, 0);
+      // DestroyWindow (4).
+      other.send(4, 0, gone);
+      await other.sync();
+      await has(tab);
+      await vi.waitFor(() => {
+        expect(windows.current).toBe(tab);
+      });
+      expect(windows.beside).toBe(false);
+      expect(warned).toHaveLength(1);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  });
+
   it('tells of a window as it is made, and says when the keys are the open tab’s again (F282)', async () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
     const other = await X11Connection.connect(started.display.name);

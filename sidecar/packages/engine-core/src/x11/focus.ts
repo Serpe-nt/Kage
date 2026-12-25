@@ -287,7 +287,11 @@ export async function focusTopWindowOn(
  * window above every other (a window a page opened at its own size stays
  * open, behind it) and gives it the keyboard focus. While it watches
  * ({@link WindowFocus.watch}), a window that opens has the keyboard focus
- * at once, and as it goes the open tab's window has it back (F282).
+ * at once, and as it goes the open tab's window has it back (F282). It may
+ * watch from before the browser starts: the first window that
+ * {@link WindowFocus.activate} gives the focus is the open tab's then, and
+ * what came before it is no window a page opened. Once it was asked for one,
+ * found or not, a page's windows are told apart as ever.
  *
  * Nothing here ever fails what it serves (a launch, a tab, a step): it
  * says in the log what it could not do, and each call is bounded in time,
@@ -313,6 +317,8 @@ export class WindowFocus {
   private again = false;
   /** Whether the log says already that no window could be given the focus. */
   private without = false;
+  /** Whether the browser starts still: the open tab's window was not asked for yet. */
+  private starting: boolean;
 
   /**
    * @param display the browser's own display.
@@ -324,6 +330,7 @@ export class WindowFocus {
     window: number | null = null,
   ) {
     this.window = window;
+    this.starting = window === null;
   }
 
   /** The window of the open tab, as far as it is known. */
@@ -618,6 +625,10 @@ export class WindowFocus {
   private async gone(connection: X11Connection, window: number): Promise<void> {
     this.opened.delete(window);
     this.modals.delete(window);
+    if (this.starting) {
+      // The next window that is shown has it.
+      return;
+    }
     // One restore at a time. An answer of the display's may be older than
     // the window's end just heard: the one that runs looks once more.
     this.again = true;
@@ -750,6 +761,11 @@ export class WindowFocus {
         return null;
       }
       this.without = false;
+      if (this.starting) {
+        // The browser's own, as it started.
+        this.opened.clear();
+        this.coming.clear();
+      }
       if (window !== known) {
         if (known !== null) {
           this.log.warn(
@@ -764,6 +780,8 @@ export class WindowFocus {
     } catch (error) {
       this.none(error, 'the keyboard focus could not be given to a window');
       return null;
+    } finally {
+      this.starting = false;
     }
   }
 
