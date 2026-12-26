@@ -6722,7 +6722,12 @@ export function defineParitySuite(subject: ParitySubject): void {
       const placeIn = (dom: string | null | undefined) =>
         Number(/<output id="at"[^>]*>([^<]*)</.exec(dom ?? '')?.[1] ?? Number.NaN);
       /** Scrolls to each depth in turn, and says where the page was after each. */
-      const placesOf = async (name: string, depths: readonly number[], human = true) =>
+      const placesOf = async (
+        name: string,
+        depths: readonly number[],
+        human = true,
+        timeout_ms = 90_000,
+      ) =>
         withContext(`scrolls-${name}-${String(human)}`, async (context) => {
           const { steps } = await flow(context, {
             behavior: { seed: SEEDS.first, typos: false },
@@ -6730,7 +6735,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             actions: [
               { action: 'goto', url: scrolls(name) },
               ...depths.flatMap((depth): FlowAction[] => [
-                { action: 'scroll', depth, timeout_ms: 90_000, human },
+                { action: 'scroll', depth, timeout_ms, human },
                 { action: 'wait_for', ms: 700 },
                 { action: 'extract', capture: DOM },
               ]),
@@ -6789,6 +6794,26 @@ export function defineParitySuite(subject: ParitySubject): void {
           }
         });
       }, 400_000);
+
+      it('rests for the text a list shows, not for what it hides (F630)', async () => {
+        // Either way a hand that read what is hidden would be on its way still.
+        const places = await placesOf('lists', [0.8], true, 60_000);
+        await withContext('scrolls-lists', async (context) => {
+          const { behavior, error } = await go(context, scrolls('lists'), {
+            dwell_ms: 500,
+            behavior: {
+              seed: SEEDS.first,
+              scroll_depth: 0.8,
+              patience_ms: 60_000,
+              wander: false,
+            },
+          });
+          measured('a visit of a page with lists', { behavior });
+          near(places, [0.8]);
+          expect(error).toBeNull();
+          expect(behavior?.scroll_ended_by).toBe('depth');
+        });
+      }, 240_000);
 
       it('reads on from where an address opened the page, and does not go up', async () => {
         await withContext('scrolls-named-place', async (context) => {

@@ -61,6 +61,7 @@ import {
   lookExpression,
   motorProfile,
   READ_SCROLL_BOX,
+  READ_WORDS,
   wheelReachesExpression,
   withoutInputGrant,
   withInputGrant,
@@ -1095,27 +1096,6 @@ export function nameable(address: string): string {
   const at = `${OVERLONG_ADDRESS} at ${url.origin}`;
   return at.length > MAX_URL_LENGTH ? OVERLONG_ADDRESS : at;
 }
-
-/** Words of the text nodes inside the viewport; a few thousand nodes at most are looked at. */
-const READ_WORDS = `(() => {
-  if (!document.body) return 0;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let seen = 0;
-  let words = 0;
-  while (walker.nextNode() && seen < 4000) {
-    seen += 1;
-    const text = walker.currentNode.nodeValue.trim();
-    const parent = walker.currentNode.parentElement;
-    if (text.length < 2 || !parent) continue;
-    const rect = parent.getBoundingClientRect();
-    if (rect.height === 0 || rect.width === 0) continue;
-    const top = Math.max(0, rect.top);
-    const bottom = Math.min(innerHeight, rect.bottom);
-    if (bottom <= top) continue;
-    words += (text.split(/\\s+/).length * (bottom - top)) / rect.height;
-  }
-  return Math.round(words);
-})()`;
 
 /**
  * Two frames of the page, or false at `limitMs`: from the reader's world,

@@ -721,12 +721,14 @@ const SEEN_PAGES = {
 // Pages to be scrolled (F530): a long one, an app whose document stands still
 // and that scrolls in a box, with a list in it, and a long one with boxes that
 // take the wheel. `#at` says how far down the page, or its box, is. They have
-// hardly a word: a hand that rests to read would take minutes on them.
+// hardly a word: a hand that rests to read would take minutes on them. And one
+// with long lists of text at its side (F630), of which little shows.
 const SCROLL_LIST = `<div style="height:420px;width:92%;margin:0 auto;overflow:auto;border:1px solid"><div style="height:2000px">Room</div></div>`;
 const SCROLL_PAGES = {
   long: '<div style="height:4200px">Long</div><h2 id="low">Low</h2><div style="height:2400px"></div>',
   app: `<style>html,body{margin:0;height:100%;overflow:hidden}</style><header style="height:60px">App</header><main id="page" style="height:calc(100vh - 60px);overflow-y:auto"><div style="height:1800px">Room</div>${SCROLL_LIST}<div style="height:3600px"></div></main>`,
   boxes: `${SCROLL_LIST}<div style="height:160px"></div>`.repeat(12),
+  lists: `<div style="height:420px;width:25%;overflow:auto;border:1px solid">${'<p style="margin:60px 0">Lamps, desks and chairs for a quiet room.</p>'.repeat(120)}</div><div style="height:160px"></div>`.repeat(12),
 };
 
 const routes = {
