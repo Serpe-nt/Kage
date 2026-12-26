@@ -60,6 +60,8 @@ import {
   leftByTab,
   lookExpression,
   motorProfile,
+  READ_SCROLL_BOX,
+  wheelReachesExpression,
   withoutInputGrant,
   withInputGrant,
   tempo,
@@ -76,6 +78,7 @@ import {
   type PageSurface,
   type Point,
   type RevealStep,
+  type ScrollBox,
   type SurfaceMetrics,
   type Tempo,
 } from './behavior/index.js';
@@ -267,7 +270,10 @@ export interface DriverPage {
   fill(selector: string, value: string, options: { timeout: number }): Promise<void>;
   selectOption(selector: string, value: string, options: { timeout: number }): Promise<unknown>;
   readonly keyboard: { press(key: string): Promise<void> };
-  readonly mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
+  readonly mouse: {
+    move(x: number, y: number): Promise<void>;
+    wheel(deltaX: number, deltaY: number): Promise<void>;
+  };
   /**
    * A request that was sent (`request`), that ended without an answer
    * (`requestfailed`: the network failed it, or the browser broke it off),
@@ -861,6 +867,14 @@ const ERROR_PAGE_UNLIKELY_MS = 300;
  * so at all (F300).
  */
 const SILENT_REDIRECT_MS = 300;
+/** How often the driver turns the wheel for one step, at the most: a turn takes the page a window further. */
+const DRIVER_TURNS = 200;
+/** How often it is looked how far a turn of the driver's wheel took the page. */
+const GLIDE_LOOK_MS = 50;
+/** For how long a page that does not move may still begin to. */
+const GLIDE_DUE_MS = 500;
+/** How long it is waited for at the most: a page may go on moving by itself. */
+const GLIDE_LIMIT_MS = 3000;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
 /**
@@ -1001,6 +1015,7 @@ export const READ_STORAGE = `(() => {
 const READ_METRICS = `({
   iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight,
   sy: Math.round(scrollY), sh: document.documentElement.scrollHeight,
+  box: ${READ_SCROLL_BOX},
 })`;
 /**
  * Which document a page shows: the address it was loaded from, which no
@@ -5461,8 +5476,9 @@ export class PageSession {
   // `PageMoved` (F192).
   private readonly surface: PageSurface = {
     metrics: async (): Promise<SurfaceMetrics> => {
-      const m =
-        await this.handRead<Record<'iw' | 'ih' | 'ow' | 'oh' | 'sy' | 'sh', number>>(READ_METRICS);
+      const m = await this.handRead<
+        Record<'iw' | 'ih' | 'ow' | 'oh' | 'sy' | 'sh', number> & { box?: ScrollBox | null }
+      >(READ_METRICS);
       const window = this.parts.driver.windowOrigin({ width: m.ow, height: m.oh });
       // A window has its side borders left and right and everything else
       // (title, tabs, toolbar) above the page.
@@ -5472,8 +5488,11 @@ export class PageSession {
         viewport: { width: m.iw, height: m.ih },
         scrollY: m.sy,
         scrollHeight: m.sh,
+        box: m.box ?? null,
       };
     },
+    wheelReaches: (points: readonly Point[]) =>
+      this.handRead<readonly boolean[]>(wheelReachesExpression(points)),
     visibleWords: () => this.handRead<number>(READ_WORDS),
     boxOf: (selector: string) => {
       const consent = consentFindOf(selector);
@@ -5590,6 +5609,54 @@ export class PageSession {
     const began = performance.now();
     await this.firstPaint();
     return Math.max(1, timeout - (performance.now() - began));
+  }
+
+  /**
+   * The driver's scroll. One turn of its wheel moves a box in Firefox by no
+   * more than the box is high: it is turned again until the page, or the
+   * box it is read in, is there or moves no more (F530).
+   */
+  private async scrollByDriver(depth: number): Promise<void> {
+    const { mouse } = this.page;
+    const { box, scrollY, scrollHeight, viewport } = await this.surface.metrics();
+    const end = box?.end ?? Math.max(0, scrollHeight - viewport.height);
+    const target = end * depth;
+    let at = box?.at ?? scrollY;
+    this.mine();
+    if (box != null) {
+      // The wheel scrolls what the driver's mouse is over.
+      const { x, y, width, height } = box.over;
+      await mouse.move(x + width / 2, y + height / 2);
+    }
+    for (let turn = 0; turn < DRIVER_TURNS; turn += 1) {
+      this.mine();
+      await mouse.wheel(0, target - at);
+      const now = await this.glidedTo(at);
+      if (now === null || now === at || Math.abs(target - now) < 2) {
+        return;
+      }
+      at = now;
+    }
+  }
+
+  /** Where the page came to rest after a turn of the wheel at `from`; `null` where it is about to be another. */
+  private async glidedTo(from: number): Promise<number | null> {
+    const began = performance.now();
+    let last = from;
+    for (;;) {
+      await sleep(GLIDE_LOOK_MS);
+      const metrics = this.sending === null ? await this.surface.metrics().catch(() => null) : null;
+      if (metrics === null) {
+        return null;
+      }
+      const now = metrics.box?.at ?? metrics.scrollY;
+      const waited = performance.now() - began;
+      const rests = now === last && (now !== from || waited >= GLIDE_DUE_MS);
+      if (rests || waited >= GLIDE_LIMIT_MS) {
+        return now;
+      }
+      last = now;
+    }
   }
 
   /**
@@ -5750,9 +5817,10 @@ export class PageSession {
   }
 
   /**
-   * How far down its document the page is, as a share of what can be
-   * scrolled: 0 at the top, 1 at the end, and 1 for a document that ends
-   * inside its window, of which there is nothing more to see.
+   * How far down its document the page is, or the box it is read in where
+   * the document stands still, as a share of what can be scrolled: 0 at the
+   * top, 1 at the end, and 1 for a document that ends inside its window, of
+   * which there is nothing more to see.
    *
    * @param gliding whether the wheel was turned a moment ago. The browser
    *   glides to where a flick sent it, so the page is asked until two looks
@@ -5764,7 +5832,7 @@ export class PageSession {
     for (let look = 0; gliding && metrics !== null && look < SCROLL_REST_LOOKS; look += 1) {
       await sleep(SCROLL_REST_MS);
       const next = await this.surface.metrics().catch(() => null);
-      const rests = next?.scrollY === metrics.scrollY;
+      const rests = next?.scrollY === metrics.scrollY && next.box?.at === metrics.box?.at;
       metrics = next ?? metrics;
       if (rests || next === null) {
         break;
@@ -5773,11 +5841,12 @@ export class PageSession {
     if (metrics === null) {
       return null;
     }
-    const scrollable = metrics.scrollHeight - metrics.viewport.height;
+    const at = metrics.box?.at ?? metrics.scrollY;
+    const scrollable = metrics.box?.end ?? metrics.scrollHeight - metrics.viewport.height;
     if (scrollable <= 0) {
       return 1;
     }
-    return Math.round(Math.min(1, Math.max(0, metrics.scrollY / scrollable)) * 10_000) / 10_000;
+    return Math.round(Math.min(1, Math.max(0, at / scrollable)) * 10_000) / 10_000;
   }
 
   /**
@@ -7296,6 +7365,8 @@ export class PageSession {
                 async () =>
                   (await this.clearVisit()) ||
                   (consent !== null && (await answering(() => consent.between()))),
+                // A page that opened further down, at a place its address names, is read on from there.
+                false,
               );
               scroll = {
                 endedBy: ended === 'deadline' ? (patience === null ? 'budget' : 'patience') : ended,
@@ -7752,12 +7823,7 @@ export class PageSession {
           this.mine();
           await page.selectOption(selector, value, { timeout });
         },
-        scroll: async (depth) => {
-          const metrics = await this.surface.metrics();
-          const target = Math.max(0, metrics.scrollHeight - metrics.viewport.height) * depth;
-          this.mine();
-          await page.mouse.wheel(0, target - metrics.scrollY);
-        },
+        scroll: (depth) => this.scrollByDriver(depth),
       },
       extract: (options) => snapshot(options, null),
       screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),

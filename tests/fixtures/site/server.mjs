@@ -676,7 +676,30 @@ const SEEN_PAGES = {
   foot: '<div style="height:900px"></div><button id="t">Go</button><div id="other" style="position:fixed;left:0;right:0;bottom:0;height:400px;background:#ccc"></div>',
 };
 
+// Pages to be scrolled (F530): a long one, an app whose document stands still
+// and that scrolls in a box, with a list in it, and a long one with boxes that
+// take the wheel. `#at` says how far down the page, or its box, is.
+const SCROLL_LINES = '<p>Lamps, desks and chairs for a quiet room.</p>'.repeat(60);
+const SCROLL_LIST = `<div style="height:420px;width:92%;margin:0 auto;overflow:auto;border:1px solid">${SCROLL_LINES}</div>`;
+const SCROLL_PAGES = {
+  long: '<div style="height:4200px">Long</div><h2 id="low">Low</h2><div style="height:2400px"></div>',
+  app: `<style>html,body{margin:0;height:100%;overflow:hidden}</style><header style="height:60px">App</header><main id="page" style="height:calc(100vh - 60px);overflow-y:auto"><div style="height:1800px">Room</div>${SCROLL_LIST}<div style="height:3600px"></div></main>`,
+  boxes: `${SCROLL_LIST}<div style="height:160px"></div>`.repeat(12),
+};
+
 const routes = {
+  '/scrolls': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Scrolls',
+        `<output id="at" style="position:fixed;right:0;bottom:0">0</output>${SCROLL_PAGES[url.searchParams.get('name') ?? 'long'] ?? ''}<script>
+const box = document.getElementById('page') ?? document.documentElement;
+const tell = () => { document.getElementById('at').textContent = String(box.scrollTop / (box.scrollHeight - box.clientHeight)); };
+addEventListener('scroll', tell, true);
+</script>`,
+      ),
+    ),
   '/legacy/scripted': (_req, res) => send(res, 200, 'text/html', scriptedPage()),
   '/legacy/late-meta': (_req, res) => send(res, 200, 'text/html', lateMetaPage()),
   '/legacy/undeclared-utf8': (_req, res) => send(res, 200, 'text/html', undeclaredUtf8Page()),

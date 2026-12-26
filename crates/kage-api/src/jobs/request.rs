@@ -267,7 +267,9 @@ pub(crate) struct PressStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScrollStep {
-    /// How far down to end, as a share of the document's height.
+    /// Where to end, as a share of the document's height: 0 is the top, 1 the end.
+    /// The page is scrolled down or up to it; where the document stands still and
+    /// the page scrolls in a box that fills its window, that box is.
     #[schema(minimum = 0, maximum = 1)]
     pub(crate) depth: f64,
     /// See `click`.
