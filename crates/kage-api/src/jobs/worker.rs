@@ -2028,6 +2028,8 @@ impl Runner {
     }
 
     async fn run(mut self) {
+        // Whether the job was given back because something failed inside.
+        let mut failed_before = false;
         if self.job.state == JobState::Paused {
             // It is being worked again.
             let resumed = self.store().jobs().set_paused(self.lease(), None).await;
@@ -2040,12 +2042,27 @@ impl Runner {
             // What failed inside is over; what the job waits for is what
             // its items say. Given back for longer as `error`, neither a
             // cancel nor its deadline would end it (F362).
-            self.job.paused_reason.take_if(|reason| reason == "error");
+            failed_before = self
+                .job
+                .paused_reason
+                .take_if(|reason| reason == "error")
+                .is_some();
         }
         let worked = match self.job.kind {
             JobKind::Batch => self.batch().await,
             JobKind::Flow => Box::pin(self.flow()).await,
             JobKind::Crawl => Box::pin(self.crawl()).await,
+        };
+        let worked = match (worked, self.ending()) {
+            // What a crawl found cannot be saved, now as before: that must not
+            // keep it from its end (F520).
+            (Err(error), Some(ending @ (Ending::Cancelled | Ending::Expired)))
+                if failed_before && self.job.kind == JobKind::Crawl && !error.is_lease_lost() =>
+            {
+                tracing::warn!(job = %self.job.id, %error, "a crawl that is over ends without what could not be saved of it");
+                self.end_unsaved_crawl(ending).await
+            }
+            (worked, _) => worked,
         };
         match self.kept(worked) {
             // Done, given back, or another claim's now: nothing more of it
@@ -2088,6 +2105,38 @@ impl Runner {
             .job_items()
             .end_queued(self.lease(), state, Some(reason), own, self.now())
             .await?;
+        Ok(())
+    }
+
+    /// Ends a crawl that was cancelled or whose deadline came, and whose
+    /// frontier cannot be saved: its pages as they stand in the store, and
+    /// nothing of what it found since (F520).
+    async fn end_unsaved_crawl(&mut self, ending: Ending) -> Result<(), WorkError> {
+        let cancelled = ending == Ending::Cancelled;
+        let (state, reason) = if cancelled {
+            (JobItemState::Cancelled, CANCELLED)
+        } else {
+            (JobItemState::Failed, "expired: waiting")
+        };
+        self.end_stored_crawl(reason).await?;
+        let mut own = HashMap::new();
+        if !cancelled {
+            let waits = self.store().job_items().waits(self.job.id).await?;
+            own.extend(
+                waits
+                    .into_iter()
+                    .map(|(item, waited_for)| (item, expired(Some(&waited_for), None))),
+            );
+        }
+        self.end_queued(state, reason, &own).await?;
+        for item in self.store().job_items().open(self.job.id).await? {
+            // Begun by a worker that is gone, or it could not be put back.
+            self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
+                .await?;
+        }
+        let forced = cancelled.then_some(JobState::Cancelled);
+        let error = (!cancelled).then_some(reason);
+        self.finalize_as(forced, error).await?;
         Ok(())
     }
 

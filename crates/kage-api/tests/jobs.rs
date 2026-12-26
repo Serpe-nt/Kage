@@ -2393,6 +2393,53 @@ async fn a_disabled_key_ends_its_waiting_jobs_at_once() {
     api.shut_down().await;
 }
 
+/// F520: a crawl whose frontier the database never takes is tried again every
+/// half a minute, and a cancel ends it all the same.
+#[tokio::test]
+async fn a_cancel_ends_a_crawl_that_cannot_be_saved() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let linked = article("Linked").replace("</body>", "<a href=\"/c/2\">On</a></body>");
+    assert!(linked.contains("/c/2"));
+    let linked = ResponseTemplate::new(200).set_body_raw(linked, "text/html; charset=utf-8");
+    pages(&api, "/c", linked).await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON crawl_frontier FOR EACH ROW
+         WHEN (NEW.url LIKE '%/c/2') EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let order = json!({ "type": "crawl", "seeds": [Api::url("/c/1")], "max_depth": 1,
+                        "defaults": { "level": 1 } });
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let given_back = |job: &Value| ended(job) || job["paused"]["reason"] == "error";
+    let cut = api.job_until(&token, &id, given_back).await;
+    assert_eq!(cut["state"], "paused", "{cut}");
+
+    let cancel = format!("/v1/jobs/{id}/cancel");
+    let cancelled = api.call(Method::POST, &cancel, Some(&token), None).await;
+    assert_eq!(cancelled.status, StatusCode::OK);
+    // Its half a minute is over with that, and it is not given back again.
+    let again = |job: &Value| {
+        let until = job["paused"]["until"].as_str();
+        ended(job)
+            || until.is_some_and(|until| until.parse::<Timestamp>().unwrap() > Timestamp::now())
+    };
+    let done = api.job_until(&token, &id, again).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(done["crawl"]["ended"], "cancelled");
+    assert_eq!(done["items"]["pending"], 0);
+    assert_eq!(asked(&api, "/c/").await, ["/c/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F514: a session's fetch that outlasted its wall time was read by any
 /// persona once another worker took its job up, also after the session was
 /// ended. The job is the session's as the fetch was.
@@ -5029,7 +5076,10 @@ async fn read_before_its_job_was_over(
             sqlx::query(disabled).execute(pool).await.unwrap();
         }
     }
-    claimed_again(&api, &job).await;
+    // A cancel ends the job's wait itself (F520).
+    if !matches!(by, EndedBy::Cancel) {
+        claimed_again(&api, &job).await;
+    }
     for tries in 0.. {
         assert!(tries < 600, "the job did not end");
         let over: bool =
@@ -5512,8 +5562,9 @@ async fn flow_that_cannot_be_run(cancelled: bool) {
         let cancel = format!("/v1/jobs/{job}/cancel");
         let answer = api.post(&token, &cancel, &json!({})).await;
         assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    } else {
+        claimed_again(&api, &job).await;
     }
-    claimed_again(&api, &job).await;
     let done = api.job_until(&token, &job, ended).await;
     let (state, said, error) = if cancelled {
         ("cancelled", "cancelled", Value::Null)
