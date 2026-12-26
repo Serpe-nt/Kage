@@ -62,6 +62,7 @@ export class BehaviorError extends Error {
   constructor(
     readonly reason:
       | 'element_covered'
+      | 'element_disabled'
       | 'element_not_found'
       | 'element_not_reachable'
       | 'element_not_shown'
@@ -759,9 +760,19 @@ export class Human {
     await this.flick(way, by * random.uniform(0.85, 1.1));
   }
 
-  /** Waits until an element shows something, for a step that is not to begin before; does nothing with the hand. */
+  /**
+   * Waits until an element shows something and takes a press, for a step
+   * that is not to begin before; does nothing with the hand.
+   */
   async shows(selector: string, until: number): Promise<void> {
-    await this.place(selector, until);
+    while ((await this.place(selector, until)).look?.disabled === true) {
+      await this.waited(until, () => Human.disabled(selector));
+    }
+  }
+
+  /** Why a control is not pressed that a person sees to be grey (F545). */
+  private static disabled(selector: string): BehaviorError {
+    return new BehaviorError('element_disabled', `${selector} is disabled`);
   }
 
   /**
@@ -862,11 +873,13 @@ export class Human {
    */
   async click(selector: string, until = AT_ONCE): Promise<void> {
     for (;;) {
+      await this.shows(selector, until);
       await this.hover(selector, until);
       try {
-        const pressed = await this.pressButton(
-          async () => (await this.under(selector))?.on === true,
-        );
+        const pressed = await this.pressButton(async () => {
+          const look = await this.under(selector);
+          return look?.on === true && !look.disabled;
+        });
         if (pressed) {
           return;
         }
