@@ -2666,6 +2666,61 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('gives the raw body as the site sent it, in every encoding (F565, F566)', async () => {
+      const RAW: CaptureOptions = { ...NO_CAPTURE, raw: true };
+      const bytesOf = (body: PageResult['raw_body']) =>
+        Buffer.from(body?.data ?? '', body?.encoding === 'base64' ? 'base64' : 'utf8').toString(
+          'hex',
+        );
+      const sentFor = async (at: string) => {
+        const answer = await fetch(`http://127.0.0.1:${site.port}${at}`);
+        return Buffer.from(await answer.arrayBuffer()).toString('hex');
+      };
+      const titles = {
+        koi8: 'Привет',
+        'koi8-gzip': 'Привет',
+        'euc-jp': '日本語',
+        gb18030: '中文𠀀',
+        'iso-2022-jp': '日本語',
+        'utf-16-marked': 'Привет',
+        'utf-16be': 'Привет',
+        'utf-8-marked': 'Привет',
+        'utf-8-broken': 'П\uFFFD',
+      };
+      const read: Record<string, unknown> = {};
+      const sent: Record<string, unknown> = {};
+      await withContext('encoded', async (context) => {
+        for (const [name, title] of Object.entries(titles)) {
+          const result = await go(context, named(`/encoded/${name}`), { capture: RAW });
+          read[name] = { title: result.title, body: bytesOf(result.raw_body) };
+          sent[name] = { title, body: await sentFor(`/encoded/${name}`) };
+        }
+        // In a flow, of the page it is on.
+        const run = await flow(context, {
+          timeout_ms: 60_000,
+          capture: RAW,
+          actions: [
+            { action: 'goto', url: named('/encoded/koi8') },
+            { action: 'goto', url: named('/encoded/euc-jp') },
+          ],
+        });
+        read['flow'] = bytesOf(run.final.result.raw_body);
+        sent['flow'] = await sentFor('/encoded/euc-jp');
+        await go(context, named('/encoded/kept'));
+      });
+      // The page the browser kept, which the site answers with a `304`.
+      await withContext('encoded', async (context) => {
+        await site.reset();
+        const kept = await go(context, named('/encoded/kept'), { capture: RAW });
+        // Asked for once, by the browser: a body costs the site no request.
+        expect(await askedFor('/encoded/')).toEqual(['/encoded/kept']);
+        read['kept'] = bytesOf(kept.raw_body);
+        sent['kept'] = await sentFor('/encoded/kept');
+      });
+      measured('raw bodies', read);
+      expect(read).toEqual(sent);
+    });
+
     it('lets a page that moves itself away under the persona’s hand end where it went (F192)', async () => {
       await withContext('moving', async (context) => {
         // A meta refresh of `0` sends the tab on at once, while the hand
