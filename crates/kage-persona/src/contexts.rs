@@ -35,13 +35,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use kage_browser::contract::{ConsentOptions, ExportStateRequest};
+use kage_browser::contract::{
+    ConsentOptions, ExportStateRequest, OpenContextRequest, OpenContextResponse,
+};
 use kage_browser::{BrowserError, Navigation, SidecarClient};
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
 use kage_proxy::Clock;
 use tokio::sync::{Notify, OwnedMutexGuard};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::PersonaError;
@@ -297,6 +300,24 @@ impl State {
     }
 }
 
+/// Runs `work` to its end in a task of its own: a caller that is cut off
+/// where it waits, as a cancelled job's attempt is, takes nothing of it
+/// along. A panic of `work` is the caller's.
+///
+/// The sidecar opens and closes a browser whether or not anybody still
+/// waits for its answer, and Kage has to know how it ended (F524).
+async fn to_its_end<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    match tokio::spawn(work.in_current_span()).await {
+        Ok(done) => done,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // Never aborted: the runtime is shutting down, and drops the
+            // caller where it waits.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
 /// A persona's place on its engine while its browser is being opened.
 /// Dropping it gives the place back; by then the context is booked as open,
 /// or there is none.
@@ -381,12 +402,16 @@ impl Lease {
 
     /// Closes the context: the browser exits and its profile is flushed.
     /// A context that cannot be closed is logged and forgotten; the
-    /// sidecar's own idle limit takes it.
+    /// sidecar's own idle limit takes it. A caller that is cut off
+    /// meanwhile leaves it closing, and nobody has the persona until then.
     pub async fn close(mut self) {
-        self.returned = true;
-        self.contexts
-            .shut(self.persona, self.engine, self.context)
-            .await;
+        to_its_end(async move {
+            self.returned = true;
+            self.contexts
+                .shut(self.persona, self.engine, self.context)
+                .await;
+        })
+        .await;
     }
 }
 
@@ -476,6 +501,10 @@ impl Contexts {
     /// the persona, and while every context of the engine is held or being
     /// opened.
     ///
+    /// A caller that is cut off while the browser starts leaves it
+    /// starting: it is open then as one whose lease was dropped, and the
+    /// persona's next lease waits for it.
+    ///
     /// # Errors
     ///
     /// A sidecar error when the context cannot be opened:
@@ -490,7 +519,6 @@ impl Contexts {
         let request = open_request(persona, endpoint)?;
         let lock = Arc::clone(self.state().locks.entry(persona.id).or_default());
         let alone = lock.lock_owned().await;
-        let sidecar = self.sidecars.of(persona.engine);
 
         let place = loop {
             // Wait for room before asking the sidecar, which would refuse.
@@ -524,50 +552,64 @@ impl Contexts {
             }
         };
 
-        // Opening is idempotent: an open context with these parameters is
-        // returned as it is, one the sidecar closed by itself is opened
-        // again.
-        let opened = match sidecar.open_context(&request).await {
+        let contexts = Arc::clone(self);
+        let (persona, engine) = (persona.id, persona.engine);
+        to_its_end(async move {
+            let opened = contexts.open_and_book(persona, engine, &request).await;
+            drop(place);
+            let opened = opened?;
+            Ok(Lease {
+                contexts,
+                persona,
+                engine,
+                context: opened.context_id,
+                reused: opened.reused,
+                owned: false,
+                returned: false,
+                _alone: alone,
+            })
+        })
+        .await
+    }
+
+    /// Opens a persona's context and books it as held.
+    ///
+    /// Opening is idempotent: an open context with these parameters is
+    /// returned as it is, one the sidecar closed by itself is opened again.
+    async fn open_and_book(
+        &self,
+        persona: PersonaId,
+        engine: Engine,
+        request: &OpenContextRequest,
+    ) -> Result<OpenContextResponse, PersonaError> {
+        let sidecar = self.sidecars.of(engine);
+        let opened = match sidecar.open_context(request).await {
             Ok(opened) => opened,
             Err(error) => {
                 // What Kage believed about this persona's context is void.
-                let stale = self.state().open.remove(&persona.id);
-                if let Some(stale) = stale.filter(|_| error.is_context_conflict()) {
-                    // Open with the parameters of an earlier lease (the
-                    // persona's place or proxy changed since): close that
-                    // one and open with these.
-                    self.shut(persona.id, persona.engine, stale.context).await;
-                    match sidecar.open_context(&request).await {
-                        Ok(opened) => opened,
-                        Err(error) => return Err(error.into()),
-                    }
-                } else {
+                let stale = self.state().open.remove(&persona);
+                let Some(stale) = stale.filter(|_| error.is_context_conflict()) else {
                     return Err(error.into());
-                }
+                };
+                // Open with the parameters of an earlier lease (the
+                // persona's place or proxy changed since): close that one
+                // and open with these.
+                self.shut(persona, engine, stale.context).await;
+                sidecar.open_context(request).await?
             }
         };
         let now = self.clock.now();
         self.state().open.insert(
-            persona.id,
+            persona,
             Open {
                 context: opened.context_id,
-                engine: persona.engine,
+                engine,
                 last_used: now,
                 visiting: false,
                 held: true,
             },
         );
-        drop(place);
-        Ok(Lease {
-            contexts: Arc::clone(self),
-            persona: persona.id,
-            engine: persona.engine,
-            context: opened.context_id,
-            reused: opened.reused,
-            owned: false,
-            returned: false,
-            _alone: alone,
-        })
+        Ok(opened)
     }
 
     /// Takes the persona's context as it is open, without asking the
