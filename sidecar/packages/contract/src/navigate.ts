@@ -85,7 +85,7 @@ export const ScreenshotOptionsSchema = z
     full_page: z
       .boolean()
       .describe(
-        'False: the visible viewport; nothing fires or changes in the page. True: the whole document; Chrome fires `resize` in the page (once or twice) and the result names that side effect, in Firefox nothing fires or changes. The page is drawn as it is, so a blinking text cursor may be in a picture. Firefox draws at most 32767 pixels a side and 472907776 in all: of a larger page the picture holds the first part, and `capture_notes` says so (F333).',
+        'False: the visible viewport; nothing fires or changes in the page. True: the whole document; Chrome fires `resize` in the page (once or twice) and the result names that side effect, in Firefox nothing fires or changes. The page is drawn as it is, so a blinking text cursor may be in a picture. Chrome draws at most 16384 pixels a side (16383 as `webp`) and 48000000 in all, Firefox 32767 and 472907776: of a larger page the picture holds the first part, and `capture_notes` says so (F333, F578).',
       ),
     format: ScreenshotFormatSchema.describe('Image format.'),
     quality: z
