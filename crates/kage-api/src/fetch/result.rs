@@ -683,7 +683,8 @@ pub(crate) struct FetchResult {
     /// may have fired, where a print was asked for and gave no file.
     pub(crate) side_effects: Vec<String>,
     /// The screenshot or PDF that is not what was asked for, and why. The
-    /// page itself is whole. A PDF of a firefox persona always has a note.
+    /// page itself is whole. A PDF of a firefox persona has one where the
+    /// paper, the orientation or the backgrounds are not those asked for.
     /// Empty when there is nothing to say, and for a result stored before
     /// Kage kept these notes.
     pub(crate) capture_notes: Vec<CaptureNoteView>,

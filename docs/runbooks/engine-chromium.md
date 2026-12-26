@@ -453,10 +453,11 @@ and which form the persona is on. Answered, it is one query per page;
 refused, Chrome asks again with a growing pause. It leaves through the
 persona's proxy, or under `egress.mode: direct` from the host's own
 address. A page without a form asks nothing, and Camoufox makes no such
-call. Chrome neither keeps what is typed into a form nor offers it later
-(F512). Unlike the table's traffic it is not idle: it is made per page read
+call. Unlike the table's traffic it is not idle: it is made per page read
 and carries what the page holds. The owner kept it on 2026-11-08
-(`docs/security-review.md`, T9; QA round three, bgcalls-01).
+(`docs/security-review.md`, T9; QA round three, bgcalls-01). What is typed
+into a form Chrome neither keeps nor offers later (F512); the question to
+the server is another matter and goes on.
 
 ## Input and flows
 

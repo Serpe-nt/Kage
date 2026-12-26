@@ -922,6 +922,9 @@ A flow is a script of steps in one browser, by one persona:
   not tried again. All its items end with that reason and a `step.ok` of
   null: the steps up to there were done, the site has what they sent, and
   Kage does not know which was the last (F304).
+- A question of the page's own in a window of the browser's is answered for
+  the flow: `confirm` with no, `prompt` with nothing, and an `alert` is
+  closed. No step answers it otherwise (F548).
 - `human` is for the steps a person does with the mouse and the keys
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,
