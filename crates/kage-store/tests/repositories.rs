@@ -2435,6 +2435,83 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
 /// F283: a request's domain holds an IPv6 address in its brackets, and the
 /// site's name has none. No reader of such a site was ever found, neither
 /// for the choice of its scout nor for that of its plain exit.
+/// Letters and digits that do not repeat, as a signed token has them: a
+/// text Postgres cannot make shorter.
+fn token(length: usize) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(LETTERS[usize::try_from(state % 62).unwrap()])
+        })
+        .collect()
+}
+
+/// F520: a link may be as long as an address is read (8 KiB), more than an
+/// entry of an index holds. The crawl keeps it, and still holds one entry
+/// per address.
+#[tokio::test]
+async fn a_long_address_has_its_place_in_the_crawl_frontier() {
+    let db = TestDb::migrated().await;
+    let frontier = db.store.crawl_frontier();
+    let key = common::seed_key(&db.store).await;
+    let mut crawl = job(key.id, None);
+    crawl.kind = JobKind::Crawl;
+    crawl.items_total = 0;
+    db.store.jobs().insert(&crawl).await.unwrap();
+    let at = now();
+    let mine = common::hold(&db.store, crawl.id, at).await;
+    let entry = |seq: u64, url: &str| FrontierEntry {
+        id: FrontierId::new(),
+        job_id: crawl.id,
+        seq,
+        url: url.to_owned(),
+        url_key: url.to_owned(),
+        site: "example.org".to_owned(),
+        depth: 0,
+        state: FrontierState::Queued,
+        skip_reason: None,
+        source: FrontierSource::Seed,
+        found_on: None,
+        discovered_from: None,
+        furniture: false,
+        links: Vec::new(),
+        text_links: 0,
+        spellings: Vec::new(),
+        final_url: None,
+        left_site: false,
+        content_hash: None,
+        simhash: None,
+        duplicate_of: None,
+        near_duplicate_of: None,
+        lastmod: None,
+        item_id: None,
+        created_at: at,
+        fetched_at: None,
+    };
+    let long = format!("https://example.org/a?signature={}", token(8000));
+    // Two that differ in their last character only, and two whose
+    // backslashes and letters beyond ASCII are text and nothing else.
+    let entries = [
+        entry(0, &format!("{long}a")),
+        entry(1, &format!("{long}b")),
+        entry(2, r"https://example.org/?q=\x41\"),
+        entry(3, r"https://example.org/?q=A\"),
+        entry(4, "https://example.org/?q=\u{e4}"),
+    ];
+
+    frontier.save(mine, &entries).await.unwrap();
+
+    assert_eq!(frontier.all(crawl.id).await.unwrap(), entries);
+    for (seq, known) in (5..).zip(&entries) {
+        let again = frontier.save(mine, &[entry(seq, &known.url)]).await;
+        assert!(again.unwrap_err().is_conflict(), "{seq}");
+    }
+}
+
 #[tokio::test]
 async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
     let db = TestDb::migrated().await;
