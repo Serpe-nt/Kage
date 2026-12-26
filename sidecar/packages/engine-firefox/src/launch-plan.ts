@@ -136,6 +136,9 @@ export function paperPreferences(paper: PaperFormat): Record<string, string | nu
   };
 }
 
+/** `ui.key.accelKey` of a Firefox on a Mac: the key code of Command (its `StaticPrefList.yaml` at 156.0.1). */
+const MAC_SHORTCUT_KEY = 224;
+
 /**
  * Preferences every persona runs with.
  *
@@ -459,6 +462,7 @@ export function launchPlan(
     'webgl.enable-webgl2': generated.webgl2,
     'intl.locale.requested': firefoxUiLocale(request.locale, host.locales),
     ...webgpuPreferences(document.claimed_os, config),
+    ...(document.claimed_os === 'macos' && { 'ui.key.accelKey': MAC_SHORTCUT_KEY }),
   };
   return {
     // No window is larger (`shownWindow`): a page reads this as its screen.

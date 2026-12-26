@@ -308,6 +308,7 @@ export class X11Input implements InputDevice {
     private readonly xtest: number,
     rows: number[][],
     private readonly deadKeys: boolean,
+    private readonly commandKey: boolean,
     private readonly log: EngineLog | null = null,
   ) {
     this.keymap = new Keymap(rows, connection.setup.minKeycode);
@@ -321,13 +322,19 @@ export class X11Input implements InputDevice {
    *   its dead key (`´`, then `e`), as a person does: only for a browser
    *   that composes the two on this display (default true). Otherwise such
    *   a letter is lent a key like any character the layout lacks.
+   * @param options.commandKey whether the keyboard is a Mac's, with a
+   *   Command key, `Meta` (F529). No hand presses it on any other (default false).
    * @param options.log where a display that refuses the keyboard's
    *   announcement is said, once (the review of #115).
    * @throws {X11Error} when the display cannot be reached or has no XTEST extension.
    */
   static async open(
     display: string,
-    options: { readonly deadKeys?: boolean; readonly log?: EngineLog } = {},
+    options: {
+      readonly deadKeys?: boolean;
+      readonly commandKey?: boolean;
+      readonly log?: EngineLog;
+    } = {},
   ): Promise<X11Input> {
     const connection = await X11Connection.connect(display);
     try {
@@ -341,6 +348,7 @@ export class X11Input implements InputDevice {
         extension.majorOpcode,
         await connection.keyboardMapping(),
         options.deadKeys ?? true,
+        options.commandKey ?? false,
         options.log ?? null,
       );
     } catch (error) {
@@ -746,7 +754,7 @@ export class X11Input implements InputDevice {
 
   private position(key: string): KeyPosition | null {
     const named = NAMED_KEYSYMS[key] ?? DEAD_KEYSYMS[key];
-    if (named !== undefined) {
+    if (named !== undefined && (key !== 'Meta' || this.commandKey)) {
       return this.keymap.find(named);
     }
     const codePoint = key.codePointAt(0);
