@@ -677,7 +677,8 @@ impl Pool {
 
     /// Tells the pool that a real request just failed at a proxy, before
     /// the site had a say: the proxy could not be reached or refused the
-    /// tunnel. The health checker probes that proxy at its next turn
+    /// tunnel, or it had said nothing when the request's time was up (F569).
+    /// The health checker probes that proxy at its next turn
     /// instead of when it is due (F108); the probe, not the request, says
     /// what the proxy is.
     pub fn report_traffic_failed(&self, proxy: ProxyId) {
