@@ -1,0 +1,148 @@
+name: measure
+
+# Never merged. F546 on the runner: the tests with and without the change,
+# the generated documents, and what a page sees and hears of a persona's
+# language before and after it. Kage's own fixture pages, no site.
+
+on:
+  push:
+    branches: [claude/measure-file-names]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-file-names
+  cancel-in-progress: true
+
+env:
+  # main, below the change.
+  BEFORE: a9de849685c0acd6860cbe3d9a0663811d880ca1
+  WRAPPER: sidecar/packages/engine-chromium/bin/chrome-affinity.sh
+
+jobs:
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # The fix alone, without this commit.
+      - run: git checkout --quiet HEAD^
+      - uses: ./.github/actions/setup-node
+      - run: just lint-node
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - if: ${{ !cancelled() }}
+        run: just lint-docs lint-scripts test-scripts contract-check
+      - name: The image has the locale the link leads to
+        if: ${{ !cancelled() }}
+        run: |
+          image="$(sed -n 's/^ARG NODE_IMAGE=//p' deploy/docker/sidecar.Dockerfile)"
+          echo "${image}"
+          docker run --rm --entrypoint ls "${image}" -l /usr/lib/locale /usr/lib/locale/C.utf8/LC_CTYPE
+
+  documents:
+    name: the generated documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-rust
+      - run: just patched-crates
+      - run: just openapi
+      - run: git diff --exit-code
+
+  with:
+    name: with the change (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    env:
+      KAGE_PARITY_NOTES: ${{ github.workspace }}/notes.jsonl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: cd sidecar && pnpm run build
+      - name: The parity tests of files, typing and the self-test
+        run: cd sidecar && pnpm exec vitest run --project 'parity-${{ matrix.engine }}-*' --reporter=verbose -t 'F546|F225|browser-07|F228|F243|coherence|self-test|dead key'
+      - name: The unit test and the engine's own suite
+        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
+        run: cd sidecar && pnpm exec vitest run --project rest --reporter=verbose packages/engine-chromium/src
+      - name: The names
+        if: ${{ !cancelled() }}
+        run: grep 'the names of files' notes.jsonl
+
+  without:
+    name: without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: |
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          git checkout --quiet "${BEFORE}" -- "${WRAPPER}"
+          cd sidecar && pnpm run build
+      - name: The unit test fails
+        run: |
+          cd sidecar
+          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-chromium/src/chrome-locale.test.ts; then exit 1; fi
+      - name: The test in Chrome fails
+        if: ${{ !cancelled() }}
+        run: |
+          cd sidecar
+          if pnpm exec vitest run --project 'parity-chromium-*' --reporter=verbose -t 'F546'; then exit 1; fi
+
+  seen:
+    name: what a page sees
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: The fonts of the image
+        run: |
+          fonts="$(tr '\n' ' ' < deploy/docker/sidecar.Dockerfile | sed -E 's/.*fonts="(fonts-cantarell[^"]*)".*/\1/' | tr -d '\\')"
+          echo "${fonts}"
+          # shellcheck disable=SC2086
+          sudo apt-get update --quiet && sudo apt-get install --yes --quiet --no-install-recommends ${fonts}
+          locale -a
+          find / -name immodules.cache -path '*gtk*' 2>/dev/null | xargs --no-run-if-empty cat || true
+      - run: |
+          node tests/measure/probe.mjs
+          cd sidecar && pnpm run build
+      - name: Before, before again, after
+        run: |
+          mkdir -p out
+          cp "${WRAPPER}" out/after.sh
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          git show "${BEFORE}:${WRAPPER}" > out/before.sh
+          for arm in before again after; do
+            case "${arm}" in again) from=before ;; *) from="${arm}" ;; esac
+            cat "out/${from}.sh" > "${WRAPPER}"
+            (cd sidecar && KAGE_LOCALE_OUT="${GITHUB_WORKSPACE}/out/${arm}.json" pnpm exec vitest run --project parity-chromium-1 -t 'zz-locale')
+          done
+      - if: ${{ !cancelled() }}
+        run: |
+          node tests/measure/compare.mjs out/before.json out/again.json
+          node tests/measure/compare.mjs out/before.json out/after.json
+          node -e 'const a = JSON.parse(require("fs").readFileSync("out/after.json", "utf8")); for (const [l, v] of Object.entries(a)) console.log(l, JSON.stringify(v.field), v.heard.filter((x) => x.startsWith("keydown")).join(" | "), JSON.stringify(v.seen.messages))'
