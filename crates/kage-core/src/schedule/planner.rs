@@ -607,7 +607,7 @@ struct Booked {
 }
 
 /// A persona that could serve a request, and when.
-#[allow(clippy::struct_excessive_bools)] // Five independent facts.
+#[allow(clippy::struct_excessive_bools)] // Six independent facts.
 #[derive(Clone, Copy)]
 struct Possible<'a> {
     view: &'a PersonaView,
@@ -619,6 +619,9 @@ struct Possible<'a> {
     /// ends, and never earlier than this.
     after: Timestamp,
     awake: bool,
+    /// Whether it sleeps and this work would wake it: it could start now, and
+    /// not of its own.
+    woken: bool,
     /// Whether it is visiting the domain and nothing but its own pacing
     /// stands between it and its next page.
     visiting: bool,
@@ -690,7 +693,8 @@ fn earlier(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
 
 /// Sets aside every persona whose proxy failed a moment ago (F108) when
 /// another could start before the first suspicion ends: one cooling after
-/// a block or waiting for its hours is no such other, and the suspect
+/// a block or waiting for its hours, or one that only this request would wake
+/// (F539), is no such other, and the suspect
 /// stays. Returns who remains, and when the work should look again: the
 /// end of the suspicion of the ones set aside.
 fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option<Timestamp>) {
@@ -699,7 +703,7 @@ fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option
     };
     let other_first = possible
         .iter()
-        .any(|one| one.suspect_until.is_none() && one.after <= cleared);
+        .any(|one| one.suspect_until.is_none() && !one.woken && one.after <= cleared);
     if !other_first {
         return (possible, None);
     }
@@ -1758,6 +1762,7 @@ impl Planner {
                 at: (!in_use).then_some(at),
                 after: at,
                 awake,
+                woken: !awake && !sleeps_through,
                 visiting: !held_back
                     && cadence.is_some_and(|cadence| self.is_visiting(view.id, cadence, now)),
                 on_break: cadence.is_some_and(|cadence| cadence.on_break),
