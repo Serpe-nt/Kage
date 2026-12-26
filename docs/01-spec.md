@@ -2466,7 +2466,9 @@ of a stream and keep the profile and its id (the review of #115 did, with
 - Mouse: Bezier curves with overshoot and correction, variable velocity,
   micro-jitter, occasional idle wander; click after a short hover.
 - Scroll: wheel events in chunks with reading pauses proportional to visible
-  text density; sometimes scroll back up; reach `behavior.scroll_depth`, or
+  text density, of the text a person sees: what a box cuts off, as the lines
+  a list would have to be scrolled to, counts no more than what is outside
+  the window (F630); sometimes scroll back up; reach `behavior.scroll_depth`, or
   stop when `behavior.patience_ms` is used up, whichever comes first. The
   result says how far down the document the page was and which of the two
   ended it (`depth`, `patience`, or `page` for a page that does not go

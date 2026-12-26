@@ -19,7 +19,7 @@ const POINTS_OF_PAGE = 17;
 /** A document, or a box, with less than this to scroll stands still (CSS pixels). */
 const STILL_PX = 8;
 
-const SCROLLING = `
+const STYLES = `
   const top = document.documentElement;
   const styles = new Map();
   const styleOf = (node) => {
@@ -28,6 +28,11 @@ const SCROLLING = `
   };
   // What the body says of its overflow is the window's, where the document says nothing.
   const lends = styleOf(top).overflowX === 'visible' && styleOf(top).overflowY === 'visible';
+  const around = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host || null;
+`;
+
+const SCROLLING = `
+  ${STYLES}
   const hitAt = (x, y) => {
     let hit = document.elementFromPoint(x, y);
     for (let depth = 0; hit && hit.shadowRoot && depth < 16; depth += 1) {
@@ -48,7 +53,7 @@ const SCROLLING = `
       if (scrolls(node)) boxes.push(node);
       // What the window holds in its place scrolls with no box around it.
       if (styleOf(node).position === 'fixed') break;
-      node = node.assignedSlot || node.parentElement || node.getRootNode().host || null;
+      node = around(node);
     }
     return boxes;
   };
@@ -101,3 +106,69 @@ export function wheelReachesExpression(points: readonly Point[]): string {
   });
 })(${JSON.stringify(points.map(({ x, y }) => ({ x, y })))})`;
 }
+
+/**
+ * Words of the text a person sees in the window, of a few thousand text nodes
+ * at most. What a box around it cuts off (the lines of a list it would have to
+ * be scrolled to) is no more to read than what is outside the window (F630).
+ * Only reads.
+ */
+export const READ_WORDS = `(() => {
+  if (!document.body) return 0;
+  ${STYLES}
+  const rooms = new Map();
+  // Whose edges cut off what is in it. Those of an inline element, or of one with no box, do not.
+  const cuts = (node) => {
+    const { display, overflowX, overflowY } = styleOf(node);
+    if (node === top || (node === document.body && lends) || /^(inline|contents)$/.test(display)) return false;
+    return overflowX !== 'visible' || overflowY !== 'visible';
+  };
+  // What holds an element: one that is placed is held by the next placed one around it, or by the window.
+  const holderOf = (node) => {
+    const { position } = styleOf(node);
+    if (position === 'fixed') return null;
+    let holder = around(node);
+    while (position === 'absolute' && holder && styleOf(holder).position === 'static') holder = around(holder);
+    return holder;
+  };
+  // The part of the window in which what is in an element shows.
+  const roomOf = (node) => {
+    const way = [];
+    for (; node && !rooms.has(node); node = holderOf(node)) way.push(node);
+    let room = node ? rooms.get(node) : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    for (const inner of way.reverse()) {
+      if (cuts(inner)) {
+        const box = inner.getBoundingClientRect();
+        room = {
+          left: Math.max(room.left, box.left),
+          top: Math.max(room.top, box.top),
+          right: Math.min(room.right, box.right),
+          bottom: Math.min(room.bottom, box.bottom),
+        };
+      }
+      rooms.set(inner, room);
+    }
+    return room;
+  };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let words = 0;
+  while (walker.nextNode() && seen < 4000) {
+    seen += 1;
+    const node = walker.currentNode;
+    const text = node.nodeValue.trim();
+    const parent = node.parentElement;
+    if (text.length < 2 || !parent) continue;
+    const rect = parent.getBoundingClientRect();
+    if (rect.height === 0 || rect.width === 0) continue;
+    if (rect.bottom <= 0 || rect.top >= innerHeight) continue;
+    const room = roomOf(node.assignedSlot || parent);
+    if (Math.min(rect.right, room.right) <= Math.max(rect.left, room.left)) continue;
+    const shown = Math.min(rect.bottom, room.bottom) - Math.max(rect.top, room.top);
+    if (shown <= 0) continue;
+    // Text that is in the box itself goes on below its edge.
+    const height = cuts(parent) ? Math.max(rect.height, parent.scrollHeight) : rect.height;
+    words += (text.split(/\\s+/).length * shown) / height;
+  }
+  return Math.round(words);
+})()`;
