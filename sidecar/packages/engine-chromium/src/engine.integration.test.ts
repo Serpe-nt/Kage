@@ -902,6 +902,25 @@ describe('how Chrome is started (ADR 0014)', () => {
 });
 
 describe('the browser stays inside its limits', () => {
+  /** A click on the button that asks, and one on another element while the question is open. */
+  const overPage = (name: string, selector: string) =>
+    withContext(`asks-${name}`, async (context) => {
+      const events: FlowEvent[] = [];
+      const actions: FlowRequest['actions'] = [
+        { action: 'goto', url: secure(`/input/asks?with=${name}`) },
+        { action: 'click', selector: '#ask' },
+        { action: 'wait_for', ms: 1500 },
+        { action: 'click', selector, timeout_ms: 15_000 },
+      ];
+      const request = { capture: { ...NO_CAPTURE, dom: true }, timeout_ms: 60_000, actions };
+      await context.flow(request, env, (event) => events.push(event));
+      const last = events.at(-1);
+      return {
+        step: events.filter((event) => event.type === 'step').at(-1),
+        html: last?.type === 'final' ? (last.result.dom_html ?? '') : '',
+      };
+    });
+
   it('is the Chrome the image is built with', async () => {
     // One pin for the image, for CI and for a developer's machine: the two
     // ARG lines of the Dockerfile, which scripts/setup-chrome.sh reads too.
@@ -1357,6 +1376,30 @@ describe('the browser stays inside its limits', () => {
     },
     90_000,
   );
+
+  it.each<[string, string, string, string]>([
+    ['whether the site may send messages (F636)', 'messages', '#menu', 'default'],
+    ['for a passkey (F637)', 'passkey', '#basket', 'NotAllowedError'],
+  ])(
+    'closes what Chrome asks over the page, %s, before a click that it would take',
+    async (_what, name, selector, answer) => {
+      const { step, html } = await overPage(name, selector);
+      expect(step).toMatchObject({ ok: true });
+      expect(/ data-answer="([^"]*)"/.exec(html)?.[1]).toBe(answer);
+      // The page hears the key come up alone: it closed the question as it went down.
+      expect(/ data-heard="([^"]*)"/.exec(html)?.[1]).toBe(
+        `click:ask keyup:Escape click:${selector.slice(1)} `,
+      );
+    },
+    90_000,
+  );
+
+  it('presses no key where a dialog of the page lies over the element (F636)', async () => {
+    const { step, html } = await overPage('dialog', '#menu');
+    expect(step).toMatchObject({ ok: false, error: '#menu is covered by <dialog#own>' });
+    expect(html).toMatch(/<dialog id="own" open=""/);
+    expect(/ data-heard="([^"]*)"/.exec(html)?.[1]).toBe('click:ask ');
+  }, 90_000);
 
   it('asks for no pages to be restored over the page after a Chrome that did not end by itself (F580)', async () => {
     const heard = () =>

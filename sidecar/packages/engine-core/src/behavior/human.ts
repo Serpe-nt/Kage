@@ -58,12 +58,18 @@ function heldBefore(actions: readonly KeyAction[], place: number): string[] {
 /** What a hand goes to an element for: to rest on it, to press it, or to press where a text goes in. */
 type Purpose = 'point' | 'press' | 'type';
 
+/** Whether the pointer is where a hand that goes to an element for that wants it. */
+function cameTo(look: ElementLook, to: Purpose): boolean {
+  return look.on || (to === 'point' && look.through);
+}
+
 /** The behavior engine could not do what was asked of it on this page. */
 export class BehaviorError extends Error {
   override readonly name = 'BehaviorError';
 
   constructor(
     readonly reason:
+      | 'browser_over'
       | 'element_covered'
       | 'element_disabled'
       | 'element_not_found'
@@ -153,6 +159,12 @@ export interface Cover {
   elsewhere?(): Promise<boolean>;
   /** Whether a tab that nobody would tell of may have come in front again: a page that hears not all of its keys may be behind it (F531). */
   mayBe?(): boolean;
+  /**
+   * Whether something of the browser's own that nothing tells of may lie
+   * over the page now, a question or a window: the page does not feel the
+   * pointer there, and `Escape` closes it (F636, F637).
+   */
+  untold?(): boolean;
   /** Whether `Shift+Tab` gives the page the keys again that a `Tab` took; absent: it does. */
   readonly tabReturns?: boolean;
 }
@@ -200,6 +212,16 @@ const KEYS_LOOK_MS = 25;
 
 /** How often in a row the browser's window to choose a file in is closed before the hand gives up. */
 const WINDOW_CLOSINGS = 3;
+
+/** How long a page may take to say that it feels the pointer that came, and the rest between two looks. */
+const FELT_MS = 1000;
+const FELT_LOOK_MS = 50;
+
+/** How much the hold of the key that closes something of the browser's own varies, in ms, as in {@link closeByHand}. */
+const ESCAPE_HOLD_DEVIATION = 14;
+
+/** How often the hand closes what lies over the page unseen, for one element, before it gives up. */
+const UNSEEN_CLOSINGS = 2;
 
 /** How often in a row the page has to be without the focus for another window to have it, and the rest between. */
 const ELSEWHERE_LOOKS = 4;
@@ -817,8 +839,14 @@ export class Human {
    * where the wheel does that, and waited for otherwise: once the pointer
    * is there, as many a page shows a button only then. A hand that only
    * points at it is there also where its own card draws over it (F669).
+   *
+   * Where the page does not feel the pointer come, something of the
+   * browser's own lies over it, which no page can tell of, and which would
+   * take the press: it is closed first ({@link Human.closeUnseen}).
+   *
+   * @param unfelt how often the hand came to the element so far and the page did not feel it.
    */
-  private async reach(selector: string, until: number, to: Purpose): Promise<void> {
+  private async reach(selector: string, until: number, to: Purpose, unfelt = 0): Promise<void> {
     let turned = 0;
     for (let there = false; ;) {
       const { box, metrics, look } = await this.reveal(selector, until);
@@ -836,16 +864,20 @@ export class Human {
         const part = to === 'type' ? (look?.first ?? null) : null;
         const point = part === null ? this.aimAt(box, takes) : planClickPoint(part, this.stream);
         await this.pointAt(point, part ?? box, metrics);
-        last = await this.under(selector);
-        if (last?.on === true) {
-          return;
-        }
+        last = await this.feeling(selector, to);
       } else if (to === 'point') {
         // What the card draws over it may still have been on its way.
-        last = await this.under(selector);
+        last = await this.feeling(selector, to);
       }
-      if (to === 'point' && last?.through === true) {
-        return;
+      if (last !== null && cameTo(last, to)) {
+        if (last.felt || (await this.elsewhere())) {
+          return;
+        }
+        const { keys } = last;
+        return this.aside(this.parts.cover?.random() ?? this.stream, async () => {
+          const next = await this.closeUnseen(selector, until, keys, unfelt);
+          await this.reach(selector, until, to, next);
+        });
       }
       await this.waited(until, () => {
         if (last?.shown == null || (!last.visible && !last.takes.includes(true))) {
@@ -856,6 +888,87 @@ export class Human {
           : new BehaviorError('element_covered', `${selector} is covered by <${last.cover}>`);
       });
     }
+  }
+
+  /**
+   * The element under the pointer that came to it, once the page feels it:
+   * a page hears of a move with the next frame it draws. Where nothing
+   * unseen can lie over the page, it is taken to feel it.
+   */
+  private async feeling(selector: string, to: Purpose): Promise<ElementLook | null> {
+    const { cover } = this.parts;
+    const by = this.clock.now() + FELT_MS;
+    for (;;) {
+      const look = await this.under(selector);
+      if (look === null || !cameTo(look, to) || look.felt) {
+        return look;
+      }
+      if (cover?.untold?.() !== true) {
+        return { ...look, felt: true };
+      }
+      if (this.clock.now() >= by) {
+        return look;
+      }
+      await this.clock.sleep(FELT_LOOK_MS);
+    }
+  }
+
+  /** Whether another tab or window is in front of the page, or has the keys. */
+  private async elsewhere(): Promise<boolean> {
+    return this.covered() || (await this.parts.cover?.elsewhere?.()) === true;
+  }
+
+  /**
+   * Closes what lies over the page and nothing tells of: a question of the
+   * browser's own, as whether a site may send messages (F636), or a window,
+   * as the one for a passkey (F637). A person looks at it, and closes it
+   * with `Escape`. The first time the hand only looks and goes to the
+   * element again, as a move can be lost: the key is not for the page.
+   *
+   * @param keys how many keys the page was given before, as {@link ElementLook.keys} has it.
+   * @param unfelt how often the page did not feel the hand before this time.
+   * @returns how often that is now. Where the page itself was given the
+   *   key, or a frame in it may have been, what lies there does not go by
+   *   it, and no other is pressed.
+   */
+  private async closeUnseen(
+    selector: string,
+    until: number,
+    keys: number | null,
+    unfelt: number,
+  ): Promise<number> {
+    const { device, profile, tempo = DEFAULT_TEMPO } = this.parts;
+    const late = until !== AT_ONCE && this.clock.now() >= until;
+    if (late || unfelt > UNSEEN_CLOSINGS) {
+      throw new BehaviorError(
+        'browser_over',
+        `a window or a question of the browser's own lies over ${selector}`,
+      );
+    }
+    if (unfelt === 0) {
+      await this.clock.sleep(drawEmptyTabLook(tempo, this.stream));
+      return 1;
+    }
+    try {
+      await device.keyDown('Escape', this.covered);
+    } catch (thrown) {
+      // Something else came in front as the key went down.
+      if (!(thrown instanceof InputCovered)) {
+        throw thrown;
+      }
+      await this.uncovered();
+      return unfelt;
+    }
+    await this.clock.sleep(
+      Math.max(35, this.stream.normal(profile.typing.hold, ESCAPE_HOLD_DEVIATION)),
+    );
+    await device.keyUp('Escape');
+    await device.flush();
+    this.lastInput = null;
+    this.backOnPage(this.stream);
+    const now = await this.under(selector);
+    const heard = now !== null && (keys === null || now.keys === null || now.keys > keys);
+    return heard ? UNSEEN_CLOSINGS + 1 : unfelt + 1;
   }
 
   /** Where on what shows of an element the hand goes: to a part that takes a press, where any does. */

@@ -2984,6 +2984,26 @@ disabled`. Before, a step could say `ok` though its element had not been
 pressed, and an element without a box failed the step within a third of a
 second.
 
+Chrome puts questions and windows of its own over a page that nothing tells
+of, and that take the pointer there: whether a site may send messages or know
+the place (F636), the window for a passkey (F637). So once the hand of a flow
+came to its element in Chrome, for a `click`, a `hover`, a `type` or a
+`select`, the look before the button goes down also asks whether the page
+knows the pointer to be there. Where it does not for a second, the hand rests
+for a short look and goes to the element once more, and where the page still
+does not feel it, presses `Escape`, as a person does who wants none of it. The
+site reads that nobody chose: `default` for messages, an error for the place
+and the passkey. After the third time Chrome itself answers for the site with
+`denied`. The hand presses it twice at most, and no second time where the page
+heard it, as it does under "Save card?", which has not got the keys, or where
+a frame in the page has them; then the step fails with `a window or a question
+of the browser's own lies over #go`. No key is pressed where another element
+of the page lies over the one of the step, or where another tab has the keys.
+A second click on the same element does not notice it, as the page goes on
+believing in the pointer that was there. A lone `press`, a `scroll`, a step
+with `human: false` and a visit do not look for it, and the question whether
+to open an app stays unanswered (F413).
+
 A `type` looks where the keys go once it clicked (F529): to the element, to
 something inside it, to the editor it is a line of (F672), or to the field the
 page brought for the click. Where that takes no text (a field that is only to

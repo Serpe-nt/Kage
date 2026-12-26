@@ -56,6 +56,15 @@ export interface ElementLook {
    * presses nothing there points at the element all the same (F669).
    */
   readonly through: boolean;
+  /**
+   * Whether the page knows of the pointer at that point: over the element,
+   * or over what lies there. It does not where something of the browser's
+   * own lies over the page and takes the pointer (F636, F637). What the
+   * pointer was over when that came, the page goes on believing.
+   */
+  readonly felt: boolean;
+  /** How many keys the page was given so far; `null` where they go to a frame in it, which counts for itself. */
+  readonly keys: number | null;
 }
 
 /** Into how many rows, and columns, the part of an element that shows is looked at. */
@@ -204,7 +213,10 @@ export function lookExpression(selector: string, at: Point | null): string {
   const link = element.closest('a[href], summary');
   const labelled = link && control?.contains(link) ? null : control?.control;
   const disabled = [element, control, labelled].some((node) => node?.matches(':disabled') === true);
-  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, first: null, inward: null, beside: null, takes: [], cover: null, outward: null, on: false, through: false };
+  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, first: null, inward: null, beside: null, takes: [], cover: null, outward: null, on: false, through: false, felt: false, keys: null };
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  if (!/^(iframe|frame|object|embed)$/.test(focused?.localName)) look.keys = performance.eventCounts?.get('keydown') ?? 0;
   if (rects.length === 0) return look;
   const shownOf = (rect) => cut(clips.reduce(cut, rect), view);
   const size = (rect) => Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
@@ -364,6 +376,7 @@ export function lookExpression(selector: string, at: Point | null): string {
     const inside = rects.some((each) => holds(each, at.x, at.y, 1));
     look.on = isFor(hit, at.x, at.y) && (within(element, hit) || inside);
     look.through = !look.on && inside && seenThrough(hit);
+    look.felt = [element, hit].some((node) => node?.matches(':hover') === true);
   }
   if (!covering) return look;
   const common = commonOf(covering);

@@ -74,9 +74,10 @@ another language than the persona's (`translate.enabled`, F585), "Save
 password?" after a form with one was sent (`credentials_enable_service`) and
 the bubble of a finished download (`download_bubble.partial_view_enabled`,
 both F635). No page can read any of them. "Save card?" is left to Chrome:
-after a form with a card number was sent, a step at the page's top right can
-lose its click under it and still say `ok`. Chrome still tells a page's language, and `Translator` and
-`LanguageDetector` answer a page as before.
+after a form with a card number was sent, a step at the page's top right fails
+under it with "a window or a question of the browser's own lies over" its
+element. `Escape` does not close it: the page is given the key (F636). Chrome still tells a page's
+language, and `Translator` and `LanguageDetector` answer a page as before.
 
 `PaintHolding` keeps the page before on the screen until a new document has
 painted something, for half a second at most, and any Chrome drops the moves,
@@ -103,6 +104,11 @@ Whose a preview is Chrome says by its title alone, which `Target.getTargets`
 has some 100 ms after it opened: one of two tabs with the same title is left
 open, and a step fails with "its renderer is stuck". The next request runs in a
 tab of its own and is not touched by it.
+
+A question of Chrome's over the page, as whether a site may send messages, and
+its window for a passkey are no target and no window of the display's. A flow
+notices one by the page not feeling the pointer that came to a step's element,
+and closes it with Escape (F636, F637, spec §10.5).
 
 What the HTTPS upgrade looks like in a result: an `http` address of a
 public host is asked on 443 first. A site with https gives the page over
