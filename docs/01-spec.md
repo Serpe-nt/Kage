@@ -2019,7 +2019,9 @@ of any other status that ends without it is the page as far as it came
 (F621). And of a `2xx` with a length of which not one byte came Firefox drops
 the head as well: such a load is `navigation_failed` too, and never the
 proxy's failure, but with `status: null` and no headers, where Chrome's names
-both (F646). An answer that says
+both (F646). Of an error answer with a length of which not one byte came Chrome
+says what it says of an empty one, and it is taken for one there (below; F658).
+An answer that says
 neither how long it is nor comes in chunks ends with its connection: what
 came is the page. Two answers are not told apart from whole ones: over HTTP/2
 Chrome gives a page short of its length as `ok`, and in either engine so is a
@@ -2136,7 +2138,10 @@ headers kept; its `status` is the one the browser saw: where Firefox's
 error page names that very document, and where Chrome's debugger heard
 the error answer of the main frame's latest document request at the
 address the tab was sent to (F204),
-else `null`. A flow's `goto` fails its step there the same way. So does
+else `null`. That holds however the answer says that it is empty: by
+`Content-Length: 0` (Firefox calls such a request failed, and the page did not
+break off all the same: F658), in chunks with only the last one, or by neither.
+A flow's `goto` fails its step there the same way. So does
 a load whose page sent the tab on before its `load` (a script, a form
 that submits itself) to an address where nothing answered, as Kage's
 forwarder closes a plain request it refuses: Firefox shows its own page

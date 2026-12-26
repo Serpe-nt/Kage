@@ -67,6 +67,7 @@ describe('a page whose answer ended before it was whole (F516)', () => {
     ['short of its length', {}],
     ['right after its head', { transferSize: 200, encodedBodySize: 0 }],
     ['an error page', { status: 503 }],
+    ['an error page right after its head', { status: 404, transferSize: 200, encodedBodySize: 0 }],
     ['packed, as sent', { headers: { 'content-length': '1001', 'content-encoding': 'br' } }],
     // As measured on Camoufox 156, straight and through a tunnel.
     ...[0, 39].flatMap((opened): [string, Case][] => [
