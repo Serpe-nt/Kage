@@ -10,7 +10,7 @@ import type {
 } from '@kage/contract';
 
 import { TAB_LEFT, childGrant, movesFocus, withInputGrant, type Human } from '../behavior/index.js';
-import type { KeysPlace } from './field.js';
+import type { Holds, KeysPlace } from './field.js';
 import type { SelectState } from './select.js';
 import type { EngineLog } from '../engine.js';
 
@@ -126,8 +126,10 @@ export interface FlowHost {
   keysPlace(selector: string): Promise<KeysPlace>;
   /** Whether this persona selects a paragraph with the mouse, not with `Ctrl+A` (F529). */
   readonly selectsByMouse?: boolean;
+  /** What the field holds that a click on the element is for. */
+  holds(selector: string): Promise<Holds>;
   /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
-  allSelected(): Promise<boolean>;
+  allSelected(mouse: boolean): Promise<boolean>;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
   dateTaken(text: string): Promise<boolean>;
   /** Whether a window of a field's own takes the keys and lies over the page: Chrome's for a colour (F544). */
@@ -263,6 +265,9 @@ const KEYS_LOOK_MS = 100;
 
 /** How long the page has after a click to give the field its caret, in ms (F529). */
 const CARET_LIMIT_MS = 2_000;
+
+/** How long the page is given to have a text selected after three quick clicks, in ms. */
+const ROW_LIMIT_MS = 500;
 
 /**
  * Ends work that outlives its budget. The grace lets a step report its
@@ -438,8 +443,11 @@ async function typeByHand(
       throw new FlowStepError('the budget of the step ran out before typing began');
     }
   };
+  // Three clicks in place of the one, where they select all of it.
+  const old = host.selectsByMouse === true ? await host.holds(selector) : null;
+  const thrice = old === 'line' || old === 'paragraph';
   await host.noteKeys();
-  await human.click(selector, until, true);
+  await human.click(selector, until, true, thrice);
   // The click may have opened a tab, which the browser shows in
   // front: the keys are for the flow's page (F184).
   await host.keepFront();
@@ -457,10 +465,10 @@ async function typeByHand(
       `${selector} takes no text${place.at === '' ? '' : `: <${place.at}> has the keys`}`,
     );
   }
-  if (place.filled) {
-    await selectOld(host, human, selector, place.pointed, stopIfOver);
+  if (place.holds !== null) {
+    await selectOld(host, human, selector, place, thrice, stopIfOver);
   }
-  if (place.filled && text === '') {
+  if (place.holds !== null && text === '') {
     await human.press('Backspace');
   } else {
     await human.type(text, { typos: host.typos, signal });
@@ -476,19 +484,21 @@ async function typeByHand(
  * Selects what is in the field that has the keys, for the next key to take
  * its place.
  *
+ * @param thrice whether the hand clicked three times into the field already.
  * @throws {FlowStepError} where the page does not let it be selected: a text would go in beside the old one.
  */
 async function selectOld(
   host: FlowHost,
   human: Human,
   selector: string,
-  pointed: boolean,
+  { holds, pointed }: KeysPlace,
+  thrice: boolean,
   stopIfOver: () => void,
 ): Promise<void> {
-  const selected = async (): Promise<boolean> => {
-    const by = performance.now() + CARET_LIMIT_MS;
+  const selected = async (mouse: boolean): Promise<boolean> => {
+    const by = performance.now() + (mouse ? ROW_LIMIT_MS : CARET_LIMIT_MS);
     for (;;) {
-      const all = await host.allSelected();
+      const all = await host.allSelected(mouse);
       stopIfOver();
       if (all || performance.now() >= by) {
         return all;
@@ -496,19 +506,26 @@ async function selectOld(
       await sleep(KEYS_LOOK_MS);
     }
   };
-  if (host.selectsByMouse === true && pointed) {
+  const refused = () =>
+    new FlowStepError(`the page does not let the text that is in ${selector} already be selected`);
+  if (host.selectsByMouse === true && pointed && holds !== 'lines') {
+    if (thrice && (await selected(true))) {
+      return;
+    }
+    // Once more, where the page moved the caret; the first time where nobody knew of the text before.
     await human.clickThrice();
     // A click may open a tab here as well.
     await host.keepFront();
-    if (await selected()) {
+    if (await selected(true)) {
       return;
+    }
+    if (holds === 'line') {
+      throw refused();
     }
   }
   await human.chord(['Control'], 'a');
-  if (!(await selected())) {
-    throw new FlowStepError(
-      `the page does not let the text that is in ${selector} already be selected`,
-    );
+  if (!(await selected(false))) {
+    throw refused();
   }
 }
 

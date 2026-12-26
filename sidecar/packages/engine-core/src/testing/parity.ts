@@ -6061,20 +6061,24 @@ export function defineParitySuite(subject: ParitySubject): void {
             screen: SCREEN,
           });
           const document = generated.fingerprint as FingerprintDocument;
-          for (const [name, downs, presses] of [
-            ['filled', 'n e w', '1 1 2 3'],
-            ['mail', 'n e w', '1 1 2 3'],
+          const refused = 'the page does not let the text that is in #f already be selected';
+          for (const [name, downs, presses, error] of [
+            ['filled', 'n e w', '1 2 3', null],
+            ['mail', 'n e w', '1 2 3', null],
+            ['note', 'n e w', '1 2 3', null],
+            ['editor', 'n e w', '1 2 3', null],
             // More than one paragraph.
-            ['lines', 'Control a n e w', '1'],
-            ['plain', 'n e w', '1'],
+            ['lines', 'Control a n e w', '1', null],
+            ['plain', 'n e w', '1', null],
+            ['caret', '', '1 2 3 1 2 3', refused],
           ] as const) {
             const did = await fill(name, [type('new')], undefined, document);
             const heard = (id: string) =>
               new RegExp(`<pre id="${id}">([^<]*)<`).exec(did.html)?.[1]?.trim();
             expect([name, did.errors, did.has, heard('downs'), heard('presses')]).toEqual([
               name,
-              [null],
-              'new|',
+              [error],
+              error === null ? 'new|' : 'old text|',
               downs,
               presses,
             ]);

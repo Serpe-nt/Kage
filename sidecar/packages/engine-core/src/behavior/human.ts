@@ -110,7 +110,7 @@ export interface BehaviorCounts {
 const APART_MS = [650, 950] as const;
 
 /** Between one of three quick clicks coming up and the next going down, in ms. */
-const QUICK_MS = [60, 120] as const;
+const QUICK_MS = [50, 140] as const;
 
 /** What a {@link Human} is made of. */
 export interface HumanParts {
@@ -879,9 +879,10 @@ export class Human {
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
    * @param first whether the hand is to type there: it clicks {@link ElementLook.first} where there is one (F529, F544).
+   * @param thrice whether it clicks three times in a row, which selects a paragraph.
    * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
    */
-  async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
+  async click(selector: string, until = AT_ONCE, first = false, thrice = false): Promise<void> {
     for (;;) {
       await this.shows(selector, until);
       await this.hover(selector, until, first);
@@ -891,6 +892,9 @@ export class Human {
           return look?.on === true && !look.disabled;
         });
         if (pressed) {
+          if (thrice) {
+            await this.twiceMore();
+          }
           return;
         }
       } catch (thrown) {
@@ -908,13 +912,29 @@ export class Human {
    */
   async clickThrice(): Promise<void> {
     const rest = this.stream.uniform(APART_MS[0], APART_MS[1]);
-    const gaps = [0, 1].map(() => this.stream.uniform(QUICK_MS[0], QUICK_MS[1]));
     const since = this.lastInput?.kind === 'pointer' ? this.clock.now() - this.lastInput.at : rest;
     await this.clock.sleep(Math.max(0, rest - since));
     await this.pressButton();
+    await this.twiceMore();
+  }
+
+  /** The second and the third of three quick clicks, in the persona's own time: its button comes up about as long as it stays down. */
+  private async twiceMore(): Promise<void> {
+    const { mean, deviation } = this.parts.profile.buttonHold;
+    const gaps = [0, 1].map(() =>
+      Math.min(QUICK_MS[1], Math.max(QUICK_MS[0], this.stream.normal(mean, deviation))),
+    );
     for (const gap of gaps) {
       await this.clock.sleep(gap);
-      await this.pressButton();
+      try {
+        await this.pressButton();
+      } catch (thrown) {
+        // The click before opened something: the row ends there, and that click is not made again.
+        if (thrown instanceof InputCovered) {
+          return;
+        }
+        throw thrown;
+      }
     }
   }
 

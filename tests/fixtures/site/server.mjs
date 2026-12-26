@@ -641,6 +641,9 @@ const FIELD_PAGES = {
   filled: '<input id="f" value="old text">',
   mail: '<input id="f" type="email" value="old@example.org">',
   lines: '<textarea id="f" rows="3">old text\nin two lines</textarea>',
+  note: '<textarea id="f" rows="3">old text</textarea>',
+  // One whose page puts the caret at the start of what was clicked.
+  caret: '<input id="f" value="old text" onclick="f.setSelectionRange(0, 0)">',
   editor: '<div id="f" contenteditable="true" style="width:300px;min-height:40px">old text</div>',
   emptyarea: '<textarea id="f" rows="3"></textarea>',
   // One whose page keeps Ctrl+A for itself.

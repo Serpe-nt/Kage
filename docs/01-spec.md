@@ -2764,8 +2764,9 @@ takes no text` and has typed nothing. Where the element is only the frame
 of a field, the hand clicks the field in it. What the field holds is
 replaced, with `human: false` as well: once it has the keys the hand selects
 the old text and types, or presses `Backspace` for an empty `text`. It
-selects with Ctrl+A; a persona that claims macOS clicks three times where the
-text is one paragraph. An empty field
+selects with Ctrl+A. A persona that claims macOS clicks three times in place
+of the one click where the text is a single line or paragraph, and once more
+where that did not select it. An empty field
 gets the text alone. Where the page does not let the old text be selected
 the step fails and has typed nothing. In an editor (`contenteditable`) the
 keys take what the page selects. Of a date's or a time's field the hand clicks the first part,

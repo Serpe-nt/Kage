@@ -136,10 +136,12 @@ import {
 } from './flow/input-reached.js';
 import {
   NOTE_FOCUS,
-  READ_ALL_SELECTED,
   READ_PICKER,
+  allSelectedExpression,
   dateTakenExpression,
+  holdsExpression,
   keysPlaceExpression,
+  type Holds,
   type KeysPlace,
 } from './flow/field.js';
 import {
@@ -7735,7 +7737,8 @@ export class PageSession {
       },
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
       selectsByMouse: this.parts.driver.selectsByMouse === true,
-      allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
+      holds: (selector) => this.handRead<Holds>(holdsExpression(selector)),
+      allSelected: (mouse) => this.handRead<boolean>(allSelectedExpression(mouse)),
       dateTaken: async (text) => {
         if (this.sending !== null) {
           return true;

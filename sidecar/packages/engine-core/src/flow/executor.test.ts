@@ -40,8 +40,10 @@ import {
   dateTakenExpression,
   keysPlaceExpression,
   NOTE_FOCUS,
-  READ_ALL_SELECTED,
   READ_PICKER,
+  allSelectedExpression,
+  holdsExpression,
+  type Holds,
   type KeysPlace,
 } from './field.js';
 import { choiceExpression, selectExpression, type SelectState } from './select.js';
@@ -98,6 +100,8 @@ function rig(
     dateTaken?: boolean;
     /** Whether the page lets the text in a field be selected; it does unless said. */
     selects?: boolean;
+    /** What the field holds before the click. */
+    held?: Holds;
     /** How many looks find a window of a field's own open. */
     pickers?: number;
     /** That the browser ended meanwhile. */
@@ -124,7 +128,8 @@ function rig(
       selector === options.unshown
         ? Promise.reject(new Error(`${selector} is in the page but not shown`))
         : Promise.resolve(),
-    click: (selector: string) => note('human.click')(selector),
+    click: (selector: string, _until?: number, _first?: boolean, thrice?: boolean) =>
+      note(thrice === true ? 'human.click thrice' : 'human.click')(selector),
     hover: (selector: string) => note('human.hover')(selector),
     type: note('human.type'),
     press: note('human.press'),
@@ -191,11 +196,12 @@ function rig(
           takes: true,
           at: 'input',
           dated: options.dateTaken !== undefined,
-          filled: false,
+          holds: null,
           pointed: false,
         },
       );
     },
+    holds: () => Promise.resolve(options.held ?? null),
     allSelected: () => Promise.resolve(options.selects ?? true),
     dateTaken: () => Promise.resolve(options.dateTaken ?? true),
     pickerOpen: () => {
@@ -251,7 +257,8 @@ describe('what the hand asks a page', () => {
       keysPlaceExpression('#a'),
       dateTakenExpression('0909'),
       NOTE_FOCUS,
-      READ_ALL_SELECTED,
+      holdsExpression('#a'),
+      allSelectedExpression(true),
       READ_PICKER,
     ]) {
       expect(() => new Script(script), script.slice(0, 200)).not.toThrow();
@@ -1295,7 +1302,7 @@ describe('a flow that asks before it acts (F388)', () => {
       ['', '#a takes no text'],
     ] as const) {
       const locked = rig({
-        places: [{ takes: false, at, dated: false, filled: false, pointed: false }],
+        places: [{ takes: false, at, dated: false, holds: null, pointed: false }],
       });
       const { ok, calls, error } = await asked([step], yes, locked);
       expect([ok, error]).toEqual([false, why]);
@@ -1306,7 +1313,7 @@ describe('a flow that asks before it acts (F388)', () => {
       takes,
       at: 'input#a',
       dated: false,
-      filled: false,
+      holds: null,
       pointed: false,
     }));
     const { ok, calls } = await asked([step], yes, rig({ places }));
@@ -1315,43 +1322,44 @@ describe('a flow that asks before it acts (F388)', () => {
   });
 
   it('types over what a field holds, and beside nothing (F529)', async () => {
-    const keysOf = async (text: string, filled: boolean, selects = true, mouse?: boolean) => {
-      const places = [
-        { takes: true, at: 'input#a', dated: false, filled, pointed: mouse === true },
-      ];
+    const keysOf = async (
+      text: string,
+      holds: Holds,
+      more: { selects?: boolean; held?: Holds; mouse?: boolean; pointed?: boolean } = {},
+    ) => {
+      const { mouse = false, pointed = true, ...said } = more;
+      const places = [{ takes: true, at: 'input#a', dated: false, holds, pointed }];
       const step = { action: 'type', selector: '#a', text } as const;
-      const rigged = rig({ places, selects });
-      const host = { ...rigged.host, selectsByMouse: mouse !== undefined };
+      const rigged = rig({ places, held: holds, ...said });
+      const host = { ...rigged.host, selectsByMouse: mouse };
       const { calls, error } = await asked([step], yes, { ...rigged, host });
-      return [error, ...calls.filter((call) => /^human\.(clickT|chord|press|type)/.test(call))];
+      return [error, ...calls.filter((call) => call.startsWith('human.'))];
     };
-    expect(await keysOf('x', true)).toEqual([null, 'human.chord Control a', 'human.type x']);
-    expect(await keysOf('', true)).toEqual([
+    const refused = 'the page does not let the text that is in #a already be selected';
+    const [once, thrice, again] = ['human.click #a', 'human.click thrice #a', 'human.clickThrice'];
+    const [all, types] = ['human.chord Control a', 'human.type x'];
+    expect(await keysOf('x', 'line')).toEqual([null, once, all, types]);
+    expect(await keysOf('', 'lines')).toEqual([null, once, all, 'human.press Backspace']);
+    expect(await keysOf('x', null)).toEqual([null, once, types]);
+    expect(await keysOf('x', 'line', { selects: false })).toEqual([refused, once, all]);
+    // With the mouse, in place of the click: once more where the page moved the caret.
+    const mouse = true;
+    for (const holds of ['line', 'paragraph'] as const) {
+      expect(await keysOf('x', holds, { mouse })).toEqual([null, thrice, types]);
+      expect(await keysOf('', holds, { mouse })).toEqual([null, thrice, 'human.press Backspace']);
+    }
+    expect(await keysOf('x', 'line', { mouse, selects: false })).toEqual([refused, thrice, again]);
+    // A text that came with the click.
+    expect(await keysOf('x', 'line', { mouse, held: null })).toEqual([null, once, again, types]);
+    // Three clicks do not select these.
+    expect(await keysOf('x', 'lines', { mouse })).toEqual([null, once, all, types]);
+    expect(await keysOf('x', 'line', { mouse, held: null, pointed: false })).toEqual([
       null,
-      'human.chord Control a',
-      'human.press Backspace',
+      once,
+      all,
+      types,
     ]);
-    expect(await keysOf('x', false)).toEqual([null, 'human.type x']);
-    // With the mouse where three clicks can do it, and with the keys where they did not.
-    expect(await keysOf('x', true, true, true)).toEqual([
-      null,
-      'human.clickThrice',
-      'human.type x',
-    ]);
-    expect(await keysOf('x', true, true, false)).toEqual([
-      null,
-      'human.chord Control a',
-      'human.type x',
-    ]);
-    expect(await keysOf('x', true, false, true)).toEqual([
-      'the page does not let the text that is in #a already be selected',
-      'human.clickThrice',
-      'human.chord Control a',
-    ]);
-    expect(await keysOf('x', true, false)).toEqual([
-      'the page does not let the text that is in #a already be selected',
-      'human.chord Control a',
-    ]);
+    expect(await keysOf('x', null, { mouse })).toEqual([null, once, types]);
   }, 20_000);
 
   it('fails a date the field did not take (F544)', async () => {
