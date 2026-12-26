@@ -1,0 +1,44 @@
+name: measure
+
+# Never merged. The limit on attaching to a tab (F565) on the runner: the
+# checks, the tests with it, and the unit test without it.
+
+on:
+  push:
+    branches: [claude/measure-attach-limit]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-attach-limit
+  cancel-in-progress: true
+
+jobs:
+  limit:
+    name: the limit on attaching
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rm .github/workflows/measure.yaml
+      - uses: ./.github/actions/setup-node
+      - run: just lint-node
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - uses: ./.github/actions/setup-browsers
+      - run: cd sidecar && pnpm exec vitest run --project rest --reporter=verbose packages/engine-chromium/src/sent-bodies.test.ts
+      - run: cd sidecar && pnpm exec vitest run --project 'parity-chromium-*' --reporter=verbose -t 'F565'
+      - name: Without it the unit test fails
+        run: |
+          python3 - <<'PY'
+          path = 'sidecar/packages/engine-chromium/src/sent-bodies.ts'
+          text = open(path, encoding='utf-8').read()
+          raced = 'await Promise.race([attached, late])'
+          assert text.count(raced) == 1
+          open(path, 'w', encoding='utf-8').write(text.replace(raced, 'await attached'))
+          PY
+          cd sidecar
+          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-chromium/src/sent-bodies.test.ts -t 'in time'; then exit 1; fi
