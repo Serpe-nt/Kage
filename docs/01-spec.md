@@ -5824,7 +5824,12 @@ made it may make the next one (F631); a fetch whose caller
 still waited ends with it. `jobs.wind_down: 0s` waits for nothing. The
 container must be given the time: `stop_grace_period` of the `kage`
 service is 200 s (§22). A process that is killed writes nothing; its
-pages are fetched again when the lease has run out.
+pages are fetched again when the lease has run out. `kage fetch` that is
+told to stop waits for no page (F675): its request ends in the same words
+(`interrupted`, or `shutting_down` where it still waited for a persona),
+its audit event is written, and the command then waits until the browser it
+opened runs nothing and closes it, for `sidecar.timeout` at most. Told
+again, it leaves at once.
 
 **Webhooks.** `webhook: { url, secret, progress_every? }` on a job. The
 receiver must be an origin the operator listed in

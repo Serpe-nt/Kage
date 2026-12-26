@@ -53,6 +53,16 @@ timeout, the retries and the pacing are not. Entries of 1.x
 are never served, nor are those of 2.2 or older after an upgrade to the
 release after it: the key is at version 4 there.
 
+Ctrl-C ends the request, which stays in the store as `provider_error` with
+the reason `interrupted` (`shutting_down` when it still waited for a
+persona), and writes the audit event. A file named with `--output` is left
+as it was. At levels 2 and 3 the command then waits for its browser: a page
+that is still loading ends soon, one the persona is reading ends with its
+dwell, and the browser is closed after that. A second Ctrl-C leaves at once
+with exit code 130; the sidecar then closes the browser when it was idle for
+`SIDECAR_CONTEXT_IDLE_MS`, and until then other fetches of that persona end
+with `context_conflict` (F675).
+
 The command shares the store with the server, so cooldowns, daily caps,
 breakers, the leak flag and the bandwidth budget hold for it. It does not
 share the server's memory: its pace is its own (one request has none), and
@@ -88,7 +98,7 @@ The outcome is `provider_error` and the reason says why:
 | `known_as_plain_exit` | The site knows the address of every persona that may serve the request as a plain exit: it served the site at level 0 before its entry was given a country, or another exit at the same address did at any time, and no persona on it ever reads the site. Never asked again: waiting changes nothing. | Add a proxy with an address of its own, or allow the engines and countries of another persona. [proxies.md](proxies.md#plain-exits). |
 | `store` | The database could not be written when the page was to be asked for (it was away, or a table was locked for longer than a statement may take): what is not counted does not leave, and nothing was asked of the site. A job's page waits. | Ask again at `retry_at`. If it stays so, look at the database for a lock that is held. A full disk is not told so: the refusal is `no_persona` without a `retry_at`. |
 | `sidecar_unreachable`, `sidecar_error`, `context_limit`, `store_unavailable` | Something of Kage's own failed under an attempt, which was tried again until none was left: the sidecar did not answer, or failed; every place for a browser in it was taken; the database could not be reached for the persona's proxy or cookies. | `/readyz`, and the logs of the sidecar and of Postgres. |
-| `shutting_down` | The server is stopping: the request waited for a persona when the signal came, and nothing was asked of the site. | Ask again when it is back. |
+| `shutting_down` | The server is stopping, or `kage fetch` was told to stop: the request waited for a persona when the signal came, and nothing was asked of the site. | Ask again when it is back. |
 
 A result that is `ok` can carry one reason: `download`, a page the
 browser answered by saving a file (a link to a file, or a typed address

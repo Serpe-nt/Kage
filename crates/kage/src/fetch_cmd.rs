@@ -8,7 +8,11 @@
 //! server's memory: a persona's pace is this process's own, and a persona
 //! whose browser the server holds open cannot be opened here
 //! (`context_conflict`); another persona then takes the request.
+//!
+//! Ctrl-C or a SIGTERM ends the request, writes its audit event and closes
+//! the browser the command opened (F675); a second one leaves at once.
 
+use std::future::Future;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -36,6 +40,15 @@ use url::Url;
 
 use crate::engine::Engine;
 use crate::proxy_cmd::Session;
+use crate::serve::shutdown_signal;
+
+/// The exit code of a command that was told twice to stop: what a shell
+/// gives one that Ctrl-C ended.
+const EXIT_LEFT_AT_ONCE: i32 = 130;
+
+/// What a command that was told to stop says while it closes its browser.
+const CLOSING: &str =
+    "stopped: waiting for the browser to close; Ctrl-C again leaves it to the sidecar";
 
 /// What `kage fetch` was asked to do.
 #[derive(Debug, Clone)]
@@ -191,36 +204,40 @@ async fn run(
     )
     .await?;
 
-    let fetched = async {
-        // The budget of the proxy plan holds for an operator's fetch too.
-        engine.check_budget().await?;
-        engine
-            .pipeline
-            .fetch(order)
-            .await
-            .context("the request could not be accepted")
-    }
-    .await;
+    let (fetched, stopped) = {
+        let fetching = async {
+            // The budget of the proxy plan holds for an operator's fetch too.
+            engine.check_budget().await?;
+            engine
+                .pipeline
+                .fetch(order)
+                .await
+                .context("the request could not be accepted")
+        };
+        tokio::pin!(fetching);
+        tokio::select! {
+            biased;
+            fetched = &mut fetching => (fetched, false),
+            () = shutdown_signal() => (or_leave(engine.cut_short(fetching)).await, true),
+        }
+    };
     let (up, down) = engine.forwarder.meter().totals();
-    engine.stop().await;
+    // Before the browser is closed, which may take a while after a cut.
+    if let Ok(report) = &fetched {
+        audit(session, options, report).await;
+    }
+    if stopped {
+        tracing::warn!("{CLOSING}");
+        let last = fetched
+            .as_ref()
+            .ok()
+            .and_then(|report| report.attempts.last()?.persona_id);
+        // No call of a sidecar takes longer, and no page runs on after its own.
+        or_leave(engine.stop_after_a_cut(last, config.sidecar.timeout.get())).await;
+    } else {
+        closed_or_told_twice(engine.stop()).await;
+    }
     let report = fetched?;
-
-    session
-        .audit(
-            "fetch",
-            Some(options.url.to_string()),
-            if report.outcome.is_success() {
-                AuditOutcome::Success
-            } else {
-                AuditOutcome::Failure
-            },
-            json!({
-                "request_id": report.request,
-                "outcome": report.outcome.as_str(),
-                "attempts": report.attempts.len(),
-            }),
-        )
-        .await;
 
     // An answer from the cache made no attempt: its document is the one
     // the fetch that filled the cache stored.
@@ -248,7 +265,10 @@ async fn run(
     }
     // After the report: what was fetched is shown even when the file then
     // cannot be written (F137).
-    if let Some(path) = &options.output {
+    // A command that was stopped before it had the page leaves the file alone.
+    if let Some(path) = &options.output
+        && (!stopped || report.outcome.is_success())
+    {
         std::fs::write(path, &document)
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
@@ -263,6 +283,53 @@ async fn run(
         );
     }
     Ok(())
+}
+
+/// Writes the command's audit event.
+async fn audit(session: &Session, options: &FetchOptions, report: &FetchReport) {
+    let outcome = if report.outcome.is_success() {
+        AuditOutcome::Success
+    } else {
+        AuditOutcome::Failure
+    };
+    let details = json!({
+        "request_id": report.request,
+        "outcome": report.outcome.as_str(),
+        "reason": report.reason,
+        "attempts": report.attempts.len(),
+    });
+    session
+        .audit("fetch", Some(options.url.to_string()), outcome, details)
+        .await;
+}
+
+/// Closes what a command opened whose fetch ended by itself. A signal
+/// meanwhile is the first: what is being closed is closed, unless a second
+/// one comes.
+async fn closed_or_told_twice(closing: impl Future<Output = ()>) {
+    tokio::pin!(closing);
+    tokio::select! {
+        biased;
+        () = &mut closing => {}
+        () = shutdown_signal() => {
+            tracing::warn!("{CLOSING}");
+            or_leave(closing).await;
+        }
+    }
+}
+
+/// Finishes what a command that was told to stop has left to do, or leaves
+/// at once when it is told again: once a signal was listened for, none ends
+/// the process by itself any more.
+async fn or_leave<T>(work: impl Future<Output = T>) -> T {
+    tokio::select! {
+        biased;
+        () = shutdown_signal() => {
+            tracing::warn!("told to stop again: leaving at once");
+            std::process::exit(EXIT_LEFT_AT_ONCE)
+        }
+        done = work => done,
+    }
 }
 
 /// The order of the command: what was asked, with what it says about the
