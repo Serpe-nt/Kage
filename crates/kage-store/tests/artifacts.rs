@@ -15,7 +15,7 @@ use kage_core::config::ArtifactsConfig;
 use kage_core::domain::{ArtifactEncoding, ArtifactKind};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::ArtifactId;
-use kage_store::{ArtifactError, ArtifactStore, NewArtifact, SweepReport};
+use kage_store::{ArtifactError, ArtifactStore, NewArtifact, SIDECAR_AREA, SweepReport};
 use tempfile::TempDir;
 
 const RETENTION_DAYS: u32 = 14;
@@ -547,6 +547,59 @@ async fn orphaned_blobs_and_stale_temp_files_are_collected() {
     assert!(kept_path.exists() && foreign.exists() && foreign_top.exists());
     let (_, content) = store.read(kept.id).await.unwrap().unwrap();
     assert_eq!(content, vec![1; 100]);
+}
+
+/// F571: a screenshot or PDF that Kage did not take stays nowhere.
+#[tokio::test]
+async fn what_a_sidecar_wrote_and_nobody_took_is_collected() {
+    let db = TestDb::migrated().await;
+    let dir = TempDir::new().unwrap();
+    let store = artifact_store(&db, &dir);
+    let context = store.root().join(SIDECAR_AREA).join("0199c1f4-ctx");
+    let deeper = context.join("selftest");
+    std::fs::create_dir_all(&deeper).unwrap();
+    let left = [
+        context.join("shot.webp"),
+        context.join("print.pdf.part"),
+        deeper.join("shot.png"),
+    ];
+    for file in &left {
+        std::fs::write(file, [7; 20]).unwrap();
+    }
+    // What lies elsewhere is not the sidecars', though a link leads there.
+    let elsewhere = TempDir::new().unwrap();
+    let foreign = elsewhere.path().join("notes.txt");
+    std::fs::write(&foreign, b"not a sidecar's").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(elsewhere.path(), context.join("out")).unwrap();
+        std::os::unix::fs::symlink(&foreign, context.join("link.txt")).unwrap();
+    }
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+
+    // One that was just written is still to be taken.
+    let too_recent = store
+        .sweep_orphans(now() - SignedDuration::from_hours(1))
+        .await
+        .unwrap();
+    assert_eq!(too_recent, SweepReport::default());
+    assert!(left.iter().all(|file| file.exists()));
+
+    let report = store
+        .sweep_orphans(now() + SignedDuration::from_hours(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        report,
+        SweepReport {
+            artifacts_deleted: 0,
+            blobs_deleted: 3,
+            bytes_freed: 60,
+        }
+    );
+    assert!(left.iter().all(|file| !file.exists()));
+    // A sidecar goes on writing where it wrote.
+    assert!(deeper.is_dir() && foreign.exists());
 }
 
 #[tokio::test]
