@@ -55,6 +55,9 @@ function heldBefore(actions: readonly KeyAction[], place: number): string[] {
   return held;
 }
 
+/** What a hand goes to an element for: to rest on it, to press it, or to press where a text goes in. */
+type Purpose = 'point' | 'press' | 'type';
+
 /** The behavior engine could not do what was asked of it on this page. */
 export class BehaviorError extends Error {
   override readonly name = 'BehaviorError';
@@ -784,13 +787,13 @@ export class Human {
    *
    * @param until as {@link Human.click} has it. Without it the caller looks
    *   at what the pointer rests on itself, and the element only has to be there.
-   * @param first as {@link Human.click} has it.
+   * @param to what the hand goes there for.
    */
-  async hover(selector: string, until?: number, first = false): Promise<void> {
+  async hover(selector: string, until?: number, to: Purpose = 'point'): Promise<void> {
     // Nobody points at a page a tab is in front of (F280).
     await this.uncovered();
     if (until !== undefined) {
-      await this.reach(selector, until, first);
+      await this.reach(selector, until, to);
       return;
     }
     const { box, metrics } = await this.reveal(selector);
@@ -812,9 +815,10 @@ export class Human {
    * there is for it (F526). One that moved while the hand was on its way is
    * followed. One that something lies over is brought out from under it
    * where the wheel does that, and waited for otherwise: once the pointer
-   * is there, as many a page shows a button only then.
+   * is there, as many a page shows a button only then. A hand that only
+   * points at it is there also where its own card draws over it (F669).
    */
-  private async reach(selector: string, until: number, first: boolean): Promise<void> {
+  private async reach(selector: string, until: number, to: Purpose): Promise<void> {
     let turned = 0;
     for (let there = false; ;) {
       const { box, metrics, look } = await this.reveal(selector, until);
@@ -829,13 +833,19 @@ export class Human {
       let last = look;
       if (free || !there) {
         there = true;
-        const part = first ? (look?.first ?? null) : null;
+        const part = to === 'type' ? (look?.first ?? null) : null;
         const point = part === null ? this.aimAt(box, takes) : planClickPoint(part, this.stream);
         await this.pointAt(point, part ?? box, metrics);
         last = await this.under(selector);
         if (last?.on === true) {
           return;
         }
+      } else if (to === 'point') {
+        // What the card draws over it may still have been on its way.
+        last = await this.under(selector);
+      }
+      if (to === 'point' && last?.through === true) {
+        return;
       }
       await this.waited(until, () => {
         if (last?.shown == null || (!last.visible && !last.takes.includes(true))) {
@@ -882,7 +892,7 @@ export class Human {
   async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
     for (;;) {
       await this.shows(selector, until);
-      await this.hover(selector, until, first);
+      await this.hover(selector, until, first ? 'type' : 'press');
       try {
         const pressed = await this.pressButton(async () => {
           const look = await this.under(selector);

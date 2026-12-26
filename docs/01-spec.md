@@ -2965,11 +2965,15 @@ element where the browser gives it to the element or to something inside it,
 and where it does the same for a person who presses what they see: on another
 part of the button, link or label the element is in, on a link or a field
 nobody sees that lies over it to take its presses, or on the words drawn in an
-empty field. Where a box cuts off the middle of an element and no wheel brings
-it into the box, the element shows by what is seen of it there: 24 pixels of
-its height, or half of a lower one (F671). An element that is in the page but
-does not show, or that something else lies over, is waited for until the
-step's time is over, as one that is not there yet is. So is a control that is
+empty field. A `hover` presses nothing: it is enough that the pointer is on
+the element and that what lies there is drawn over it by its own card, as a
+tint, or buttons that come with the pointer (F669). A card is the box around
+both, no more than three times as large as the element and smaller than the
+window. Where a box cuts off the middle of an element and no wheel brings it
+into the box, the element shows by what is seen of it there: 24 pixels of its
+height, or half of a lower one (F671). An element that is in the page but does
+not show, or that something else lies over, is waited for until the step's
+time is over, as one that is not there yet is. So is a control that is
 `disabled`, but for a `hover` (F545); a link in the label of such a field is
 none (F670). The flow counts as having acted (D63, below) once the element has
 a place on the page and takes a press, before the hand goes there. When the

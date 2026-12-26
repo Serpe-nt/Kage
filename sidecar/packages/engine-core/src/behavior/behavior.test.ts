@@ -1435,6 +1435,33 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     expect(inside(pressedAt(log), go)).toBe(true);
   });
 
+  it('points at an element through what its card draws over it, and does not press it there (F669)', async () => {
+    const through =
+      (from: number) => (seen: ElementLook | null, at: number, asked: Point | null) =>
+        seen === null
+          ? undefined
+          : {
+              ...seen,
+              takes: none,
+              cover: 'div',
+              on: false,
+              through: asked !== null && at > from,
+            };
+    // What comes with the pointer may be on its way still.
+    for (const from of [0, 4000]) {
+      const { human, elapsed, pointer } = rig({ boxes, look: through(from) });
+      await human.hover('#go', 9000);
+      expect(elapsed()).toBeGreaterThan(from);
+      expect(elapsed()).toBeLessThan(from + 3000);
+      expect(inside({ x: pointer().x, y: pointer().y - 90 }, go)).toBe(true);
+    }
+    const pressing = rig({ boxes, look: through(0) });
+    await expect(pressing.human.click('#go', 9000)).rejects.toMatchObject({
+      reason: 'element_covered',
+    });
+    expect(pressing.log.some((line) => line.startsWith('down'))).toBe(false);
+  });
+
   it('waits for an element that is not drawn yet, and says so where it never is (F527)', async () => {
     const unseen = (seen: ElementLook | null) =>
       seen === null ? undefined : { ...seen, box: null, shown: null, takes: [], on: false };

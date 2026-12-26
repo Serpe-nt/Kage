@@ -6813,6 +6813,44 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
       }, 240_000);
 
+      it('points at a picture its own card draws over, and at none that something else lies over (F669)', async () => {
+        const found: Record<string, (string | null)[]> = {};
+        const ours = ['tint', 'drawn', 'raised', 'slides'];
+        const why = {
+          behind: '#t is covered by <div#other>',
+          menu: '#t is covered by <div#other>',
+          loading: '#t is covered by <div#other>',
+          stuck: '#t is covered by <div#other>',
+          unseen: '#t is in the page but not shown',
+        };
+        await withContext('seen-pictures', async (context) => {
+          for (const name of [...ours, ...Object.keys(why)]) {
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: seen(name) },
+                { action: 'hover', selector: '#t', timeout_ms: 8000 },
+                // Its card knows of the pointer.
+                ...(ours.includes(name)
+                  ? [{ action: 'assert', selector: '.card:hover' } as const]
+                  : []),
+              ],
+            });
+            found[name] = run.steps.slice(1).map((step) => step.error);
+          }
+        });
+        measured('a picture to point at', found);
+        expect(found).toEqual({
+          ...Object.fromEntries(ours.map((name) => [name, [null, null]])),
+          ...Object.fromEntries(Object.entries(why).map(([name, error]) => [name, [error]])),
+        });
+        // A press there would be for what lies over it.
+        expect(await clicksOn(['tint'], 6000)).toEqual({
+          tint: { error: '#t is covered by <div>', met: [] },
+        });
+      }, 240_000);
+
       it('presses the frame of another site, and types into a field its label lies over', async () => {
         await site.reset();
         const run = await withContext('seen-frame', (context) =>
