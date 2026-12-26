@@ -1307,6 +1307,25 @@ describe('the browser stays inside its limits', () => {
     });
   }, 300_000);
 
+  it('gives a page in another language than the persona’s what is done at its top right (F585)', async () => {
+    await withContext('corner', async (context) => {
+      const events: FlowEvent[] = [];
+      const actions: FlowRequest['actions'] = [
+        { action: 'goto', url: named('/input/corner') },
+        // Chrome's offer to translate the page came within two seconds.
+        { action: 'wait_for', ms: 3000 },
+        { action: 'click', selector: '#sign-in' },
+        { action: 'type', selector: '#find', text: 'reading lamp' },
+      ];
+      const request = { capture: { ...NO_CAPTURE, dom: true }, timeout_ms: 60_000, actions };
+      await context.flow(request, env, (event) => events.push(event));
+      const last = events.at(-1);
+      const html = last?.type === 'final' ? (last.result.dom_html ?? '') : '';
+      expect(/ data-heard="([^"]*)"/.exec(html)?.[1]?.trim()).toBe('click:sign-in click:find');
+      expect(/ data-typed="([^"]*)"/.exec(html)?.[1]).toBe('reading lamp');
+    });
+  }, 90_000);
+
   it('closes no page Chrome rendered ahead, nor the open tab once it shows one (F280)', async () => {
     await withContext('ahead', async (context) => {
       await site.reset();

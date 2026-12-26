@@ -76,6 +76,16 @@ export interface ProfilePreferences {
      */
     readonly profile_enabled: boolean;
   };
+  readonly translate: {
+    /**
+     * Off: Chrome does not offer to translate a page. The bubble it does that
+     * in opens by itself over the top right of a page in another language than
+     * the persona's, stays there and takes every click and key meant for what
+     * is under it (F585). A person has the same switch in Chrome's settings,
+     * under the languages, and no page can read it.
+     */
+    readonly enabled: boolean;
+  };
   readonly browser: {
     /**
      * Where Chrome opens its window, as it writes it down itself when it
@@ -314,6 +324,7 @@ export function launchPlan(
       intl: { accept_languages: languages, selected_languages: languages },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
       autofill: { profile_enabled: false },
+      translate: { enabled: false },
       browser: {
         window_placement: {
           ...edges,
