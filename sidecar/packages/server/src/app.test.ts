@@ -1229,3 +1229,35 @@ describe('an engine that does not answer (F103)', () => {
     expect((await health(app)).statusCode).toBe(200);
   });
 });
+
+describe('a stop', () => {
+  it('ends a visit under way with its browser, and answers it (F515)', async () => {
+    const { app, engine } = await start();
+    const origin = await app.server.listen({ host: '127.0.0.1', port: 0 });
+    const id = await open(app);
+    const context = contextOf(engine);
+    const close = context.close.bind(context);
+    engine.onNavigate = () =>
+      new Promise((resolve) => {
+        context.close = async () => {
+          await close();
+          resolve(exampleOf<PageResult>('PageResult', 1));
+        };
+      });
+    const visit = fetch(`${origin}/v1/contexts/${id}/navigate`, {
+      method: 'POST',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify(exampleOf('NavigateRequest')),
+    });
+    await vi.waitFor(() => {
+      expect(context.navigated).toHaveLength(1);
+    });
+    const began = Date.now();
+    await app.server.close();
+    // Not held up by the connection the visit was answered on either.
+    expect(Date.now() - began).toBeLessThan(4_000);
+    expect((await visit).status).toBe(200);
+    expect(context.closes).toBe(1);
+    expect(engine.closes).toBe(1);
+  });
+});

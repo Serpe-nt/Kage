@@ -1088,7 +1088,8 @@ The container: user 65532, read-only root filesystem, every capability
 dropped, `no-new-privileges`, Docker's default seccomp profile, writable
 `/tmp`, the personas volume and the sidecars' own files (`sidecar-files`,
 below `/var/lib/kage/artifacts/sidecar`; never the stored results), 1 GB of
-`/dev/shm`. The
+`/dev/shm`, 45 s to stop (`engine-chromium.md`, "What the container needs";
+the lock a killed Firefox leaves in its profile keeps no other out). The
 stack smoke test checks it on a running container with a context open
 (`tests/e2e/firefox-hardening.mjs`).
 
