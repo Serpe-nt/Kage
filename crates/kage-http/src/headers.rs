@@ -947,7 +947,8 @@ const FIREFOX_SCRIPT_END: [Slot; 4] = [
 enum Length {
     /// Nothing: the request has no body and needs none.
     None,
-    /// A `POST` without a body says 0, near its end.
+    /// A `POST` without a body says 0: near its end in a script's request of
+    /// Firefox, elsewhere where the length of a body goes.
     Zero,
     /// The length of the body, beside its type.
     Body,
@@ -1293,6 +1294,10 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
     for (name, value) in plan.conditional {
         headers.insert(name.clone(), value.clone());
     }
+    if length_of(plan) == Length::Zero {
+        // wreq says it over HTTP/2 only; a browser always does (F663).
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+    }
 
     let slots = if family == Family::Firefox && plan.kind.is_scripted() {
         Cow::Owned(firefox_scripted(plan, &mut headers))
@@ -1349,9 +1354,6 @@ const fn length_of(plan: &HeaderPlan<'_>) -> Length {
 fn firefox_scripted(plan: &HeaderPlan<'_>, headers: &mut HeaderMap) -> Vec<Slot> {
     let caller = plan.caller;
     let length = length_of(plan);
-    if length == Length::Zero {
-        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
-    }
     if caller.get(&RANGE).is_some() {
         // A part of a coded body is of no use.
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));

@@ -295,11 +295,13 @@ fn body_of(observation: &Observation) -> Vec<u8> {
 }
 
 /// The media type and the body of the answer to one request: the JSON
-/// observation, or, for a `GET` of [`BROWSER_PAGE_PATH`], the capture page
-/// with that observation written into its script.
+/// observation, or, for a `GET` of [`BROWSER_PAGE_PATH`] and for the `POST`
+/// of one of its forms, the capture page with that observation written into
+/// its script.
 fn answer_of(observation: &Observation) -> (&'static str, Vec<u8>) {
     let path = observation.path.split('?').next().unwrap_or_default();
-    if observation.method != "GET" || path != BROWSER_PAGE_PATH {
+    let shown = matches!(observation.method.as_str(), "GET" | "POST");
+    if !shown || path != BROWSER_PAGE_PATH {
         return ("application/json", body_of(observation));
     }
     // Inside a script element only `</` and `<!--` could end or confuse the

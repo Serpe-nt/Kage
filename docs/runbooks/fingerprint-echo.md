@@ -228,10 +228,13 @@ just capture-browser-fingerprint firefox    # the Firefox engine: Camoufox
 
 starts `kage echo serve` on loopback with a throwaway certificate
 authority, opens a context of the named engine itself through a local
-proxy, and lets that engine's real browser make five requests to the echo:
-a typed navigation to `/browser` (a small page of the echo that then makes
-the others), a `fetch()` GET, a `fetch()` POST with a JSON body, an
-`XMLHttpRequest`, and a navigation over HTTP/1.1. It writes
+proxy, and lets that engine's real browser ask the echo: a typed navigation
+to `/browser` (a small page of the echo whose script makes the next ones), a
+`fetch()` GET, a `fetch()` POST with a JSON body and one without a body, an
+`XMLHttpRequest` GET and a POST without a body, a navigation over HTTP/1.1,
+one by a link, and the POST of a form with one field and of a form with none.
+The POSTs without a body and the forms are recorded over HTTP/1.1 as well
+(`_http1`). It writes
 `tests/fixtures/fingerprints/browser/<engine>-<major>.json`: the JA4 with
 its written-out lists, the `ClientHello`'s lists in the order sent
 (`tls`: cipher suites, extensions, groups, signature algorithms, key share
@@ -366,7 +369,8 @@ value differs as well: the navigation `Accept` now names `image/jxl`.
 
 The capture also holds the header sets of `fetch()` and `XMLHttpRequest` as
 the real browser sends them, which the http path's request kinds follow
-(F6).
+(F6). The forms and the POSTs without a body were added to this capture and to
+Firefox 156's on 2026-12-26, from the same builds (F663).
 
 ### Firefox 156: verified, on Kage's own profile
 
