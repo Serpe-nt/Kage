@@ -858,11 +858,7 @@ fn write_browser(out: &mut impl Write, part: &Part<BrowserRun>) -> anyhow::Resul
                 writeln!(
                     out,
                     "{}",
-                    if report.judged_anything() {
-                        "INCONCLUSIVE: a page could not be read, so the test is incomplete; see the pages above"
-                    } else {
-                        "INCONCLUSIVE: no page could be read, so nothing was tested; see the pages above"
-                    }
+                    crate::selftest_browser::inconclusive_line(report)
                 )?;
             }
         }

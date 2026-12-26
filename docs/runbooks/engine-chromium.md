@@ -416,10 +416,13 @@ A run that read none of its pages tested nothing: the table ends
 `INCONCLUSIVE: no page could be read, so nothing was tested`, the JSON
 document says `verdict: inconclusive` and `passed: false`, and the command
 exits non-zero (F105). The pages above that line say why each could not be
-read. Such a run has no score: the table says `no score`, the document's
-`score` is null, and neither the sidecar's counters nor Kage's gauge read it
-as a pass or a failure (F77). Before 2.0.2 the stand-in handed the sidecar the provider's proxy,
-which a sidecar on the network `browsers` cannot reach: on the shipped
+read. A run that read some of its pages and not all is `inconclusive` as
+well, and the line says that the test is incomplete, unless a page it read
+failed hard: then it failed (F676). A run that read none has no score: the
+table says `no score`, the document's `score` is null, and neither the
+sidecar's counters nor Kage's gauge read it as a pass or a failure (F77).
+Before 2.0.2 the stand-in handed the sidecar the provider's proxy, which a
+sidecar on the network `browsers` cannot reach: on the shipped
 compose the command read no page and said `passed`, score 100. The same
 holds for a persona (`kage selftest browser --persona <id>`, `kage persona
 selftest <id>`, F185): its table ends with the same line, its JSON document

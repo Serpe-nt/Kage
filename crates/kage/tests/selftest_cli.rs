@@ -489,6 +489,14 @@ fn contract_example(schema: &str) -> Value {
     examples[schema][0].clone()
 }
 
+/// The contract's example of a report, which left a page unread, as one that
+/// read them all.
+fn every_page_read() -> Value {
+    let mut report = contract_example("SelftestResponse");
+    report["complete"] = json!(true);
+    report
+}
+
 const CONTEXT: &str = "0199c1f3-0a1b-7d2c-8e3f-4a5b6c7d8e9f";
 
 /// What the self-test must ask an engine's sidecar for: the system its
@@ -597,7 +605,7 @@ async fn sidecar(stand_in: &StandIn, persona: Value, context: Value, report: Val
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[allow(clippy::too_many_lines)] // A passing and a failing run, and what each handed the sidecar.
+#[allow(clippy::too_many_lines)] // A passing, a failing and an incomplete run, and what each handed the sidecar.
 async fn the_browser_self_test_opens_a_context_through_the_proxy_and_closes_it_again() {
     let db = TestDb::migrated().await;
     let proxy = TestProxy::start().await;
@@ -641,7 +649,7 @@ async fn the_browser_self_test_opens_a_context_through_the_proxy_and_closes_it_a
         &CHROMIUM,
         contract_example("GeneratePersonaResponse"),
         context.clone(),
-        contract_example("SelftestResponse"),
+        every_page_read(),
     )
     .await;
     env.push(("KAGE__SIDECAR__CHROMIUM_URL".to_owned(), passing.uri()));
@@ -689,7 +697,7 @@ async fn the_browser_self_test_opens_a_context_through_the_proxy_and_closes_it_a
 
     // A failing report still prints what was found, as a table, and the
     // command fails. The context is closed all the same.
-    let mut failed = contract_example("SelftestResponse");
+    let mut failed = every_page_read();
     failed["passed"] = Value::Bool(false);
     failed["score"] = json!(40);
     failed["findings"][0]["status"] = json!("fail");
@@ -697,7 +705,7 @@ async fn the_browser_self_test_opens_a_context_through_the_proxy_and_closes_it_a
     let failing = sidecar(
         &CHROMIUM,
         contract_example("GeneratePersonaResponse"),
-        context,
+        context.clone(),
         failed,
     )
     .await;
@@ -712,9 +720,28 @@ async fn the_browser_self_test_opens_a_context_through_the_proxy_and_closes_it_a
     assert!(text(&output.stderr).contains("the browser self-test failed"));
     failing.verify().await;
 
-    // Both runs are in the audit log with their outcome, and the proxy's
+    // The contract's example passed on the page it read and left the other
+    // unread: that is no pass (F676).
+    let partly = sidecar(
+        &CHROMIUM,
+        contract_example("GeneratePersonaResponse"),
+        context,
+        contract_example("SelftestResponse"),
+    )
+    .await;
+    env.pop();
+    env.push(("KAGE__SIDECAR__CHROMIUM_URL".to_owned(), partly.uri()));
+    let output = run(&env, &with_pages).await;
+    assert_eq!(output.status.code(), Some(1));
+    let said = text(&output.stdout);
+    assert!(said.contains("INCONCLUSIVE: a page could not"), "{said}");
+    let said = text(&output.stderr);
+    assert!(said.contains("could not read all of its pages"), "{said}");
+    partly.verify().await;
+
+    // The runs are in the audit log with their outcome, and the proxy's
     // password is in none of the output.
-    for (outcome, expected) in [("success", 1), ("failure", 1)] {
+    for (outcome, expected) in [("success", 1), ("failure", 2)] {
         let filter = format!("action = 'selftest.browser' AND outcome = '{outcome}'");
         assert_eq!(
             count(&db, "audit_events", &filter).await,
@@ -778,7 +805,7 @@ async fn the_browser_self_test_of_firefox_asks_its_own_sidecar_for_a_windows_per
         &FIREFOX,
         firefox_persona("windows"),
         context.clone(),
-        contract_example("SelftestResponse"),
+        every_page_read(),
     )
     .await;
     env.push(("KAGE__SIDECAR__FIREFOX_URL".to_owned(), passing.uri()));
@@ -800,7 +827,7 @@ async fn the_browser_self_test_of_firefox_asks_its_own_sidecar_for_a_windows_per
         &FIREFOX,
         firefox_persona("macos"),
         context.clone(),
-        contract_example("SelftestResponse"),
+        every_page_read(),
     )
     .await;
     env.pop();
@@ -823,7 +850,7 @@ async fn the_browser_self_test_of_firefox_asks_its_own_sidecar_for_a_windows_per
         },
         firefox_persona("macos"),
         mac_context,
-        contract_example("SelftestResponse"),
+        every_page_read(),
     )
     .await;
     env.pop();

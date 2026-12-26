@@ -187,8 +187,10 @@ pub fn echo_expectation(engine: Engine, major: u32) -> Option<EchoExpectation> {
 
 /// How a browser self-test ended. A hard failure on a page that was read
 /// is a failure whatever else could not be read; a report that judged
-/// nothing is neither a pass nor a failure, whatever it says of itself (F77).
-fn browser_verdict(report: &SelftestResponse) -> Verdict {
+/// nothing is neither a pass nor a failure, whatever it says of itself (F77),
+/// and one with a page unread is no pass. The commands go by it too, for a
+/// persona and for a proxy's stand-in (F676).
+pub fn browser_verdict(report: &SelftestResponse) -> Verdict {
     let hard = report
         .findings
         .iter()
