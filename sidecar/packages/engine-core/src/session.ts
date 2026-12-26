@@ -857,9 +857,11 @@ const BACK_SETTLE_MS = 1000;
 const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
 /**
  * What the drivers call an answer whose connection ended or failed under it,
- * and never one the browser let go itself, for a file or another page (F516).
+ * and never one the browser let go itself, for a file or another page (F516),
+ * nor an empty error answer, whole as it is, that Chrome puts its own page in
+ * place of (F621).
  */
-const CUT_SHORT = /net::(ERR_(?!ABORTED)\w+)|(NS_ERROR_NET_\w+)/;
+const CUT_SHORT = /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_\w+)/;
 /**
  * How Firefox names a redirect it does not follow while it keeps the page
  * the redirect was asked from: to an app (`whatsapp:`, `tel:`), to `file:`
@@ -4107,6 +4109,8 @@ export class PageSession {
     }
     return {
       code: 'navigation_failed',
+      // Kage tells by these words such a page from an empty error answer
+      // (`BROKE_OFF` in kage-scheduler's `verdicts.rs`; F621).
       message: 'the page broke off before it was whole',
       net_error: cutShort.name,
     };

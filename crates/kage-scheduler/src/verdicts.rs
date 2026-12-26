@@ -210,6 +210,10 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
     matches!(page.status, Some(204 | 205 | 304)).then_some(NoDocument::Empty)
 }
 
+/// The sidecar's words for a page whose connection ended before all of it
+/// came (`halfPage` in `engine-core`'s `session.ts`; F516).
+const BROKE_OFF: &str = "the page broke off before it was whole";
+
 /// Whether a failed navigation ended at the site's own error answer: an
 /// empty `4xx` the browser replaced with its own page, which came inside
 /// a tunnel (`https`), where only the site answers (spec §8.3, F189). The
@@ -218,12 +222,13 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
 /// classifier's block, any other `4xx` is `ok` with its status, retried by
 /// no other persona and no server error of the site (QA round three,
 /// browser-02). Over plain `http` the proxy may have answered in the
-/// site's place: such a page stays a failed navigation.
+/// site's place: such a page stays a failed navigation. So does one whose
+/// connection ended before all of it came, of which nothing is read either:
+/// a part of a page is no answer, whatever its status (F516, F621).
 pub fn site_error_answer(page: &PageResult) -> bool {
-    page.error
-        .as_ref()
-        .is_some_and(|error| error.code == NavigationErrorCode::NavigationFailed)
-        && read_nothing(page)
+    page.error.as_ref().is_some_and(|error| {
+        error.code == NavigationErrorCode::NavigationFailed && !error.message.contains(BROKE_OFF)
+    }) && read_nothing(page)
         && matches!(page.status, Some(400..=499))
         && url::Url::parse(&page.final_url).is_ok_and(|url| url.scheme() == "https")
 }
@@ -1077,5 +1082,40 @@ mod tests {
             error.code = NavigationErrorCode::Timeout;
         }
         assert!(!super::site_error_answer(&timed_out));
+    }
+
+    #[test]
+    fn an_error_page_that_broke_off_is_a_failed_navigation_over_https_too() {
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+        let policies = kage_core::policy::PolicySet::load(&shipped).unwrap();
+        let judge = |status: i64| {
+            let mut page = page();
+            page.final_url = "https://shop.kage.test/gone".to_owned();
+            page.status = Some(status);
+            page.title = None;
+            page.dom_html = None;
+            page.raw_body = None;
+            page.headers = Vec::new();
+            page.error = Some(NavigationError {
+                code: NavigationErrorCode::NavigationFailed,
+                message: "the page broke off before it was whole".to_owned(),
+                net_error: Some("NS_ERROR_NET_PARTIAL_TRANSFER".to_owned()),
+            });
+            let seen = observe_page(&page).map(|seen| policies.signatures.classify(&seen));
+            judged(&page, seen)
+        };
+        // Part of a missing page is no answer, as part of any other (F621).
+        for status in [200, 404, 410, 451, 503] {
+            let verdict = judge(status);
+            assert_eq!(verdict.outcome, Outcome::ProviderError, "{status}");
+            assert_eq!(
+                verdict.evidence,
+                vec!["failure:navigation_failed".to_owned()],
+                "{status}"
+            );
+        }
+        // The status alone says that the site turned the persona away.
+        assert_eq!(judge(403).outcome, Outcome::Forbidden);
+        assert_eq!(judge(429).outcome, Outcome::RateLimited);
     }
 }

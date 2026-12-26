@@ -1331,7 +1331,9 @@ nothing booked, no count toward the server-error pause; a flow's `goto`
 that stopped there fails its step as the script's (`flow_step_failed`),
 not retried (QA round three, browser-02: it was `navigation_failed`,
 `connection_failed` in a flow, retried on another persona and counted
-toward the pause). An empty `5xx` stays a failed navigation.
+toward the pause). An empty `5xx` stays a failed navigation, and so does a
+page of any status but `403` and `429` whose connection ended before all of
+it came (§10.2): that is no empty answer (F621).
 Circuit breaker
 per domain: if `block_count_1h` over all personas ≥
 `policy.breaker_threshold` (default 5), the domain is `paused` for
@@ -1925,7 +1927,10 @@ ended: its status, head and address are the result's and no part of the
 page is, as level 1 returns no part of such a body, and a step of a flow
 that arrived there or waits there fails (F516: Firefox shows what came as
 if it were whole and gave it as `ok`, and Chrome never ends the load and
-gave `timeout` once the request's time was over). An answer that says
+gave `timeout` once the request's time was over). One case is left in
+Firefox, which looks for the last chunk of a `2xx` only: an answer in chunks
+of any other status that ends without it is the page as far as it came
+(F621). An answer that says
 neither how long it is nor comes in chunks ends with its connection: what
 came is the page. A connection that ended inside the head is
 `navigation_failed` too. Firefox shows an empty page there, and so does

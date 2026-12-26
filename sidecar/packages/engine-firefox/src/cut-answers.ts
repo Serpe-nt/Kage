@@ -3,10 +3,12 @@
  *
  * Where a connection ends in good order half way through an answer, Firefox
  * shows what came as if it were the page. Of an answer in chunks its driver
- * says that it failed; of one that came short of its `Content-Length` it
- * says that it ended well, and only the bytes that came tell (F516). A head
- * that broke off it takes as far as it came, and shows an empty page: there
- * too only their number tells, where it tells anything (F612).
+ * says that it failed where its status is a `2xx`, and of any other status
+ * that it ended well, which nothing here can tell (F621). Of one that came
+ * short of its `Content-Length` it says that it ended well, and only the bytes
+ * that came tell (F516). A head that broke off it takes as far as it came, and
+ * shows an empty page: there too only their number tells, where it tells
+ * anything (F612).
  */
 import type { DriverMessage } from '@kage/engine-core';
 
