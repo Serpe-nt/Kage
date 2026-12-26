@@ -138,6 +138,7 @@ pub(super) fn of(
         capture_notes: page
             .filter(|_| readable)
             .map_or_else(Vec::new, capture_notes),
+        retry_at: None,
     }
 }
 
