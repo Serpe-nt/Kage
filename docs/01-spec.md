@@ -2981,24 +2981,24 @@ pressed, and an element without a box failed the step within a third of a
 second.
 
 A `type` looks where the keys go once it clicked (F529): to the element, to
-something inside it, or to the field the page brought for the click. Where
-that takes no text (a field that is only to be read, a button, nothing at
-all) the page has two seconds to change that, then the step fails with `#go
-takes no text` and has typed nothing. Where the element is only the frame
-of a field, the hand clicks the field in it. What the field holds is
-replaced, with `human: false` as well: once it has the keys the hand presses
-Ctrl+A (Cmd+A for a Firefox persona with a Mac) and types, or presses
-`Backspace` for an empty `text`. An empty field
-gets the text alone. Where the page does not let the old text be selected
-the step fails and has typed nothing. In an editor (`contenteditable`) the
-keys take what the page selects. Of a date's or a time's field the hand clicks the first part,
-as the day or the hour, and types from there; the step fails where the field
-does not hold the date or the time afterwards (F544). The text is in the order
-of the persona's language, as a person of that country types it, with `a` or
-`p` after a time where the clock has twelve hours. In Chrome a
-click on a colour opens a window over the page that takes every key and
-press: the hand shuts it with `Escape`, which the page does not hear, before
-the next step that acts on an element; a `press` is for that window.
+something inside it, to the editor it is a line of (F672), or to the field the
+page brought for the click. Where that takes no text (a field that is only to
+be read, a button, nothing at all) the page has two seconds to change that,
+then the step fails with `#go takes no text` and has typed nothing. Where the
+element is only the frame of a field, the hand clicks the field in it. What
+the field holds is replaced, with `human: false` as well: once it has the keys
+the hand presses Ctrl+A (Cmd+A for a Firefox persona with a Mac) and types, or
+presses `Backspace` for an empty `text`. An empty field gets the text alone.
+Where the page does not let the old text be selected the step fails and has
+typed nothing. In an editor (`contenteditable`) the keys take what the page
+selects. Of a date's or a time's field the hand clicks the first part, as the
+day or the hour, and types from there; the step fails where the field does not
+hold the date or the time afterwards (F544). The text is in the order of the
+persona's language, as a person of that country types it, with `a` or `p`
+after a time where the clock has twelve hours. In Chrome a click on a colour
+opens a window over the page that takes every key and press: the hand shuts it
+with `Escape`, which the page does not hear, before the next step that acts on
+an element; a `press` is for that window.
 
 A `wait_for` of `ms` succeeds only when it waited all of it: a wait longer
 than the step's time (its `timeout_ms`, or what is left of the flow's

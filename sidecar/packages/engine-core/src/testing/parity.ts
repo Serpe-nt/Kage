@@ -6396,6 +6396,23 @@ export function defineParitySuite(subject: ParitySubject): void {
       const type = (text: string, timeout_ms = 60_000) =>
         ({ action: 'type', selector: '#f', text, timeout_ms }) as const;
 
+      it('types into the line of an editor that has the keys already, and not for a tag in it (F672)', async () => {
+        const keys = { action: 'click', selector: '#own' } as const;
+        for (const [name, steps, error, has] of [
+          ['line', [type('new')], null, 'new|'],
+          ['line', [keys, type('new')], null, 'new|'],
+          [
+            'tag',
+            [keys, type('new', 4000)],
+            '#f takes no text: <div#own> has the keys',
+            'old text Tag|Tag|',
+          ],
+        ] as const) {
+          const did = await fill(name, [...steps]);
+          expect([name, did.errors.at(-1), did.has]).toEqual([name, error, has]);
+        }
+      }, 180_000);
+
       it('says so where a field takes no text, and types into none beside it', async () => {
         for (const [name, error, has] of [
           ['locked', '#f takes no text: <input#f> has the keys', 'kept|'],
