@@ -1,0 +1,83 @@
+name: measure
+
+# Never merged. What the machine that wrote the fixes of F563 and F556 did
+# not run: the lint, their tests with and without them, and the committed API
+# document. Mock sidecars, no site.
+
+on:
+  push:
+    branches: [claude/measure-regenerate]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-regenerate
+  cancel-in-progress: true
+
+env:
+  # Below both fixes.
+  BEFORE: 74c26dc6defbda6f56d7e93806c8fb33fbcf0108
+
+jobs:
+  node:
+    name: the sidecar and the documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Types and lint
+        run: just lint-node
+      - name: Formatting, documents, the API client
+        if: ${{ !cancelled() }}
+        run: just fmt-check-node lint-docs contract-check
+      - name: The context manager, with the change
+        if: ${{ !cancelled() }}
+        run: cd sidecar && pnpm exec vitest run --project rest --reporter=verbose packages/server/src/context-manager.test.ts packages/server/src/app.test.ts
+      - name: And without, where one test has to fail
+        if: ${{ !cancelled() }}
+        run: |
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          git checkout --quiet "${BEFORE}" -- sidecar/packages/server/src/context-manager.ts
+          cd sidecar
+          if pnpm exec vitest run --project rest packages/server/src/context-manager.test.ts > run.log 2>&1; then failed=no; else failed=yes; fi
+          cat run.log
+          test "${failed}" = yes
+          grep --quiet '1 failed' run.log
+          grep --quiet "opened:refused" run.log
+
+  rust:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: Formatting
+        if: matrix.part == 'lint'
+        run: just fmt-check-rust
+      - name: Clippy
+        if: matrix.part == 'lint' && !cancelled()
+        run: just lint-rust
+      - name: The persona manager, with the change
+        if: matrix.part == 'tests'
+        run: cargo test --package kage-persona --all-features --locked --no-fail-fast
+      - name: The API's document and its admin routes, the command
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          cargo test --package kage-api --all-features --locked --no-fail-fast --test openapi --test admin
+          cargo test --package kage --all-features --locked --no-fail-fast --test persona_cli
+      - name: Without the change, and without each of its two halves
+        if: matrix.part == 'tests' && !cancelled()
+        run: tests/measure/without.sh
