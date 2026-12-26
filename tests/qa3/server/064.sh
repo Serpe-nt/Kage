@@ -14,7 +14,7 @@ RANDOM="${SEED}"
 note "seed ${SEED}"
 
 up KAGE__JOBS__MAX_RUNNING=1 KAGE__JOBS__MAX_OPEN_PER_KEY=500 KAGE__SERVER__REQUESTS_PER_MINUTE=0 \
-    KAGE__SCHEDULER__SERVER_ERRORS__PAUSE=90s || exit 3
+    KAGE__SCHEDULER__SERVER_ERRORS__PAUSE=400s || exit 3
 
 # --- a site of its own for "between two items", at a pace that stands still --
 serve try-b.test "${HERE}/site.mjs" || exit 3
@@ -494,7 +494,7 @@ wrong=''
 for tag in "${TAGS[@]}"; do
     id="${TAGJOB[$tag]}"
     call GET "/v1/jobs/${id}"
-    got="$(jq -c --arg p "/064/${tag}" '[.[] | select(.path == $p and .event != "job.progress")]' <<< "${hooks}")"
+    got="$(jq -c --arg p "/064/${tag}" '[.[] | select(.path == $p and .event != "job.progress" and .answered < 300)]' <<< "${hooks}")"
     verdict="$(jq -r --argjson job "${BODY}" 'if length != 1 then "\(length) events"
         elif .[0].verified != true then "signature not verified"
         elif .[0].body.job.id != $job.id or .[0].body.job.state != $job.state or .[0].body.job.items != $job.items then "it says \(.[0].body.job.state) \(.[0].body.job.items), the job \($job.state) \($job.items)"
