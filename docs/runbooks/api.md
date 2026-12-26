@@ -1003,8 +1003,9 @@ A flow is a script of steps in one browser, by one persona:
   opened, scrolled or read pages is repeated as a page is, outside a session.
 - An attempt with `flow_not_permitted` sent no click: before the first one
   Kage writes down that the flow acts, and the write did not come through in
-  10 s. Look at the database, not at the site. The flow is tried again, outside
-  a session.
+  10 s, or in what the step had left of its `timeout_ms`: an element that shows
+  only as that ends leaves too little. Look at the database, not at the site,
+  or give the step more time. The flow is tried again, outside a session.
 - A flow that captured more than Kage reads of it (128 MiB, "What a fetch
   costs, and what a request may shorten") ends `answer_too_large` and is
   not tried again. All its items end with that reason and a `step.ok` of

@@ -426,6 +426,11 @@ There is no command that moves the data. What goes with the old database:
   scout) is forgotten: a site may be read as a person from an address that has
   said `kage` to it, or the other way round. Only addresses the sites have not
   met yet avoid that.
+- **What Kage had counted, and what it waited for.** The traffic of the
+  current term: where the provider reports none (a declared list, a list at a
+  URL), the monthly cap starts anew. The replacements of the term, of which
+  `proxies.replacements_per_month` allows as many again. And the pauses and
+  cooldowns of sites: one that had turned Kage away is asked again at once.
 
 Step 2 comes first, with the copies of `personas` and `artifacts`: they and
 the database's backup are the only way back. Then, in place of the old
@@ -447,6 +452,9 @@ Your own files need a look as well:
 - **`kage.yaml`, the environment and your policies**: every setting that is
   gone or has another name is under "Breaking" in `CHANGELOG.md`. A file that
   still has one is refused, and the message names it.
+- **Grafana** (profile `observability`) keeps the dashboard
+  `kage-cache-robots`, whose panels stay empty: `kage-cache` has taken its
+  place. Delete the old one by hand.
 - **A policy directory of your own** needs `policies/consent-dialogs.yaml`,
   which came with 2.2. Without the file no consent dialog is answered: `kage
   config check`, the line `policies loaded` in the log of the start and the

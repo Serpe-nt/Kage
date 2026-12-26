@@ -553,8 +553,9 @@ Automatic replacements and `kage proxy replace` share one budget:
 `proxies.replacements_per_month` (5) per budget window. The window is the
 provider's subscription term when the account reports one (Webshare counts
 its own replacement quota per 30-day term, not per calendar month), else
-the UTC calendar month; `kage proxy list` names it ("replacements this
-term (since 2026-09-21)"). The budget is checked in the database, so the
+the UTC calendar month; `kage proxy list --sync` names it ("replacements this
+term (since 2026-09-21)"). Without `--sync` the command does not ask for the
+account and counts by the calendar month, whatever the server goes by. The budget is checked in the database, so the
 server and the CLI cannot overspend it together.
 
 ```bash

@@ -212,7 +212,10 @@ Without `consent-dialogs.yaml` no consent dialog is answered, and nothing
 is raised. The files under `policies/` of the checkout are only what the
 image is built with: a change there does nothing to a running Kage. Copy
 them, change the copy, and mount it over `/etc/kage/policies` in the
-override below.
+override below. Kage reads the files again when one of them changes. Change
+or replace the files, not the directory: when the directory itself is
+replaced, or a symbolic link to it is pointed elsewhere, Kage goes on with
+what it had read, and nothing says so, until it is started again.
 
 Settings of your own beside the shipped files go into
 `deploy/compose.override.yaml` (`deploy/.env` holds the variables the
@@ -223,3 +226,21 @@ deploy/compose.yaml --file deploy/compose.override.yaml ...`: one that
 names only `compose.yaml`, as the commands of these runbooks do, recreates
 the service without it, and nothing says so. The stored pages are in
 `artifacts`, the browser profiles in `personas`.
+
+The stack has no `kage.yaml`, of which the runbooks speak. Set a key as a
+variable of the service `kage` (`KAGE__CRAWL__MAX_SEEDS: 200` for
+`crawl.max_seeds`), or mount a file of your own and name it:
+
+```yaml
+# deploy/compose.override.yaml
+services:
+  kage:
+    environment:
+      KAGE_CONFIG: /etc/kage/kage.yaml
+    volumes:
+      - ./kage.yaml:/etc/kage/kage.yaml:ro
+```
+
+The file lies in `deploy/` then, and the image's user (65532) has to be able
+to read it. A variable wins over the file, those `compose.yaml` sets
+included.

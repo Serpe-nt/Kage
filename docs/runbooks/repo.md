@@ -522,12 +522,17 @@ gh workflow run image-scan.yaml --ref main
    `<e-mail> namespaces="git" ssh-ed25519 AAAA...`. The address is the one
    the tag is made under (`git config user.email`): the maintainer's
    GitHub noreply address, so that no tag or commit carries a personal
-   address; a tag made under another address is refused even when the
-   right key signed it. Check a tag before it is pushed with `git -c
-   gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag vX.Y.Z`.
-   The tags up to v2.0.1 were made under an earlier address: they verify
-   against the list as it was at their own commit (`git show
-   vX.Y.Z:.github/allowed_signers`), not against the one on `main`.
+   address. Nothing checks that: `git verify-tag`, which `release.yaml` runs,
+   goes by the key alone and names the address of the list, whatever address
+   the tag was made under. Look at both before the tag is pushed:
+
+   ```bash
+   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag vX.Y.Z
+   git for-each-ref --format='%(taggeremail)' refs/tags/vX.Y.Z
+   ```
+
+   The tags up to v2.0.1 were made under an earlier address, with the same
+   key.
 4. `release.yaml` refuses a tag that is lightweight, unsigned, signed by a
    key the list on `main` does not hold, neither on `main` nor on the
    release branch of its own X.Y, or not the workspace version. Then, for
@@ -546,8 +551,9 @@ gh workflow run image-scan.yaml --ref main
    has no GitHub release; its version tag stays where it is (D52), and
    the fix ships as the next patch version, as 2.0.3's refused image did
    in 2.0.4.
-5. Open a follow-up pull request that records the digests in
-   `deploy/compose.yaml`.
+5. Open a follow-up pull request that brings the head of
+   `deploy/compose.yaml` to the release: the version, twice (the text and the
+   `git checkout`), and the digests of the two images, which exist only now.
 
 ### A fix of a released version
 
