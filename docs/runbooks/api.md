@@ -1608,7 +1608,7 @@ traps), and `kage_crawl_duplicates_total{kind}` what repeated.
 |---|---|---|
 | `server.max_body_bytes` | 1 MiB | `413 payload_too_large`; a `Content-Length` beyond it on every endpoint, one that takes no body included |
 | `server.body_read_timeout` | 30 s | `408 request_timeout` |
-| `server.max_header_bytes`, `server.max_headers` | 16 KiB, 64 | `431 headers_too_large`. A head beyond twice the limits is cut off by the HTTP layer itself: an empty `431` without `X-Request-Id`, and the connection is closed; so is a head that is not HTTP (`400`) |
+| `server.max_header_bytes`, `server.max_headers` | 16 KiB, 64 | `431 headers_too_large`. A head with more than twice `server.max_headers`, or well beyond twice `server.max_header_bytes` plus `server.max_uri_bytes` (40 KiB by default, request line included), is cut off by the HTTP layer itself: an empty `431` without `X-Request-Id`, and the connection is closed; so is a head that is not HTTP (`400`) |
 | `server.header_read_timeout` | 10 s | The connection is closed: a client that trickles its headers, or sends nothing, is cut off |
 | `server.max_uri_bytes` | 8 KiB | `414 uri_too_long` |
 | `server.max_connections` | 1024 | Further connections wait in the accept queue |
