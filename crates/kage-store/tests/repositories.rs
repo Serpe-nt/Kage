@@ -1375,6 +1375,7 @@ fn block() -> Block {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn a_keys_requests_are_counted_since_a_moment() {
     let db = TestDb::migrated().await;
@@ -1456,6 +1457,23 @@ async fn a_keys_requests_are_counted_since_a_moment() {
             .await
             .unwrap(),
         4
+    );
+    // F518: a flow is one page, and what it captured is none.
+    let flow = RequestId::new();
+    for spec in [
+        serde_json::json!({ "type": "flow", "steps": [] }),
+        serde_json::json!({ "flow": flow, "step": 0 }),
+    ] {
+        let mut request = common::request(Some(key.id));
+        request.spec = spec;
+        store.requests().insert(&request).await.unwrap();
+    }
+    assert_eq!(
+        requests
+            .count_for_key_since(key.id, since(48))
+            .await
+            .unwrap(),
+        5
     );
     // Another key's requests, and Kage's own, are not this key's.
     assert_eq!(
