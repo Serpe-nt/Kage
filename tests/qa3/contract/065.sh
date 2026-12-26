@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# try: a sidecar alone, two contexts open, cookies and localStorage just set, docker stop, start, the same personas again; both engines
-# limit: 20m
+# try: a sidecar alone, two contexts open, cookies and localStorage just set, docker stop, start, the same personas again; then a stop in the middle of a visit and a new container; both engines
+# limit: 30m
 set -uo pipefail
 source "${QA3}/lib.sh"
 
@@ -13,6 +13,7 @@ export SIDECAR_TOKEN
 
 clean() {
     local engine
+    docker rm --force "qa3-${WORLD}-beside-${TRY}" > /dev/null 2>&1
     for engine in chromium firefox; do
         docker rm --force "qa3-${WORLD}-side-${engine}" > /dev/null 2>&1
         docker volume rm --force "qa3-${TRY}-${engine}-personas" "qa3-${TRY}-${engine}-files" > /dev/null 2>&1
@@ -28,7 +29,7 @@ const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const body = Buffer.concat(chunks).toString();
 try {
-  const answer = await fetch(`http://127.0.0.1:8090${path}`, {
+  const answer = await fetch(`${process.env.SIDECAR_AT ?? 'http://127.0.0.1:8090'}${path}`, {
     method,
     headers: {
       'x-kage-sidecar-token': process.env.SIDECAR_TOKEN,
@@ -51,6 +52,14 @@ side() {
     STATUS="${answer%%$'\n'*}"
     BODY="${answer#*$'\n'}"
 }
+# visit_from_beside <json> <file>: the same call from a container of its own, whose
+# answer the end of the sidecar's container cannot cut off.
+visit_from_beside() {
+    printf '%s' "$1" | timeout 180 docker run --rm --interactive --label qa3 --name "qa3-${WORLD}-beside-${TRY}" \
+        --network "qa-${WORLD}_default" --volume "$(realpath "${OUT}/client.mjs"):/client.mjs:ro" \
+        --env SIDECAR_TOKEN --env "SIDECAR_AT=http://${SIDE}:8090" --entrypoint node kage-browser-chromium:dev \
+        /client.mjs POST "/v1/contexts/${CTX[a]}/navigate" > "$2" 2>&1
+}
 side_healthy() { timeout 20 docker exec "${SIDE}" node dist/healthcheck.js; }
 # side_start <engine>: set up as deploy/compose.yaml does it, on volumes of its own.
 side_start() {
@@ -58,7 +67,7 @@ side_start() {
     if [ "${engine}" = chromium ]; then extra=(--security-opt "seccomp=${QA_REPO}/deploy/seccomp/chromium.json"); fi
     docker run --detach --label qa3 --name "${SIDE}" --network "qa-${WORLD}_default" \
         --read-only --cap-drop ALL --security-opt no-new-privileges:true "${extra[@]}" \
-        --restart unless-stopped --init --shm-size 1g --tmpfs /tmp --memory 4g --cpus 2 --pids-limit 4096 \
+        --restart unless-stopped --stop-timeout 45 --init --shm-size 1g --tmpfs /tmp --memory 4g --cpus 2 --pids-limit 4096 \
         --volume "qa3-${TRY}-${engine}-personas:/var/lib/kage/personas" \
         --volume "qa3-${TRY}-${engine}-files:/var/lib/kage/artifacts/sidecar" \
         --volume "$(realpath "${OUT}/client.mjs"):/client.mjs:ro" \
@@ -171,7 +180,8 @@ clean_marks() {
     local bad=''
     case "$2" in
     *"could not be read"*) bad=unreadable ;;
-    *'locks=[]'*) ;;
+    # Firefox leaves its `lock` link after every end; it keeps no other out.
+    *'locks=[]'* | *'locks=[lock ]'*) ;;
     *) bad='a lock of the browser is left' ;;
     esac
     case "$2" in *exit_type=Crashed*) bad="${bad} marked as crashed" ;; esac
@@ -235,12 +245,12 @@ run_engine() {
     fi
     begun="$(date +%s%3N)"
     note "${engine}: docker stop, $((SECONDS - set_at)) s after the last value was set"
-    timeout 60 docker stop "${SIDE}" > /dev/null || _bench "docker stop failed"
+    timeout 100 docker stop "${SIDE}" > /dev/null || _bench "docker stop failed"
     ms=$(($(date +%s%3N) - begun))
     code="$(docker inspect --format '{{.State.ExitCode}}' "${SIDE}")"
     note "${engine}: docker stop took ${ms} ms, exit code ${code}"
     equal "${engine}: exit code 0 (137: Docker had to kill it)" "${code}" 0
-    equal "${engine}: ended inside Docker's 10 s" "$([ "${ms}" -lt 9500 ] && echo yes || echo "no: ${ms} ms")" yes
+    equal "${engine}: ended inside its 45 s" "$([ "${ms}" -lt 44000 ] && echo yes || echo "no: ${ms} ms")" yes
     docker logs "${SIDE}" 2>&1 | sed -n '/shutting down/,$p' > "${OUT}/shutdown-${engine}.log"
     equal "${engine}: the sidecar logged that it shuts down" "$(grep -q 'shutting down' "${OUT}/shutdown-${engine}.log" && echo yes || echo no)" yes
     equal "${engine}: no error and no failed close while it shut down" \
@@ -276,13 +286,66 @@ run_engine() {
         "$(docker logs --since "${mark}" "${SIDE}" 2>&1 | grep -E '"level":"(ERROR|FATAL)"' | head -n 5 | cut -c 1-500)" ''
     echo "--- warnings since the start (for the reader, no check)"
     docker logs --since "${mark}" "${SIDE}" 2>&1 | grep '"level":"WARN"' | head -n 10 | cut -c 1-500
+    equal "${engine}: the sidecar was never started again by its restart policy" \
+        "$(docker inspect --format '{{.RestartCount}}' "${SIDE}")" 0
+    replaced "${engine}"
+}
+
+# replaced <engine>: an upgrade in the middle of a visit: new values in both, a
+# page of a's that takes a minute, docker stop, the container removed, a new one.
+replaced() {
+    local engine="$1" p begun ms code slow="/slow065-$1" answer="${WORK}/$1.slow" beside mark
+    echo "--> new values in both, a visit under way, docker stop, and a new container"
+    for p in a b; do
+        set_state "${engine}" "${p}" 3
+        [ "${HELD}" = true ] || return 1
+    done
+    page "{\"path\":\"${slow}\",\"body\":\"<h1>Late</h1>\",\"delay_ms\":60000}" || exit 3
+    visit_from_beside "{\"url\":\"${SITE_AT}${slow}\",\"wait\":{\"until\":\"load\"},\"capture\":{\"dom\":true,\"raw\":false,\"xhr\":null,\"console\":false,\"screenshot\":null,\"pdf\":null},\"timeout_ms\":90000}" "${answer}" &
+    beside=$!
+    until_true 30 "${engine}: the site was asked for the slow page" was_asked "${slow}"
+    [ "${HELD}" = true ] || { cat "${answer}"; return 1; }
+    if ! kill -0 "${beside}" 2> /dev/null; then not_met "${engine}: the visit had ended before the stop"; cat "${answer}"; return 1; fi
+    begun="$(date +%s%3N)"
+    timeout 100 docker stop "${SIDE}" > /dev/null || _bench "docker stop failed"
+    ms=$(($(date +%s%3N) - begun))
+    code="$(docker inspect --format '{{.State.ExitCode}}' "${SIDE}")"
+    note "${engine}: docker stop during a visit took ${ms} ms, exit code ${code}"
+    equal "${engine}: exit code 0 with a visit under way (137: Docker had to kill it)" "${code}" 0
+    equal "${engine}: it did not wait for the visit's own end, and ended inside its 45 s" \
+        "$([ "${ms}" -lt 44000 ] && echo yes || echo "no: ${ms} ms")" yes
+    wait "${beside}"
+    STATUS="$(head -n 1 "${answer}")" BODY="$(tail -n +2 "${answer}")"
+    note "${engine}: the visit was answered: ${STATUS} ${BODY:0:500}"
+    equal "${engine}: the visit under way got an answer" "$(grep -qE '^[1-5][0-9][0-9]$' <<< "${STATUS}" && echo yes || echo "no: ${STATUS} ${BODY:0:300}")" yes
+    for p in a b; do
+        note "${engine} ${p}: the profile after the stop: $(marks "${engine}" "${p}")"
+    done
+    docker logs "${SIDE}" > "${OUT}/first-container-${engine}.log" 2>&1
+    echo "--- the shutdown's lines"
+    grep 'shutting down' --after-context=20 "${OUT}/first-container-${engine}.log" | tail -n 20 | cut -c 1-500
+    docker rm "${SIDE}" > /dev/null || _bench "docker rm failed"
+
+    mark="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    side_start "${engine}" || { fail "${engine}: the new container starts"; return 1; }
+    until_true 90 "${engine}: the new container's sidecar is healthy" side_healthy
+    [ "${HELD}" = true ] || return 1
+    for p in a b; do
+        open "${engine}" "${p}" "${engine} ${p}: it opens at the first try in the new container" || return 1
+    done
+    for p in a b; do exported "${engine}" "${p}" 3 "in the new container, before any page" false; done
+    for p in a b; do
+        read_state "${engine}" "${p}" 3 replaced
+        exported "${engine}" "${p}" 3 "in the new container, after its first page" true
+    done
+    equal "${engine}: no error in the new container's log" \
+        "$(docker logs --since "${mark}" "${SIDE}" 2>&1 | grep -E '"level":"(ERROR|FATAL)"' | head -n 5 | cut -c 1-500)" ''
     for p in a b; do
         side DELETE "/v1/contexts/${CTX[$p]}"
         expect 204 "${engine} ${p}: the context closes at the end"
     done
-    equal "${engine}: the sidecar was never started again by its restart policy" \
-        "$(docker inspect --format '{{.RestartCount}}' "${SIDE}")" 0
 }
+was_asked() { [ "$(asked "$1")" -ge 1 ]; }
 
 up || exit 3
 for engine in chromium firefox; do
