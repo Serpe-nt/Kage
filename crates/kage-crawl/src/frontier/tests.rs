@@ -1033,6 +1033,49 @@ fn a_frontier_goes_on_where_it_was_stored() {
     assert_eq!(resumed.frontier.counts(), whole.frontier.counts());
 }
 
+/// F593: two pages lead to one address, and the one found later was read
+/// first. The address is that page's, before the crawl changes hands and
+/// after, also where it says the same as a third page.
+#[test]
+fn the_end_of_two_redirects_stays_that_of_the_page_read_first() {
+    for says_the_same in [false, true] {
+        let seeds = ["/old", "/members", "/welcome"];
+        let mut frontier = frontier_with(&request(5), limits(), &seeds);
+        let [old, members, welcome] = seeds.map(|path| frontier.find(&url(path)).unwrap());
+        assert!(old < members);
+        let page = |end: &str, text: &str| PageRead {
+            final_url: url(end),
+            links: Vec::new(),
+            links_truncated: false,
+            text: text_of(text),
+        };
+        let greeting = if says_the_same { "login" } else { "welcome" };
+        for (id, page, repeats) in [
+            (welcome, page("/welcome", greeting), None),
+            (
+                members,
+                page("/login", "login"),
+                says_the_same.then_some(welcome),
+            ),
+            (old, page("/login", "login"), Some(members)),
+        ] {
+            assert!(frontier.begin(id));
+            assert_eq!(frontier.record_read(id, &page).duplicate_of, repeats);
+        }
+        assert_eq!(frontier.find(&url("/login")), Some(members));
+
+        let restored = Frontier::restore(
+            Scope::new(&request(5), &seeds.map(url)).unwrap(),
+            limits(),
+            NormalizeOptions::default(),
+            frontier.entries().to_vec(),
+            3,
+            0,
+        );
+        assert_eq!(restored.find(&url("/login")), Some(members));
+    }
+}
+
 #[test]
 fn every_site_of_a_crawl_has_its_own_readers() {
     let pages = Site::of(&[

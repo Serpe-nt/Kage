@@ -351,12 +351,18 @@ impl Frontier {
             .map(|(id, entry)| (entry.key.clone(), id))
             .collect();
         // The end of a redirect is known by the page that led to it, unless
-        // it has an entry of its own.
+        // it has an entry of its own. Of two that led to it, it is that of the
+        // one read first, as when it was read: the other is its duplicate
+        // (F593).
+        let end_of = |entry: &Entry| {
+            let landed = entry.final_url.as_ref()?;
+            Some(normalize(landed, &options).as_str().to_owned())
+        };
         for (id, entry) in entries.iter().enumerate() {
-            if let Some(landed) = &entry.final_url {
-                by_key
-                    .entry(normalize(landed, &options).as_str().to_owned())
-                    .or_insert(id);
+            let Some(end) = end_of(entry) else { continue };
+            let original = entry.duplicate_of.and_then(|id| entries.get(id));
+            if original.and_then(end_of).as_ref() != Some(&end) {
+                by_key.entry(end).or_insert(id);
             }
         }
         Self {
