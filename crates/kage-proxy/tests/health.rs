@@ -1164,3 +1164,46 @@ async fn no_line_and_no_error_tells_the_address_of_a_lookup() {
         assert!(!error.to_string().contains("opener"), "{error}");
     }
 }
+
+/// F651: the addresses moved on among the proxies, as over a restart. The one
+/// probed first leaves by the address an older one had at its last probe: that
+/// one is asked again before anything is said of the two.
+#[tokio::test]
+async fn an_address_that_moved_on_is_shared_with_nobody() {
+    let net = net(&[(2, "DE"), (3, "DE"), (4, "DE")]).await;
+    net.checker.check_now(None).await.unwrap();
+    let mut by_age = Vec::new();
+    for index in 0..3 {
+        let proxy = net.stored(index).await;
+        by_age.push((proxy.created_at, proxy.id, index));
+    }
+    by_age.sort_unstable();
+    let [oldest, middle, youngest] = [0, 1, 2].map(|place: usize| by_age[place].2);
+    let had = [oldest, middle, youngest].map(|index| net.proxies[index].exit());
+
+    // Each takes the address of the next older one.
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
+    net.proxies[oldest].set_exit(had[2]);
+    net.proxies[middle].set_exit(had[0]);
+    net.proxies[youngest].set_exit(had[1]);
+    let probed = net.check(youngest).await;
+
+    assert_eq!(probed.state, ProxyState::Healthy);
+    for (index, exit) in [(oldest, had[2]), (middle, had[0]), (youngest, had[1])] {
+        let proxy = net.stored(index).await;
+        assert!(!proxy.exit_shared(), "{exit}");
+        assert_eq!(proxy.last_health.unwrap().exit_ip, Some(exit));
+    }
+    assert_eq!(net.alerts_of(AlertKind::ProxyExitShared), 0);
+
+    // An address the older one still has is shared.
+    net.clock.advance(jiff::SignedDuration::from_mins(5));
+    net.proxies[youngest].set_exit(had[2]);
+    let probed = net.check(youngest).await;
+    assert_eq!(
+        probed.last_health.unwrap().exit_shared_with,
+        Some(net.stored(oldest).await.id)
+    );
+    assert!(!net.stored(oldest).await.exit_shared());
+    assert_eq!(net.alerts_of(AlertKind::ProxyExitShared), 1);
+}

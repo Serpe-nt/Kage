@@ -1066,6 +1066,36 @@ impl Pool {
             .map(|other| other.id)
     }
 
+    /// The older proxy that `report` would mark proxy `id` for
+    /// ([`Self::shared_exit`]), where its own address was read before `since`
+    /// and it can be asked again. Addresses may have moved since then, as over
+    /// a restart, and the mark retires a persona for good (F651).
+    pub(crate) async fn unconfirmed_sharer(
+        &self,
+        id: ProxyId,
+        report: &ProbeReport,
+        since: Timestamp,
+    ) -> Result<Option<Proxy>, PoolError> {
+        if report.exit.is_err() || report.leak == Some(true) {
+            return Ok(None);
+        }
+        let live = self.store.proxies().list_live(None).await?;
+        let Some(sharer) = Self::shared_exit(&live, id, report) else {
+            return Ok(None);
+        };
+        Ok(live.into_iter().find(|proxy| {
+            proxy.id == sharer
+                && matches!(
+                    proxy.state,
+                    ProxyState::New | ProxyState::Healthy | ProxyState::Degraded
+                )
+                && proxy
+                    .last_health
+                    .as_ref()
+                    .is_some_and(|health| health.checked_at < since)
+        }))
+    }
+
     /// Applies one probe to a proxy and stores the result. Returns the
     /// proxy as it is afterwards, or `None` when it does not exist.
     ///
