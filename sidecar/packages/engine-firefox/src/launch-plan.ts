@@ -28,6 +28,8 @@ export interface LaunchPlan {
   readonly display: { readonly width: number; readonly height: number; readonly depth: number };
   /** The keyboard layout of the display: the one people of the persona's locale type on. */
   readonly layout: string;
+  /** Whether that keyboard is a Mac's, with a Command key. */
+  readonly commandKey: boolean;
   /** The browser's configuration as it is sent: what the build reads of the document, and the request's. */
   readonly config: CamoufoxConfig;
   /**
@@ -135,6 +137,9 @@ export function paperPreferences(paper: PaperFormat): Record<string, string | nu
     [`${PRINTER}.print_orientation`]: 0,
   };
 }
+
+/** `ui.key.accelKey` of a Firefox on a Mac: the key code of Command (its `StaticPrefList.yaml` at 156.0.1). */
+const MAC_SHORTCUT_KEY = 224;
 
 /**
  * Preferences every persona runs with.
@@ -452,6 +457,7 @@ export function launchPlan(
   );
   validateConfig(config, host.properties);
   const region = locale['locale:region'];
+  const mac = document.claimed_os === 'macos';
   const paper = paperOf(document.claimed_os, typeof region === 'string' ? region : '');
   const preferences = {
     ...basePreferences(pdfPath),
@@ -459,11 +465,13 @@ export function launchPlan(
     'webgl.enable-webgl2': generated.webgl2,
     'intl.locale.requested': firefoxUiLocale(request.locale, host.locales),
     ...webgpuPreferences(document.claimed_os, config),
+    ...(mac && { 'ui.key.accelKey': MAC_SHORTCUT_KEY }),
   };
   return {
     // No window is larger (`shownWindow`): a page reads this as its screen.
     display: { width: screen.width, height: screen.height, depth: 24 },
     layout: keyboardLayoutOf(request.locale, document.claimed_os),
+    commandKey: mac,
     config,
     configEnv: { ...configEnvironment(config), ...preferenceEnvironment(preferences) },
     fontconfig: personaFontconfig(

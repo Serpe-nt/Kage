@@ -35,6 +35,8 @@ export const NAMED_KEYSYMS: Readonly<Record<string, number>> = {
   Control: 0xffe3,
   Alt: 0xffe9,
   AltGraph: 0xfe03,
+  // A Mac's Command key, which only its display has.
+  Meta: 0xffe7,
   ' ': 0x20,
 };
 
@@ -89,6 +91,8 @@ export const DEAD_KEYSYMS: Readonly<Record<string, number>> = Object.fromEntries
 export const KEYSYM_SHIFT = 0xffe1;
 /** `ISO_Level3_Shift`, the AltGr key that selects the third level. */
 export const KEYSYM_LEVEL3 = 0xfe03;
+/** Key symbol of a Mac's Command key. */
+export const KEYSYM_META = 0xffe7;
 
 /**
  * Characters outside Latin-1 that keyboard layouts name with a symbol of

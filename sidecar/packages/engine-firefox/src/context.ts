@@ -47,6 +47,7 @@ import {
   type KeptHeads,
   type ReadBody,
   type SessionDriver,
+  type ShortcutKey,
   type ShownHead,
   type WindowFocus,
 } from '@kage/engine-core';
@@ -253,6 +254,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * Camoufox 156, the same with nobody driving it.
    */
   readonly tabReturns = false;
+  readonly shortcutKey: ShortcutKey;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
@@ -325,6 +327,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     });
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
+    // As the launch plan has the browser take it.
+    this.shortcutKey = parts.applied.claimed_os === 'macos' ? 'Meta' : 'Control';
     this.current = parts.page;
     this.listen(parts.page);
     this.pageSession = new PageSession({

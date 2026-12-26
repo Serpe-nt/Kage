@@ -448,6 +448,10 @@ exactly as long as the pause to the next. Through the display none of that
 shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
+- A persona with a Mac has a Mac's keyboard: the left Windows key of its
+  display is Command, and Firefox takes its shortcuts with it
+  (`ui.key.accelKey` 224, Firefox's own value on a Mac), so the hand selects
+  all with Cmd+A (F529). Every other persona keeps Ctrl.
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,

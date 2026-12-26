@@ -12,6 +12,7 @@ import {
   DEAD_KEYS,
   DEAD_KEYSYMS,
   KEYSYM_LEVEL3,
+  KEYSYM_META,
   KEYSYM_SHIFT,
   NAMED_KEYSYMS,
   SPACING_ACCENTS,
@@ -197,6 +198,11 @@ export class Keymap {
     this.spares = empty
       .filter((keycode) => keycode !== spare && CODELESS_KEYCODES.has(keycode))
       .reverse();
+    // Every layout has `Meta` as what Shift makes of another key, Alt first:
+    // a person has it only on a Mac's keyboard, where a key gives it by itself.
+    if (this.positions.get(KEYSYM_META)?.shift === true) {
+      this.positions.delete(KEYSYM_META);
+    }
     // Layouts list AltGr twice: on the right Alt key and on a key no
     // keyboard has. The real key is the one a person presses.
     if (rows[RIGHT_ALT_KEYCODE - minKeycode]?.[0] === KEYSYM_LEVEL3) {

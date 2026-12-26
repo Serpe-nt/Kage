@@ -59,6 +59,9 @@ export interface PageMark {
   readonly address: string;
 }
 
+/** A key that is held for the browser's own shortcuts, by `KeyboardEvent.key`. */
+export type ShortcutKey = 'Control' | 'Meta';
+
 /**
  * What the flow executor needs of an open context. The session of
  * engine-core implements it once for both engines.
@@ -126,6 +129,8 @@ export interface FlowHost {
   keysPlace(selector: string): Promise<KeysPlace>;
   /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
   allSelected(): Promise<boolean>;
+  /** The key that selects all with an `a`: a Mac's is Command. */
+  readonly shortcutKey: ShortcutKey;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
   dateTaken(text: string): Promise<boolean>;
   /** Whether a window of a field's own takes the keys and lies over the page: Chrome's for a colour (F544). */
@@ -482,7 +487,7 @@ async function selectOld(
   selector: string,
   stopIfOver: () => void,
 ): Promise<void> {
-  await human.chord(['Control'], 'a');
+  await human.chord([host.shortcutKey], 'a');
   const by = performance.now() + CARET_LIMIT_MS;
   while (!(await host.allSelected())) {
     stopIfOver();

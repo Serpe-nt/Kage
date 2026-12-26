@@ -2763,7 +2763,8 @@ all) the page has two seconds to change that, then the step fails with `#go
 takes no text` and has typed nothing. Where the element is only the frame
 of a field, the hand clicks the field in it. What the field holds is
 replaced, with `human: false` as well: once it has the keys the hand presses
-Ctrl+A and types, or presses `Backspace` for an empty `text`. An empty field
+Ctrl+A (Cmd+A for a Firefox persona with a Mac) and types, or presses
+`Backspace` for an empty `text`. An empty field
 gets the text alone. Where the page does not let the old text be selected
 the step fails and has typed nothing. In an editor (`contenteditable`) the
 keys take what the page selects. Of a date's or a time's field the hand clicks the first part,

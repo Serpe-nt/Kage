@@ -5974,24 +5974,29 @@ export function defineParitySuite(subject: ParitySubject): void {
         name: string,
         steps: FlowRequest['actions'],
         behavior: FlowRequest['behavior'] = { seed: SEEDS.first, typos: false },
+        document = persona,
       ) =>
-        withContext(`field-${name}`, async (context) => {
-          const run = await flow(context, {
-            behavior,
-            capture: DOM,
-            timeout_ms: 200_000,
-            actions: [{ action: 'goto', url: named(`/input/fields?name=${name}`) }, ...steps],
-          });
-          // The page as it stood at the end, also where a step failed.
-          const html = run.final.result.dom_html ?? '';
-          const did = {
-            errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
-            has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
-            html,
-          };
-          measured('a text into a field', { name, errors: did.errors, has: did.has });
-          return did;
-        });
+        withContext(
+          `field-${name}${document === persona ? '' : '-other'}`,
+          async (context) => {
+            const run = await flow(context, {
+              behavior,
+              capture: DOM,
+              timeout_ms: 200_000,
+              actions: [{ action: 'goto', url: named(`/input/fields?name=${name}`) }, ...steps],
+            });
+            // The page as it stood at the end, also where a step failed.
+            const html = run.final.result.dom_html ?? '';
+            const did = {
+              errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
+              has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
+              html,
+            };
+            measured('a text into a field', { name, errors: did.errors, has: did.has });
+            return did;
+          },
+          { document },
+        );
       const type = (text: string, timeout_ms = 60_000) =>
         ({ action: 'type', selector: '#f', text, timeout_ms }) as const;
 
@@ -6048,6 +6053,40 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect([name, did.errors, did.has]).toEqual([name, [null], 'new|']);
         }
       }, 400_000);
+
+      it.runIf(subject.name === 'firefox')(
+        'selects all with Command where the persona has a Mac',
+        async () => {
+          const generated = await engine.generatePersona({
+            seed: SEEDS.other,
+            claimed_os: 'macos',
+            languages: LANGUAGES,
+            generator: GENERATOR[subject.name],
+            screen: SCREEN,
+          });
+          const document = generated.fingerprint as FingerprintDocument;
+          for (const name of ['filled', 'mail', 'lines', 'editor', 'keepsall'] as const) {
+            // Its keyboard is a German one: the `@` needs a modifier of its own.
+            const did = await fill(name, [type('n@\u00fc')], undefined, document);
+            const heard = (id: string) =>
+              new RegExp(`<pre id="${id}">([^<]*)<`).exec(did.html)?.[1]?.trim();
+            const kept = name === 'keepsall';
+            measured('a text a Mac persona replaces', { name, held: heard('held') });
+            expect([name, did.errors, did.has]).toEqual([
+              name,
+              [kept ? 'the page does not let the text that is in #f already be selected' : null],
+              kept ? 'old text|' : 'n@\u00fc|',
+            ]);
+            // Each key, its `code` and `keyCode`, and whether Control or Alt was held.
+            expect([name, heard('held')]).toEqual([
+              name,
+              'Meta MetaLeft 224 false false;a KeyA 65 false false;',
+            ]);
+            expect(heard('downs')?.split(' ')).not.toContain('Control');
+          }
+        },
+        240_000,
+      );
 
       it('asks what has the keys as the button goes down, not before the page gave them away', async () => {
         for (let nth = 0; nth < 3; nth += 1) {

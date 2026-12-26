@@ -175,6 +175,27 @@ describe('key symbols and keymaps', () => {
   });
 });
 
+describe('the Command key (F529)', () => {
+  it('is on a Mac\u2019s keyboard, and on no other, where Shift makes it of Alt', () => {
+    const [alt, meta, windows] = [0xffe9, 0xffe7, 0xffeb];
+    expect(new Keymap([[alt, meta], [windows]], 64).find(meta)).toBeNull();
+    expect(new Keymap([[alt, meta], [meta]], 64).find(meta)).toEqual({
+      keycode: 65,
+      shift: false,
+      altGr: false,
+    });
+  });
+
+  it('is none a hand presses on the display of another persona', async () => {
+    const input = await X11Input.open(display.name);
+    try {
+      await expect(input.keyDown('Meta')).rejects.toThrow('cannot produce "Meta"');
+    } finally {
+      await input.close();
+    }
+  });
+});
+
 describe('the input of a display', () => {
   it('moves the pointer where it is told, and never off the screen', async () => {
     const input = await X11Input.open(display.name);

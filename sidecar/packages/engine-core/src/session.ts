@@ -126,6 +126,7 @@ import {
   runFlow,
   type FlowHost,
   type PageMark,
+  type ShortcutKey,
 } from './flow/executor.js';
 import {
   INPUT_LOST,
@@ -346,6 +347,8 @@ export interface SessionDriver {
    * `PaintHolding`, F421). An engine whose browser drops none leaves it out.
    */
   readonly holdsFirstPaint?: boolean;
+  /** The key a person holds for the browser's own shortcuts on the system the persona claims; `Control` where it is left out (F529). */
+  readonly shortcutKey?: ShortcutKey;
   /**
    * Whether the browser's window for a colour or a date lies over the page
    * and takes its keys and presses until it is shut (Chrome's, F544).
@@ -7751,6 +7754,7 @@ export class PageSession {
       },
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
       allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
+      shortcutKey: this.parts.driver.shortcutKey ?? 'Control',
       dateTaken: async (text) => {
         if (this.sending !== null) {
           return true;
