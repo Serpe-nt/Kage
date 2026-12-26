@@ -1,0 +1,73 @@
+name: measure
+
+# Never merged. What the machine that wrote the fixes of F524 and F525 did
+# not run: the lint, their tests with and without them, and the neighbours
+# that take and give back a persona's browser. Mock sidecars, no site.
+
+on:
+  push:
+    branches: [claude/measure-context-starts]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-context-starts
+  cancel-in-progress: true
+
+env:
+  # main, below both fixes, and the first of them alone.
+  BEFORE: a9de849685c0acd6860cbe3d9a0663811d880ca1
+  ONLY_F525: 97cdb5b4a8c5493af8707d2fa2a4f00a21fce3d2
+
+jobs:
+  rust:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: Formatting
+        if: matrix.part == 'lint'
+        run: just fmt-check-rust
+      - name: Clippy
+        if: matrix.part == 'lint' && !cancelled()
+        run: just lint-rust
+      - name: The persona manager, with both
+        if: matrix.part == 'tests'
+        run: cargo test --package kage-persona --all-features --locked
+      - name: Twenty more times, the two new ones
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          for _ in $(seq 20); do
+            tests/measure/new.sh > run.log 2>&1 || { cat run.log; exit 1; }
+          done
+      - name: The two new ones without either fix, and with F525's alone
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          git fetch --quiet --depth 1 origin "${ONLY_F525}"
+          for commit in "${BEFORE}" "${ONLY_F525}"; do
+            echo "== contexts.rs of ${commit}"
+            git checkout --quiet "${commit}" -- crates/kage-persona/src/contexts.rs
+            tests/measure/new.sh 2>&1 | tee run.log || true
+            grep --quiet '^test a_browser_that_starts_or_closes_for_nobody_any_more_is_still_kages \.\.\. FAILED' run.log
+            if [ "${commit}" = "${BEFORE}" ]; then wanted=FAILED; else wanted=ok; fi
+            grep --quiet "^test two_browsers_that_start_at_once_on_a_full_engine_each_make_their_own_room \.\.\. ${wanted}" run.log
+          done
+          git checkout --quiet HEAD -- crates/kage-persona/src/contexts.rs
+      - name: The neighbours
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          cargo test --package kage-scheduler --all-features --locked --no-fail-fast \
+            --test flows --test paths --test jobs --test wind_down
+          cargo test --package kage-api --all-features --locked --no-fail-fast --test admin
