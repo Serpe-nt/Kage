@@ -1016,7 +1016,13 @@ fn bodies_of_page(page: &PageResult) -> Bodies {
     // path's and a stored result's are (F100): the sidecar sends bytes that
     // happen to be UTF-8 as text and others as base64, which says nothing
     // of what the page declared.
-    let content_type = kage_http::content_type::content_type_of(&page.headers);
+    let content_types: Vec<&str> = page
+        .headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("content-type"))
+        .map(|header| header.value.as_str())
+        .collect();
+    let content_type = kage_http::content_type::of_lines(&content_types);
     let content_type = content_type.as_deref();
     // The page's address is the detector's hint for an undeclared body
     // (F160).

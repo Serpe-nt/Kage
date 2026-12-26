@@ -66,7 +66,7 @@ use tokio::time::Instant;
 use url::Url;
 use wreq::http2::{StreamDependency, StreamId};
 
-use crate::client::{HopResolver, HttpClient};
+use crate::client::{HopResolver, HttpClient, HttpSettings};
 use crate::cookies::{CookieContext, HopCookies};
 use crate::error::{HttpError, Refusal, Stage, from_wreq};
 use crate::headers::{
@@ -82,7 +82,7 @@ use crate::timing::{self, ConnectionSetup, Phases};
 
 /// How much of a redirect's own body is read before the connection is
 /// given up on, so that the connection can be used for the next hop.
-pub(crate) const REDIRECT_BODY_BYTES: usize = 64 * 1024;
+const REDIRECT_BODY_BYTES: usize = 64 * 1024;
 
 /// Which checks a URL and its redirect hops must pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -860,11 +860,16 @@ fn refusal(url: &Url, response: &wreq::Response) -> Refusal {
     }
 }
 
-/// Reads what is left of a short response nobody wants, until `deadline`
-/// ([`reuse::worth_reading_until`]) and no longer. Whether that leaves
-/// an HTTP/1.1 connection for the next request to the same origin; one of
-/// HTTP/2 is shared and needs no waiting for.
-async fn drained(response: wreq::Response, started: Instant, deadline: Instant) -> bool {
+/// Reads what is left of a short response nobody wants, for as long as its
+/// connection is worth it ([`reuse::worth_reading_until`]). Whether that
+/// leaves an HTTP/1.1 connection for the next request to the same origin;
+/// one of HTTP/2 is shared and needs no waiting for.
+pub(crate) async fn drained(
+    response: wreq::Response,
+    started: Instant,
+    deadline: Instant,
+    settings: &HttpSettings,
+) -> bool {
     let closes = response.headers().get_all(CONNECTION).iter().any(|value| {
         value
             .as_bytes()
@@ -872,7 +877,8 @@ async fn drained(response: wreq::Response, started: Instant, deadline: Instant) 
             .any(|option| option.trim_ascii().eq_ignore_ascii_case(b"close"))
     });
     let keeps = response.version() == Version::HTTP_11 && !closes;
-    let read = read_body(response, REDIRECT_BODY_BYTES, started, deadline).await;
+    let until = reuse::worth_reading_until(deadline, settings.connect_timeout);
+    let read = read_body(response, REDIRECT_BODY_BYTES, started, until).await;
     keeps && matches!(read, Ok((_, false)))
 }
 
@@ -1142,8 +1148,7 @@ impl HttpClient {
             };
             // A browser does not read the body of a redirect. A short one
             // is read so that the connection is free for the next hop.
-            let until = reuse::worth_reading_until(deadline, self.settings.connect_timeout);
-            let freed = drained(incoming.response, started, until).await;
+            let freed = drained(incoming.response, started, deadline, &self.settings).await;
             let previous = trail.current().clone();
             let next = trail.follow(&location)?;
             if let Some((page, answer)) = page.zip(answer)
@@ -1263,8 +1268,7 @@ impl HttpClient {
         // Read to its end, so that the request goes out on the same
         // connection, as the browser's does. One that does not end soon is
         // left, and the request goes out on another.
-        let until = reuse::worth_reading_until(deadline, self.settings.connect_timeout);
-        outgoing.follows = drained(incoming.response, started, until).await;
+        outgoing.follows = drained(incoming.response, started, deadline, &self.settings).await;
         Ok(Some(incoming.setup))
     }
 

@@ -47,6 +47,11 @@ pub fn content_type_of(headers: &[Header]) -> Option<Cow<'_, str>> {
         .filter(|header| header.name.eq_ignore_ascii_case("content-type"))
         .map(|header| header.value.as_str())
         .collect();
+    of_lines(&lines)
+}
+
+/// [`content_type_of`] of the values alone, for headers of another type.
+pub fn of_lines<'a>(lines: &[&'a str]) -> Option<Cow<'a, str>> {
     let first = *lines.first()?;
     if lines.len() == 1 && !first.contains(',') {
         return Some(Cow::Borrowed(first));
