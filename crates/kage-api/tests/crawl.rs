@@ -1446,7 +1446,8 @@ async fn a_crawl_that_expires_with_pages_left_does_not_succeed() {
 /// F360: a crawl whose key was disabled may have had more to read, so that it
 /// is `partial` when all it read succeeded, and says that it `failed`, though
 /// it had not begun to read (F502). A batch has an item for each of
-/// its pages: when they all succeeded, so did it, whatever its key.
+/// its pages: when they all succeeded, so did it, whatever its key, and says
+/// no error (F608).
 #[tokio::test]
 async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole() {
     let mut api = Api::start_with(1, 149, FAST, quick).await;
@@ -1455,11 +1456,11 @@ async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole()
     for (job, state) in [
         (
             json!({ "type": "crawl", "seeds": [Api::url("/")], "defaults": { "level": 1 } }),
-            "partial",
+            ("partial", Some("key_disabled")),
         ),
         (
             json!({ "type": "batch", "urls": [Api::url("/")], "defaults": { "level": 1 } }),
-            "succeeded",
+            ("succeeded", None),
         ),
     ] {
         let created = api.post(&token, "/v1/jobs", &job).await;
@@ -1478,7 +1479,7 @@ async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole()
         sqlx::query(change).execute(pool).await.unwrap();
     }
     let work = api.work();
-    for (id, state) in jobs {
+    for (id, (state, error)) in jobs {
         let mut end: Option<(String, Option<String>)> = None;
         for _ in 0..200 {
             end = sqlx::query_as(
@@ -1493,10 +1494,7 @@ async fn a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole()
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert_eq!(
-            end,
-            Some((state.to_owned(), Some("key_disabled".to_owned())))
-        );
+        assert_eq!(end, Some((state.to_owned(), error.map(str::to_owned))));
     }
     let ended: Option<String> =
         sqlx::query_scalar("SELECT crawl #>> '{progress,ended}' FROM jobs WHERE kind = 'crawl'")
