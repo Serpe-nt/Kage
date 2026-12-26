@@ -8137,7 +8137,7 @@
       },
       "TargetStep": {
         "type": "object",
-        "description": "A step that acts on one element: `click` or `hover`.",
+        "description": "A step that acts on one element: `click` or `hover`. The persona waits,\nfor as long as the step has time, until the element shows and nothing lies\nover it; the step fails otherwise, and nothing was pressed.",
         "required": [
           "selector"
         ],

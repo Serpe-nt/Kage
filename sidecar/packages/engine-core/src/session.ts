@@ -58,6 +58,7 @@ import {
   closeByHand,
   currentGrant,
   leftByTab,
+  lookExpression,
   motorProfile,
   withoutInputGrant,
   withInputGrant,
@@ -67,6 +68,7 @@ import {
   drawEmptyTabLook,
   type BehaviorCounts,
   type Box,
+  type ElementLook,
   type InTheWay,
   type InputDevice,
   type KeyEar,
@@ -1094,16 +1096,8 @@ export const READ_FIRST_PAINT = `new Promise((resolve) => {
   look();
 })`;
 
-const boxExpression = (find: string) => `(() => {
-  const element = ${find};
-  if (!element) return null;
-  const rect = element.getBoundingClientRect();
-  if (rect.width === 0 || rect.height === 0) return null;
-  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-})()`;
-
 /**
- * A selector the session understands besides CSS: the link an entry clicks.
+ * What the hand asks for besides an element by its selector: the link an entry clicks.
  * What follows the prefix is the target (see {@link linkExpression}).
  */
 const LINK_PREFIX = 'kage-link:';
@@ -5415,13 +5409,17 @@ export class PageSession {
       if (consent !== null) {
         return this.handRead<Box | null>(consentBoxExpression(consent.find, consent.host));
       }
-      if (selector.startsWith(LINK_PREFIX)) {
-        return this.handRead<Box | null>(linkExpression(selector.slice(LINK_PREFIX.length)));
-      }
-      return this.handRead<Box | null>(
-        boxExpression(`document.querySelector(${JSON.stringify(selector)})`),
-      );
+      return this.handRead<Box | null>(linkExpression(selector.slice(LINK_PREFIX.length)));
     },
+    // A page that goes on to the next has no such element any more, and the
+    // next one may: who waits for it looks again.
+    look: (selector: string, at: Point | null) =>
+      this.handRead<ElementLook | null>(lookExpression(selector, at)).catch((thrown: unknown) => {
+        if (thrown instanceof PageMoved) {
+          return null;
+        }
+        throw thrown;
+      }),
     painted: (limitMs: number) => this.handRead<boolean>(readPainted(limitMs)),
     heeded: () => this.firstPaint(),
   };
