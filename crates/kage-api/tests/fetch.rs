@@ -1533,6 +1533,37 @@ async fn a_scripts_request_goes_out_as_one_and_a_navigation_as_a_navigation() {
     api.shut_down().await;
 }
 
+/// F627: a fetch that failed says how long it took in its answer too, not
+/// only when its result is read again.
+#[tokio::test]
+async fn a_failed_fetch_says_how_long_it_took_at_once_and_later() {
+    let mut api = Api::start(3, 149, FAST).await;
+    serve(
+        &api,
+        "/silent",
+        page("Late").set_delay(Duration::from_secs(20)),
+    )
+    .await;
+    let token = api.key(&[Scope::Fetch]).await;
+    for level in [0, 1] {
+        let body = json!({
+            "url": Api::url("/silent"), "level": level,
+            "timeout_ms": 1000, "max_retries": 0,
+        });
+        let reply = api.post(&token, "/v1/fetch", &body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        let result = reply.json();
+        assert_eq!(result["outcome"], "timeout", "{result}");
+        let took = result["timing"]["total_ms"].as_u64().unwrap();
+        assert!(took >= 900, "{result}");
+        assert_eq!(result["attempts"][0]["total_ms"], took, "{result}");
+        let id = result["id"].as_str().unwrap();
+        let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+        assert_eq!(stored["timing"], result["timing"], "{stored}");
+    }
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_block_is_a_result_and_what_the_api_cannot_do_is_a_problem() {
     let mut api = Api::start(2, 155, BROWSER_FAST).await;

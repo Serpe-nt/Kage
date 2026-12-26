@@ -1263,7 +1263,13 @@ pub(crate) fn from_report(
         missing: visit.missing,
         side_effects: visit.side_effects,
         capture_notes: visit.capture_notes,
-        timing: last.map(|last| last.timing.into()).unwrap_or_default(),
+        // As the attempt has it and the stored result shows it: one that
+        // failed measured nothing itself (F627).
+        timing: report
+            .attempts
+            .last()
+            .map(|attempt| attempt.timing.into())
+            .unwrap_or_default(),
         persona: report
             .persona
             .as_ref()
