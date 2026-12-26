@@ -637,6 +637,8 @@ const FIELD_PAGES = {
   returns: '<div style="position:relative;width:246px"><input id="own" autofocus style="width:240px;height:40px"><div id="f" style="position:absolute;inset:0" onclick="own.focus()">Your name</div></div>',
   // A button that leaves the keys where they are, as one over a text does.
   keeps: '<input id="own" autofocus><button id="f" type="button" style="display:block;margin-top:40px" onmousedown="event.preventDefault()">Bold</button>',
+  // The same, the field given the keys as the hand comes.
+  keepslate: '<input id="own"><button id="f" type="button" style="display:block;margin-top:40px" onpointerenter="own.focus()" onmousedown="event.preventDefault()">Bold</button>',
   // What holds a text already.
   filled: '<input id="f" value="old text">',
   mail: '<input id="f" type="email" value="old@example.org">',
