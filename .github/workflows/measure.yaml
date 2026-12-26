@@ -1,0 +1,77 @@
+name: measure
+
+# Never merged. What run 51945670540 left open for F565: the checks of the
+# sources, and large documents, before and after the change. Kage's own fixture
+# pages, no site.
+
+on:
+  push:
+    branches: [claude/measure-raw-body]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-raw-body
+  cancel-in-progress: true
+
+env:
+  # main, below the change.
+  BEFORE: a9de849685c0acd6860cbe3d9a0663811d880ca1
+  # What the change is in; its other files do nothing without these.
+  CHANGED: sidecar/packages/engine-core/src/capture.ts sidecar/packages/engine-chromium/src/context.ts
+
+jobs:
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # The change alone, without this commit.
+      - run: git checkout --quiet HEAD^
+      - uses: ./.github/actions/setup-node
+      - run: just lint-node
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - if: ${{ !cancelled() }}
+        run: just lint-docs contract-check
+      - if: ${{ !cancelled() }}
+        run: cd sidecar && pnpm run build && pnpm exec vitest run --project rest packages/engine-chromium/src/sent-bodies.test.ts
+
+  seen:
+    name: what a page and the site notice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: |
+          node tests/measure/probe.mjs
+          mkdir -p out/after
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          for file in ${CHANGED}; do cp "${file}" "out/after/$(basename "${file}")"; done
+      - name: Before, before again, after
+        run: |
+          for arm in before again after; do
+            for file in ${CHANGED}; do
+              if [ "${arm}" = after ]; then
+                cp "out/after/$(basename "${file}")" "${file}"
+              else
+                git show "${BEFORE}:${file}" > "${file}"
+              fi
+            done
+            (cd sidecar && pnpm run build && KAGE_BODIES_OUT="${GITHUB_WORKSPACE}/out/${arm}.json" pnpm exec vitest run --project parity-chromium-1 --disable-console-intercept -t 'zz-bodies')
+          done
+      - name: What differs
+        if: ${{ !cancelled() }}
+        run: |
+          node tests/measure/compare.mjs out/before.json out/again.json
+          node tests/measure/compare.mjs out/before.json out/after.json
+          cat out/after.json
