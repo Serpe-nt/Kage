@@ -136,7 +136,10 @@ impl RequestRepo<'_> {
 
     /// How many requests a key has made since `since` that were not served
     /// from the cache: what its daily page budget is counted against. A
-    /// page that was not fetched is not a page of the budget (spec §15).
+    /// page that was not fetched is not a page of the budget (spec §15), and
+    /// neither is what a flow captured, which is stored as a request of its
+    /// own (its spec names the `flow` and the `step`): the flow is the page
+    /// (F518).
     ///
     /// # Errors
     ///
@@ -149,6 +152,7 @@ impl RequestRepo<'_> {
         let count = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM requests
                WHERE api_key_id = $1 AND created_at >= $2
+                 AND NOT (spec ? 'flow' AND spec ? 'step')
                  AND NOT EXISTS (SELECT 1 FROM results
                                  WHERE results.request_id = requests.id AND results.cached)"#,
             api_key_id.as_uuid(),
