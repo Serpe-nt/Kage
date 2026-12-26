@@ -17,7 +17,7 @@ function tab(unreadUntold = false) {
   return { running: new RunningRequests({ on } as unknown as DriverPage, unreadUntold), emit };
 }
 
-const main = { isDetached: () => false };
+const main = { isDetached: () => false, url: () => 'https://www.example.org/next#there' };
 
 const request = (kind = 'fetch', frame: () => unknown = () => main): DriverRequest =>
   ({
@@ -30,9 +30,11 @@ const answer = (
   asked: DriverRequest,
   headers: Record<string, string> = {},
   status = 200,
+  url = 'https://www.example.org/next',
 ): DriverResponse =>
   ({
     request: () => asked,
+    url: () => url,
     status: () => status,
     headers: () => headers,
   }) as unknown as DriverResponse;
@@ -53,19 +55,19 @@ describe('the requests of a tab that run', () => {
     over?: () => boolean,
   ): Promise<number | Error> => {
     const began = Date.now();
-    let ended: number | Error | null = null;
+    const wait: { ended: number | Error | null } = { ended: null };
     running.idle(timeout, over).then(
       () => {
-        ended = Date.now() - began;
+        wait.ended = Date.now() - began;
       },
       (thrown: unknown) => {
-        ended = thrown as Error;
+        wait.ended = thrown as Error;
       },
     );
-    while (ended === null) {
+    while (wait.ended === null) {
       await vi.advanceTimersByTimeAsync(10);
     }
-    return ended;
+    return wait.ended;
   };
 
   it('counts the half second from the wait on, however long nothing ran before it (F542)', async () => {
@@ -134,11 +136,14 @@ describe('the requests of a tab that run', () => {
     ['Chrome reads by itself', true, { 'content-length': '2' }, 'fetch'],
     ['an `XMLHttpRequest` reads', true, { 'cache-control': 'no-store' }, 'xhr'],
     ['Firefox tells the end of', false, { 'cache-control': 'no-store' }, 'fetch'],
-  ])('waits for the end of an answer that %s, however late', async (_what, untold, headers, kind) => {
-    const { running, emit } = tab(untold);
-    begun(emit, headers, kind);
-    expect(await waits(running, 30_000)).toMatchObject({ name: 'TimeoutError' });
-  });
+  ])(
+    'waits for the end of an answer that %s, however late',
+    async (_what, untold, headers, kind) => {
+      const { running, emit } = tab(untold);
+      begun(emit, headers, kind);
+      expect(await waits(running, 30_000)).toMatchObject({ name: 'TimeoutError' });
+    },
+  );
 
   it.each(['eventsource', 'media', 'ping', 'beacon'])('does not count %s', async (kind) => {
     const { running, emit } = tab();
@@ -157,6 +162,38 @@ describe('the requests of a tab that run', () => {
     expect(await waits(running, 1000)).toBeInstanceOf(Error);
     emit('response', answer(document));
     emit('requestfinished', document);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
+    // What the new document asked for itself is its own.
+    const own = request();
+    emit('request', own);
+    emit('framenavigated', main);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
+    emit('requestfinished', own);
+    expect(await waits(running)).toBeLessThan(600);
+  });
+
+  it('keeps what a page asked for whose tab was answered with a file, whatever its address says later', async () => {
+    const { running, emit } = tab();
+    const [asked, file] = [request(), request('document')];
+    emit('request', asked);
+    emit('request', file);
+    emit('response', answer(file, {}, 200, 'https://www.example.org/file.zip'));
+    emit('requestfailed', file);
+    emit('framenavigated', main);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
+    emit('requestfinished', asked);
+    expect(await waits(running)).toBeLessThan(600);
+  });
+
+  it('lets go of what it is told belongs to a page that was left', async () => {
+    const { running, emit } = tab();
+    emit('request', request());
+    const left = running.now();
+    const own = request();
+    emit('request', own);
+    running.forget(left);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
+    emit('requestfinished', own);
     expect(await waits(running)).toBeLessThan(600);
   });
 

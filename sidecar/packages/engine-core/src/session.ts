@@ -241,10 +241,7 @@ export interface DriverPage {
     selector: string,
     options: { state: 'attached'; timeout: number },
   ): Promise<unknown>;
-  waitForLoadState(
-    state: 'domcontentloaded' | 'load',
-    options: { timeout: number },
-  ): Promise<void>;
+  waitForLoadState(state: 'domcontentloaded' | 'load', options: { timeout: number }): Promise<void>;
   /** Runs an expression where the page cannot observe it: an isolated world, no user gesture. */
   evaluate<T>(expression: string): Promise<T>;
   click(selector: string, options: { timeout: number }): Promise<void>;
@@ -4679,10 +4676,7 @@ export class PageSession {
     const said = async (): Promise<void> => {
       while (!ended()) {
         const state = await this.read<string>('document.readyState').catch(() => null);
-        if (
-          state === 'complete' ||
-          (state === 'interactive' && asked === 'domcontentloaded')
-        ) {
+        if (state === 'complete' || (state === 'interactive' && asked === 'domcontentloaded')) {
           return;
         }
         await sleep(ERROR_PAGE_LOOK_MS);
@@ -5164,6 +5158,8 @@ export class PageSession {
         ? null
         : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
+    const { running } = this;
+    const waitedFor = running.now();
     this.mine();
     // Whatever failed before is left by it, with no request to say so.
     this.loadFailed = false;
@@ -5229,6 +5225,15 @@ export class PageSession {
     this.leftForGood(asked);
     if (how === 'unanswered') {
       await this.adoptShown({ asked });
+      if (before !== null && waitedFor.length > 0) {
+        // A page the browser had kept is there without a request that says
+        // so: what the page that was left waited for is none of its (F543).
+        // An entry of the same document (`pushState`) leaves it running.
+        const after = await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
+        if (after !== null && after.born !== before.born) {
+          running.forget(waitedFor);
+        }
+      }
     }
     return (await this.loaded(deadline)) ? 'arrived' : 'unfinished';
   }

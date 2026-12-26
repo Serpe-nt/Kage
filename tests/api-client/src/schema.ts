@@ -3558,7 +3558,18 @@ export interface components {
              *     what is left of the flow's `timeout_ms`, fails the step at once.
              */
             ms?: number | null;
-            /** @description Until no request ran for half a second. */
+            /**
+             * @description Until no request of the page ran for half a second, counted from the
+             *     start of the step: it never takes less. A request runs until it
+             *     failed or its answer came to its end. One the site leaves unanswered
+             *     (a long poll), or answers without an end (a stream), runs all the
+             *     time, and the step fails when its time is up: wait for a `selector`
+             *     there. Not counted are WebSockets, event streams, video and sound,
+             *     and beacons. In Chrome an answer with `Cache-Control: no-store` to a
+             *     `fetch` counts for at most five seconds after it began, as Chrome does
+             *     not say whether the page reads it: where such an answer takes longer,
+             *     wait for a `selector` too.
+             */
             network_idle?: boolean | null;
             /** @description Until this CSS selector matches. */
             selector?: string | null;
@@ -3575,7 +3586,10 @@ export interface components {
             url?: string | null;
         };
         /**
-         * @description The lifecycle point a browser waits for.
+         * @description The lifecycle point a browser waits for. `network_idle` is the load
+         *     event and then no request of the page for half a second, counted as for
+         *     the flow step `wait_for`: where the site leaves a request unanswered, the
+         *     render ends with `timeout`, and a `selector` is the better wait.
          * @enum {string}
          */
         WaitUntilField: "commit" | "dom_content_loaded" | "load" | "network_idle";

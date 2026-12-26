@@ -1,4 +1,4 @@
-import type { DriverPage, DriverRequest, DriverResponse } from './session.js';
+import type { DriverFrame, DriverPage, DriverRequest, DriverResponse } from './session.js';
 
 /** How long no request may run until the network counts as idle. */
 export const IDLE_MS = 500;
@@ -33,6 +33,18 @@ function frameOf(request: DriverRequest): unknown {
 function isGone(frame: unknown): boolean {
   const { isDetached } = (frame ?? {}) as { isDetached?: () => boolean };
   return typeof isDetached === 'function' && isDetached.call(frame);
+}
+
+const withoutFragment = (url: string): string => url.split('#', 1)[0] ?? url;
+
+/**
+ * Whether a frame shows the document it was answered with at `address`, or
+ * the browser's own page for it. A frame answered with a file stays on the
+ * page it has, whatever that page's script writes into its address.
+ */
+function shows(frame: DriverFrame, address: string): boolean {
+  const url = frame.url();
+  return !/^https?:/i.test(url) || withoutFragment(url) === withoutFragment(address);
 }
 
 /** Whether an answer of this status has a document for the frame that asked for one. */
@@ -70,6 +82,11 @@ function isShort(response: DriverResponse): boolean {
 export class RunningRequests {
   /** Until when each counts at most; `null` for one whose end will be told. */
   private readonly running = new Map<DriverRequest, number | null>();
+  /**
+   * By frame, the address a navigation of it was answered at and what the
+   * frame's page still waited for then: it goes with that page.
+   */
+  private readonly leaving = new Map<unknown, { address: string; asked: DriverRequest[] }>();
   /** When a request last began, was answered or ended. */
   private moved = 0;
   private gone = false;
@@ -97,6 +114,13 @@ export class RunningRequests {
         this.moved = Date.now();
       }
     };
+    page.on('framenavigated', (frame) => {
+      const left = this.leaving.get(frame);
+      if (left !== undefined && shows(frame, left.address)) {
+        this.leaving.delete(frame);
+        this.forget(left.asked);
+      }
+    });
     page.on('requestfinished', over);
     page.on('requestfailed', over);
     const gone = (): void => {
@@ -104,6 +128,21 @@ export class RunningRequests {
     };
     page.on('crash', gone);
     page.on('close', gone);
+  }
+
+  /** The requests that run now: what a page that is about to be left still waits for. */
+  now(): readonly DriverRequest[] {
+    return [...this.running.keys()];
+  }
+
+  /**
+   * Lets go of requests of a page the tab no longer shows. Not every end of
+   * them is told: Chrome may keep the page as it is, for a way back to it.
+   */
+  forget(asked: readonly DriverRequest[]): void {
+    for (const request of asked) {
+      this.running.delete(request);
+    }
   }
 
   /**
@@ -153,14 +192,12 @@ export class RunningRequests {
     }
     this.moved = Date.now();
     if (request.isNavigationRequest() && bringsDocument(response.status())) {
-      // Another document takes the frame: what the one before still waited
-      // for goes with it, and not every end of it is told.
+      // Another document takes the frame, unless the answer is a file.
       const frame = frameOf(request);
-      for (const other of this.running.keys()) {
-        if (other !== request && frameOf(other) === frame) {
-          this.running.delete(other);
-        }
-      }
+      this.leaving.set(frame, {
+        address: response.url(),
+        asked: this.now().filter((other) => other !== request && frameOf(other) === frame),
+      });
     }
     if (this.unreadUntold && mayStayUnread(response)) {
       this.running.set(request, this.moved + (isShort(response) ? 0 : UNREAD_LIMIT_MS));

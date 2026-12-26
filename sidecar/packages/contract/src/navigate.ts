@@ -43,9 +43,9 @@ export const WaitUntilSchema = z.enum(['commit', 'domcontentloaded', 'load', 'ne
   id: 'WaitUntil',
   description:
     'When a navigation counts as arrived. `commit`: the response started. ' +
-      '`domcontentloaded`: the document is parsed. `load`: the load event fired. ' +
-      '`network_idle`: load, then no request for 500 ms, counted as for the flow step ' +
-      '`wait_for`; the visit times out where a request is never answered.',
+    '`domcontentloaded`: the document is parsed. `load`: the load event fired. ' +
+    '`network_idle`: load, then no request for 500 ms, counted as for the flow step ' +
+    '`wait_for`; the visit times out where a request is never answered.',
 });
 export type WaitUntil = z.infer<typeof WaitUntilSchema>;
 
