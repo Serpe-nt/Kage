@@ -501,8 +501,9 @@ export interface SessionDriver {
   /**
    * The body of an answer once it ended, or its beginning of at least
    * `limit` bytes; `null` where it cannot be had with bounded memory.
-   * An engine whose driver bounds what it unpacks (Chrome) leaves it out:
-   * the driver's own body is read there.
+   * An engine whose driver bounds what it unpacks may leave it out: the
+   * driver's own body is read there. Chrome's gives a document as text it
+   * has already read, so its engine asks for the bytes sent (F565).
    *
    * @param signal says that nobody waits for it any more.
    */
