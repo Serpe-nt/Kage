@@ -3767,7 +3767,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description `headers_too_large`: more headers than `server.max_headers`, or longer than `server.max_header_bytes`. A head beyond twice those limits is cut off by the HTTP layer itself: an empty `431` without `X-Request-Id`. */
+        /** @description `headers_too_large`: more headers than `server.max_headers`, or longer than `server.max_header_bytes`. A head with more than twice `server.max_headers`, or well beyond twice `server.max_header_bytes` plus `server.max_uri_bytes`, is cut off by the HTTP layer itself: an empty `431` without `X-Request-Id`. */
         HeadersTooLarge: {
             headers: {
                 [name: string]: unknown;
