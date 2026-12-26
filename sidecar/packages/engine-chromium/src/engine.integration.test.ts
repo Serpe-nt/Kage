@@ -1457,6 +1457,16 @@ describe('the browser stays inside its limits', () => {
         ...printed,
         'click:next',
       ]);
+      // What only reads reads that page too; its PDF is a print the page hears of.
+      const reads: FlowRequest['actions'] = [
+        { action: 'extract', capture: dom },
+        { action: 'screenshot', options: { full_page: true, format: 'png' } },
+        { action: 'pdf', options: {} },
+      ];
+      const read = ['click:print', ...printed];
+      expect(await run('/input/prints', [print])).toEqual(read);
+      const paper = ['beforeprint', 'afterprint'];
+      expect(await run('/input/prints', [print, ...reads])).toEqual([...read, ...paper]);
       // A window it opened prints, at once or once the persona is back from it.
       for (const at of ['load', '1200']) {
         const receipt = { action: 'click', selector: `#receipt-${at}` } as const;
@@ -1471,13 +1481,16 @@ describe('the browser stays inside its limits', () => {
         ...printed,
         'click:next',
       ]);
-      const visit = await go(context, named('/input/prints?at=300'), {
-        capture: dom,
-        dwell_ms: 1500,
-        behavior: { seed: '5'.padStart(64, '0'), scroll_depth: 0.5, dwell: 'fixed', wander: true },
-      });
-      expect(visit.error).toBeNull();
-      expect(heardOf(visit.dom_html)).toEqual(printed);
+      const hand = { seed: '5'.padStart(64, '0'), scroll_depth: 0.5, wander: true } as const;
+      for (const at of ['load', '300']) {
+        const visit = await go(context, named(`/input/prints?at=${at}`), {
+          capture: dom,
+          dwell_ms: 1500,
+          behavior: { ...hand, dwell: 'fixed' },
+        });
+        expect(visit.error, at).toBeNull();
+        expect(heardOf(visit.dom_html), at).toEqual(printed);
+      }
       // A fetch without a hand leaves it open: the next request has a tab of its own.
       const still = await go(context, named('/input/prints?at=load'), { capture: dom });
       expect(still.error).toBeNull();
