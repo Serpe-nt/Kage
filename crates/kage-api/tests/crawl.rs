@@ -1022,6 +1022,88 @@ async fn no_sitemap_that_deny_names_is_read() {
     }
 }
 
+/// F661: one file named with and without a fragment is one request and takes
+/// one of the site's places. Where the files a crawl names take them all,
+/// `/sitemap.xml` is not asked for, and is listed as what was not read.
+#[tokio::test]
+async fn each_sitemap_is_asked_for_once_and_one_without_a_place_is_listed() {
+    let mut api = Api::start_with(3, 149, BROWSER_FAST, |config| {
+        quick(config);
+        config.crawl.max_sitemaps = 2;
+    })
+    .await;
+    serve(&api, &[leaf("/", &[])], Duration::ZERO).await;
+    let urlset = format!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+         <url><loc>{}</loc></url></urlset>",
+        Api::url("/")
+    );
+    let files = ["/maps/a.xml", "/maps/b.xml", "/sitemap.xml"];
+    for at in files {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(urlset.clone(), "application/xml"),
+            )
+            .mount(&api.lab.site)
+            .await;
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    for (named, listed, asked) in [
+        (
+            ["/maps/a.xml#one", "/maps/a.xml"],
+            vec![("/maps/a.xml", "read"), ("/sitemap.xml", "read")],
+            [1, 0, 1],
+        ),
+        (
+            ["/maps/a.xml", "/maps/b.xml"],
+            vec![
+                ("/maps/a.xml", "read"),
+                ("/maps/b.xml", "read"),
+                ("/sitemap.xml", "not_read"),
+            ],
+            [2, 1, 1],
+        ),
+    ] {
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+            "sitemaps": named.map(Api::url), "defaults": { "level": 0 },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        let seen: Vec<(String, &str)> = done["crawl"]["sitemaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| {
+                (
+                    one["url"].as_str().unwrap().to_owned(),
+                    one["state"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let listed: Vec<(String, &str)> = listed
+            .into_iter()
+            .map(|(at, state)| (Api::url(at), state))
+            .collect();
+        assert_eq!(seen, listed, "{done}");
+        let requests = api.lab.site.received_requests().await.unwrap();
+        let times = files.map(|at| {
+            requests
+                .iter()
+                .filter(|request| request.url.path() == at)
+                .count()
+        });
+        assert_eq!(times, asked, "{files:?}");
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F490: a sitemap's name is looked up just before it is asked for, as a
 /// page's is: one whose name changed since the crawl was accepted, and one
 /// that an index names, are not asked for where the guard refuses them.
