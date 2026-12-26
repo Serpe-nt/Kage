@@ -75,6 +75,9 @@ const SETTLE_LIMIT_MS = 500;
 const SETTLE_REST_MS = 10;
 /** The same for another that opened with it, once one has had the focus. */
 const SETTLE_MORE_MS = 100;
+/** How long Firefox is given to change to a tab that just opened: it shows one after 400 ms, painted or not. */
+const SWITCH_LIMIT_MS = 700;
+const SWITCH_REST_MS = 40;
 
 /**
  * How often in a row, and how far apart, the page has the focus before the
@@ -270,6 +273,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private readonly closedTabs = new WeakSet<object>();
   /** The tabs and windows the persona went back from (F282). */
   private readonly left = new WeakSet<Page>();
+  /** Whether the page stayed shown and without the focus as long as it was waited for, and no tab opened since (F533). */
+  private unchanged = false;
   /** Whether this context itself is opening a tab: its report is no page's (F184). */
   private opening = false;
   /** Prints the open page, one print at a time (F252). */
@@ -513,6 +518,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   async front(): Promise<void> {
     const tab = this.current;
     await this.settled();
+    await this.switched(tab);
     if (this.closed || this.current !== tab) {
       // Another request's by now: the go this was of is over.
       return;
@@ -674,6 +680,50 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
   }
 
+  /**
+   * Waits until Firefox is through with the change to a tab that just opened
+   * in front of this one, for {@link SWITCH_LIMIT_MS} at most (F533). It
+   * takes the focus from the page at once and hides it some 300 ms later: a
+   * persona back in between could be left with a page that is shown and has
+   * no focus, which no more goes back gave it. A person takes longer, and
+   * their page is hidden by then. A page that stayed as it was for all of
+   * that time, behind a message of the browser's say, is not waited for again.
+   */
+  private async switched(tab: Page): Promise<void> {
+    const { windows, otherTabs } = this.parts;
+    const until = performance.now() + SWITCH_LIMIT_MS;
+    // A page that has the focus may be about to lose it.
+    for (let focused = 0; focused < 2;) {
+      if (windows.beside || (otherTabs(tab)?.length ?? 0) === 0) {
+        return;
+      }
+      if (performance.now() >= until) {
+        this.unchanged = true;
+        return;
+      }
+      let stands = '';
+      const asked = tab
+        .evaluate<string>("document.hasFocus() ? 'focused' : document.visibilityState")
+        .then((says) => {
+          stands = says;
+        });
+      if (!(await endsWithin(asked, until - performance.now()))) {
+        return;
+      }
+      if (stands !== 'visible') {
+        this.unchanged = false;
+      }
+      if (stands === 'focused') {
+        focused += 1;
+      } else if (stands === 'visible' && !this.unchanged) {
+        focused = 0;
+      } else {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, SWITCH_REST_MS));
+    }
+  }
+
   onOpenedTab(listener: (pending: boolean, tab?: DriverTab) => void): void {
     this.parts.context.on('page', (page) => {
       if (page.isClosed() && this.closedTabs.has(keptTab(page) ?? this)) {
@@ -682,6 +732,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         return;
       }
       if (!this.opening && page !== this.current) {
+        this.unchanged = false;
         // A tab or a window a page opened: once it closes (the session
         // closes it outside a flow), the browser's window gets the focus back.
         page.once('close', () => void this.refocus());
