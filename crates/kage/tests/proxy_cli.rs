@@ -464,19 +464,31 @@ async fn without_a_provider_the_commands_say_what_is_missing() {
     assert_eq!(health.status.code(), Some(1));
     assert!(text(&health.stderr).contains("chrome_1"));
 
-    // A database that no `kage migrate` has run on.
+    // Tables of Kage's names that no `kage migrate` has made, as far as the
+    // database tells (F588), and then a database that none has run on.
     let behind = TestDb::migrated().await;
-    sqlx::query("DELETE FROM _sqlx_migrations")
-        .execute(behind.store.pool())
-        .await
-        .unwrap();
-    let stale = run(&base_env(&behind), &["proxy", "list"]).await;
-    assert_eq!(stale.status.code(), Some(1));
-    assert!(
-        text(&stale.stderr).contains("run `kage migrate`"),
-        "{}",
-        text(&stale.stderr)
-    );
+    for (change, says) in [
+        (
+            "DELETE FROM _sqlx_migrations",
+            "without the record of its migrations",
+        ),
+        (
+            "DROP SCHEMA public CASCADE; CREATE SCHEMA public",
+            "run `kage migrate`",
+        ),
+    ] {
+        sqlx::raw_sql(change)
+            .execute(behind.store.pool())
+            .await
+            .unwrap();
+        let stale = run(&base_env(&behind), &["proxy", "list"]).await;
+        assert_eq!(stale.status.code(), Some(1));
+        assert!(
+            text(&stale.stderr).contains(says),
+            "{}",
+            text(&stale.stderr)
+        );
+    }
 }
 
 /// A stored persona behind a proxy, as the server generates it on Linux.
