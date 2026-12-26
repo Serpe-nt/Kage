@@ -1072,6 +1072,11 @@ forwarder then
   (`HTTP/1.1 200 Connection established`): the Firefox sidecar has to know
   how many bytes they are (§10.2, F645). A proxy's refusal of a tunnel goes
   to the client as it came;
+- ends a plain `http://` client's connection as the other side ended its
+  own: one that broke off (a reset) after it began to answer is a reset for
+  the client too, once it had 250 ms to read what came, since the end of the
+  connection may be all that says where a body ends, and a clean one says
+  that it is whole (F641);
 - counts every byte in both directions per persona and per domain being
   fetched (the attempt in flight for that persona; `(idle)` outside one):
   what went to the proxy once written, what came from it once read,

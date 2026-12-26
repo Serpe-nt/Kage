@@ -111,6 +111,11 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bytes read at once while relaying.
 const CHUNK: usize = 16 * 1024;
 
+/// How long a client whose answer broke off may still read what had come of
+/// it before its connection is reset too: a reset drops what the client has
+/// not taken yet (F641).
+const RESET_GRACE: Duration = Duration::from_millis(250);
+
 /// What the token of a persona's browser is made from, besides the key.
 /// The same since 1.x: it is part of what opened a context in a sidecar,
 /// and a context is taken up after a restart or an upgrade only when it
@@ -2001,7 +2006,10 @@ impl Forwarder {
             self.refused.fetch_add(1, Ordering::Relaxed);
             tracing::debug!(reason = ?refused, "the forwarder refused a connection");
         }
-        let _ = client.shutdown().await;
+        // One that is to be reset ends with that, not in order first.
+        if client.linger().ok().flatten() != Some(Duration::ZERO) {
+            let _ = client.shutdown().await;
+        }
     }
 
     /// Logs the refusal of a browser whose context this process does not
@@ -2632,7 +2640,10 @@ impl Forwarder {
     /// Plain `http://` requests: every request head of the connection gets
     /// the provider's credentials (or, with no upstream, goes on in origin
     /// form to the one target the connection was opened to) and passes the
-    /// guard; answers are relayed as they come.
+    /// guard; answers are relayed as they come. Where the other side breaks
+    /// off after it began to answer, so does the client's connection: the
+    /// end of the connection may be all that says where a body ends, and a
+    /// clean one says that it is whole (F641).
     #[allow(clippy::too_many_arguments)] // One connection and what it is for.
     #[allow(clippy::too_many_lines)] // Both directions of one connection.
     async fn plain(
@@ -2665,18 +2676,25 @@ impl Forwarder {
         let idle = self.settings.idle_timeout;
         let (mut client_read, mut client_write) = client.split();
         let (mut server_read, mut server_write) = server.split();
-        let down = pump(
-            (&mut server_read, &mut client_write),
-            (idle, &active),
-            Tally::Read,
-            std::future::pending(),
-            |bytes| {
-                if let Some(waits) = &waits {
-                    waits.over();
-                }
-                self.meter.add_for(payer, 0, bytes);
-            },
-        );
+        let down = async {
+            let end = copy(
+                (&mut server_read, &mut client_write),
+                (idle, &active),
+                Tally::Read,
+                std::future::pending(),
+                |bytes| {
+                    if let Some(waits) = &waits {
+                        waits.over();
+                    }
+                    self.meter.add_for(payer, 0, bytes);
+                },
+            )
+            .await;
+            if end == End::Over {
+                let _ = client_write.shutdown().await;
+            }
+            end
+        };
         let up = async {
             let mut head = first;
             loop {
@@ -2742,7 +2760,9 @@ impl Forwarder {
             }
             let _ = server_write.shutdown().await;
         };
-        tokio::join!(up, down);
+        if both(down, up).await == End::BrokeOff {
+            let _ = client.set_zero_linger();
+        }
     }
 
     /// Whether a later request of a kept plain connection of `caller` may
@@ -2843,11 +2863,22 @@ enum Tally {
     Written,
 }
 
-/// Copies one direction until its end, or until `stop` resolves, counting.
-/// A direction that is quiet stays open while the other one moves.
+/// How one direction of a relayed connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// In order, after a silence, or on the side it was written to.
+    Over,
+    /// The side it was read from broke off (a reset), after it had sent
+    /// something.
+    BrokeOff,
+}
+
+/// Copies one direction until its end, or until `stop` resolves, counting,
+/// and ends the side it was written to. A direction that is quiet stays open
+/// while the other one moves.
 async fn pump<R, W>(
     (from, to): (&mut R, &mut W),
-    (idle, active): (Duration, &Activity),
+    quiet: (Duration, &Activity),
     tally: Tally,
     stop: impl Future<Output = ()>,
     count: impl Fn(u64),
@@ -2855,32 +2886,75 @@ async fn pump<R, W>(
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    copy((from, &mut *to), quiet, tally, stop, count).await;
+    let _ = to.shutdown().await;
+}
+
+/// [`pump`], which leaves the side it writes to open and says how the other
+/// one ended.
+async fn copy<R, W>(
+    (from, to): (&mut R, &mut W),
+    (idle, active): (Duration, &Activity),
+    tally: Tally,
+    stop: impl Future<Output = ()>,
+    count: impl Fn(u64),
+) -> End
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut chunk = vec![0_u8; CHUNK];
+    let mut began = false;
     tokio::pin!(stop);
     loop {
         let read = tokio::select! {
             biased;
-            () = &mut stop => break,
+            () = &mut stop => return End::Over,
             read = tokio::time::timeout(idle, from.read(&mut chunk)) => read,
         };
         let read = match read {
-            Ok(Ok(0) | Err(_)) => break,
+            Ok(Err(_)) if began => return End::BrokeOff,
+            Ok(Ok(0) | Err(_)) => return End::Over,
             Ok(Ok(read)) => read,
             Err(_) if active.within(idle) => continue,
-            Err(_) => break,
+            Err(_) => return End::Over,
         };
+        began = true;
         active.touch();
         if tally == Tally::Read {
             count(read as u64);
         }
         if to.write_all(&chunk[..read]).await.is_err() {
-            break;
+            return End::Over;
         }
         if tally == Tally::Written {
             count(read as u64);
         }
     }
-    let _ = to.shutdown().await;
+}
+
+/// Runs both directions of a connection to their ends and says how the
+/// answers' one ended. Once they broke off, the other one goes on for
+/// [`RESET_GRACE`] at most.
+async fn both(down: impl Future<Output = End>, up: impl Future<Output = ()>) -> End {
+    tokio::pin!(down, up);
+    let end = tokio::select! {
+        end = &mut down => end,
+        () = &mut up => {
+            let end = down.await;
+            if end == End::BrokeOff {
+                tokio::time::sleep(RESET_GRACE).await;
+            }
+            return end;
+        }
+    };
+    match end {
+        End::Over => up.await,
+        End::BrokeOff => {
+            let _ = tokio::time::timeout(RESET_GRACE, up).await;
+        }
+    }
+    end
 }
 
 /// Reads until the end of a head (`\r\n\r\n`). Returns the offset just
