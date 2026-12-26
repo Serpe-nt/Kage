@@ -1183,7 +1183,11 @@ of the pool, §7.3, F169; a persona cooling or not warmed up) is refused
 `no_persona` with `retry_at`, and a job waits it out (F107): the moment the
 first backoff of such a persona's proxy ends, else a minute on when nobody
 knows (a warm-up, a proxy held by a suspected outage). A backoff can last an
-hour, and a job was looked at every minute of it (F156). The persona manager
+hour, and a job was looked at every minute of it (F156). Such a persona
+counts beside those that are ready, too: where none of them may start for longer
+than the work waits (a cooling, a cap, the night), and that one is known to be
+back sooner, the work waits for it or is told that moment (F537).
+The persona manager
 stores a persona whose proxy is in backoff as `cooling` with `proxy_backoff`,
 and that persona counts as one that waits for the end of its proxy's backoff,
 as a ready persona on such a proxy does (QA round three, flows-02: a cooling
