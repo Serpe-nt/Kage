@@ -1281,8 +1281,11 @@ the site's answer is the site's and the proxy's `4xx` to the `CONNECT`
 is the proxy's. A plain `http://` request has no such line: the proxy
 relays the site's answer, and its own refusal of the target comes back the
 same way, an error status with an empty body that the forwarder passes on
-as it came; Kage cannot tell whose it was. Where a browser replaced such
-an empty error answer with its own page (§10.2), the attempt is
+as it came; Kage cannot tell whose it was. Nor can it where the proxy took
+such a request and the connection ended without an answer: the http path
+calls that the site's (`connection_failed`, tried again, the pool not told),
+and the next connection to a proxy that is down is `proxy_failed`. Where a
+browser replaced such an empty error answer with its own page (§10.2), the attempt is
 `provider_error` with the reason `navigation_failed`, keeps the status the
 browser saw (in both engines since F204), and is nobody's block: no
 cooldown, no breaker count, and like any failed navigation it counts
