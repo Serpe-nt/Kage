@@ -7690,6 +7690,10 @@ export class PageSession {
         return `${why.code}: ${why.message}`;
       },
       tabGone: () => this.tabGone(),
+      browserEnded: async () => {
+        const gone = await this.tabGone();
+        return gone === BROWSER_ENDED ? gone : null;
+      },
       crashed: () =>
         this.unanswering?.message === RENDERER_CRASHED ? this.unanswering.message : null,
       stepFailed: (error) => {

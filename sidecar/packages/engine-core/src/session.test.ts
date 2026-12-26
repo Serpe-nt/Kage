@@ -3697,6 +3697,27 @@ describe('a tab a flow’s page opens (F184)', () => {
     return { steps, final };
   };
 
+  it('fails a key sent as the browser ended, and no other (F541)', async () => {
+    for (const ends of [true, false]) {
+      const { session: on, driver, tabs } = session();
+      const { keyboard } = driver.page;
+      Object.assign(keyboard, {
+        press: () => {
+          tabs.ended = ends;
+          return Promise.resolve();
+        },
+      });
+      const { steps } = await flow(on, [
+        { action: 'goto', url: site('/a') },
+        { action: 'press', key: 'Enter', human: false },
+      ]);
+      expect(steps.map((step) => step.ok)).toEqual([true, !ends]);
+      if (ends) {
+        expect(steps[1]?.error).toContain('browser_ended');
+      }
+    }
+  });
+
   it('gives the page a moment to have a choice, and takes one that sends the tab on for made (F528)', async () => {
     const { session: on, driver, tabs } = session();
     await flow(on, [{ action: 'goto', url: site('/a') }]);
