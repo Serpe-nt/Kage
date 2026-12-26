@@ -189,7 +189,9 @@ flow() {
         "(.items[-1].result | (.attempts | length) >= 1 and ([.attempts[].engine] | all(. == \"${engine}\")))"
     check "${engine}: a flow returns no file" 'tostring | (contains("EXPORT-MARK") or contains("REPORT-MARK")) | not'
 
-    page="$(value '.items[-1].result.dom_html // ""')"
+    # The list of items never carries a document: the page's own result does.
+    call GET "/v1/results/$(value '.items[-1].request_id // ""')"
+    page="$(value '.dom_html // ""')"
     record="$(grep --only-matching '<li>[^<]*</li>' <<< "${page}" | sed 's/<li>//; s/<\/li>//')"
     if [ -z "${record}" ]; then
         fail "${engine}: the page's record is there" "$(head -c 2000 <<< "${page}")"
