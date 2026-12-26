@@ -34,6 +34,7 @@ import {
   type AskToAct,
   type FlowHost,
   type PageMark,
+  type ShortcutKey,
 } from './executor.js';
 import { addressWalker, urlMatcher } from './url-glob.js';
 import {
@@ -98,6 +99,7 @@ function rig(
     dateTaken?: boolean;
     /** Whether the page lets the text in a field be selected; it does unless said. */
     selects?: boolean;
+    shortcutKey?: ShortcutKey;
     /** How many looks find a window of a field's own open. */
     pickers?: number;
     /** That the browser ended meanwhile. */
@@ -195,6 +197,7 @@ function rig(
       );
     },
     allSelected: () => Promise.resolve(options.selects ?? true),
+    shortcutKey: options.shortcutKey ?? 'Control',
     dateTaken: () => Promise.resolve(options.dateTaken ?? true),
     pickerOpen: () => {
       pickers -= 1;
@@ -1310,10 +1313,15 @@ describe('a flow that asks before it acts (F388)', () => {
   });
 
   it('types over what a field holds, and beside nothing (F529)', async () => {
-    const keysOf = async (text: string, filled: boolean, selects = true) => {
+    const keysOf = async (
+      text: string,
+      filled: boolean,
+      selects = true,
+      shortcutKey: ShortcutKey = 'Control',
+    ) => {
       const places = [{ takes: true, at: 'input#a', dated: false, filled }];
       const step = { action: 'type', selector: '#a', text } as const;
-      const { calls, error } = await asked([step], yes, rig({ places, selects }));
+      const { calls, error } = await asked([step], yes, rig({ places, selects, shortcutKey }));
       return [error, ...calls.filter((call) => /^human\.(chord|press|type)/.test(call))];
     };
     expect(await keysOf('x', true)).toEqual([null, 'human.chord Control a', 'human.type x']);
@@ -1323,10 +1331,28 @@ describe('a flow that asks before it acts (F388)', () => {
       'human.press Backspace',
     ]);
     expect(await keysOf('x', false)).toEqual([null, 'human.type x']);
+    // On a Mac.
+    expect(await keysOf('x', true, true, 'Meta')).toEqual([
+      null,
+      'human.chord Meta a',
+      'human.type x',
+    ]);
     expect(await keysOf('x', true, false)).toEqual([
       'the page does not let the text that is in #a already be selected',
       'human.chord Control a',
     ]);
+  });
+
+  it('has the driver press the key of the persona\u2019s system for `ControlOrMeta` (F529)', async () => {
+    const pressed = async (key: string, shortcutKey: ShortcutKey) => {
+      const step = { action: 'press', key, human: false } as const;
+      const { calls } = await asked([step], yes, rig({ shortcutKey }));
+      return calls.filter((call) => call.startsWith('driver.press'));
+    };
+    expect(await pressed('ControlOrMeta+A', 'Meta')).toEqual(['driver.press Meta+A']);
+    expect(await pressed('Shift+ControlOrMeta+A', 'Meta')).toEqual(['driver.press Shift+Meta+A']);
+    expect(await pressed('Control+A', 'Meta')).toEqual(['driver.press Control+A']);
+    expect(await pressed('ControlOrMeta+A', 'Control')).toEqual(['driver.press ControlOrMeta+A']);
   });
 
   it('fails a date the field did not take (F544)', async () => {
