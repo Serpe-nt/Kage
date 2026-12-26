@@ -1772,15 +1772,14 @@ export class Human {
       const letter = command ? `${modifiers.join('+')}+${key}` : null;
       const heard = key.length === 1 && modifiers.length > 0 ? letter : key;
       sent.push({ place: 0, key: heard, waits: false, at: downAt });
-      await this.clock.sleep(hold);
-      await device.keyUp(key);
-      down.pop();
-      ups.set(physical, this.clock.now());
-      for (const [nth, modifier] of [...modifiers].reverse().entries()) {
-        await this.clock.sleep(lifts[nth] ?? 0);
-        await device.keyUp(modifier);
-        down.pop();
-        ups.set(modifier, this.clock.now());
+      const held = [...modifiers].reverse();
+      // Of a Mac's Command the hand lets go before the key, of any other after it.
+      const order = modifiers.includes('Meta') ? [...held, key] : [key, ...held];
+      for (const [nth, up] of order.entries()) {
+        await this.clock.sleep(nth === 0 ? hold : (lifts[nth - 1] ?? 0));
+        await device.keyUp(up);
+        down.splice(down.indexOf(up), 1);
+        ups.set(up === key ? physical : up, this.clock.now());
       }
       await device.flush();
       this.counts.keys += 1 + modifiers.length;

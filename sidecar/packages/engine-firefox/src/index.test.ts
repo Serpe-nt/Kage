@@ -893,6 +893,17 @@ describe('launchPlan', () => {
     expect(plan.preferences['browser.startup.couldRestoreSession.count']).toBe(-1);
   });
 
+  it('takes Command for its shortcuts where the persona has a Mac, and there alone (F529)', () => {
+    for (const os of SYSTEMS) {
+      const document = generate(os);
+      const plan = launchPlan(document, request(document), host, '/p/page.pdf');
+      expect([os, plan.preferences['ui.key.accelKey']]).toEqual([
+        os,
+        os === 'macos' ? 224 : undefined,
+      ]);
+    }
+  });
+
   it('types on the keyboard the claimed system gives the locale (the review of #115)', () => {
     const layoutOf = (os: 'windows' | 'macos', locale: string) => {
       const document = generate(os);

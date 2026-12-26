@@ -175,6 +175,22 @@ describe('key symbols and keymaps', () => {
   });
 });
 
+describe('the Command key (F529)', () => {
+  it('is pressed on a Mac\u2019s keyboard, and on no other', async () => {
+    const mac = await X11Input.open(display.name, { commandKey: true });
+    const other = await X11Input.open(display.name);
+    try {
+      expect(mac.levelsOf('Meta')).toMatchObject({ shift: false, altGr: false, onLayout: true });
+      await mac.keyDown('Meta');
+      await mac.keyUp('Meta');
+      await expect(other.keyDown('Meta')).rejects.toThrow('not a key this keyboard knows');
+    } finally {
+      await mac.close();
+      await other.close();
+    }
+  });
+});
+
 describe('the input of a display', () => {
   it('moves the pointer where it is told, and never off the screen', async () => {
     const input = await X11Input.open(display.name);

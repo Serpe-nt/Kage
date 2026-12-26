@@ -646,7 +646,7 @@ const FIELD_PAGES = {
   editor: '<div id="f" contenteditable="true" style="width:300px;min-height:40px">old text</div>',
   emptyarea: '<textarea id="f" rows="3"></textarea>',
   // One whose page keeps Ctrl+A for itself.
-  keepsall: '<input id="f" value="old text" onkeydown="if (event.ctrlKey) event.preventDefault()">',
+  keepsall: '<input id="f" value="old text" onkeydown="if (event.ctrlKey || event.metaKey) event.preventDefault()">',
   hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
   date: '<input id="f" type="date">',
   time: '<input id="f" type="time">',
@@ -1536,11 +1536,19 @@ addEventListener('mousedown', (event) => {
       res,
       page(
         'Fields',
-        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre><pre id="downs"></pre>
+        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre><pre id="downs"></pre><pre id="held"></pre>
 <script>
 const tell = () => { has.textContent = Array.from(document.querySelectorAll('input,textarea,[contenteditable]'), (one) => one.value ?? one.textContent).join('|'); };
 addEventListener('input', tell);
-addEventListener('keydown', ({ key }) => { downs.textContent += key + ' '; }, true);
+const command = new Set();
+addEventListener('keydown', ({ key, code, metaKey, ctrlKey, altKey }) => {
+  downs.textContent += key + ' ';
+  if (metaKey) held.textContent += [key, code, ctrlKey, altKey].join(' ') + ';';
+  if (metaKey) command.add(key);
+}, true);
+addEventListener('keyup', ({ key }) => {
+  if (command.delete(key)) held.textContent += 'up ' + key + ';';
+}, true);
 tell();
 </script>`,
       ),

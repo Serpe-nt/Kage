@@ -35,6 +35,8 @@ export const NAMED_KEYSYMS: Readonly<Record<string, number>> = {
   Control: 0xffe3,
   Alt: 0xffe9,
   AltGraph: 0xfe03,
+  // The left Windows key, which a Mac's Command key is in place of.
+  Meta: 0xffeb,
   ' ': 0x20,
 };
 

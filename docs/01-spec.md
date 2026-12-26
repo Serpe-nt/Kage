@@ -2790,7 +2790,9 @@ the browser takes for itself, for the hand and for the driver: `F1`,
 `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
 held with them, `Alt` with nothing after it (it opens the browser's
 menu), and `Tab` with `Control` (it goes through its tabs). The hand
-presses one key; a combination (`Control+A`) is the driver's.
+presses one key; a combination (`Control+A`) is the driver's, where
+`ControlOrMeta` is Command for a Firefox persona with a Mac and Ctrl for
+every other.
 Each step reports success, duration and a capture when requested.
 
 A human `click`, `hover`, `type` and `select` go to their element as a
@@ -2823,7 +2825,8 @@ all) the page has two seconds to change that, then the step fails with `#go
 takes no text` and has typed nothing. Where the element is only the frame
 of a field, the hand clicks the field in it. What the field holds is
 replaced, with `human: false` as well: once it has the keys the hand presses
-Ctrl+A and types, or presses `Backspace` for an empty `text`. An empty field
+Ctrl+A (Cmd+A for a Firefox persona with a Mac) and types, or presses
+`Backspace` for an empty `text`. An empty field
 gets the text alone. Where the page does not let the old text be selected
 the step fails and has typed nothing. In an editor (`contenteditable`) the
 keys take what the page selects. Of a date's or a time's field the hand clicks the first part,

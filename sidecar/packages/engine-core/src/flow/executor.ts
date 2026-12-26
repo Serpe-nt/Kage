@@ -59,6 +59,9 @@ export interface PageMark {
   readonly address: string;
 }
 
+/** A key that is held for the browser's own shortcuts, by `KeyboardEvent.key`. */
+export type ShortcutKey = 'Control' | 'Meta';
+
 /**
  * What the flow executor needs of an open context. The session of
  * engine-core implements it once for both engines.
@@ -126,6 +129,8 @@ export interface FlowHost {
   keysPlace(selector: string): Promise<KeysPlace>;
   /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
   allSelected(): Promise<boolean>;
+  /** The key the browser's shortcuts are held with, as for all with an `a`: a Mac's is Command. */
+  readonly shortcutKey: ShortcutKey;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
   dateTaken(text: string): Promise<boolean>;
   /** Whether a window of a field's own takes the keys and lies over the page: Chrome's for a colour (F544). */
@@ -471,6 +476,14 @@ async function typeByHand(
 }
 
 /**
+ * A key or a combination for the persona's system. The driver takes
+ * `ControlOrMeta` for the key of the system it runs on.
+ */
+function forSystem(key: string, shortcutKey: ShortcutKey): string {
+  return shortcutKey === 'Meta' ? key.replace(/(^|\+)ControlOrMeta(?=\+|$)/g, '$1Meta') : key;
+}
+
+/**
  * Selects what is in the field that has the keys, for the next key to take
  * its place.
  *
@@ -482,7 +495,7 @@ async function selectOld(
   selector: string,
   stopIfOver: () => void,
 ): Promise<void> {
-  await human.chord(['Control'], 'a');
+  await human.chord([host.shortcutKey], 'a');
   const by = performance.now() + CARET_LIMIT_MS;
   while (!(await host.allSelected())) {
     stopIfOver();
@@ -670,9 +683,10 @@ async function perform(
         return leaving(host, NAVIGATION_WATCH_MS, () => human.press(action.key));
       }
       await mayAct();
+      const key = forSystem(action.key, host.shortcutKey);
       const press = async () => {
-        await host.driver.press(action.key);
-        if (movesFocus(action.key) && (await host.tabLeft?.()) === true) {
+        await host.driver.press(key);
+        if (movesFocus(key) && (await host.tabLeft?.()) === true) {
           // The driver's keys go to the page alone, which has not the focus: the hand's bring it back.
           await (await host.human()).backByTab(action.key.includes('Shift'));
           throw new FlowStepError(TAB_LEFT);
