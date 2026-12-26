@@ -2169,7 +2169,9 @@ viewport override, Chrome's sandbox on. A display is the context's once
 the X server whose lock holds its number is the context's own and answers
 a client; a number another process's server took first is passed over
 (F80: two pools on one host that picked the same number shared a display). The persona is made by launch
-parameters: the display, `TZ`, `--lang` and `LANG`, and two preferences
+parameters: the display, `TZ`, `--lang` and `LANG` (with a UTF-8 locale of
+that name, without which Chrome writes no name of a file but in ASCII;
+F546), and two preferences
 merged into the profile before launch (`intl.accept_languages`, and
 `webrtc.ip_handling_policy = disable_non_proxied_udp` so that no UDP
 leaves outside the proxy); WebGL comes from Mesa llvmpipe through ANGLE, or
@@ -4936,9 +4938,11 @@ As built (the OpenAPI document is the contract):
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
   A file a browser saved (reason `download`, §10.2) is `raw_body` too, with
-  `include: ["dom"]` as well as `["raw"]`, and `download.file_name` is its
-  name, null for one without. `missing` lists what `include` asked for and
-  the result does not have though the site answered, as `{ what, reason }`.
+  `include: ["dom"]` as well as `["raw"]`, and `download.file_name` is the
+  name the browser would save it under: the site's, else the last part of
+  its address, else one of the browser's own; null when the browser named
+  none. `missing` lists what `include` asked for and the result does not
+  have though the site answered, as `{ what, reason }`.
   What `include` asked for is also kept as artifacts, named in `artifacts`
   by kind (`dom_html`, `raw_body`, `screenshot`, `pdf`) as `art_…` ids.
 - `xhr` is `{ responses, dropped }`; a response's body is inline up to 256

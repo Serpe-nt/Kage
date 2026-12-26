@@ -20,7 +20,7 @@ the same in the window, in every iframe and in every worker.
 | a window on the whole screen | the display gives it to a window that asks, and the window's place back afterwards (engine-core `x11/desktop.ts`), as a window manager does; the hand then finds the page from the top of the screen, not below the bar |
 | keyboard (`KeyboardEvent.code` against `key`) | the display's layout, set from the persona's locale, its language and country together (`fr-CA` on Canadian French, `fr-CH` on Swiss French; F243), with `setxkbmap` |
 | time zone | `TZ` of the browser process, the persona's zone |
-| languages, `Accept-Language` | `--lang`, `LANG`, and `intl.accept_languages` in the profile |
+| languages, `Accept-Language` | `--lang`, `LANG` with a locale of that name (`bin/chrome-affinity.sh`), and `intl.accept_languages` in the profile |
 | `hardwareConcurrency` | a CPU affinity mask: the persona's count, at most the host's |
 | WebGL vendor and renderer | Mesa llvmpipe through ANGLE, or the host's GPU (below) |
 | cookies, storage, history | the persona's profile directory, kept between contexts |

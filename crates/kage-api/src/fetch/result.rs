@@ -932,9 +932,10 @@ impl Viewer<'_> {
 /// The file a browser saved instead of showing a page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct DownloadView {
-    /// The name the browser would save it under, at most 255 characters:
-    /// the site's words, not to be trusted as a path. Null when it named
-    /// none.
+    /// The name the browser would save it under, at most 255 characters: the
+    /// one the site gives it, else the last part of its address, else one of
+    /// the browser's own. Not to be trusted as a path. Null when the browser
+    /// named none.
     pub(crate) file_name: Option<String>,
 }
 
