@@ -72,8 +72,10 @@ or presses a key waits for the first paint, or for 650 ms after the page
 loaded where it paints nothing (F421); the wheel is not waited for. Chrome
 counts from when it begins to render the page: for a slow body or stylesheet
 long after the answer began, and never after `load`. On a page that still
-loads the 650 ms count from its next frame. No wait is longer than 2 s: a page
-whose stylesheet has not come by then may still not hear the step. A step
+loads the 650 ms count from its next frame. This wait is never longer than 2 s.
+A `press` first waits until the page shows something, for as long as the step
+has time (F555, in Firefox as well): a page whose stylesheet has not come hears
+no key. A step
 with `human: false` waits too where it clicks, hovers or presses a key;
 `type` and `select` use no mouse or keyboard then.
 

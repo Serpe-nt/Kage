@@ -2360,7 +2360,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   painted something, for about half a second at most, and drops the moves,
   presses and keys that come meanwhile; before those a step waits for the
   first paint, or for 0.65 s after the page loaded where it paints nothing,
-  at most 2 s (F421). After the wheel the hand goes to an
+  at most 2 s (F421). A `press` waits longer, in both browsers: a page
+  whose stylesheet is on its way is blank and hears no key, so none is
+  pressed before the page shows something, and a step whose time ends first
+  fails with `the page showed nothing within … ms` (F555). After the wheel the hand goes to an
   element only once the page rests (asked after each time it draws, until
   two looks find it in the same place, at most about 3 s): a page glides
   to where a flick sent it, on a slow machine for longer than the hand's
