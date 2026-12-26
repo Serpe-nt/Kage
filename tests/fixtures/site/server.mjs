@@ -1650,11 +1650,13 @@ document.querySelector('#find').addEventListener('input', (event) => { root.data
         `<style>.top{position:absolute;top:14px;height:36px;width:140px}</style>
 <button id="menu" class="top" style="left:175px">Menu</button><button id="basket" class="top" style="left:900px">Basket</button>
 <button id="ask" style="position:absolute;top:400px;left:700px">Go on</button>
+<div style="position:absolute;top:80px;left:175px;width:140px;height:100px"><div id="picture" style="height:70px"></div>A lamp<i id="tint" style="position:absolute;inset:0"></i></div>
 <dialog id="own"><p>Our own words</p></dialog>
 <script>
 const root = document.documentElement;
 root.dataset.heard = '';
 for (const type of ['click', 'keydown', 'keyup']) addEventListener(type, (event) => { root.dataset.heard += type + ':' + (event.key ?? event.target.id) + ' '; }, true);
+document.querySelector('#tint').addEventListener('pointerenter', () => { root.dataset.heard += 'over:tint '; });
 const answered = (answer) => { root.dataset.answer = answer; };
 const ask = {
   messages: () => Notification.requestPermission().then(answered),

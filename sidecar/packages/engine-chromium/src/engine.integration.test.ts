@@ -903,14 +903,14 @@ describe('how Chrome is started (ADR 0014)', () => {
 
 describe('the browser stays inside its limits', () => {
   /** A click on the button that asks, and one on another element while the question is open. */
-  const overPage = (name: string, selector: string) =>
+  const overPage = (name: string, selector: string, action: 'click' | 'hover' = 'click') =>
     withContext(`asks-${name}`, async (context) => {
       const events: FlowEvent[] = [];
       const actions: FlowRequest['actions'] = [
         { action: 'goto', url: secure(`/input/asks?with=${name}`) },
         { action: 'click', selector: '#ask' },
         { action: 'wait_for', ms: 1500 },
-        { action: 'click', selector, timeout_ms: 15_000 },
+        { action, selector, timeout_ms: 15_000 },
       ];
       const request = { capture: { ...NO_CAPTURE, dom: true }, timeout_ms: 60_000, actions };
       await context.flow(request, env, (event) => events.push(event));
@@ -1393,6 +1393,15 @@ describe('the browser stays inside its limits', () => {
     },
     90_000,
   );
+
+  it('closes it before a hover too, on a picture under a tint of its card (F636, F669)', async () => {
+    const { step, html } = await overPage('messages', '#picture', 'hover');
+    expect(step).toMatchObject({ ok: true });
+    expect(/ data-answer="([^"]*)"/.exec(html)?.[1]).toBe('default');
+    // It feels the pointer that rests there once the question went, as the key is still down.
+    const heard = / data-heard="([^"]*)"/.exec(html)?.[1]?.trim().split(' ');
+    expect(heard?.toSorted()).toEqual(['click:ask', 'keyup:Escape', 'over:tint']);
+  }, 90_000);
 
   it('presses no key where a dialog of the page lies over the element (F636)', async () => {
     const { step, html } = await overPage('dialog', '#menu');
