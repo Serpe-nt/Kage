@@ -241,6 +241,29 @@ describe.each(ENGINES)(
       },
     );
 
+    it('told to stop again while it closes its browser, closes it all the same (F650)', async () => {
+      const child = await start();
+      await read(await open('again'));
+      const exited = once(child, 'close');
+      const again = new Promise<void>((resolve) => {
+        child.stdout?.on('data', () => {
+          if (said.includes('shutting down')) {
+            resolve();
+          }
+        });
+      });
+      child.kill('SIGTERM');
+      await again;
+      for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+        child.kill(signal);
+      }
+      expect(await exited, said).toEqual([0, null]);
+      // They came in time to be ignored.
+      expect(said).toContain('already shutting down');
+      expect(said).toMatch(/<process did exit: exitCode=\d+, signal=null>/);
+      expect(said).not.toMatch(/<forcefully close>|<will force kill>/);
+    });
+
     it.each([
       ['a time', { action: 'wait_for', ms: 60_000, timeout_ms: 60_000 }],
       ['an address', { action: 'wait_for', url: '**/never', timeout_ms: 60_000 }],

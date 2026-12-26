@@ -6821,7 +6821,8 @@ tag `latest` names the highest version (ADR 0025).
   have one of 45 s: a sidecar told to stop takes no request any more, ends
   the visits under way with their browsers and answers them, and closes
   every browser, which writes its profile to the end; one that does not
-  close is killed after 30 s. A sidecar that was killed, or whose container
+  close is killed after 30 s. Told to stop again meanwhile, it goes on as it
+  was (F650). A sidecar that was killed, or whose container
   was replaced, leaves no profile locked: a profile is held by a lock that
   ends with its browser's process, and the lock file of a browser that is
   gone is cleared before the next one starts (F515).
