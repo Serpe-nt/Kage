@@ -146,11 +146,12 @@ version's date is the day, in UTC, its tag was made.
   of it that was running read on to its end, for hours, and a paused or
   queued one stayed open until its turn came. A running job is stopped now
   as by a cancel, within a third of `jobs.lease`: a page under way is
-  finished, a flow stops at its step, and the job ends `cancelled`. One that
-  is paused or queued ends at once, `failed`, or `partial` where it had read
-  a page. Each says `error: key_disabled`. **What you may have to change:**
-  let a key's jobs end before you disable it, or send that work with another
-  key, if you want the pages.
+  finished, a flow stops at its step, and the job ends `cancelled`, a crawl
+  with `crawl.ended: failed`. One that is paused or queued ends at once,
+  `failed`, or `partial` where it had read a page. Each says `error:
+  key_disabled`. **What you may have to change:** let a key's jobs end
+  before you disable it, or send that work with another key, if you want the
+  pages.
 - **Header names are taken as written, and a batch's defaults hold no
   credential (F513).** A header name with a space, a tab or a line break
   around it is refused with `header_invalid`, and `Cookie` or
@@ -201,6 +202,20 @@ version's date is the day, in UTC, its tag was made.
 - **`kage proxy list --sync` refuses under `egress.mode: direct` (F568).**
   The pool is idle there, and the command synced it all the same. Without
   `--sync` it lists what is stored, as before.
+- **A purge leaves a job that has not ended as it is (F605).** `POST
+  /v1/admin/purge` took the results of a job that was still running. Cancel
+  the job first, and purge once it has ended. Two purges of one key at the
+  same moment are both answered; one could be a `500`.
+- **A `pacing` that names neither a `profile` nor a `custom` is refused
+  (F617).** `"pacing": {}` was ignored and is `422 invalid_pacing` now.
+  Leave `pacing` out for the policy's own.
+- **Two settings are held against each other at the start.** Kage does not
+  start, and `kage config check` says why, where
+  - `jobs.idempotency_ttl` is longer than `jobs.retention_days` (F594): a
+    key went with its job after that time anyway. The defaults are 1 day and
+    14 days;
+  - `sessions.idle_ttl` is shorter than `jobs.lease` (F607): a session could
+    end under its own job. The defaults are 10 minutes and 1 minute.
 - **More that a caller may have to change is under "Changed" below:** a
   redirect to another origin leaves most of a caller's headers behind
   (F307); a script's request from an `https` page to plain `http` is refused
@@ -509,8 +524,8 @@ version's date is the day, in UTC, its tag was made.
   it never read are `not_read`, as in a crawl that is cancelled.
 - **A crawl that could not go on says so (F502).** Its `crawl.ended` stayed
   null after the job had ended. It is `failed` now, a new value of the
-  field, and the job's `error` says why: its key was disabled while no
-  server worked it, for example.
+  field, and the job's `error` says why: its key was disabled, for example
+  (F519, F608).
 - **A sitemap that waited and was then cut by a kill counts as two pages
   (F500).** It was asked for twice and counted once.
 - **The request of a sitemap that the server's stop cut off ends (F492).** The
@@ -1232,11 +1247,12 @@ version's date is the day, in UTC, its tag was made.
   request's time and said `timeout`. Where the connection ended inside the
   answer's head, both took it for an empty page, Chrome over plain `http`
   only. These now end soon with `navigation_failed`, and no part of the page
-  is returned. A head that broke off is still taken for an empty page where
-  the number of bytes that came does not tell it from a whole one, as in
-  Firefox where it ended inside a header's name. One case is left in
-  Firefox: an error page sent in chunks that ends without its last one is
-  given as far as it came.
+  is returned. Of a page with a length of which not one byte came, Firefox
+  drops the head itself: `status` is `null` and there are no headers (F646).
+  A head that broke off is still taken for an empty page where the number of
+  bytes that came does not tell it from a whole one, as in Firefox where it
+  ended inside a header's name. One case is left in Firefox: an error page
+  sent in chunks that ends without its last one is given as far as it came.
 - **A proxy that never answers is no longer the site's timeout (F517).** At
   levels 0 and 1 the client gave up on an `https` page before the forwarder
   could say that the proxy was silent. The attempt ended `timeout`, counted
@@ -1476,6 +1492,172 @@ version's date is the day, in UTC, its tag was made.
 - **A request refused beside the trial of a paused site has a `retry_at`
   (F561).** It had none in that very moment, and a page of a job refused so
   waited a minute.
+- **In Chrome a flow goes on after its page has opened the print preview
+  (F579).** A page that calls `window.print()`, as it loads or on a click,
+  stood still behind Chrome's print preview, and the next step failed after
+  ten seconds. After a short look the persona now presses Escape and goes on
+  in the page, which hears `afterprint` as of a person; nothing is printed.
+  A visit that scrolls or dwells closes it in the same way. Where a window
+  the page opened prints, such as a receipt, the persona closes the preview
+  there and comes back. A page that opens one after another has three closed
+  a step. Where one stays, the error says that Chrome's print preview is
+  open over the page.
+- **"Save password?" and the bubble of a finished download no longer lie
+  over the page in Chrome (F635).** Each opened over the page's top right,
+  after a form with a password was sent or a file had come, and took the
+  clicks and keys there while the step said `ok`. Both are off in the
+  profile, as a person can set them.
+- **A flow whose time is used up keeps its result (F625).** Where the last
+  page took too long to read, picture or print, the whole answer was lost,
+  with every step's result. The final page now has what was read in time,
+  and `missing` names the rest with the reason `timeout`.
+- **A picture or a PDF that Chrome refuses no longer costs a flow its whole
+  answer (F634).** `missing` names it.
+- **A flow's step has what it asked for in its result.** An `extract` step
+  with `include: ["console"]` has the page's log up to there; it had
+  `console: null` (F610). `side_effects` of a `pdf` step names `beforeprint`
+  and `afterprint`, and that of a full-page `screenshot` step in Chrome
+  names `resize`; both were always empty (F583).
+- **A click that closes the flow's own tab is done (F632).** Firefox lets a
+  page do that. The step failed with `tab_closed` though it had done its
+  work; it is `ok` now, the step after it says that the tab closed, and the
+  job ends with `tab_closed` as before.
+- **A failed click names the site's address in Chrome too (F582).** Where a
+  click led to an error answer with nothing in it, `final_url` and the
+  step's error said `chrome-error://chromewebdata/`. They name the address
+  now, and `status` is the one the browser saw.
+- **A page with long lists no longer uses up the time of a visit or a
+  `scroll` step (F630).** After each turn of the wheel the hand rested for
+  the text a list hides as well. It rests only for the text that shows.
+- **A slow page is dwelled on in full (F626).** At level 2 a page that took
+  most of `timeout_ms` to come was left sooner than the policy's `min_dwell`
+  says. Such a fetch may take longer than `timeout_ms` by its dwell.
+- **A page that goes on loading is read at once in Firefox (F620).** Each
+  `extract` of a page that never finished loading took 10 s, and so did the
+  naming of a file whose bytes were not asked for.
+- **A flow that only waits is answered when its sidecar stops (F624,
+  F647).** A `wait_for` with `ms` or `url` went on after its browser had
+  ended, and with more than some 40 s to go Docker killed the sidecar before
+  the flow had its answer. The wait ends with the tab now, and the step says
+  why. A page's `extra_ms` and its dwell end the same way.
+- **A PDF that a site shows in Chrome is returned as the file (F609).**
+  `raw_body` held Chrome's own page around it. It is the PDF now. `missing`
+  says `not_kept` for one of more than 16 MB and for one that came with a
+  `Content-Encoding`.
+- **A full-page picture of a very large page is right in Chrome (F578).**
+  Past 16,384 pixels a side it showed something other than the page, and
+  nothing said so. It holds the first part of the page now, and
+  `capture_notes` says `cut`. A PDF has no such limit.
+- **The end of a cut page is whole (F614).** A page that is not UTF-8 and
+  was cut at `max_body_bytes` could lose its last characters at levels 2 and
+  3.
+- **A result without a document says so (F615, F633).** `missing` names what
+  was asked for as `no_document` for an empty `4xx` over `https` at levels 2
+  and 3, and for a flow that ended with no page. `dom_html` is null, not an
+  empty text, where the document could not be read.
+- **In Firefox a broken download after one that was only named ends soon
+  (F581).** It took the whole time of the request and ended as `timeout`. It
+  is `navigation_failed` now, soon after the file broke off.
+- **Levels 0 and 1 unpack a body as the browsers do (F643).** With
+  `Content-Encoding: GZIP`, `x-gzip` or a list of codings the caller got it
+  still packed, and the outcome was `ok`. A `deflate` body without zlib's
+  header failed.
+- **Half a page is no longer taken for a whole one at levels 0 and 1 (F641,
+  F642).** One was where the proxy broke off a plain `http://` answer
+  without a length; it ended in order for the client. The other was an
+  HTTP/2 answer that ended before its `Content-Length`; it could be cached
+  as well. Both have failed now.
+- **`egress.direct.private_names` opens names that no public site has
+  (F613).** Under `egress.mode: direct` a listed `nas.home.arpa` or
+  `printer` was refused with `ssrf_denied` all the same. It is fetched at
+  every level now, on redirects and in crawls. Only the exact names count,
+  and `localhost`, `localdomain` and names under them stay refused, which
+  `kage config check` says.
+- **The right proxy is probed after a failed redirect (F644).** Where a
+  level-0 redirect to another site failed at that site's exit, the first
+  site's exit was reported and probed.
+- **A failed fetch says how long it took (F627).** `timing.total_ms` in the
+  answer of `POST /v1/fetch` was 0 for it, and right only when the result
+  was read again.
+- **One slow write no longer holds up every site (F598).** Taking back a
+  turn that nobody used could wait minutes for a lock, and no site got a
+  turn meanwhile.
+- **A persona that will not come back to a site leaves its seat at once
+  (F587).** After a block on a flow's later page, after a redirect to a site
+  that turned it away, or at its daily cap, it kept the seat for
+  `scheduler.visit_idle` (10 minutes).
+- **What Kage itself cut short is taken up again also where only one persona
+  can serve it (F631).** After a stop, or where a flow was not let click
+  because the database was away, the retry left the persona of that attempt
+  out. With a single persona for that browser the request was not made
+  again.
+- **A flow that fails on the page of a site whose pause has just ended gives
+  the trial back (F596).** The site stayed shut for
+  `scheduler.breaker_trial_timeout` (10 minutes).
+- **`retry_at` no longer names a moment at which the persona is asleep
+  (F589).** In the last gap before bedtime it named the end of the gap, not
+  the morning.
+- **A block that comes while the scheduler reads the facts is seen (F599).**
+  One more request could go to the site.
+- **The alert `domain_paused` says when one failed trial was the reason
+  (F597).** It named the threshold's count of attempts within an hour.
+- **A very long `scheduler.retry_pause` or `scheduler.visit_start_spacing`
+  no longer stops the planner (F600).** A draw past the year 9999 did.
+- **An idle browser that a request has just taken stays open (F623).** Idle
+  browsers are closed one after the other, and one that was taken in the
+  meantime was closed under its request.
+- **A proxy list that was cut on its way is not taken for a whole one
+  (F639).** It was, where its server names a transfer coding other than
+  `chunked`. A source that answers `429` and asks for a very short wait is
+  asked again at its own rate, and a wrong country in `list_url.sources` is
+  named with its entry and field.
+- **The log names no proxy address that a provider replaced one with, and of
+  the echo, the geo lookup and the lookup of the host's own address it names
+  the hosts only (F640).** The error of a failed lookup names no URL.
+- **A job that ends well after its key was disabled names no error (F608).**
+  It said `key_disabled`, which is there only where something was stopped
+  now.
+- **A job does not go on in a session that was opened again under its id
+  (F607).** What it has not read yet fails with `session_not_found`, as
+  after any end of its session, and it does not keep the new one in use.
+- **A crawl that another server took up counts a link for the right page
+  (F593).** A later link to a redirect's end could be counted for the wrong
+  one of two pages that led there, and a page at the edge of `max_depth`
+  stayed unread.
+- **`kage_job_items_total` counts the items that ended as they waited
+  (F591),** at a cancel, a deadline or a disabled key, as the job's own
+  counters do. It rises by all of them at once when a large job is
+  cancelled. The first step of a flow keeps its `started_at` once the flow
+  has ended.
+- **`kage job end-flows` that fails on the way names the flows it ended
+  until then (F592),** in what it prints and in the audit event
+  `jobs.end_flows` with the outcome `failure`. The next run ends the flow it
+  was cut at with `backup_restored` too.
+- **A webhook receiver's other events do not wait for one that is over
+  (F602).** A `410` for one event, or one that was given up, held them up,
+  for as long as 2 h 8 min. The next one is tried at once or after some 30
+  s.
+- **A receiver's `Retry-After` is honoured when it is a date, too (F601).**
+  And `webhook.deliveries` says when each event was last attempted:
+  `last_attempt_at` (F603).
+- **The result of a fetch that was answered `500` says so (F606).** `GET
+  /v1/results/{id}` was `202` for an hour. It is `provider_error` with the
+  reason `internal` now.
+- **`/readyz` answers within three seconds when the database is away
+  (F616).**
+- **A database with tables of Kage's names but no record of its migrations
+  is refused in words (F588),** by `migrate` and by every command that
+  checks it. Nothing is changed in it.
+- **Bandwidth counts and health events are deleted (F595)** after
+  `server.audit_retention_days` (400), but not while the budget's term or
+  `personas.upgrade_backup_days` still needs them. They only grew.
+- **The documents say more about what is not done twice.** A flow in a
+  session is never tried again by itself, whatever ended it and whatever
+  `max_retries` says, and its result has the reason that stopped it, not
+  `flow_acted`: look at the page before you send it again (F584). Chrome may
+  send a form a second time by itself where the site closes the connection
+  without an answer (F611). And `docs/runbooks/api.md` names every member
+  that a refusal's body can have (F604).
 
 ## [2.2.1] - 2026-12-25
 

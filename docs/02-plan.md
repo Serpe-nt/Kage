@@ -4217,6 +4217,192 @@ What the lanes found beside their work (2026-12-23):
   `final_url`, beside the other page's status and head, and between two
   sites the first was held to have failed. The address is the answer's now.
   A flow's was right before.
+- **F578 (medium, seen in the QA round, fixed):** Chrome draws at most
+  16,384 pixels a side and says nothing where a page is larger. The engine
+  asks for the first part only, 16,383 for a WebP and 48,000,000 pixels in
+  all, and says `cut`.
+- **F579 (medium, seen in the QA round, fixed):** a page that calls
+  `window.print()` stood still behind Chrome's print preview, and the next
+  step failed after ten seconds. The persona closes it with Escape after a
+  short look, in a flow and in a visit that scrolls or dwells, also in a
+  window the page opened; three at most a step. A fetch without such a
+  behavior sends no input: its error names the preview. Two tabs with the
+  same title cannot be told apart.
+- **F581 (low, seen in the QA round, fixed):** in Firefox a file that was
+  only named and then broke off counted as under way for good, so the next
+  broken file ended as `timeout`. It is seen to have broken off between two
+  requests. Where the next request begins sooner, it stays as it was.
+- **F582 (low, seen in the QA round, fixed):** the state that begins with an
+  answer after a click did not note where the tab was sent, so a page Chrome
+  replaced with its own was named by the browser's address. It is noted as
+  after a typed address.
+- **F583 (low, seen in the QA round, fixed):** the result kept for a flow's
+  step left out the `side_effects` the sidecar had named. They are stored
+  with the step's own result.
+- **F584 (documented):** the texts said that a flow in a session is not
+  tried again after a block. D42 says never, and the code does so.
+- **F587 (low, seen in the QA round, fixed):** a persona kept from a site
+  (cooling, a redirect's wall, the daily cap) kept its visit, and so its
+  seat, until `visit_idle`. The planner ends such visits as it plans.
+- **F588 (low, seen in the QA round, fixed):** on tables without a record of
+  migrations `migrate` ended with the database's raw error, and every other
+  command advised `migrate`. All of them say what is in the way.
+- **F589 (low, seen in the QA round, fixed):** the hours of a persona's day
+  were looked at for the moment of the look only, so a wait that ended after
+  bedtime was named as it was. It ends in the morning now, where the site's
+  hours hold the request.
+- **F590 (low, by reading, fixed):** eleven indexes were written with every
+  fetch, page or admin call and read by no query. They are gone, with the
+  handling of a case that only an older server could leave.
+- **F591 (low, by reading, fixed):** the end of a job's waiting items
+  counted nothing in the metric, and a flow's end wrote its older copy of
+  the items, without a `started_at`, over the stored time.
+- **F592 (low, by reading, fixed):** `kage job end-flows` ended a flow's
+  items without the reason and the job with a second write, and its error
+  went out before the event and the output.
+- **F593 (low, by reading, fixed):** a crawl taken up again gave the end of
+  a redirect to the first entry by position, also where that one is a
+  duplicate.
+- **F594 (low, by reading, fixed):** `jobs.idempotency_ttl` had a lower
+  bound only, while the sweep deletes a job and its key after
+  `jobs.retention_days`.
+- **F595 (low, by reading, fixed):** `bandwidth_usage` and `health_events`
+  only grew. The retention job sweeps them and keeps what the budget and the
+  way back from a browser upgrade ask for.
+- **F596 (low, seen in the QA round, fixed):** a flow that failed on a later
+  site's page without being turned away kept that site's trial until its
+  timeout. It gives it back, as §14 says.
+- **F597 (low, seen in the QA round, fixed):** the alert of a failed trial
+  counted the threshold's attempts; comments still spoke of an escalation.
+- **F598 (medium, seen in the QA round, fixed):** a pass of the planner
+  waited for each unused turn to be written back, and one lock held it up
+  for every site. Each is given back in a task of its own, and a pass waits
+  at most a second for it.
+- **F599 (low, by reading, fixed):** a pass planned with facts read before
+  an attempt ended. The sites where one has just ended are read again, at
+  most twice.
+- **F600 (low, by reading, fixed):** a wait drawn past the last date there
+  is ended the planner. It ends at that date.
+- **F601 to F603 (low, seen in the QA round, fixed):** webhooks: a
+  `Retry-After` given as a date was ignored; a `410` and a given-up event
+  held up the receiver's others, and only these two do so no longer, as a
+  receiver stays its origin; `last_attempt_at` was promised by two documents
+  and there in no answer.
+- **F604 (documented):** a test compares the runbook's table of a refusal's
+  members with what the code gives.
+- **F605 (low, seen in the QA round, fixed):** two purges of one key at once
+  could deadlock, and a purge took the results of a job that still ran or
+  had just ended. A job's requests go only with their job.
+- **F606 (low, seen in the QA round, fixed):** a fetch answered `500` stayed
+  "running" for its id. Its request is ended, once the database takes it.
+- **F607 (low-medium, seen in the QA round, fixed):** a job found its
+  session by key and id only. It takes the one that was opened before the
+  job was made. The bound on `sessions.idle_ttl` is the whole lease, so that
+  one late renewal ends no session.
+- **F608 (low, seen in the QA round, fixed):** `key_disabled` was written
+  whenever the key was off as the job ended, and `crawl.ended` of a crawl
+  that its key stopped was `cancelled`, not `failed` as documented.
+- **F609 (low-medium, seen in the QA round, fixed):** for a PDF Chrome gives
+  its tab a page of its own, and `raw_body` was that page. The engine waits
+  for the file, which the viewer of this Chrome always loads whole. One
+  above 16 MB and one with a `Content-Encoding` are `not_kept`.
+- **F610 (low, measured, fixed):** the result kept for a flow's step left
+  out the log the sidecar had sent, so what the pages before the last one
+  logged was lost without a word.
+- **F611 (documented):** `redirects` was described as every URL visited, the
+  text on `flow_acted` did not say that Chrome may send a form again by
+  itself, and an empty `extract` of a `204` at levels 0 and 1 was not
+  mentioned.
+- **F613 (medium, seen in the QA round, fixed):** the check of a host's name
+  refused `nas.home.arpa`, the runbook's own example, before
+  `egress.direct.private_names` was asked. A listed name passes that check
+  under `direct`, exactly as listed, wherever a target's name is judged. Its
+  addresses are judged as before, and under `proxies` nothing changes.
+- **F614 (low, seen in the QA round, fixed):** a cut body was tried as UTF-8
+  without its last one to three bytes, which lost the end of a page in
+  another encoding. Only an unfinished UTF-8 character is dropped, and only
+  where the text before it shows that the body is UTF-8.
+- **F615 (low, seen in the QA round, fixed):** an empty `4xx` over `https`,
+  which the browser replaces with its own page, is the site's answer, but
+  `missing` was empty. Over plain `http` it stays a failed navigation.
+- **F616 (low, seen in the QA round, fixed):** `/readyz` asked the store
+  three times in a row, each time waiting up to `database.connect_timeout`.
+  One bound of three seconds holds for all of it.
+- **F617 (low, seen in the QA round, fixed):** `"pacing": {}` was taken and
+  ignored, though the API document asks for `profile` or `custom`.
+- **F620 (low, measured, fixed):** each capture asked for the protocol of
+  the page's answer, which Firefox tells only once the answer has ended, and
+  waited up to 10 s for it. No capture waits for it alone now; it is `null`
+  until the browser has told it.
+- **F623 (low, by reading, fixed):** idle browsers are looked at again
+  before each close, under the persona's lock; so is that of a retired
+  persona.
+- **F624, F647 (low, seen in the QA round, fixed):** a `wait_for` with `ms`
+  or `url`, `extra_ms` and a dwell went on without a tab. They end as it
+  closes.
+- **F625 (low, by reading, fixed):** the server ends a flow 10 s past its
+  time, and the last capture could take longer, so every step's result was
+  lost. The captures end 7 s past the flow's time, and `missing` says what
+  was not read.
+- **F626 (low, by reading, fixed):** the sidecar cut a fixed dwell to what
+  `timeout_ms` had left, against §8.4. The dwell follows in full.
+- **F627 (low, seen in the QA round, fixed):** a failed `POST /v1/fetch`
+  said `timing.total_ms: 0`, while a later read of the same result had the
+  real time. Both show the last attempt's times.
+- **F630 (low, measured, fixed):** the hand counted the lines a list or a
+  box hides as text to read, and a `scroll` step ran out of time on its way
+  through a page with long lists.
+- **F631 (low-medium, seen in the QA round, fixed):** an attempt that Kage
+  ended itself, as it stopped or because a flow was not let act in time,
+  counted as one its persona was tried in, and the retry left that persona
+  out. It spends a retry as before, and its persona may make the next.
+- **F632 (low, seen in the QA round, fixed):** after a click that closed the
+  flow's own tab the engine wanted the tab in front again, and failed the
+  step for it, against §10.5. A text typed by hand still counts as cut short
+  then.
+- **F633 (low, by reading, fixed):** an unreadable document was an empty
+  text where the contract says null, and a flow with no page gave the reason
+  `unreadable`. It is null, and the reason is `no_document`.
+- **F634 (low, by reading, fixed):** Chrome's refusal of a picture or a
+  print at a flow's end was thrown as a fault and lost every step's result.
+  The engine names it as a refusal, as Firefox's does.
+- **F635 (medium, measured, fixed):** "Save password?" and the download's
+  bubble took clicks and keys at the page's top right.
+  `credentials_enable_service` and `download_bubble.partial_view_enabled`
+  are off in the profile.
+- **F639 (low, by reading, fixed):** a served list with a transfer coding
+  other than `chunked` ends where its connection does, and a cut one passed
+  as whole; a `429` with a wait of 0 or 1 s brought the next tries faster
+  than the source's rate; a wrong country named neither entry nor field. The
+  last coding is looked at, a wait is never shorter than the rate allows,
+  and the error names both.
+- **F640 (low, by reading, fixed):** `replaced_with` stood unredacted in a
+  logged alert, and the start line and failed lookups held the operator's
+  URLs whole. The key is redacted, the line names hosts, and the lookups'
+  errors name no URL.
+- **F641 (low, seen in the QA round, fixed):** the forwarder turned a
+  proxy's reset into a clean end, so half of a plain `http://` page without
+  a length passed as whole. The client's connection is reset too, after 250
+  ms to read what had come.
+- **F642 (low, seen in the QA round, fixed):** an HTTP/2 answer reset with
+  `NO_ERROR` before its end passed as whole and could be cached. The bytes
+  received are held against `Content-Length`. An answer without a length
+  still cannot be told from a whole one.
+- **F643 (low, seen in the QA round, fixed):** at levels 0 and 1 only one
+  content coding, named exactly, was undone. Both clients undo them as the
+  browsers do: names in any case, `x-gzip`, several codings, and `deflate`
+  with or without zlib's header, within the size limits there were.
+- **F644 (low, seen in the QA round, fixed):** a level-0 hop that failed at
+  its own exit was reported to the pool as the first hop's exit.
+- **F645 (low, measured, new with F516, fixed):** the Firefox sidecar takes
+  39 bytes off for the answer that opens a tunnel, but the forwarder passed
+  on the proxy's own. Behind a proxy with another answer the first empty
+  page without a length failed. The forwarder always uses its own words.
+- **F646 (low, measured, fixed; one limit stated):** Firefox drops the head
+  of a `2xx` with a length of which no byte came. Over plain `http` the
+  sidecar took that for a proxy that had refused the credentials. It is
+  `navigation_failed`; that status and headers are missing stands in spec
+  10.2.
 
 ---
 
