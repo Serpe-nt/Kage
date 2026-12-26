@@ -1185,3 +1185,72 @@ async fn a_read_that_the_database_cut_may_be_sent_again() {
     }
     api.shut_down().await;
 }
+
+/// F605: two purges of one key at the same moment. The one held the rows of a
+/// job's artifacts and wanted its requests, the other the reverse, and one of
+/// them was a `500`. Each deletion of requests waits a second here, so that the
+/// two always meet.
+#[tokio::test]
+async fn two_purges_of_one_key_at_once_are_both_answered() {
+    let mut api = Api::start(1, 149, FAST).await;
+    let admin = api.key(&[Scope::Admin]).await;
+    let (key, _) = api.key_with(&[Scope::Jobs], common::ROOMY).await;
+    let job = uuid::Uuid::now_v7();
+    let request = uuid::Uuid::now_v7();
+    let pool = api.lab.store().pool();
+    for insert in [
+        "INSERT INTO jobs (id, api_key_id, kind, state, spec, created_at, finished_at)
+         SELECT $1::uuid, $3::uuid, 'batch', 'succeeded', '{}', now() - interval '1 hour',
+                now() - interval '1 minute'
+         WHERE $2::uuid IS NOT NULL",
+        "INSERT INTO requests (id, api_key_id, job_id, url, method, domain, spec, created_at,
+                               finished_at, level)
+         VALUES ($2, $3, $1, 'https://a.example/', 'GET', 'a.example', '{}', now(), now(), 1)",
+        "INSERT INTO artifacts (id, content_hash, kind, content_type, size_bytes, stored_bytes,
+                                encoding, request_id, created_at, expires_at)
+         SELECT $1::uuid, repeat('0', 64), 'raw_body', 'text/html', 1, 1, 'identity',
+                $2::uuid, now(), now() + interval '1 day'
+         WHERE $3::uuid IS NOT NULL",
+    ] {
+        sqlx::query(insert)
+            .bind(job)
+            .bind(request)
+            .bind(key.as_uuid())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql(
+        "CREATE FUNCTION wait_a_second() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN PERFORM pg_sleep(1); RETURN NULL; END $$;
+         CREATE TRIGGER wait_a_second BEFORE DELETE ON requests
+         FOR EACH STATEMENT EXECUTE FUNCTION wait_a_second()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let purge = json!({ "key_id": key.to_string() });
+    let (one, other) = tokio::join!(
+        api.post(&admin, "/v1/admin/purge", &purge),
+        api.post(&admin, "/v1/admin/purge", &purge),
+    );
+
+    let mut gone = Vec::new();
+    for purged in [one, other] {
+        assert_eq!(purged.status, StatusCode::OK, "{:?}", purged.json());
+        gone.push(purged.json()["jobs"].as_u64().unwrap());
+    }
+    // Only one of them took it, with everything of its.
+    gone.sort_unstable();
+    assert_eq!(gone, [0, 1]);
+    for table in ["jobs", "requests", "artifacts"] {
+        let count = format!("SELECT count(*) FROM {table}");
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{table}");
+    }
+    api.shut_down().await;
+}

@@ -279,13 +279,16 @@ impl RequestRepo<'_> {
 
     /// Deletes the requests that were accepted before `before`, of one key
     /// or of all, with their attempts, their results and the rows of what
-    /// they kept: those that are no job's, and with `of_jobs` also those
-    /// of jobs that have not been deleted (a job that goes takes its
-    /// requests along). A request that has not ended is left unless it is
-    /// a day older than `before`, and the request an open item of a job
-    /// waits on is always left: both are still somebody's work. The
-    /// artifact files go with the artifact store's next sweep of orphans.
-    /// Returns how many requests and how many artifact rows were deleted.
+    /// they kept: those that are no job's. A job's go with their job
+    /// ([`JobRepo::delete_finished`](super::JobRepo::delete_finished)) and
+    /// with nothing else: taken here as well, one that has not ended would
+    /// lose its results, and two purges at once would wait for each other
+    /// (F605). A request that has not ended is left unless it is a day older
+    /// than `before`, and the request an open item of a job waits on (a
+    /// fetch that is not its job's yet) is always left: both are still
+    /// somebody's work. The artifact files go with the artifact store's next
+    /// sweep of orphans. Returns how many requests and how many artifact
+    /// rows were deleted.
     ///
     /// # Errors
     ///
@@ -294,7 +297,6 @@ impl RequestRepo<'_> {
         &self,
         before: Timestamp,
         api_key_id: Option<ApiKeyId>,
-        of_jobs: bool,
     ) -> Result<(u64, u64), StoreError> {
         let key = api_key_id.map(|id| id.as_uuid());
         let (mut requests, mut artifacts) = (0, 0);
@@ -304,7 +306,7 @@ impl RequestRepo<'_> {
                 "SELECT id FROM requests
                  WHERE created_at < $1
                    AND ($2::uuid IS NULL OR api_key_id = $2)
-                   AND ($3 OR job_id IS NULL)
+                   AND job_id IS NULL
                    AND (finished_at IS NOT NULL OR created_at < $1 - interval '1 day')
                    AND NOT EXISTS (
                        SELECT 1 FROM job_items
@@ -315,7 +317,6 @@ impl RequestRepo<'_> {
                  FOR UPDATE SKIP LOCKED",
                 before.to_sqlx(),
                 key,
-                of_jobs,
             )
             .fetch_all(&mut *transaction)
             .await?;

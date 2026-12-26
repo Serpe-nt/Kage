@@ -356,9 +356,9 @@ export interface paths {
          *     their items, and the rows of everything they kept (documents, bodies,
          *     screenshots, PDFs). From then on nobody can read them; their files go
          *     with the first sweep (`artifacts.sweep_interval`) that finds them an
-         *     hour old. A job that is still being worked stays, with the pages it
-         *     waits for, and loses the results it has: to delete all of it, cancel it
-         *     first. The key itself, its sessions and its audit trail stay.
+         *     hour old. A job that has not ended is left alone, with every result it
+         *     has by then: to delete it as well, cancel it first and purge once it has
+         *     ended. The key itself, its sessions and its audit trail stay.
          */
         post: operations["purge"];
         delete?: never;

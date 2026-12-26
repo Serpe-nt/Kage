@@ -1259,10 +1259,10 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/jso
 ```
 
 `before` (a time) limits it to what is older; without it everything to
-this moment goes, also the results a job that is still worked has by then.
-Work that is under way is left: a request that has not ended, and the
-request an open item of a job waits on (cancel the job first to purge all
-of it). The answer counts the requests (a job's pages among them), jobs and
+this moment goes. Work that is under way is left: a request that has not
+ended, and a job that has not, with every result it has by then. To delete
+those too, cancel the key's open jobs first and purge once they have ended.
+The answer counts the requests (a job's pages among them), jobs and
 artifacts that went, and the call is on the audit log as
 `admin.data.purge`. Nobody can read a deleted artifact from that moment; its
 file goes with the first sweep (`artifacts.sweep_interval`, 1 h, and at

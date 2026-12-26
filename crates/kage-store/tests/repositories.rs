@@ -2772,11 +2772,7 @@ async fn the_response_cache_serves_an_entry_until_it_expires() {
     let (requests, _) = db
         .store
         .requests()
-        .delete_before(
-            fetched_at + SignedDuration::from_hours(1),
-            Some(key.id),
-            true,
-        )
+        .delete_before(fetched_at + SignedDuration::from_hours(1), Some(key.id))
         .await
         .unwrap();
     assert_eq!(requests, 1);
