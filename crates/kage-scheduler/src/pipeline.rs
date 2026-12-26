@@ -726,6 +726,7 @@ const fn waits(refused: &crate::scheduler::Refused) -> bool {
         | Refusal::BandwidthExhausted
         | Refusal::PlainExitUnavailable
         | Refusal::ServerErrors
+        | Refusal::Store
         | Refusal::ShuttingDown => true,
         // Nobody can serve it at all, unless the scheduler named the
         // moment somebody can.

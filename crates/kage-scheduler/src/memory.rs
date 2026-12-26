@@ -51,6 +51,8 @@ struct State {
     looking: Option<Arc<Notify>>,
     /// While set, a request is taken back only once this says so.
     giving_back: Option<Arc<Notify>>,
+    /// How many counts of a request fail from now on.
+    failing_counts: u32,
     /// How many releases of a breaker's trial fail from now on.
     failing_releases: u32,
     /// How many writes of an attempt fail from now on.
@@ -150,6 +152,12 @@ impl MemoryBackend {
     /// ([`Backend::undispatched`]) until `until` is notified, once for each.
     pub fn hold_giving_back(&self, until: Option<Arc<Notify>>) {
         self.state().giving_back = until;
+    }
+
+    /// The next `count` requests are not counted ([`Backend::dispatched`]), as
+    /// when the database cannot be reached.
+    pub fn fail_counting(&self, count: u32) {
+        self.state().failing_counts = count;
     }
 
     /// The next `count` releases of a breaker's trial fail.
@@ -460,6 +468,10 @@ impl Backend for MemoryBackend {
             held.notified().await;
         }
         let mut state = self.state();
+        if state.failing_counts > 0 {
+            state.failing_counts -= 1;
+            return Err(StoreError::Unreachable(Duration::from_secs(30)).into());
+        }
         let zone = state.personas.get(&persona).map_or_else(
             || "UTC".to_owned(),
             |(persona, ..)| persona.timezone.clone(),

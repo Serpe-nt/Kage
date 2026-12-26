@@ -50,6 +50,10 @@ const REFRESH: Duration = Duration::from_secs(5);
 /// How long the loop waits after a pass that failed.
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(1);
 
+/// When it is worth asking again where an attempt could not be counted
+/// because the database could not be written.
+const STORE_WAIT: Duration = Duration::from_mins(1);
+
 /// Why a request is answered without an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused {
@@ -601,7 +605,8 @@ impl Scheduler {
     /// on every later one as a request of its own (F101), and keeps on the
     /// grant what to take back. An attempt that was to be the trial of a
     /// site's breaker, and finds it paused when it takes the trial, is
-    /// refused as the planner would refuse it now (F451). The sites are
+    /// refused as the planner would refuse it now (F451); one that cannot be
+    /// counted because the database cannot be reached waits (F522). The sites are
     /// taken by name, so that of two flows that cross each other's sites one
     /// gets every trial.
     async fn book(&self, grant: &mut Grant, now: Timestamp) -> Result<(), Refused> {
@@ -619,9 +624,18 @@ impl Scheduler {
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "an attempt could not be counted and does not leave");
-                    Refused {
-                        reason: Refusal::NoPersona,
-                        retry_at: None,
+                    if error.is_store_unreachable() {
+                        // It says nothing of the page, which was not asked
+                        // for (F522).
+                        Refused {
+                            reason: Refusal::Store,
+                            retry_at: self.clock.now().checked_add(STORE_WAIT).ok(),
+                        }
+                    } else {
+                        Refused {
+                            reason: Refusal::NoPersona,
+                            retry_at: None,
+                        }
                     }
                 })?;
             grant.booked.push(Booked {

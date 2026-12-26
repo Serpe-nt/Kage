@@ -2266,6 +2266,56 @@ async fn a_jobs_page_waits_until_the_browsers_of_the_server_before_are_closed() 
     world.shut_down().await;
 }
 
+/// F522: what cannot be counted because the database cannot be written does not
+/// leave, and that says nothing of the page: a job's waits, a caller's fetch is
+/// told why and when to ask again.
+#[tokio::test(start_paused = true)]
+async fn a_page_the_database_does_not_count_waits_for_it() {
+    let mut world = World::new(2, DEFAULT_DOMAINS);
+    let order = || FetchOrder {
+        priority: Priority::Job,
+        ..get("https://shop.example/a")
+    };
+    world.backend.fail_counting(1);
+    let request = RequestId::new();
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, order(), None, stop.clone())
+        .await
+        .unwrap();
+    let JobFetch::Deferred(waits) = first else {
+        panic!("it waits: {first:?}");
+    };
+    assert_eq!(waits.reason, Refusal::Store);
+    assert_eq!(
+        waits.retry_at.unwrap() - world.now(),
+        SignedDuration::from_mins(1)
+    );
+    assert!(world.script.seen().is_empty());
+    let second = world
+        .pipeline
+        .fetch_for_job(request, order(), Some(Vec::new()), stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = second else {
+        panic!("it is read: {second:?}");
+    };
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+
+    world.backend.fail_counting(1);
+    let report = world
+        .pipeline
+        .fetch(get("https://shop.example/b"))
+        .await
+        .unwrap();
+    assert_eq!(report.outcome, Outcome::ProviderError);
+    assert_eq!(report.reason.as_deref(), Some("store"));
+    assert!(report.retry_at.is_some() && report.attempts.is_empty());
+    world.shut_down().await;
+}
+
 /// F422: a browser that did not open asked the site nothing. On the trial
 /// of a paused site it was the trial all the same: the request was not
 /// tried again, and the site stayed shut until the trial's time ran out.
