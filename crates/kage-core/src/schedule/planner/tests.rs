@@ -4726,6 +4726,50 @@ fn a_visitor_in_the_subnet_of_a_blocked_persona_does_not_take_the_retry_while_an
     assert_eq!(taken, Some(id(3)), "{:?}", sim.log);
 }
 
+/// F587: a persona that is kept from a site holds no seat there: another
+/// reads on at once, not when the visit would have run out.
+#[test]
+fn a_visitor_that_may_not_come_back_leaves_its_seat() {
+    type Bar = fn(&mut Sim, PersonaId);
+    let bars: [Bar; 3] = [
+        // It has read its day's pages.
+        |sim, who| {
+            let today = place::local_day(sim.now, "Europe/Berlin");
+            let state = sim.state(who, "example.org");
+            state.requests_today = one_seat().daily_cap_per_persona_per_domain;
+            state.counter_day = Some(today);
+        },
+        // It was turned away there, on a later page of a flow.
+        |sim, who| {
+            let until = sim.now + SignedDuration::from_hours(2);
+            sim.state(who, "example.org").cooldown_until = Some(until);
+        },
+        // Its fetch was redirected to a site that turned it away.
+        |sim, who| {
+            let until = sim.now + SignedDuration::from_hours(2);
+            sim.state(who, "wall.example").cooldown_until = Some(until);
+            let run = sim.planner.domains.get_mut("example.org").unwrap();
+            run.redirected_to("wall.example", sim.now);
+        },
+    ];
+    for (number, bar) in bars.into_iter().enumerate() {
+        let mut sim = Sim::new(personas(2));
+        let page = Work {
+            pacing: one_seat(),
+            ..work("example.org")
+        };
+        sim.submit(page.clone());
+        sim.run_until(noon() + secs(30));
+        let first = sim.log[0].1.persona;
+        bar(&mut sim, first);
+        sim.submit(page);
+        sim.run_until(noon() + secs(90));
+        let who: Vec<PersonaId> = sim.log.iter().map(|(_, one)| one.persona).collect();
+        assert_eq!(who.len(), 2, "way {number}");
+        assert_ne!(who[1], first, "way {number}");
+    }
+}
+
 /// `brisk` with one seat: `domain_concurrency: 1`.
 fn one_seat() -> PacingProfile {
     PacingProfile {
