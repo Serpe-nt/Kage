@@ -2007,7 +2007,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           { action: 'wait_for', ms: 1500 },
           { action: 'press', key: 'Escape' },
           { action: 'extract', capture: DOM },
-          { action: 'click', selector: '#off' },
+          { action: 'hover', selector: '#off' },
           { action: 'click', selector: '#own' },
           // Its frame is gone with the press, and the count of it.
           { action: 'click', selector: '#going' },
