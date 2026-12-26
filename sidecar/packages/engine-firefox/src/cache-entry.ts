@@ -11,6 +11,8 @@ import {
   createZstdDecompress,
 } from 'node:zlib';
 
+import type { Made } from './answer-log.js';
+
 /** One header line. */
 interface Line {
   readonly name: string;
@@ -93,28 +95,69 @@ export function cacheKeys(url: string): string[] {
   ];
 }
 
+/**
+ * The keys under which the cache may hold what a script of the page at
+ * `shown` (the address of its tab) asked `url` for: partitioned by the site
+ * of that page, whatever site answered, and marked where the request took no
+ * cookies along (`a,`) and where it went to another site (`~FETCH,`).
+ * Measured on Camoufox 156. A `POST` has a number of the browser's in its
+ * key, which nothing outside it knows.
+ */
+export function answerKeys(url: string, shown: string): string[] {
+  const address = url.split('#')[0] ?? url;
+  return cacheKeys(shown)
+    .slice(0, -1)
+    .map((key) => key.slice(0, key.indexOf(',:') + 1))
+    .flatMap((site) =>
+      ['', 'a,', '~FETCH,', 'a,~FETCH,'].map((mark) => `${site}${mark}:${address}`),
+    );
+}
+
 /** The file of an entry: the SHA-1 of its key, in upper-case hex (`CacheFileUtils`). */
 export function entryFileName(key: string): string {
   return createHash('sha1').update(key, 'latin1').digest('hex').toUpperCase();
 }
 
+/** A cache entry: how long its data is, and what tells which answer it is of. */
+export interface Entry extends Made {
+  readonly length: number;
+}
+
+/** The response head an entry's elements hold: names and values, each ended by a zero byte. */
+function headIn(elements: string): Line[] {
+  const parts = elements.split('\0');
+  for (let at = 0; at + 1 < parts.length; at += 2) {
+    if (parts[at] === 'response-head') {
+      return (parts[at + 1] ?? '')
+        .split('\r\n')
+        .slice(1)
+        .filter((line) => line.includes(':'))
+        .map((line) => ({
+          name: line.slice(0, line.indexOf(':')),
+          value: line.slice(line.indexOf(':') + 1),
+        }));
+    }
+  }
+  return [];
+}
+
 /**
- * The length of the data of the cache entry in `file` when it holds `key`;
- * `null` when the file is not there, is not an entry of this format, or
- * holds another key. An entry is its data, then its metadata, then the
- * offset of the metadata (32 bits, big-endian), which is the data's length;
- * the metadata is a hash, one 16-bit hash per chunk of data, then its
+ * The cache entry in `file` when it holds `key`; `null` when the file is
+ * not there, is not an entry of this format, or holds another key. An entry
+ * is its data, then its metadata, then the offset of the metadata (32 bits,
+ * big-endian), which is the data's length; the metadata is a hash, one 16-bit
+ * hash per chunk of data, then its
  * header (version, fetch count, last fetched, last modified, frecency,
- * expiration, key size, flags), then the key. Every read is checked for
- * what it got, and the metadata is read only up to a bound.
+ * expiration, key size, flags), then the key and its elements. Every read is
+ * checked for what it got, and the metadata is read only up to a bound.
  */
-export async function entryLength(file: string, key: string): Promise<number | null> {
+export async function entryIn(file: string, key: string): Promise<Entry | null> {
   const handle = await open(file, 'r').catch(() => null);
   if (handle === null) {
     return null;
   }
   try {
-    const { size } = await handle.stat();
+    const { size, birthtimeMs } = await handle.stat();
     if (size < 4) {
       return null;
     }
@@ -143,14 +186,22 @@ export async function entryLength(file: string, key: string): Promise<number | n
     ) {
       return null;
     }
-    return length;
+    return {
+      length,
+      head: headIn(meta.toString('latin1', header + 32 + keySize + 1)),
+      born: birthtimeMs,
+    };
   } finally {
     await handle.close();
   }
 }
 
+/** The length of the data of the cache entry in `file` when it holds `key`; else `null`. */
+export const entryLength = async (file: string, key: string): Promise<number | null> =>
+  (await entryIn(file, key))?.length ?? null;
+
 /** The content codings undone, the ones Firefox asks for (`gzip, deflate, br, zstd`). */
-type Coding = 'gzip' | 'deflate' | 'deflate-raw' | 'br' | 'zstd';
+export type Coding = 'gzip' | 'deflate' | 'deflate-raw' | 'br' | 'zstd';
 
 /** The codings of a `Content-Encoding`, last applied first; `null` for one this cannot undo. */
 export function codingsOf(encoding: string | null): Coding[] | null {
@@ -198,6 +249,7 @@ function streamed(
   length: number,
   codings: readonly Coding[],
   limit: number,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     if (length === 0) {
@@ -219,6 +271,7 @@ function streamed(
         return;
       }
       done = true;
+      signal?.removeEventListener('abort', gaveUp);
       for (const stage of stages) {
         (stage as NodeJS.ReadableStream & { destroy(): void }).destroy();
       }
@@ -228,6 +281,13 @@ function streamed(
         reject(error);
       }
     };
+    const gaveUp = () => {
+      stop(new Error('nobody waits for the body any more'));
+    };
+    signal?.addEventListener('abort', gaveUp);
+    if (signal?.aborted === true) {
+      gaveUp();
+    }
     for (const stage of stages) {
       stage.on('error', (error: Error) => {
         stop(error);
@@ -245,6 +305,56 @@ function streamed(
       stop(null);
     });
   });
+}
+
+/**
+ * The first `limit` bytes of an entry's data, `length` bytes as they were
+ * sent, with `codings` undone, a `deflate` body as zlib's format, else raw;
+ * `null` where it does not decode, or the signal came.
+ */
+export const unpacked = (
+  file: string,
+  length: number,
+  codings: readonly Coding[],
+  limit: number,
+  signal?: AbortSignal,
+): Promise<Buffer | null> =>
+  streamed(file, length, codings, limit, signal).catch(async () =>
+    codings.includes('deflate') && signal?.aborted !== true
+      ? await streamed(
+          file,
+          length,
+          codings.map((coding) => (coding === 'deflate' ? 'deflate-raw' : coding)),
+          limit,
+          signal,
+        ).catch(() => null)
+      : null,
+  );
+
+/**
+ * The file of the entry an answer that just ended has under one of `keys`,
+ * which is there a moment after the answer; `null` where there is none of
+ * `packed` bytes, which is how long the answer was as it was sent, that is
+ * `own`: the entry of another answer of the address may be as long, and
+ * `alone` says whether none is. Where more than one is `own`, under the keys
+ * of requests with cookies and without, it is not known which.
+ */
+export async function answerEntry(
+  entries: string,
+  keys: readonly string[],
+  packed: number,
+  own: (entry: Entry, alone: boolean) => boolean,
+): Promise<string | null> {
+  const long: { file: string; entry: Entry }[] = [];
+  for (const key of keys) {
+    const file = path.join(entries, entryFileName(key));
+    const entry = await entryIn(file, key).catch(() => null);
+    if (entry?.length === packed) {
+      long.push({ file, entry });
+    }
+  }
+  const [mine, ...more] = long.filter(({ entry }) => own(entry, long.length === 1));
+  return more.length === 0 ? (mine?.file ?? null) : null;
 }
 
 const field = (lines: readonly Line[], name: string) =>
@@ -282,17 +392,7 @@ export async function keptBody(
     if (declared !== null && /^\d+$/.test(declared) && Number(declared) !== length) {
       return null;
     }
-    const body = await streamed(file, length, codings, limit).catch(async () =>
-      codings.includes('deflate')
-        ? await streamed(
-            file,
-            length,
-            codings.map((coding) => (coding === 'deflate' ? 'deflate-raw' : coding)),
-            limit,
-          ).catch(() => null)
-        : null,
-    );
-    return body;
+    return unpacked(file, length, codings, limit);
   }
   return null;
 }

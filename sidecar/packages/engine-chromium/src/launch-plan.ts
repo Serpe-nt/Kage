@@ -65,6 +65,36 @@ export interface LaunchPlan {
 export interface ProfilePreferences {
   readonly intl: { readonly accept_languages: string; readonly selected_languages: string };
   readonly webrtc: { readonly ip_handling_policy: string };
+  readonly autofill: {
+    /**
+     * Off: Chrome neither keeps what is typed into a form nor offers it.
+     * Its list of earlier entries opens over the field below, took the click
+     * meant for that one and filled in what an earlier caller had typed
+     * (F512). A person has the same switch in Chrome's settings, under the
+     * addresses, and no page can read it. The switch of the payment cards is
+     * left as Chrome has it.
+     */
+    readonly profile_enabled: boolean;
+  };
+  readonly browser: {
+    /**
+     * Where Chrome opens its window, as it writes it down itself when it
+     * ends, in CSS pixels. Not by `--window-position` and `--window-size`:
+     * Chrome gives those to every window it opens, so a page's popup was as
+     * large as the browser and could not be moved (F506).
+     */
+    readonly window_placement: {
+      readonly left: number;
+      readonly top: number;
+      readonly right: number;
+      readonly bottom: number;
+      readonly maximized: boolean;
+      readonly work_area_left: number;
+      readonly work_area_top: number;
+      readonly work_area_right: number;
+      readonly work_area_bottom: number;
+    };
+  };
 }
 
 /**
@@ -183,8 +213,8 @@ export const KAGE_SWITCHES: readonly string[] = [
 
 /**
  * Every switch of Chrome but the driver's connection (its pipe, the
- * profile, the start page, the proxy) and the persona's own window, language
- * and GL switches: the list ADR 0014 names. Anything else is Chrome's own
+ * profile, the start page, the proxy) and the persona's own language and GL
+ * switches: the list ADR 0014 names. Anything else is Chrome's own
  * default.
  */
 export const CHROME_SWITCHES: readonly string[] = [...DRIVER_SWITCHES_KEPT, ...KAGE_SWITCHES];
@@ -249,10 +279,14 @@ export function launchPlan(
     width: screen.width,
     height: screen.height - PANEL_HEIGHT,
   };
+  const edges = {
+    left: window.x,
+    top: window.y,
+    right: window.x + window.width,
+    bottom: window.y + window.height,
+  };
   const args = [
     ...KAGE_SWITCHES,
-    `--window-position=${window.x},${window.y}`,
-    `--window-size=${window.width},${window.height}`,
     `--lang=${locale}`,
     ...(screen.dpr === 1 ? [] : [`--force-device-scale-factor=${screen.dpr}`]),
     ...GL_ARGS[host.gl],
@@ -279,6 +313,17 @@ export function launchPlan(
     preferences: {
       intl: { accept_languages: languages, selected_languages: languages },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
+      autofill: { profile_enabled: false },
+      browser: {
+        window_placement: {
+          ...edges,
+          maximized: false,
+          work_area_left: edges.left,
+          work_area_top: edges.top,
+          work_area_right: edges.right,
+          work_area_bottom: edges.bottom,
+        },
+      },
     },
     proxy: {
       server: request.proxy.server,

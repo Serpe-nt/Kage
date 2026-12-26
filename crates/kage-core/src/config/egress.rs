@@ -243,10 +243,12 @@ pub(super) fn validate(egress: &EgressConfig) -> Result<(), String> {
             "egress.direct.private_names holds at most {MAX_PRIVATE_NAMES} names"
         ));
     }
-    for name in &direct.private_names {
+    // An entry is named by its place, never repeated: one written as a URL may
+    // hold a password (F511).
+    for (index, name) in direct.private_names.iter().enumerate() {
         if name.contains('*') {
             return Err(format!(
-                "egress.direct.private_names: {name:?} is a wildcard, and the list holds exact \
+                "egress.direct.private_names[{index}] is a wildcard, and the list holds exact \
                  names: it would match nothing. Name every host"
             ));
         }
@@ -257,7 +259,7 @@ pub(super) fn validate(egress: &EgressConfig) -> Result<(), String> {
             || name.parse::<std::net::IpAddr>().is_ok()
         {
             return Err(format!(
-                "egress.direct.private_names: {name:?} is not a host name; write the name only, \
+                "egress.direct.private_names[{index}] is not a host name; write the name only, \
                  without a scheme, a port or a path"
             ));
         }
@@ -502,10 +504,14 @@ mod tests {
             "[::1]",
             "",
         ] {
+            let said =
+                with(|egress| egress.direct.private_names = vec![bad.to_owned()]).unwrap_err();
+            // Named by its place, not repeated (F511).
             assert!(
-                with(|egress| egress.direct.private_names = vec![bad.to_owned()]).is_err(),
-                "{bad:?}"
+                said.starts_with("egress.direct.private_names[0] is not a host name"),
+                "{bad:?}: {said}"
             );
+            assert!(bad.is_empty() || !said.contains(bad), "{bad:?}: {said}");
         }
         let many = (0..=MAX_PRIVATE_NAMES)
             .map(|n| format!("h{n}.test"))

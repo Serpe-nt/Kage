@@ -20,9 +20,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # What is tried, and the CI run that built its images.
-  BASE: fd96b6a5ac7c3ea28ab4a8cca5ee4b63aaaccb13
-  CI_RUN: "51818629376"
+  # What is tried, and the CI run that built its images (of the same tree).
+  BASE: a9de849685c0acd6860cbe3d9a0663811d880ca1
+  CI_RUN: "51873749713"
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
 

@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use figment::Figment;
+use figment::error::Kind;
+use figment::value::Value;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Engine;
@@ -506,15 +508,19 @@ impl Config {
         // others keep their default (F132). No key of the configuration is
         // a map, so an object that is merged is always a struct's.
         let mut figment = Figment::from(figment::providers::Serialized::defaults(defaults()?));
+        let mut in_file = Figment::new();
 
         if let Some(path) = file {
             let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
                 path: path.to_path_buf(),
                 source,
             })?;
-            let from_file = Figment::from(crate::yaml::Yaml::string(&text));
+            let document = crate::yaml::Yaml::read(&text).map_err(|error| {
+                ConfigError::Invalid(format!("{error} (from {})", path.display()))
+            })?;
+            in_file = Figment::from(document);
             for secret in SECRETS {
-                if from_file.find_value(secret.key).is_ok() {
+                if in_file.find_value(secret.key).is_ok() {
                     return Err(ConfigError::SecretInFile {
                         key: secret.key,
                         env: secret.env,
@@ -522,7 +528,7 @@ impl Config {
                     });
                 }
             }
-            figment = figment.merge(from_file);
+            figment = figment.merge(&in_file);
         }
 
         let mut secret_values: Vec<(SecretSpec, Option<String>, Option<PathBuf>)> =
@@ -552,11 +558,8 @@ impl Config {
             let key = env_key(&name)?;
             // `null` is what it is in the file: no value, which switches
             // off what an optional key does (F137).
-            let value: figment::value::Value = if value.trim() == NULL {
-                figment::value::Value::Empty(
-                    figment::value::Tag::Default,
-                    figment::value::Empty::None,
-                )
+            let value: Value = if value.trim() == NULL {
+                Value::Empty(figment::value::Tag::Default, figment::value::Empty::None)
             } else {
                 match value.parse() {
                     Ok(value) => value,
@@ -583,14 +586,17 @@ impl Config {
                 (None, Some(path)) => Some(read_secret_file(spec.env, &path)?),
                 (None, None) => None,
             };
-            // An empty secret is a mistake, not a value.
-            match value.filter(|value| !value.is_empty()) {
+            // The declared list is read again from its file at every sync
+            // (ADR 0013), so its path is kept.
+            if spec.key == "proxies.static_list" {
+                static_list_file = path;
+            }
+            // An empty secret is a mistake, not a value. A file named for
+            // the declared list is one all the same, with no entry in it:
+            // without it its proxies would be a former provider's (F508).
+            let declared = spec.key == "proxies.static_list" && static_list_file.is_some();
+            match value.filter(|value| declared || !value.is_empty()) {
                 Some(value) => {
-                    // The declared list is read again from its file at
-                    // every sync (ADR 0013), so its path is kept.
-                    if spec.key == "proxies.static_list" {
-                        static_list_file = path;
-                    }
                     from_env.push((spec.key.to_owned(), named));
                     figment = figment.merge((spec.key, value));
                 }
@@ -601,6 +607,7 @@ impl Config {
         if !missing.is_empty() {
             return Err(ConfigError::MissingSecrets(missing));
         }
+        sections_are_sections(&in_file, &from_env, file)?;
 
         let mut config: Self = figment.extract().map_err(|error| {
             ConfigError::Invalid(crate::yaml::explain_from(error, |path| {
@@ -854,13 +861,18 @@ fn database_parameters(database_url: &str) -> Result<(), ConfigError> {
         // The driver says what is wrong with it, without its value.
         return Ok(());
     };
-    for (name, _) in url.query_pairs() {
+    for (index, (name, _)) in url.query_pairs().enumerate() {
         let known = DATABASE_PARAMETERS.contains(&name.as_ref())
             || (name.starts_with("options[") && name.ends_with(']'));
         if !known {
-            let shown: String = name.chars().take(40).collect();
+            // A `?` in a password that is not escaped begins the parameters.
+            let shown = if crate::yaml::is_a_name(&name) {
+                format!("{name:?}")
+            } else {
+                format!("number {}", index + 1)
+            };
             return Err(ConfigError::Invalid(format!(
-                "database.url: the parameter {shown:?} is not one the Postgres driver reads \
+                "database.url: the parameter {shown} is not one the Postgres driver reads \
                  ({}, options[...]); it would be ignored and its value written to the log",
                 DATABASE_PARAMETERS.join(", ")
             )));
@@ -892,6 +904,41 @@ fn defaults() -> Result<serde_json::Value, ConfigError> {
         }
     }
     Ok(tree)
+}
+
+/// Refuses a section of the file that holds something else, a text most of
+/// all, where a space is missing after a key. A variable that sets a key of
+/// that section would replace it, and what the operator wrote there would be
+/// dropped without a word (F511); without one the reading refuses it.
+fn sections_are_sections(
+    in_file: &Figment,
+    from_env: &[(String, String)],
+    file: Option<&Path>,
+) -> Result<(), ConfigError> {
+    for (key, _) in from_env {
+        let mut path = Vec::new();
+        for section in key.split('.') {
+            path.push(section.to_owned());
+            // The last one is the key itself, which the variable wins.
+            let written = path.join(".");
+            if written == *key {
+                break;
+            }
+            match in_file.find_value(&written) {
+                Err(_) | Ok(Value::Dict(..) | Value::Empty(..)) => {}
+                Ok(other) => {
+                    let mut error =
+                        figment::Error::from(Kind::InvalidType(other.to_actual(), "a map".into()));
+                    error.path = path;
+                    return Err(ConfigError::Invalid(crate::yaml::explain_from(
+                        error,
+                        |path| value_origin(path, from_env, file),
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Where the value at `path` came from, for a refusal's message: the
@@ -1357,6 +1404,52 @@ urls:
             Err(ConfigError::MissingSecrets(names)) if names == ["KAGE__PROXIES__STATIC_LIST"]
         ));
         assert!(invalid(Config::load(None, with(&[choose("rotating")]))).contains("provider"));
+    }
+
+    /// F508: a file that was named is a declared list, whatever is in it.
+    #[test]
+    fn a_list_file_without_an_entry_is_a_declared_list() {
+        let dir = TempDir::new().unwrap();
+        for text in ["", "\n", " \n\n", "# none yet\n"] {
+            let file = write(&dir, "proxies.txt", text);
+            let named = ("KAGE__PROXIES__STATIC_LIST_FILE", file.to_str().unwrap());
+            let sources = (
+                "KAGE__LIST_URL__SOURCES",
+                "sources: [{name: a, url: 'https://vendor.example/hidden'}]",
+            );
+            for extra in [
+                vec![named],
+                vec![named, ("KAGE__PROXIES__STATIC_LIST", "")],
+                vec![named, ("KAGE__PROXIES__PROVIDER", "static")],
+                vec![named, sources],
+            ] {
+                let config = Config::load(None, with(&extra)).unwrap();
+
+                assert_eq!(
+                    config.proxy_provider(),
+                    ResolvedProvider::Static,
+                    "{text:?}"
+                );
+                assert_eq!(
+                    config.proxies.static_list_file.as_deref(),
+                    Some(file.as_path())
+                );
+                let list = config.proxies.static_list.as_ref().unwrap();
+                assert_eq!(StaticProxy::parse_list(list.expose()).unwrap().len(), 0);
+            }
+        }
+
+        // An empty variable is not set, as compose passes it, and an empty
+        // file of another secret is no value.
+        let unset = Config::load(None, with(&[("KAGE__PROXIES__STATIC_LIST", "")])).unwrap();
+        assert_eq!(unset.proxy_provider(), ResolvedProvider::None);
+        let empty = write(&dir, "key.txt", "\n");
+        let no_key = Config::load(
+            None,
+            with(&[("KAGE__WEBSHARE__API_KEY_FILE", empty.to_str().unwrap())]),
+        )
+        .unwrap();
+        assert_eq!(no_key.proxy_provider(), ResolvedProvider::None);
     }
 
     #[test]

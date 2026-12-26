@@ -2248,6 +2248,11 @@ async fn a_declared_list_is_read_again_and_a_broken_edit_changes_nothing() {
     // Mended, it is in force again; broken once more, it is said again.
     write("198.51.100.10:8080:u:p1:AT\n198.51.100.11:8080:u:p2:CH:fr-CH\n");
     pool.reconcile().await.unwrap();
+    // Saved with a byte order mark it names the same proxies (F509).
+    write("\u{feff}198.51.100.10:8080:u:p1:AT\n198.51.100.11:8080:u:p2:CH:fr-CH\n");
+    let report = pool.reconcile().await.unwrap();
+    assert_eq!((report.listed, report.gone), (2, 0));
+    assert_eq!(report.added, []);
     write("not a list");
     assert!(pool.reconcile().await.is_err());
     assert_eq!(

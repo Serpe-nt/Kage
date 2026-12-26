@@ -133,6 +133,14 @@ version's date is the day, in UTC, its tag was made.
   moment Kage can say is 9999-12-30T22:00:00Z, and a year before 0 has six
   digits (`-004713-11-25T00:00:00Z`).
 
+- **A comment behind an entry of a proxy list is refused (F509).** In the line
+  form `host:port:user:pass # vienna` had the password `pass # vienna`, which
+  the proxy then refused. Kage does not start on such a list now, and a running
+  server keeps the last good one. Give the comment a line of its own. A
+  password with a space right before a `#` goes into the YAML form, in quotes;
+  any other `#` in a password is read as before. This holds for a list at a URL
+  too, which has the line form only.
+
 ### Added
 
 - **The log warns when a sidecar runs another browser major than
@@ -201,7 +209,7 @@ version's date is the day, in UTC, its tag was made.
   changes until you repeat it with `--confirm` and the number it showed. A
   list cut by more than half, which no sync believes, could not be brought
   into force before. `kage proxy list`, the log at start and
-  `former_provider` in `GET /v1/admin/proxies` say how many proxies of a
+  `former_provider` in `GET /v1/admin/pool` say how many proxies of a
   former provider there are.
 - **Proxies that allow the host by its address (F73).** An entry of a
   declared list may leave the login out: `host:port`, `host:port:::DE`
@@ -369,6 +377,38 @@ version's date is the day, in UTC, its tag was made.
 
 ### Fixed
 
+- **A list file that is empty is a declared list without a proxy (F508).** It
+  counted as no list: a server that started on it never read it again, even
+  once it was filled, and the commands said that there is no provider. The
+  start and `kage config check` warn of it now, nothing is retired on its word,
+  and the next sync reads it again. It also comes before `list_url` now, as a
+  filled one does. An empty `KAGE__PROXIES__STATIC_LIST` is still not set.
+- **A byte order mark or a comment above a declared list changes nothing
+  (F509).** With the mark, which some editors write, the first proxy of the line
+  form became another one, and the real one was retired with its persona after
+  three syncs. The YAML form was refused with a mark, a comment or `---` above
+  `proxies:`.
+- **Personas end with their proxies where no provider is left (F510).** With
+  every proxy retired and none configured, the server did not look after
+  personas: they stayed active and their profiles were kept. It ends them and
+  deletes the profiles after `personas.retention_days`, as it does otherwise.
+- **The refusal of a setting no longer repeats its value (F511).** Where a
+  space was missing after a key in `kage.yaml`, the text in the message, and so
+  in the log, could hold a secret. A refusal of the configuration or of a
+  policy file names the key and says what kind of value was found and expected:
+  `webshare: found a text, expected a section`. An entry of a list is named by
+  its place.
+- **A section of `kage.yaml` that is none is always refused (F511).** Where a
+  variable set one of its keys, what the file held there was dropped without a
+  word.
+- **A body that is too large to be read is named (F266, F464).** 2.2.1 leaves
+  such a raw body out. `missing` lists it now as `not_kept`, as it does one
+  the browser no longer held, or as `timeout` where it did not come in time,
+  and the result is not kept in the cache. In Firefox and in Chrome.
+- **A page whose PDF had to wait before its print is kept, too (F463).** Where
+  the print then waited in vain for an image and had less than 10 s left for
+  it, the visit failed. It comes without its PDF now, and `capture_notes`
+  says why.
 - **Personas in western and central Canada keep the right hours (F495).** The
   time zones were those of 2025. Canada has kept summer time there since
   November 2026, so such a persona woke, slept and began its day an hour off.
@@ -377,6 +417,14 @@ version's date is the day, in UTC, its tag was made.
   browser's address bar kept them, so a flow whose first step at its page was
   `press` pressed the key there. The first page is a fresh tab now, as every
   later one was, and as in Firefox.
+- **A form filled a second time in Chrome gets each text in its own field
+  (F512).** Chrome kept what a persona had typed into a form, and its list of
+  those entries opened over the field below: it took the click meant for that
+  field and filled in the earlier entry, another caller's among them. The next
+  text went on in the field above, and the step said `ok`. Chrome keeps and
+  offers no entries now.
+- **A popup in Chrome has the size and the place its page asks for (F506).** It
+  opened as large as the whole browser, and the page could not move it.
 - **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**
   Every one of them was asked for in the same way. A module and an element
   with `crossorigin` make a request of CORS now, `Priority` follows what the
@@ -448,8 +496,8 @@ version's date is the day, in UTC, its tag was made.
   reason `tab_closed`, not tried again and not booked to the site. Where the
   whole browser ended, the flow is tried again (`browser_ended`) only if it
   had not yet clicked, typed or done anything else on a page; else it ends
-  with the new reason `flow_interrupted`. The step says what went, and one
-  whose renderer crashed says that.
+  (`flow_acted`, F388). The step says what went, and one whose renderer
+  crashed says that.
 - **A flow closes Firefox's window to choose a file in (F292).** A click
   that opened it left it there: the flow's later clicks and text did not
   reach the page, though the steps said `ok`, nor the next page in the same
