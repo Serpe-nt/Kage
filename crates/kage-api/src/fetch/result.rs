@@ -687,8 +687,7 @@ pub(crate) struct FetchResult {
     /// The screenshot or PDF that is not what was asked for, and why. The
     /// page itself is whole. A PDF of a firefox persona has one where the
     /// paper, the orientation or the backgrounds are not those asked for.
-    /// Empty when there is nothing to say, and for a result stored before
-    /// Kage kept these notes.
+    /// Empty when there is nothing to say.
     pub(crate) capture_notes: Vec<CaptureNoteView>,
     /// Time per phase of the last attempt.
     pub(crate) timing: TimingView,
