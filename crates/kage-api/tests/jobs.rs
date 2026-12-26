@@ -1059,12 +1059,35 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivery["attempts"], 6);
     assert_eq!(delivery["next_attempt_at"], Value::Null);
     assert_eq!(delivery["last_status"], 500);
+    // The job itself is none the worse for it.
+    assert_eq!(job["state"], "succeeded");
+    // The next event probes the receiver now, after as long as a first retry
+    // waits and not after as long as the one before had come to (F602).
+    let reply = api
+        .post(&token, "/v1/jobs", &job_to("/hooks?after=down", None))
+        .await;
+    let after = reply.json()["id"].as_str().unwrap().to_owned();
+    api.job_until(&token, &after, ended).await;
+    let given_up: WebhookDeliveryId = delivery["id"].as_str().unwrap().parse().unwrap();
+    let wait = retry_wait(&api.lab.config.webhooks, given_up, 1, None);
+    let short = wait.checked_sub(Duration::from_secs(1)).unwrap();
+    clock.advance(jiff::SignedDuration::try_from(short).unwrap());
+    sender.wake();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let job = api.get(&token, &format!("/v1/jobs/{after}")).await.json();
+    assert_eq!(delivery_of(&job)["attempts"], 0);
+    clock.advance(jiff::SignedDuration::from_millis(1001));
+    sender.wake();
+    let job = api
+        .job_until(&token, &after, |job| {
+            delivery_of(job)["state"] == "delivered"
+        })
+        .await;
+    assert_eq!(delivery_of(&job)["attempts"], 1);
     clock.advance(jiff::SignedDuration::from_hours(12));
     sender.wake();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(delivered(&receiver, "/down").await.len(), 6);
-    // The job itself is none the worse for it.
-    assert_eq!(job["state"], "succeeded");
 
     // --- a receiver that is gone, and one that points elsewhere -----------
     let reply = api.post(&token, "/v1/jobs", &job_to("/gone", None)).await;
@@ -1076,17 +1099,11 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivery_of(&job)["last_status"], 410);
     assert_eq!(delivered(&receiver, "/gone").await.len(), 1);
 
-    // After a failure the receiver is left alone for a while: the next
-    // event waits behind it without spending an attempt.
+    // What is gone for one job is not for the others: the next event goes to
+    // the same receiver at once, though the clock stands still (F602).
     let reply = api.post(&token, "/v1/jobs", &job_to("/moved", None)).await;
     let moved = reply.json()["id"].as_str().unwrap().to_owned();
     api.job_until(&token, &moved, ended).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(delivered(&receiver, "/moved").await.len(), 0);
-    let job = api.get(&token, &format!("/v1/jobs/{moved}")).await.json();
-    assert_eq!(delivery_of(&job)["attempts"], 0);
-    clock.advance(jiff::SignedDuration::from_hours(3));
-    sender.wake();
     until_delivered(&receiver, "/moved", 1).await;
     // A redirect is a failure: nobody checked where it points.
     let job = api
@@ -1095,6 +1112,17 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivery_of(&job)["last_status"], 307);
     assert_eq!(delivery_of(&job)["state"], "pending");
     assert_eq!(delivered(&receiver, "/elsewhere").await.len(), 0);
+
+    // After a failure the receiver is left alone for a while: the next
+    // event waits behind it without spending an attempt.
+    let reply = api
+        .post(&token, "/v1/jobs", &job_to("/hooks?after=moved", None))
+        .await;
+    let behind = reply.json()["id"].as_str().unwrap().to_owned();
+    api.job_until(&token, &behind, ended).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let job = api.get(&token, &format!("/v1/jobs/{behind}")).await.json();
+    assert_eq!(delivery_of(&job)["attempts"], 0);
 
     let _ = stop_sender.send(true);
     sending.await.unwrap();

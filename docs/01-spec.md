@@ -5519,7 +5519,10 @@ retries (`webhooks.max_retries`) after 30 s, 2 min, 8 min, 32 min and
 a `Retry-After`, in seconds or as a date, is honoured up to an hour (F601);
 `410` ends the retries; 10 s per attempt. One delivery is in flight per receiver, and while a
 receiver's last attempt failed its other events wait behind the next probe
-without spending attempts of their own. A `job.progress` that still waits
+without spending attempts of their own. When the event that probed it is given
+up after its last retry, the next one is the probe, `webhooks.first_retry`
+(30 s) later; a `410` is about its own event, and the others go on at once
+(F602). A `job.progress` that still waits
 when a newer event of its job is queued is dropped (`superseded`). The
 delivery log on the job (`webhook.deliveries`) has one row per event: its
 state, how many attempts it took, and the status, the error and the time

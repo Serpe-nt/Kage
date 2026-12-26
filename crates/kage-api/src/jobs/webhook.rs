@@ -35,12 +35,14 @@
 //! Anything but a `2xx` is a failure and is tried again, up to
 //! `webhooks.max_retries` times, after 30 s, 2 min, 8 min, 32 min and
 //! 2 h 8 min, each moved by up to a fifth either way by the event's own
-//! seed; a `Retry-After`, seconds or a date, is honoured up to an hour; `410` ends the
-//! retries. One delivery is in flight per receiver, and while a receiver's
-//! last attempt failed its other events wait behind the next probe without
-//! spending their own attempts: a receiver that is down gets one request
-//! per step, not one per job. Every attempt is a row of the delivery log,
-//! and what waits survives a restart.
+//! seed; a `Retry-After`, seconds or a date, is honoured up to an hour;
+//! `410` ends the retries. One delivery is in flight per receiver, and while
+//! a receiver's last attempt failed its other events wait behind the next
+//! probe without spending their own attempts: a receiver that is down gets
+//! one request per step, not one per job. An event that was given up probes
+//! no more: the next one does, `webhooks.first_retry` later. A `410` is about
+//! its own event, and the others go on at once (F602). Every attempt is a
+//! row of the delivery log, and what waits survives a restart.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -94,6 +96,10 @@ const USER_AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
 /// own time: a delivery whose attempt died with the process is due again
 /// after it.
 const LEASE_SLACK: Duration = Duration::from_secs(30);
+
+/// The status by which a receiver says that nothing of this kind is wanted
+/// any more: the event is not tried again.
+const GONE: u16 = 410;
 
 /// What the associated data of a sealed webhook secret starts with.
 const SECRET_BINDING: &[u8] = b"kage:webhook-secret:v1:";
@@ -404,11 +410,22 @@ struct Receiver {
     blocked_until: Option<Timestamp>,
 }
 
-/// What an attempt came to, for the sender's own bookkeeping.
+/// What an attempt says of its receiver, for the sender's own bookkeeping.
+#[derive(Debug, Clone, Copy)]
+enum Said {
+    /// It answers: it took the event, or said `410`, which is about that
+    /// event alone (F602).
+    Answers,
+    /// It failed, and is left alone until then.
+    Failed(Timestamp),
+    /// Nothing: the event could not be sent.
+    NotAsked,
+}
+
+/// An attempt that is over.
 struct Sent {
     origin: String,
-    delivered: bool,
-    next: Option<Timestamp>,
+    said: Said,
 }
 
 /// Sends what is due. One per server.
@@ -558,17 +575,18 @@ impl WebhookSender {
         let mut receivers = self.receivers();
         let receiver = receivers.entry(sent.origin.clone()).or_default();
         receiver.in_flight = false;
-        if sent.delivered {
-            receiver.failures = 0;
-            receiver.blocked_until = None;
-        } else {
-            receiver.failures = receiver.failures.saturating_add(1);
-            // Left alone until the event that probed it is due again; when
-            // that event gave up, as long as its failures in a row say.
-            let step = receiver.failures.min(self.config.max_retries.max(1));
-            let own = self.clock.now().checked_add(self.config.backoff(step)).ok();
-            receiver.blocked_until = sent.next.or(own);
-        }
+        let failures = receiver.failures.saturating_add(1);
+        (receiver.failures, receiver.blocked_until) = match sent.said {
+            Said::Answers => (0, None),
+            Said::Failed(until) => (failures, Some(until)),
+            // As long as the failures in a row say.
+            Said::NotAsked => {
+                let wait = self
+                    .config
+                    .backoff(failures.min(self.config.max_retries.max(1)));
+                (failures, self.clock.now().checked_add(wait).ok())
+            }
+        };
         // A receiver that answers well and has nothing in flight needs no
         // entry.
         receivers.retain(|_, receiver| {
@@ -645,8 +663,7 @@ impl WebhookSender {
                     Some(answer.status),
                     None,
                     answer.retry_after,
-                    // The receiver says it is gone for good.
-                    answer.status == 410,
+                    answer.status == GONE,
                 ),
                 Err(error) => (None, Some(error.to_string()), None, false),
             },
@@ -701,13 +718,22 @@ impl WebhookSender {
             // The claim's lease runs out and the delivery is due again.
             tracing::warn!(delivery = %delivery.id, %error, "a webhook attempt could not be recorded");
         }
+        let said = match end {
+            AttemptEnd::Delivered => Said::Answers,
+            // Left alone until the event that probed it is due again.
+            AttemptEnd::Retry(next) => Said::Failed(next),
+            AttemptEnd::Failed if status == Some(GONE) => Said::Answers,
+            AttemptEnd::Failed if final_failure => Said::NotAsked,
+            // The event was given up and the next one is the probe: after a
+            // first retry's wait, not the one this event had come to (F602).
+            AttemptEnd::Failed => {
+                let wait = retry_wait(&self.config, delivery.id, 1, retry_after);
+                Said::Failed(ended_at.checked_add(wait).unwrap_or(ended_at))
+            }
+        };
         Sent {
             origin: delivery.origin,
-            delivered,
-            next: match end {
-                AttemptEnd::Retry(next) => Some(next),
-                AttemptEnd::Delivered | AttemptEnd::Failed => None,
-            },
+            said,
         }
     }
 }

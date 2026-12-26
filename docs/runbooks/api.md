@@ -1197,7 +1197,10 @@ after 30 s, 2 min, 8 min, 32 min and 2 h 8 min (each moved by up to a
 fifth), then given up. `Retry-After`, in seconds or as a date, is honoured up
 to an hour; `410` ends the retries at once. A redirect is a failure and is never followed.
 While a receiver fails, its other events wait behind the next probe: a
-receiver that is down gets one request per step, not one per job. The job
+receiver that is down gets one request per step, not one per job. After an
+event that was given up the next one is tried 30 s later, and after a `410` at
+once. A receiver is the origin of its URL: an address that fails holds up the
+other addresses there too. The job
 shows one row per event (`webhook.deliveries`): its state, how many
 attempts it took, and the status, the error and the time of the last one
 (jobs-10; the error is `timeout`, `connect`, `tls` for a handshake the
