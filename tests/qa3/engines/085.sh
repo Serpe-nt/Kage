@@ -156,7 +156,7 @@ judge() {
     [ -n "${rid}" ] || { fail "${name}: the extract step names a result" "${items}"; return; }
     call GET "/v1/results/${rid}"
     dom="$(value '.dom_html // empty')"
-    rec="$(grep -o '<pre id="record">[^<]*</pre>' <<< "${dom}" | sed 's/^<pre id="record">//; s/<\/pre>$//')"
+    rec="$(grep -o '<pre id="record"[^>]*>[^<]*</pre>' <<< "${dom}" | sed 's/^<pre id="record"[^>]*>//; s/<\/pre>$//')"
     if ! jq -e '.values' <<< "${rec}" > /dev/null 2>&1; then
         fail "${name}: the captured page holds its record" "HTTP ${STATUS} ${BODY:0:1500}"
         return
