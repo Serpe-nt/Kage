@@ -2062,6 +2062,14 @@ async fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
     api.shut_down().await;
 }
 
+/// How many requests have no end.
+async fn count_open(api: &Api) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM requests WHERE finished_at IS NULL")
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap()
+}
+
 /// F521: a site may answer with any status, and its page may hold a zero
 /// character where it holds text. Neither is a failure of Kage's: the
 /// request ends with a result, whose status is the site's.
@@ -2096,8 +2104,16 @@ async fn an_odd_status_and_a_zero_character_in_a_page_end_with_a_result() {
         assert_eq!(stored["status"], status);
         assert_eq!(stored["extract"]["jsonld"][0]["name"], "a\u{FFFD}b");
     }
+    assert_eq!(count_open(&api).await, 0);
+    api.shut_down().await;
+}
 
-    // A browser's page: what its scripts were answered and what it logged.
+/// F521: the same of a browser's page, in what its scripts were answered
+/// and in what it logged.
+#[tokio::test]
+async fn a_zero_character_in_what_a_browser_brings_back_ends_with_a_result() {
+    let mut api = Api::start(2, 149, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
     let url = Api::url("/listing");
     api.lab.chromium.with(|sidecar| {
         sidecar.pages.insert(
@@ -2113,21 +2129,20 @@ async fn an_odd_status_and_a_zero_character_in_a_page_end_with_a_result() {
                     "content_type": "text/plain",
                     "body": { "bytes": 3, "truncated": false, "encoding": "utf8", "data": "a\0b" },
                 }],
-                "console": [{ "level": "log", "source": "console", "text": "a\0b", "url": null }],
+                "console": [{ "level": "info", "source": "other", "text": "a\0b", "url": null }],
             }),
         );
     });
     let ask = json!({ "url": url, "level": 3, "include": ["xhr", "console"] });
     let reply = api.post(&token, "/v1/fetch", &ask).await;
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let result = reply.json();
+    assert_eq!(result["outcome"], "ok", "{result}");
+    let id = result["id"].as_str().unwrap();
     let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+    assert_eq!(stored["state"], "finished", "{stored}");
     assert_eq!(stored["xhr"]["responses"][0]["body"], "a\u{FFFD}b");
     assert_eq!(stored["console"][0]["text"], "a\u{FFFD}b");
-    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM requests WHERE finished_at IS NULL")
-        .fetch_one(api.lab.store().pool())
-        .await
-        .unwrap();
-    assert_eq!(open, 0);
+    assert_eq!(count_open(&api).await, 0);
     api.shut_down().await;
 }
