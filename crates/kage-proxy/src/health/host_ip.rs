@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use super::probe::{GeoLookup, parse_geo, parse_ip};
+use super::probe::{GeoLookup, host_of, parse_geo, parse_ip};
 
 /// What the lookup client calls itself.
 const USER_AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
@@ -52,7 +52,7 @@ pub struct HostIp {
 impl std::fmt::Debug for HostIp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostIp")
-            .field("url", &self.url)
+            .field("host", &host_of(&self.url))
             .field("learned_at", &self.learned_at())
             .finish_non_exhaustive()
     }
@@ -141,25 +141,23 @@ impl HostIp {
     /// The body of a `GET` of `url` as text; `None` when it is longer than
     /// an answer of these services ever is.
     async fn read_text(&self, url: &str) -> Result<Option<String>, HostIpError> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|error| HostIpError::Transport(error.to_string()))?;
+        let response = self.client.get(url).send().await.map_err(unreached)?;
         let status = response.status();
         if !status.is_success() {
             return Err(HostIpError::Status(status.as_u16()));
         }
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| HostIpError::Transport(error.to_string()))?;
+        let body = response.bytes().await.map_err(unreached)?;
         if body.len() > MAX_BODY_BYTES {
             return Ok(None);
         }
         Ok(Some(String::from_utf8_lossy(&body).into_owned()))
     }
+}
+
+/// What went wrong with a request. The client's own text names the whole URL,
+/// which may hold the operator's token (F640).
+fn unreached(error: wreq::Error) -> HostIpError {
+    HostIpError::Transport(error.without_uri().to_string())
 }
 
 #[cfg(test)]

@@ -295,8 +295,9 @@ impl AlertSink for TracingAlertSink {
 }
 
 /// The keys of an alert's details that name a proxy's address: the host and
-/// port it is reached at and the address it leaves by.
-const ADDRESS_KEYS: [&str; 3] = ["host", "port", "exit_ip"];
+/// port it is reached at, the address it leaves by, and the one its provider
+/// put in its place.
+const ADDRESS_KEYS: [&str; 4] = ["host", "port", "exit_ip", "replaced_with"];
 
 /// What is put in place of an address in a log line.
 pub const REDACTED: &str = "[redacted]";
@@ -510,6 +511,7 @@ mod tests {
         let details = json!({
             "host": "198.51.100.7", "port": 8080, "exit_ip": "203.0.113.9",
             "with": "01a1", "nested": [{ "host": "gw.example.net" }], "geo": { "port": null },
+            "replaced_with": "198.51.100.8",
         });
         let (logged, hidden) = super::for_the_log(&details);
         assert!(hidden);
@@ -518,6 +520,7 @@ mod tests {
             json!({
                 "host": "[redacted]", "port": "[redacted]", "exit_ip": "[redacted]",
                 "with": "01a1", "nested": [{ "host": "[redacted]" }], "geo": { "port": null },
+                "replaced_with": "[redacted]",
             })
         );
         assert_eq!(

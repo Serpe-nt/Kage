@@ -334,6 +334,14 @@ impl Endpoints {
     }
 }
 
+/// The host of an endpoint: all of its URL that a log line names, since the
+/// rest may hold the operator's token (F640).
+pub(super) fn host_of(url: &str) -> String {
+    let url = Url::parse(url).ok();
+    let host = url.as_ref().and_then(Url::host_str);
+    host.unwrap_or("unknown").to_owned()
+}
+
 /// Probes through the http path.
 #[derive(Debug)]
 pub struct HttpProber<F = EmulatedClientFactory> {

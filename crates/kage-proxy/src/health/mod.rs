@@ -219,9 +219,9 @@ impl HealthChecker {
                 None => None,
             };
         tracing::info!(
-            echo = %endpoints.echo,
-            host_ip = %endpoints.host_ip,
-            geo = endpoints.geo.as_deref().unwrap_or("off"),
+            echo = %probe::host_of(&endpoints.echo),
+            host_ip = %probe::host_of(&endpoints.host_ip),
+            geo = %endpoints.geo.as_deref().map_or_else(|| "off".to_owned(), probe::host_of),
             profile = %health.profile,
             reputation = reputation.as_ref().map_or("off", |provider| provider.name()),
             "proxy health checks configured"
