@@ -7174,6 +7174,44 @@ describe('a page that stops answering (F103)', () => {
     expect(Number(waited)).toBeGreaterThanOrEqual(1400);
   }, 20_000);
 
+  it('ends a flow’s captures in time for its answer, with what was read and what is missing (F625)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    // A picture that takes longer than the server leaves the flow.
+    driver.screenshot = () => new Promise<never>(() => undefined);
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const on = new PageSession({ ...parts, flowCapturesMs: 500 });
+    const events: FlowEvent[] = [];
+    const picture = { format: 'png' as const, full_page: false };
+    const began = Date.now();
+    await on.flow(
+      {
+        timeout_ms: 1500,
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'extract', capture },
+        ],
+        capture: { ...capture, screenshot: picture },
+      },
+      env,
+      (event) => events.push(event),
+    );
+    expect(Date.now() - began).toBeLessThan(READ_LIMIT_MS / 2);
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    expect(steps.map(({ ok }) => ok)).toEqual([true, true]);
+    const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+    expect(final).toMatchObject({
+      status: 200,
+      error: null,
+      screenshot: null,
+      missing: [{ what: 'screenshot', reason: 'timeout' }],
+    });
+    expect(final?.dom_html).toContain('A page');
+    // The tab is left with its picture under way: the next request has another.
+    const fresh = tabs.fresh;
+    expect((await navigate(on, site('/b'))).error).toBeNull();
+    expect(tabs.fresh).toBeGreaterThan(fresh);
+  }, 40_000);
+
   it('waits for no answer to end only to say its protocol: a page that goes on loading is read at once (F620)', async () => {
     const { driver } = scriptedDriver();
     // Told only once the whole answer is there, which it never is.
