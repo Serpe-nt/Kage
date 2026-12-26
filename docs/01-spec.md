@@ -5913,8 +5913,7 @@ means "choose again", and the rows of a plain exit that is given a country are d
 chosen for, with the exit address it left by, and no end, so that a persona
 on that address reads none of them (§25, F74); it is written with the
 choice, while the proxy has no country, and again before the exit is used
-from another address; a site that has no record of the proxy at all gets one
-when the exit is released. The
+from another address. The
 `proxies` row keeps what was declared besides the country: `locale` and
 `timezone`. `response_cache` points from a cache key to the result it
 serves, with the normalized URL, the API key the entry is for (null where

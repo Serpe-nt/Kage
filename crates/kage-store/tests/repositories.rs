@@ -7,7 +7,6 @@ mod common;
 
 use common::{TestDb, now};
 use jiff::{SignedDuration, Timestamp, civil};
-use jiff_sqlx::ToSqlx as _;
 use kage_core::alert::{Alert, AlertKind, AlertSeverity};
 use kage_core::domain::{
     ArtifactKind, ArtifactRef, Attempt, AuditActor, AuditEvent, AuditOutcome, BehaviorDone,
@@ -4316,28 +4315,4 @@ async fn an_exit_chosen_while_its_proxy_is_given_a_country_is_none() {
     db.store.personas().insert(&persona).await.unwrap();
     let sites = ["shop.example".to_owned()];
     assert_eq!(exits.former(&sites).await.unwrap(), []);
-}
-
-/// F74: a server of the version before chose the exit after the migration
-/// had run. Its release writes down what is not on record.
-#[tokio::test]
-async fn a_released_exit_leaves_its_record_whoever_chose_it() {
-    let db = TestDb::migrated().await;
-    let exit = common::proxy("exit");
-    db.store.proxies().insert(&exit).await.unwrap();
-    sqlx::query("INSERT INTO site_exits (site, proxy_id, chosen_at) VALUES ($1, $2, $3)")
-        .bind("shop.example")
-        .bind(exit.id.as_uuid())
-        .bind(now().to_sqlx())
-        .execute(db.store.pool())
-        .await
-        .unwrap();
-    let exits = db.store.site_exits();
-    // It has a country by now: nothing leaves by it, released or not.
-    assert_eq!(exits.get("shop.example").await.unwrap(), None);
-    assert_eq!(exits.release(exit.id).await.unwrap(), 1);
-    assert_eq!(exits.release(exit.id).await.unwrap(), 0);
-    let persona = common::persona(exit.id);
-    db.store.personas().insert(&persona).await.unwrap();
-    assert!(exits.was_exit_of(persona.id, "shop.example").await.unwrap());
 }

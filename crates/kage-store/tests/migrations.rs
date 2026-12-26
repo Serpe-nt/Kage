@@ -207,6 +207,86 @@ async fn a_database_of_before_3_0_is_refused_as_it_is() {
     assert_eq!(kept, [7]);
 }
 
+/// The indexes of the tables that every fetch, every page of a job or every
+/// admin call writes to, each with what it is there for: whoever adds one
+/// names the query it serves (F590).
+const INDEXES_OF_BUSY_TABLES: [(&str, &str); 20] = [
+    ("attempts_pkey", "a row's name"),
+    ("attempts_request_id_n_key", "the attempts of a request"),
+    ("audit_events_at_idx", "the trail's retention"),
+    ("audit_events_pkey", "the trail, newest first"),
+    ("crawl_frontier_job_seq_key", "a crawl's entries in order"),
+    ("crawl_frontier_pkey", "a row's name"),
+    ("crawl_frontier_url_key_idx", "one entry per address"),
+    ("job_items_job_id_seq_key", "a job's items in order"),
+    ("job_items_open_site_idx", "what is open, by site"),
+    ("job_items_pkey", "a row's name"),
+    ("job_items_queued_idx", "what ends with its job"),
+    ("job_items_request_idx", "the item of a request"),
+    ("requests_created_idx", "the retention of results"),
+    ("requests_job_idx", "the requests of a job that goes"),
+    ("requests_key_created_idx", "a key's pages of today"),
+    ("requests_pkey", "a row's name"),
+    ("results_pkey", "a row's name"),
+    ("results_request_id_key", "the result of a request"),
+    ("selftest_runs_persona_idx", "a persona's latest runs"),
+    ("selftest_runs_pkey", "a row's name"),
+];
+
+/// F590: an index that no query uses costs a write for every row.
+#[tokio::test]
+async fn a_busy_table_has_only_the_indexes_something_uses() {
+    let db = TestDb::migrated().await;
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname::text FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND tablename IN ('attempts', 'audit_events', 'crawl_frontier', 'job_items',
+                             'requests', 'results', 'selftest_runs')
+         ORDER BY indexname COLLATE \"C\"",
+    )
+    .fetch_all(db.store.pool())
+    .await
+    .unwrap();
+
+    assert_eq!(found, INDEXES_OF_BUSY_TABLES.map(|(name, _)| name));
+}
+
+/// A row that goes takes or changes those that point at it: without an index
+/// on their column each delete reads their whole table (F381, F590). These
+/// are the tables whose rows Kage deletes and others point at.
+#[tokio::test]
+async fn what_points_at_a_row_that_is_deleted_is_found_by_an_index() {
+    let db = TestDb::migrated().await;
+    let pointing = |without_index: bool| {
+        let db = &db;
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT con.conrelid::regclass::text || '.' || att.attname
+                 FROM pg_constraint con
+                 JOIN pg_attribute att
+                   ON att.attrelid = con.conrelid AND att.attnum = con.conkey[1]
+                 WHERE con.contype = 'f'
+                   AND con.confrelid IN ('jobs'::regclass, 'requests'::regclass,
+                                         'results'::regclass, 'webhook_deliveries'::regclass)
+                   AND NOT ($1 AND EXISTS (
+                       SELECT 1 FROM pg_index idx
+                       WHERE idx.indrelid = con.conrelid AND idx.indkey[0] = con.conkey[1]
+                         AND (idx.indpred IS NULL
+                              OR pg_get_expr(idx.indpred, idx.indrelid)
+                                 = '(' || att.attname || ' IS NOT NULL)')))
+                 ORDER BY 1",
+            )
+            .bind(without_index)
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap()
+        }
+    };
+
+    assert_eq!(pointing(false).await.len(), 9);
+    assert_eq!(pointing(true).await, Vec::<String>::new());
+}
+
 async fn rejects(store: &Store, sql: &'static str) -> bool {
     sqlx::query(sql).execute(store.pool()).await.is_err()
 }

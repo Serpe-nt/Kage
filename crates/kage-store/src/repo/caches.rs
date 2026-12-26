@@ -404,37 +404,20 @@ impl SiteExitRepo<'_> {
 
     /// Forgets every site's plain exit through `proxy`, which from now on
     /// carries a persona: each of those sites chooses again, and is never
-    /// read by that persona ([`Self::former`]). One that is not on record at
-    /// all (a server of the version before chose it) is written down with
-    /// the address the proxy has now; the others have the addresses the
-    /// site met.
-    /// Returns how many sites lost it.
+    /// read by that persona ([`Self::former`]), since what was ever chosen
+    /// stays on record. Returns how many sites lost it.
     ///
     /// # Errors
     ///
     /// Fails when the query fails.
     pub async fn release(&self, proxy: ProxyId) -> Result<u64, StoreError> {
-        let released = sqlx::query_scalar!(
-            r#"WITH gone AS (
-                 DELETE FROM site_exits WHERE proxy_id = $1
-                 RETURNING site, proxy_id, chosen_at
-             ), seen AS (
-                 INSERT INTO plain_exit_sites (site, proxy_id, exit_ip, since)
-                 SELECT gone.site, proxy.id, coalesce(proxy.last_health ->> 'exit_ip', ''),
-                        gone.chosen_at
-                 FROM gone JOIN proxies proxy ON proxy.id = gone.proxy_id
-                 WHERE NOT EXISTS (
-                     SELECT FROM plain_exit_sites met
-                     WHERE met.site = gone.site AND met.proxy_id = gone.proxy_id
-                 )
-                 ON CONFLICT (site, proxy_id, exit_ip) DO NOTHING
-             )
-             SELECT count(*) AS "gone!" FROM gone"#,
+        let released = sqlx::query!(
+            "DELETE FROM site_exits WHERE proxy_id = $1",
             proxy.as_uuid()
         )
-        .fetch_one(self.pool)
+        .execute(self.pool)
         .await?;
-        Ok(released.unsigned_abs())
+        Ok(released.rows_affected())
     }
 }
 

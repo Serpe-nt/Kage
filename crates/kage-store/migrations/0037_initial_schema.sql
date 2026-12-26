@@ -299,7 +299,6 @@ CREATE TABLE requests (
     acted_at     timestamptz
 );
 
-CREATE INDEX requests_domain_created_idx ON requests (domain, created_at);
 CREATE INDEX requests_created_idx ON requests (created_at);
 CREATE INDEX requests_job_idx ON requests (job_id) WHERE job_id IS NOT NULL;
 -- A key's daily page budget is counted from the requests it made since
@@ -357,8 +356,6 @@ CREATE TABLE attempts (
     )
 );
 
-CREATE INDEX attempts_persona_started_idx ON attempts (persona_id, started_at);
-
 CREATE TABLE results (
     id          uuid PRIMARY KEY,
     request_id  uuid NOT NULL UNIQUE REFERENCES requests (id) ON DELETE CASCADE,
@@ -404,8 +401,6 @@ CREATE TABLE results (
     truncated   boolean NOT NULL DEFAULT false,
     CONSTRAINT results_cached_at_check CHECK (cached = (cached_at IS NOT NULL))
 );
-
-CREATE INDEX results_created_idx ON results (created_at);
 
 -- One row per stored blob reference. The bytes live on disk under the
 -- artifacts directory, keyed by (content_hash, encoding); several rows may
@@ -469,9 +464,10 @@ CREATE TABLE job_items (
     UNIQUE (job_id, seq)
 );
 
--- Workers claim queued items in order (SELECT ... FOR UPDATE SKIP LOCKED).
+-- What still waits in a job ends with it, all at once
+-- (`JobItemRepo::end_queued`). A worker claims the job and never an item: it
+-- starts one by its id, under the job's lease.
 CREATE INDEX job_items_queued_idx ON job_items (job_id, seq) WHERE state = 'queued';
-CREATE INDEX job_items_running_idx ON job_items (job_id) WHERE state = 'running';
 CREATE INDEX job_items_request_idx ON job_items (request_id) WHERE request_id IS NOT NULL;
 -- `JobRepo::waiting_on_sites` counts the open items of a key's jobs on the
 -- sites of a request, for every fetch above level 0 (spec §16.7, F316). The
@@ -551,10 +547,7 @@ CREATE UNIQUE INDEX crawl_frontier_url_key_idx ON crawl_frontier
     (job_id, sha256(decode(replace(url_key, '\', '\\'), 'escape')));
 
 -- The order of reading is the crawl's own (spec §13), not an order of
--- rows: no index serves it.
-CREATE INDEX crawl_frontier_content_idx ON crawl_frontier (job_id, content_hash)
-    WHERE content_hash IS NOT NULL;
-CREATE INDEX crawl_frontier_item_idx ON crawl_frontier (item_id) WHERE item_id IS NOT NULL;
+-- rows: no index serves it. Pages that say the same are found in memory too.
 
 -- ---------------------------------------------------------------------
 -- Webhooks (spec §16.6)
@@ -864,11 +857,9 @@ CREATE TABLE audit_events (
     CHECK (actor = 'api_key' OR api_key_id IS NULL)
 );
 
+-- For the trail's retention (F227). It is read whole, newest first, by its
+-- primary key (GET /v1/admin/audit).
 CREATE INDEX audit_events_at_idx ON audit_events (at);
--- The trail is read newest first by one key's actions as well as whole
--- (GET /v1/admin/audit).
-CREATE INDEX audit_events_key_idx ON audit_events (api_key_id, id)
-    WHERE api_key_id IS NOT NULL;
 
 -- Health of proxies, personas, policies and the system. Operator alerts are
 -- stored here too.
@@ -899,4 +890,3 @@ CREATE TABLE selftest_runs (
 );
 
 CREATE INDEX selftest_runs_persona_idx ON selftest_runs (persona_id, render, started_at DESC);
-CREATE INDEX selftest_runs_started_idx ON selftest_runs (started_at);
