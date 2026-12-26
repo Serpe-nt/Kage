@@ -1,0 +1,90 @@
+name: measure
+
+# Compiles and tests claude/fix-silent-proxy-time before its pull request, never merged.
+# The jobs run beside each other.
+
+on:
+  push:
+    branches: [claude/measure-silent-proxy-time]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-silent-proxy-time
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just lint-rust
+        if: ${{ !cancelled() }}
+
+  tests:
+    name: the tests with the fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast --lib --test silent_proxy_time --test forwarder --test paths --test former_exits --test pipeline
+
+  without:
+    name: the new tests fail without the fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: Every test fails with its fix taken out
+        run: |
+          result=0
+          # without <name> <file> <sed script> <package> <test>...: every test
+          # named must have run and failed, in a build that compiled.
+          without() {
+            local name=$1 file=$2 script=$3 package=$4; shift 4
+            sed -i -E "$script" "$file"
+            if git diff --quiet -- "$file"; then echo "$name: nothing was taken out"; result=1; return; fi
+            git diff -- "$file"
+            if ! cargo test --package "$package" --all-features --locked --no-run > out.log 2>&1; then
+              echo "$name: does not compile"; tail -40 out.log; result=1
+            else
+              cargo test --package "$package" --all-features --locked --no-fail-fast -- "$@" > out.log 2>&1 || true
+              for test in "$@"; do
+                if grep -qE "^test (.*::)?$test \.\.\. FAILED" out.log; then echo "$name: $test fails, as it should"
+                else echo "$name: $test did not fail"; tail -40 out.log; result=1; fi
+              done
+            fi
+            git checkout -- "$file"
+          }
+          without not-told crates/kage-scheduler/src/executor.rs \
+            's/^( +)let output = time_ran_out\(output, silence\);/\1let output = time_ran_out(output, silence.and(None));/' \
+            kage-scheduler a_time_that_is_up_before_the_proxy_answered_is_told \
+            a_short_time_that_a_silent_proxy_used_up_is_told_to_the_pool
+          exit "$result"
