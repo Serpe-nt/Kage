@@ -1,6 +1,7 @@
 //! The bodies of both clients of the http path (levels 0 and 1) as a
 //! browser takes them from the wire: their content codings undone (F643),
-//! and whole or not at all (F642).
+//! and whole or not at all (F642). And what they say they take: undoing the
+//! codings is Kage's own work, asking for them is the browser's word.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -11,12 +12,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_compression::tokio::write::{BrotliEncoder, ZstdEncoder};
-use common::{TestCertificates, TestProxy, spec};
+use common::{TestCertificates, TestEcho, TestProxy, factory, spec};
 use flate2::Compression;
 use flate2::write::{DeflateEncoder, GzEncoder, ZlibEncoder};
 use http::Method;
 use kage_core::domain::ClaimedOs;
 use kage_core::ssrf::SsrfPolicy;
+use kage_http::selftest::Observed;
 use kage_http::{
     ClientFactory, FetchSpec, Fetched, Guard, HttpClient, HttpError, HttpSettings, PlainClient,
     PlainSpec,
@@ -203,6 +205,78 @@ async fn a_body_of_an_unknown_coding_is_left_as_it_came() {
     let accepts = |at: usize| asked[at].headers["accept-encoding"].to_str().unwrap();
     assert_eq!(accepts(0), kage_http::PLAIN_ACCEPT_ENCODING);
     assert_eq!(accepts(2), "identity");
+}
+
+/// What Chrome 155 and Firefox 156 send to an origin they trust
+/// (`tests/fixtures/fingerprints/browser`), and Kage's plain client to any.
+const EVERY_CODING: &str = "gzip, deflate, br, zstd";
+
+/// Every client's `Accept-Encoding`, byte for byte as it goes on the wire:
+/// over HTTP/2, HTTP/1.1 and plain `http://`, for a whole resource and for a
+/// part of one. wreq adds or replaces the header by the decoders it has on,
+/// and has none on.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_client_asks_for_the_codings_its_browser_asks_for() {
+    let proxy = TestProxy::start().await;
+    let echo = TestEcho::start().await;
+    echo.route_through(&proxy);
+    let site = MockServer::start().await;
+    proxy.route("site.kage.test:80", *site.address());
+    let factory = factory(&echo);
+    let level0 = factory.plain(&proxy.endpoint(), "kage/test").unwrap();
+    let browsers = [
+        ("chrome_149", ClaimedOs::Linux),
+        ("firefox_156", ClaimedOs::Windows),
+    ]
+    .map(|(profile, os)| {
+        let client = factory
+            .ephemeral(&spec(profile, os), &proxy.endpoint())
+            .unwrap();
+        (profile, client)
+    });
+
+    let echoed = [(TestEcho::url("/"), true), (TestEcho::h1_url("/"), false)];
+    for part in [None, Some(("Range", "bytes=0-9"))] {
+        let expected = |whole| if part.is_some() { "identity" } else { whole };
+        let headers: Vec<(&str, &str)> = part.into_iter().collect();
+        let emulated = |url: &Url| {
+            let mut asked = FetchSpec::get(url.clone(), STRICT);
+            asked.headers = plain(url.as_str(), &headers, 1).headers;
+            asked
+        };
+        for (url, http2) in &echoed {
+            let asked = plain(url.as_str(), &headers, 100_000);
+            let mut answers = vec![("level 0", level0.fetch(&asked).await.unwrap())];
+            for (profile, client) in &browsers {
+                answers.push((*profile, client.fetch(&emulated(url)).await.unwrap()));
+            }
+            for (who, answer) in answers {
+                let seen = Observed::parse(&answer.body).unwrap();
+                assert_eq!(seen.akamai.is_some(), *http2, "{who} at {url}");
+                assert_eq!(
+                    seen.header("accept-encoding"),
+                    Some(expected(EVERY_CODING)),
+                    "{who} at {url}, {part:?}"
+                );
+            }
+        }
+        // An origin no browser trusts is offered less.
+        let url = Url::parse("http://site.kage.test/").unwrap();
+        let sent = |who: &str, whole| {
+            assert_eq!(
+                proxy.plain().last().unwrap().header("Accept-Encoding"),
+                Some(expected(whole).to_owned()),
+                "{who} at {url}, {part:?}"
+            );
+        };
+        let asked = plain(url.as_str(), &headers, 100_000);
+        level0.fetch(&asked).await.unwrap();
+        sent("level 0", EVERY_CODING);
+        for (profile, client) in &browsers {
+            client.fetch(&emulated(&url)).await.unwrap();
+            sent(profile, "gzip, deflate");
+        }
+    }
 }
 
 /// A frame of HTTP/2 (RFC 9113, 4.1).
