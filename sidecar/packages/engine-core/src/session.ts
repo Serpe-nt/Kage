@@ -909,10 +909,12 @@ const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
 /**
  * What the drivers call an answer whose connection ended or failed under it,
  * and never one the browser let go itself, for a file or another page (F516),
- * nor an empty error answer, whole as it is, that Chrome puts its own page in
- * place of (F621).
+ * nor an empty error answer, whole as it is, that the browser puts its own page
+ * in place of (F621): Firefox has a name for that of a `4xx` and one for that of
+ * a `5xx` (F658).
  */
-const CUT_SHORT = /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_\w+)/;
+const CUT_SHORT =
+  /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_(?!(?:EMPTY|ERROR)_RESPONSE)\w+)/;
 /**
  * How Firefox names an answer whose head came and that ended too soon. Where
  * not one byte came behind the head, its driver hears of no answer (F646).
@@ -6229,7 +6231,11 @@ export class PageSession {
       const file = (async () => {
         while (!ended() && !saving() && !empty() && !stays() && !rests()) {
           await sleep(40);
-          rested = this.halfPage() !== null || (await this.loadsNoFurther(page, state));
+          rested =
+            this.halfPage() !== null ||
+            // Firefox fires no `load` for its own page (F658).
+            (await this.showsErrorPage()) ||
+            (await this.loadsNoFurther(page, state));
         }
       })();
       await Promise.race([load, file]);
@@ -7605,6 +7611,11 @@ export class PageSession {
       if (thrown instanceof NoContent) {
         // The link was clicked and answered: the page was come to by it.
         entryReport = thrown.entry;
+      }
+      if (error.code === 'navigation_failed') {
+        // Of an error answer that promised a page and sent none the driver
+        // gives Firefox's name alone: it broke off as any other (F658).
+        error = this.halfPage() ?? error;
       }
       if (
         this.document.response === null &&

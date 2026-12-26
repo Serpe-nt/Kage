@@ -774,6 +774,14 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           history.push(url);
           emit('response', refusal);
           documentUri = `about:neterror?e=httpErrorPage&u=${encodeURIComponent(url)}&c=UTF-8`;
+          // Its driver ends the load by the name it has for the request's
+          // failure, where it calls the request failed.
+          const ends = new URL(url).searchParams.get('ends');
+          if (ends !== null) {
+            tabs.failure = ends;
+            emit('requestfailed', refusal.request());
+            return Promise.reject(new Error(`page.goto: ${ends}`));
+          }
           return new Promise((_, reject) =>
             setTimeout(
               () => {
@@ -5357,6 +5365,25 @@ describe('a page the browser could not load (F102)', () => {
     // Elsewhere the debugger names nothing, and no status is made up.
     const failed = await navigate(on, site('/fail/x'));
     expect(failed.status).toBeNull();
+  });
+
+  // Firefox's names for an empty error answer of the site, and the one for an
+  // answer that broke off.
+  it.each([
+    ['NS_ERROR_NET_EMPTY_RESPONSE', 'whole'],
+    ['NS_ERROR_NET_ERROR_RESPONSE', 'whole'],
+    ['NS_ERROR_NET_PARTIAL_TRANSFER', 'broken off'],
+  ])('takes an error answer that ended with %s for %s (F658)', async (name, as) => {
+    const result = await navigate(session(), site(`/ffrefused/x?ends=${name}`));
+    expect(result).toMatchObject({
+      status: 403,
+      dom_html: null,
+      raw_body: null,
+      error: { code: 'navigation_failed' },
+    });
+    // By these words Kage tells the one from the other.
+    expect(result.error?.message.includes('broke off')).toBe(as === 'broken off');
+    expect(result.headers.length > 0).toBe(as === 'broken off');
   });
 
   it('names what was asked for of an empty error answer of the site, in either engine (F615)', async () => {

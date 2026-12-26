@@ -2273,6 +2273,67 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('takes an empty error answer for whole, however it says that it is empty (F658)', async () => {
+      await withContext('empty-errors', async (context) => {
+        for (const status of [403, 404, 500]) {
+          for (const by of ['length', 'chunks']) {
+            const at = named(`/status/empty?status=${status}&by=${by}`);
+            const started = Date.now();
+            const empty = await go(context, at, { capture: DOM, timeout_ms: 20_000 });
+            expect(Date.now() - started, at).toBeLessThan(8_000);
+            expect(empty, at).toMatchObject({
+              final_url: at,
+              status,
+              headers: [],
+              title: null,
+              dom_html: null,
+              raw_body: null,
+              error: { code: 'navigation_failed' },
+            });
+            // By these words Kage tells a page that broke off.
+            expect(empty.error?.message, at).not.toContain('broke off');
+          }
+        }
+        // A click's as a typed one's.
+        const to = '/status/empty?status=404&by=length';
+        const from = named(`/onward?to=${encodeURIComponent(to)}`);
+        const clicked = await follow(context, from, named(to), {
+          capture: DOM,
+          timeout_ms: 30_000,
+        });
+        const said = JSON.stringify(clicked);
+        expect(clicked, said).toMatchObject({
+          final_url: named(to),
+          status: 404,
+          headers: [],
+          dom_html: null,
+          error: { code: 'navigation_failed' },
+          behavior: { entry: { outcome: 'arrived' } },
+        });
+        expect(clicked.error?.message, said).not.toContain('broke off');
+        expect(clicked.timing.total_ms, said).toBeLessThan(8_000);
+      });
+    });
+
+    it('takes an error answer that promised a page and sent none for one that broke off (F658)', async () => {
+      await withContext('unkept-errors', async (context) => {
+        for (const status of [404, 500]) {
+          const at = named(`/half?by=head&status=${status}`);
+          const half = await go(context, at, { capture: DOM, timeout_ms: 20_000 });
+          expect(half, at).toMatchObject({
+            final_url: at,
+            status,
+            dom_html: null,
+            error: { code: 'navigation_failed' },
+          });
+          // Chrome has one name for this and for an empty answer.
+          expect(half.error?.message, at).toContain(
+            subject.name === 'firefox' ? 'broke off' : 'ERR_HTTP_RESPONSE_CODE_FAILURE',
+          );
+        }
+      });
+    });
+
     it('ends at once where a page sent the tab on before its load and nothing answered there (F200)', async () => {
       await withContext('sent-on', async (context) => {
         // How Kage's forwarder refuses a plain request to an address the
