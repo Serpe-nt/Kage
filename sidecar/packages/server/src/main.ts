@@ -11,6 +11,7 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { loadEngine } from './engine-loader.js';
 import { line } from './log.js';
+import { proxyAddresses } from './proxy-address.js';
 import { createTracer } from './tracing.js';
 import { lastLine, logUncaught } from './uncaught.js';
 import { startWatchdog } from './watchdog.js';
@@ -62,6 +63,7 @@ try {
     bodyLimitBytes: config.bodyLimitBytes,
     logLevel: config.logLevel,
     stallMs: config.stallMs,
+    proxyAddresses: (server) => proxyAddresses(server),
     // An engine that stopped answering is not repaired here: the process
     // ends, and the container's restart policy starts it again (F103).
     onStalled: () => {
