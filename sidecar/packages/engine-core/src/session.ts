@@ -474,6 +474,13 @@ export interface SessionDriver {
    */
   keys?(): Promise<boolean>;
   /**
+   * Whether a tab behind the open one took the focus from its page, which is
+   * shown still (F668). An engine without it has no page that could.
+   */
+  robbed?(): Promise<boolean>;
+  /** Takes the focus from the open tab's window for so many ms and gives it back: whether it has it again. */
+  leave?(ms: number): Promise<boolean>;
+  /**
    * Calls `listener` whenever the browser reports a tab a page opened
    * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
    * engine that knows of a tab before it can report it calls it then too,
@@ -1012,8 +1019,14 @@ const EMPTY_TAB_LOOKS = 3;
 /** How long the persona looks at a tab that is in front still before it clicks its own tab again, in ms (F533). */
 const OWN_TAB_AGAIN_MS = [600, 1500] as const;
 
+/** How long the persona is away from its window that gets its page the focus back, in ms (F668). */
+const WINDOW_AWAY_MS = [500, 1400] as const;
+
 /** A tab the page opened is in front of the flow's page after the persona went back to it. */
 class TabStays extends FlowStepError {}
+
+/** How long each of the signs of {@link PageSession.tellFront} is waited for. */
+const TOLD_FRONT_MS = 250;
 
 /** How often the persona closes the browser's file window in a row before a step says that it stays (F292). */
 const DIALOG_CLOSINGS = 3;
@@ -2569,7 +2582,7 @@ export class PageSession {
           await sleep(FRONT_REST_MS);
         }
         if (seen === 0 && !stuck() && !looking()) {
-          await this.frontAgain(tabs, look);
+          await this.frontAgain(tabs, look, undefined, left());
         }
       }
       this.mine();
@@ -2636,6 +2649,7 @@ export class PageSession {
         }
         const rest = tabs.random().uniform(...OWN_TAB_AGAIN_MS);
         if (Date.now() - began + rest + FRONT_LOOKS * FRONT_REST_MS > withinMs) {
+          await this.tellFront(tabs);
           throw thrown;
         }
         await sleep(rest);
@@ -2648,6 +2662,26 @@ export class PageSession {
         before = Date.now() - began;
       }
     }
+  }
+
+  /**
+   * Writes down what a step that ends as a tab "stays in front" went by
+   * (F668): whether the display's keys are the page's window's, and whether
+   * the page says that it has the focus and is shown. `null` is no answer.
+   */
+  private async tellFront(tabs: FlowTabs): Promise<void> {
+    const { driver, log } = this.parts;
+    const told = <T>(asked: Promise<T> | undefined) =>
+      Promise.race([asked?.catch(() => null) ?? null, sleep(TOLD_FRONT_MS).then(() => null)]);
+    const [keys, focused, shown] = await Promise.all([
+      told(driver.keys?.()),
+      told(this.read<boolean>('document.hasFocus()')),
+      told(this.read<string>('document.visibilityState')),
+    ]);
+    log.warn(
+      { keys, focused, shown, refused: tabs.refused, tabs: driver.otherTabs().length },
+      "a flow's page is not taken for the one in front",
+    );
   }
 
   /** Puts the open tab in front: whether the browser did not say in time that it is. */
@@ -2995,6 +3029,15 @@ export class PageSession {
       // One came meanwhile: the persona goes back once it has looked at it.
       return 0;
     }
+    const from = Date.now();
+    if (await this.takenBack(tabs, withinMs)) {
+      for (const tab of others) {
+        tabs.fronted.add(tab);
+      }
+      tabs.refused = false;
+      tabs.looks = 0;
+      return this.backFromMessage(tabs, from);
+    }
     for (const tab of others) {
       tabs.fronted.add(tab);
     }
@@ -3243,11 +3286,13 @@ export class PageSession {
    *
    * @param look which look at the focus this follows, from 0.
    * @param until when the go is over.
+   * @param withinMs how long the step has for a moment at another window (F668).
    */
   private async frontAgain(
     tabs: FlowTabs,
     look: number,
     until = Number.POSITIVE_INFINITY,
+    withinMs = Number.POSITIVE_INFINITY,
   ): Promise<void> {
     const nth = (look + 1) / FRONT_AGAIN_LOOKS;
     if (!Number.isInteger(nth) || nth > FRONT_AGAIN) {
@@ -3258,7 +3303,45 @@ export class PageSession {
       return;
     }
     this.ofFlow(tabs);
+    if (await this.takenBack(tabs, Math.min(until - Date.now(), withinMs))) {
+      return;
+    }
     await Promise.race([this.parts.driver.front().catch(() => undefined), sleep(within)]);
+  }
+
+  /**
+   * Gets the flow's page the focus back that a tab behind it took as it
+   * loaded (F668). Its tab is in front already, so going back to it gives it
+   * nothing: the persona goes to another window for a moment and back. Only
+   * a step does that, whose hand lets go of its keys before it asks for the
+   * page: a report of the browser's may come while one is down.
+   *
+   * @returns whether the page has the focus again.
+   */
+  private async takenBack(tabs: FlowTabs, withinMs: number): Promise<boolean> {
+    const { driver } = this.parts;
+    const until = Date.now() + withinMs;
+    if (
+      driver.leave === undefined ||
+      currentGrant()?.active !== true ||
+      (await driver.robbed?.()) !== true
+    ) {
+      return false;
+    }
+    const away = tabs.random().uniform(...WINDOW_AWAY_MS);
+    if (Date.now() + away + FRONT_LOOKS * FRONT_REST_MS > until) {
+      return false;
+    }
+    this.ofFlow(tabs);
+    await driver.leave(away);
+    for (let look = 0; look < FRONT_LOOKS; look += 1) {
+      this.ofFlow(tabs);
+      if (await this.inFront()) {
+        return true;
+      }
+      await sleep(FRONT_REST_MS);
+    }
+    return false;
   }
 
   /**

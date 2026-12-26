@@ -3418,6 +3418,17 @@ only once it has hidden it for the tab, some 300 ms after the press, or 700 ms
 after it was asked to: a page put in front before that could be left shown and
 without the focus (F533).
 
+A tab behind the page can take the focus from it in Firefox, once its site
+answered and its page has a field that asks for it. The page's tab is in front
+all the while, so that going back to it gives nothing. The persona goes to
+another window for 0.5 to 1.4 s then, drawn from the stream of the looks at
+tabs, and comes back: the page has the focus again, and a text goes on from
+where it was, no letter lost or typed twice. No key is down meanwhile. This is
+done only once the page was shown without the focus for 0.7 s, and only where
+its window alone has the display's keys, with no other window, dialog or
+message of the browser's there (F668). Where the page does not get the focus,
+the step fails as above.
+
 A window of its own size (`window.open` with a `width` or a `height`) is
 put behind the page in the same way (F281). Such a window opens at the
 screen's corner, above the page. In Chrome the page is put in front again

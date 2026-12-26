@@ -49,6 +49,18 @@ class FakeWindows {
   end = () => {
     this.ended += 1;
   };
+  held = false;
+  /** Ends the moment the open tab's window is without the focus. */
+  backAgain: () => void = () => undefined;
+  aways: number[] = [];
+  leave = (ms: number) => {
+    this.aways.push(ms);
+    return new Promise<boolean>((resolve) => {
+      this.backAgain = () => {
+        resolve(true);
+      };
+    });
+  };
   shown = () => Promise.resolve([...this.shownNow]);
   adopt = (before: readonly number[] | null) => {
     const fresh = this.shownNow.filter((window) => !(before ?? this.shownNow).includes(window));
@@ -661,6 +673,105 @@ describe('the tabs of a Firefox browser and its PDFs (F262)', () => {
       tab + 1,
       undefined,
     ]);
+  });
+
+  describe('one behind the open tab that takes its focus as it loads (F668)', () => {
+    let own: string | null;
+    let late: string | null;
+    const says = (page: object, what: () => string | null) => {
+      Object.assign(page, {
+        evaluate: () => {
+          const said = what();
+          return said === null
+            ? Promise.reject(new Error('between two documents'))
+            : Promise.resolve(said);
+        },
+      });
+    };
+    beforeEach(() => {
+      own = 'visible';
+      late = 'field';
+      windows.grey = false;
+      says(context.page, () => own);
+      says(browser.tab(), () => late);
+    });
+
+    it('is told from a tab in front, and from what is the browser’s own', async () => {
+      expect(await context.robbed()).toBe(true);
+      for (const [stands, behind] of [
+        ['focused', 'field'],
+        ['hidden', 'field'],
+        [null, 'field'],
+        ['visible', 'shown'],
+        ['visible', 'none'],
+        ['visible', null],
+      ] as const) {
+        own = stands;
+        late = behind;
+        expect([stands, behind, await context.robbed()]).toEqual([stands, behind, false]);
+      }
+      own = 'visible';
+      late = 'field';
+      const ways: Partial<FakeWindows>[] = [
+        { beside: true },
+        { held: true },
+        { awaited: true },
+        { watched: false },
+        { has: false },
+        { grey: true },
+      ];
+      for (const way of ways) {
+        const before = Object.fromEntries(
+          Object.keys(way).map((key) => [key, windows[key as keyof FakeWindows]]),
+        );
+        Object.assign(windows, way);
+        expect([way, await context.robbed()]).toEqual([way, false]);
+        Object.assign(windows, before);
+      }
+      expect(await context.robbed()).toBe(true);
+      // Firefox changes to another tab, one it tells nobody of: the page is shown for a moment still.
+      setTimeout(() => {
+        own = 'hidden';
+      }, 300);
+      expect(await context.robbed()).toBe(false);
+      own = 'visible';
+      // With no other tab nobody could have taken it.
+      browser.tabs = browser.tabs.filter((tab) => tab === context.page);
+      expect(await context.robbed()).toBe(false);
+    });
+
+    it('counts as something that came in front, once each time, while it loads', async () => {
+      own = 'focused';
+      const page = browser.tab();
+      says(page, () => late);
+      // The session closes a tab that comes outside a flow: this one stays.
+      Object.assign(page, { close: () => Promise.resolve() });
+      browser.emit('page', page);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(context.comings()).toBe(0);
+      const from = performance.now();
+      own = 'visible';
+      await vi.waitFor(() => {
+        expect(context.comings()).toBe(1);
+      }, 3000);
+      expect(context.cameAt(0)).toBeGreaterThanOrEqual(from);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(context.comings()).toBe(1);
+    });
+
+    it('is gone away from once at a time, and nothing is put in front meanwhile', async () => {
+      const raised = vi.fn(() => Promise.resolve());
+      Object.assign(context.page, { bringToFront: raised });
+      const going = [context.leave(600), context.leave(900)];
+      own = 'focused';
+      const front = context.front();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect([windows.aways, raised.mock.calls.length, windows.times]).toEqual([[600], 0, 0]);
+      windows.backAgain();
+      expect(await Promise.all(going)).toEqual([true, true]);
+      await front;
+      expect([raised.mock.calls.length, windows.times]).toEqual([1, 1]);
+    });
   });
 
   it('are watched until the context closes, and no longer (F282)', async () => {

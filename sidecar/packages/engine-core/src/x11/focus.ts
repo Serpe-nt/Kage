@@ -785,6 +785,34 @@ export class WindowFocus {
     }
   }
 
+  /**
+   * Takes the keyboard focus from the open tab's window for so many
+   * milliseconds and gives it back, as a person does who goes to another
+   * window for a moment: the browser then finds anew which of its pages has
+   * it (F668). Nothing is done where that window has not the keys alone. One
+   * that opens meanwhile keeps the focus it is given.
+   *
+   * @returns whether the keys are the window's again; `false` where nothing was done.
+   */
+  async leave(ms: number): Promise<boolean> {
+    const connection = this.watching;
+    if (connection === null || !this.alone() || !(await this.keys()) || !this.alone()) {
+      return false;
+    }
+    connection.setInputFocus(0, 'none');
+    await sleep(ms);
+    // Whoever cannot be asked has nothing to say against it: the window must not stay without.
+    if (this.alone() && (await this.nobody(connection).catch(() => true))) {
+      await this.activate();
+    }
+    return this.keys();
+  }
+
+  /** Whether the open tab's window is known, and no other is there or on its way. */
+  private alone(): boolean {
+    return this.window !== null && !this.beside && !this.held && !this.awaited;
+  }
+
   /** Says that no window has the focus, once until one has it again: a browser that crashed has none to give. */
   private none(error: unknown, message: string): void {
     if (!this.without) {
