@@ -1266,6 +1266,118 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await expect(human.click('#go')).rejects.toMatchObject({ reason: 'element_covered' });
   });
 
+  describe('where the page does not feel the pointer come (F636, F637)', () => {
+    /** A page under something of the browser's own, which goes at the `closes`-th Escape, or that hears the key itself. */
+    const under = (
+      options: {
+        closes?: number;
+        hears?: boolean;
+        framed?: boolean;
+        untold?: boolean;
+        elsewhere?: boolean;
+        late?: number;
+        through?: boolean;
+      } = {},
+    ) => {
+      const {
+        closes = 1,
+        hears = false,
+        framed = false,
+        untold = true,
+        elsewhere = false,
+        late,
+        through = false,
+      } = options;
+      let escapes = 0;
+      const bench = rig({
+        boxes,
+        look: (seen, elapsed) =>
+          seen === null
+            ? undefined
+            : {
+                ...seen,
+                on: seen.on && !through,
+                through: seen.on && through,
+                felt: late === undefined ? escapes >= closes : elapsed > late,
+                keys: framed ? null : hears ? escapes : 0,
+              },
+        onKey: () => (escapes += 1),
+        cover: {
+          on: () => false,
+          lifted: () => Promise.resolve(),
+          random: () => stream('empty-tab:rig'),
+          elsewhere: () => Promise.resolve(elsewhere),
+          untold: () => untold,
+        },
+      });
+      return { ...bench, escapes: () => escapes };
+    };
+    const over = {
+      reason: 'browser_over',
+      message: "a window or a question of the browser's own lies over #go",
+    };
+
+    it.each([1, 2])('closes with Escape what goes at the press %i, and clicks', async (closes) => {
+      const { human, log, escapes } = under({ closes });
+      await human.click('#go', 31_000);
+      expect(escapes()).toBe(closes);
+      expect(inside(pressedAt(log), go)).toBe(true);
+      const keys = log.filter((line) => /^(key|keyup|down) /.test(line));
+      expect(keys.slice(0, 2)).toEqual(['key Escape', 'keyup Escape']);
+      expect(keys.at(-1)).toMatch(/^down /);
+    });
+
+    it('closes it too where the hand points at an element its card draws over (F669)', async () => {
+      const { human, log, pointer, escapes } = under({ through: true });
+      await human.hover('#go', 31_000);
+      expect(escapes()).toBe(1);
+      expect(inside({ x: pointer().x, y: pointer().y - 90 }, go)).toBe(true);
+      expect(pressedAt(log)).toBeNull();
+    });
+
+    it('presses it twice at most, and says what lies there', async () => {
+      const { human, log, escapes } = under({ closes: 9 });
+      await expect(human.click('#go', 61_000)).rejects.toMatchObject(over);
+      expect(escapes()).toBe(2);
+      expect(pressedAt(log)).toBeNull();
+    });
+
+    it.each([
+      ['the page was given the first', { hears: true }],
+      ['a frame may have been given the first', { framed: true }],
+    ])('presses it no second time where %s', async (_what, options) => {
+      const { human, log, escapes } = under({ closes: 9, ...options });
+      await expect(human.hover('#go', 61_000)).rejects.toMatchObject(over);
+      expect(escapes()).toBe(1);
+      expect(pressedAt(log)).toBeNull();
+    });
+
+    it('presses none once the time of the step is over', async () => {
+      const { human, escapes } = under({ closes: 9 });
+      await expect(human.click('#go', 1500)).rejects.toMatchObject(over);
+      expect(escapes()).toBe(0);
+    });
+
+    it('presses none where the page only says it late', async () => {
+      for (const late of [1500, 3000]) {
+        const { human, log, escapes } = under({ late });
+        await human.click('#go', 31_000);
+        expect(escapes()).toBe(0);
+        expect(inside(pressedAt(log), go)).toBe(true);
+      }
+    });
+
+    it.each([
+      ['the browser tells of all it opens', { untold: false }],
+      ['another tab has the keys', { elsewhere: true }],
+    ])('presses none where %s', async (_what, options) => {
+      const { human, log, escapes } = under({ closes: 9, ...options });
+      await human.click('#go', 31_000);
+      expect(escapes()).toBe(0);
+      expect(inside(pressedAt(log), go)).toBe(true);
+    });
+  });
+
   it('waits for a control that is disabled, and presses nothing where it stays so (F545)', async () => {
     const until = (enabled: number) =>
       rig({

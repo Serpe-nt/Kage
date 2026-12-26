@@ -1638,6 +1638,33 @@ document.querySelector('#find').addEventListener('input', (event) => { root.data
 </script>`,
       ),
     ),
+  // A shop whose button has Chrome ask something over the page, or opens a
+  // dialog of the page's own over it: `with=messages`, `with=passkey`,
+  // `with=dialog`. `data-heard` says what the page heard, and `data-answer`
+  // what it was answered (F636, F637).
+  '/input/asks': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Asks',
+        `<style>.top{position:absolute;top:14px;height:36px;width:140px}</style>
+<button id="menu" class="top" style="left:175px">Menu</button><button id="basket" class="top" style="left:900px">Basket</button>
+<button id="ask" style="position:absolute;top:400px;left:700px">Go on</button>
+<dialog id="own"><p>Our own words</p></dialog>
+<script>
+const root = document.documentElement;
+root.dataset.heard = '';
+for (const type of ['click', 'keydown', 'keyup']) addEventListener(type, (event) => { root.dataset.heard += type + ':' + (event.key ?? event.target.id) + ' '; }, true);
+const answered = (answer) => { root.dataset.answer = answer; };
+const ask = {
+  messages: () => Notification.requestPermission().then(answered),
+  passkey: () => navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 60000 } }).then(() => answered('given'), (error) => answered(error.name)),
+  dialog: () => document.querySelector('#own').showModal(),
+}[${JSON.stringify(url.searchParams.get('with') ?? 'messages')}];
+document.querySelector('#ask').addEventListener('click', ask);
+</script>`,
+      ),
+    ),
   // A page that prints itself: `at=load` as it loads, `at=<ms>` that long
   // after, and by its button. Others open a window that prints so, and a tab
   // that does not. `data-heard` says what it heard, in order (F579).

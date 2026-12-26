@@ -954,6 +954,9 @@ A flow is a script of steps in one browser, by one persona:
   the menu or the tab it is in, or another selector (often the first of two
   elements the selector matches is the hidden one); `#go lies out of sight to
   the left` (or right) wants the page's own arrow or menu button (F526, F527);
+  `a window or a question of the browser's own lies over #go` is of something
+  Chrome opened that the persona could not close, such as "Save card?": use an
+  element further down the page, or a new flow (F636);
   `#go is disabled` wants what the page asks for first, a field or a box
   that is not filled in (F545); `the page showed nothing within … ms` is of
   a `press` on a page that is still blank, as one whose stylesheet has not

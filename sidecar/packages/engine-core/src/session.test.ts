@@ -3187,6 +3187,42 @@ describe('the tab a request runs in (F96)', () => {
     }
   });
 
+  it('has the hand look for what Chrome hangs over a page only in a flow, and not over its question for an app (F636)', async () => {
+    const looks = async (overPageUntold: boolean) => {
+      const { session: on, tabs, driver } = session();
+      Object.assign(driver, { overPageUntold });
+      const inside = on as unknown as {
+        flowTabs: { closing: Promise<unknown> | null };
+        human(
+          seed: string,
+          visit: boolean,
+        ): Promise<{ human: { parts: { cover: { untold(): boolean } } } }>;
+      };
+      const { human } = await inside.human('1f', false);
+      const untold = () => human.parts.cover.untold();
+      const said = [untold()];
+      const actions = [
+        { action: 'goto', url: site('/a') },
+        { action: 'goto', url: site('/b') },
+      ] as const;
+      await on.flow({ actions: [...actions], capture }, env, (event) => {
+        if (event.type === 'step' && event.index === 0) {
+          said.push(untold());
+          // The persona closes something of the browser's already: a second key would be the page's.
+          inside.flowTabs.closing = Promise.resolve();
+          said.push(untold());
+          inside.flowTabs.closing = null;
+          tabs.sendOn('zoommtg://join', true, true);
+          said.push(untold());
+        }
+      });
+      return [...said, untold()];
+    };
+    expect(await looks(true)).toEqual([false, true, false, false, false]);
+    // Firefox.
+    expect(await looks(false)).toEqual([false, false, false, false, false]);
+  });
+
   it('takes a page for loaded that opened an app’s link before its load, told of or not (F290)', async () => {
     for (const how of ['told', 'untold']) {
       const { session: on, tabs } = session();

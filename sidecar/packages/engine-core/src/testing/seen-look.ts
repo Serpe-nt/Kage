@@ -33,5 +33,7 @@ export function seenLook(
       at.y >= top - 1 &&
       at.y <= top + height + 1,
     through: false,
+    felt: true,
+    keys: 0,
   };
 }

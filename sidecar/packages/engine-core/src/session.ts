@@ -358,6 +358,13 @@ export interface SessionDriver {
    * `PaintHolding`, F421). An engine whose browser drops none leaves it out.
    */
   readonly holdsFirstPaint?: boolean;
+  /**
+   * Whether the browser puts questions and windows of its own over a page
+   * that neither the driver nor the display tells of, and that take the
+   * pointer: Chrome's question whether a site may send messages (F636), its
+   * window for a passkey (F637).
+   */
+  readonly overPageUntold?: boolean;
   /** The key a person holds for the browser's own shortcuts on the system the persona claims; `Control` where it is left out (F529). */
   readonly shortcutKey?: ShortcutKey;
   /**
@@ -6024,6 +6031,12 @@ export class PageSession {
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
           elsewhere: async () => !(await this.inFront()),
+          // The question whether to open an app is told of, and not answered (F413).
+          untold: () =>
+            this.parts.driver.overPageUntold === true &&
+            this.flowTabs !== null &&
+            !this.flowTabs.openedApp &&
+            this.flowTabs.closing === null,
           mayBe: () => this.flowTabs !== null && this.parts.driver.mayBeBehind?.() === true,
           tabReturns: this.parts.driver.tabReturns ?? true,
           random: () =>
