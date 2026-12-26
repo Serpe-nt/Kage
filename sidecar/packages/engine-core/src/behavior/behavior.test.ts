@@ -1314,6 +1314,28 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await expect(human.press('Escape')).rejects.toMatchObject({ reason: 'unheard' });
   });
 
+  it('clicks three times in a row, apart from the click before (F529)', async () => {
+    for (const nth of ['1', '2', '3', '4', '5']) {
+      const { human, log } = rig({
+        boxes: { '#target': { x: 300, y: 300, width: 200, height: 30 } },
+        hand: nth.repeat(64),
+      });
+      await human.click('#target');
+      await human.clickThrice();
+      const downs = log
+        .filter((line) => line.startsWith('down'))
+        .map((line) => Number(line.split('@')[1]));
+      expect(downs).toHaveLength(4);
+      const between = downs.slice(1).map((at, index) => at - (downs[index] ?? 0));
+      expect(between[0]).toBeGreaterThan(600);
+      for (const quick of between.slice(1)) {
+        expect(quick).toBeGreaterThan(90);
+        expect(quick).toBeLessThan(330);
+      }
+      expect(human.counts.clicks).toBe(4);
+    }
+  });
+
   it('asks for no letter of a key pressed as a command (F529)', async () => {
     const asked: (string | null)[][] = [];
     const cover: Cover = {

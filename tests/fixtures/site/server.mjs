@@ -1520,11 +1520,12 @@ addEventListener('mousedown', (event) => {
       res,
       page(
         'Fields',
-        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre><pre id="downs"></pre>
+        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre><pre id="downs"></pre><pre id="presses"></pre>
 <script>
 const tell = () => { has.textContent = Array.from(document.querySelectorAll('input,textarea,[contenteditable]'), (one) => one.value ?? one.textContent).join('|'); };
 addEventListener('input', tell);
 addEventListener('keydown', ({ key }) => { downs.textContent += key + ' '; }, true);
+addEventListener('mousedown', ({ detail }) => { presses.textContent += detail + ' '; }, true);
 tell();
 </script>`,
       ),

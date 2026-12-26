@@ -13,6 +13,8 @@ export interface KeysPlace {
    * field that takes a text part by part, whose parts are typed over.
    */
   readonly filled: boolean;
+  /** Whether that text is one paragraph, with the pointer over it: three quick clicks select it all. */
+  readonly pointed: boolean;
 }
 
 /** The name in the driver's own world, which no page sees. */
@@ -43,7 +45,7 @@ export function keysPlaceExpression(selector: string): string {
   return `((selector) => {
   const element = document.querySelector(selector);
   const { win, at } = ${PLACE}();
-  if (!at) return { takes: false, at: '', dated: false, filled: false };
+  if (!at) return { takes: false, at: '', dated: false, filled: false, pointed: false };
   const up = (node) => node.parentNode ?? node.host ?? node.defaultView?.frameElement ?? null;
   const within = (node) => node !== null && (node === element || within(up(node)));
   const before = globalThis.${NAME};
@@ -61,6 +63,9 @@ export function keysPlaceExpression(selector: string): string {
     takes: (own || brought) && !refuses,
     at: idle ? '' : at.localName.slice(0, 40) + id,
     dated: at.localName === 'input' && /^(date|time|datetime-local)$/.test(at.type),
+    pointed:
+      at.matches(':hover') &&
+      !(at.localName === 'input' ? '' : (at.value ?? at.innerText ?? '').trim()).includes('\\n'),
     filled:
       !(at.localName === 'input' && /^(date|time|datetime-local|month|week)$/.test(at.type)) &&
       (${STATE}(win, at)?.text ?? '') !== '',

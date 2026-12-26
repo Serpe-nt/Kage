@@ -352,6 +352,8 @@ export interface SessionDriver {
    * Firefox's is a window of the system's, which is seen to as one.
    */
   readonly pickerTakesKeys?: boolean;
+  /** Whether the persona's keyboard has another shortcut than `Ctrl+A` to select a text (F529). */
+  readonly selectsByMouse?: boolean;
   /**
    * Whether `Shift+Tab` gives a page the keys again that a `Tab` took out of
    * it. Where it does not, the persona does not go back: the flow has failed
@@ -7732,6 +7734,7 @@ export class PageSession {
         await this.handRead<undefined>(NOTE_FOCUS);
       },
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
+      selectsByMouse: this.parts.driver.selectsByMouse === true,
       allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
       dateTaken: async (text) => {
         if (this.sending !== null) {

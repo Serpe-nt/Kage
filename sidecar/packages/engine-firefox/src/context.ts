@@ -250,6 +250,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * Camoufox 156, the same with nobody driving it.
    */
   readonly tabReturns = false;
+  readonly selectsByMouse: boolean;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
@@ -285,6 +286,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   readonly downloads: Downloads;
 
   constructor(private readonly parts: FirefoxContextParts) {
+    this.selectsByMouse = parts.applied.claimed_os === 'macos';
     this.downloads = new Downloads(parts.log, {
       directory: parts.downloadDir,
       cancel: (id) => cancelById(parts.context, id),

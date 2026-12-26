@@ -5974,8 +5974,9 @@ export function defineParitySuite(subject: ParitySubject): void {
         name: string,
         steps: FlowRequest['actions'],
         behavior: FlowRequest['behavior'] = { seed: SEEDS.first, typos: false },
+        document = persona,
       ) =>
-        withContext(`field-${name}`, async (context) => {
+        withContext(`field-${name}${document === persona ? '' : '-other'}`, async (context) => {
           const run = await flow(context, {
             behavior,
             capture: DOM,
@@ -6048,6 +6049,39 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect([name, did.errors, did.has]).toEqual([name, [null], 'new|']);
         }
       }, 400_000);
+
+      it.runIf(subject.name === 'firefox')(
+        'selects a paragraph with the mouse where the persona does so',
+        async () => {
+          const generated = await engine.generatePersona({
+            seed: SEEDS.other,
+            claimed_os: 'macos',
+            languages: LANGUAGES,
+            generator: GENERATOR[subject.name],
+            screen: SCREEN,
+          });
+          const document = generated.fingerprint as FingerprintDocument;
+          for (const [name, downs, presses] of [
+            ['filled', 'n e w', '1 1 2 3'],
+            ['mail', 'n e w', '1 1 2 3'],
+            // More than one paragraph.
+            ['lines', 'Control a n e w', '1'],
+            ['plain', 'n e w', '1'],
+          ] as const) {
+            const did = await fill(name, [type('new')], undefined, document);
+            const heard = (id: string) =>
+              new RegExp(`<pre id="${id}">([^<]*)<`).exec(did.html)?.[1]?.trim();
+            expect([name, did.errors, did.has, heard('downs'), heard('presses')]).toEqual([
+              name,
+              [null],
+              'new|',
+              downs,
+              presses,
+            ]);
+          }
+        },
+        240_000,
+      );
 
       it('types nothing beside a text the page does not let be selected', async () => {
         const did = await fill('keepsall', [type('new')]);

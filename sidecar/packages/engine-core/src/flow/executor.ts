@@ -124,6 +124,8 @@ export interface FlowHost {
   noteKeys(): Promise<void>;
   /** Where the keys go after that click. */
   keysPlace(selector: string): Promise<KeysPlace>;
+  /** Whether this persona selects a paragraph with the mouse, not with `Ctrl+A` (F529). */
+  readonly selectsByMouse?: boolean;
   /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
   allSelected(): Promise<boolean>;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
@@ -456,7 +458,7 @@ async function typeByHand(
     );
   }
   if (place.filled) {
-    await selectOld(host, human, selector, stopIfOver);
+    await selectOld(host, human, selector, place.pointed, stopIfOver);
   }
   if (place.filled && text === '') {
     await human.press('Backspace');
@@ -480,20 +482,34 @@ async function selectOld(
   host: FlowHost,
   human: Human,
   selector: string,
+  pointed: boolean,
   stopIfOver: () => void,
 ): Promise<void> {
-  await human.chord(['Control'], 'a');
-  const by = performance.now() + CARET_LIMIT_MS;
-  while (!(await host.allSelected())) {
-    stopIfOver();
-    if (performance.now() >= by) {
-      throw new FlowStepError(
-        `the page does not let the text that is in ${selector} already be selected`,
-      );
+  const selected = async (): Promise<boolean> => {
+    const by = performance.now() + CARET_LIMIT_MS;
+    for (;;) {
+      const all = await host.allSelected();
+      stopIfOver();
+      if (all || performance.now() >= by) {
+        return all;
+      }
+      await sleep(KEYS_LOOK_MS);
     }
-    await sleep(KEYS_LOOK_MS);
+  };
+  if (host.selectsByMouse === true && pointed) {
+    await human.clickThrice();
+    // A click may open a tab here as well.
+    await host.keepFront();
+    if (await selected()) {
+      return;
+    }
   }
-  stopIfOver();
+  await human.chord(['Control'], 'a');
+  if (!(await selected())) {
+    throw new FlowStepError(
+      `the page does not let the text that is in ${selector} already be selected`,
+    );
+  }
 }
 
 /**

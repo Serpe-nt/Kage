@@ -106,6 +106,12 @@ export interface BehaviorCounts {
   wanders: number;
 }
 
+/** Between a click and the first of three quick ones, in ms: a browser counts clicks closer than about 400 as one row. */
+const APART_MS = [650, 950] as const;
+
+/** Between one of three quick clicks coming up and the next going down, in ms. */
+const QUICK_MS = [60, 120] as const;
+
 /** What a {@link Human} is made of. */
 export interface HumanParts {
   readonly device: InputDevice;
@@ -893,6 +899,22 @@ export class Human {
           throw thrown;
         }
       }
+    }
+  }
+
+  /**
+   * Clicks three times where the pointer rests, as quickly as a hand that
+   * selects a paragraph. The click before is not one of them.
+   */
+  async clickThrice(): Promise<void> {
+    const rest = this.stream.uniform(APART_MS[0], APART_MS[1]);
+    const gaps = [0, 1].map(() => this.stream.uniform(QUICK_MS[0], QUICK_MS[1]));
+    const since = this.lastInput?.kind === 'pointer' ? this.clock.now() - this.lastInput.at : rest;
+    await this.clock.sleep(Math.max(0, rest - since));
+    await this.pressButton();
+    for (const gap of gaps) {
+      await this.clock.sleep(gap);
+      await this.pressButton();
     }
   }
 

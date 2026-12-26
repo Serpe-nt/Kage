@@ -129,6 +129,7 @@ function rig(
     type: note('human.type'),
     press: note('human.press'),
     shutPicker: note('human.shutPicker'),
+    clickThrice: note('human.clickThrice'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
     scrollTo: (depth: number, deadline?: number) => {
       scrollDeadlines.push(deadline ?? Number.POSITIVE_INFINITY);
@@ -191,6 +192,7 @@ function rig(
           at: 'input',
           dated: options.dateTaken !== undefined,
           filled: false,
+          pointed: false,
         },
       );
     },
@@ -1292,7 +1294,9 @@ describe('a flow that asks before it acts (F388)', () => {
       ['input#a', '#a takes no text: <input#a> has the keys'],
       ['', '#a takes no text'],
     ] as const) {
-      const locked = rig({ places: [{ takes: false, at, dated: false, filled: false }] });
+      const locked = rig({
+        places: [{ takes: false, at, dated: false, filled: false, pointed: false }],
+      });
       const { ok, calls, error } = await asked([step], yes, locked);
       expect([ok, error]).toEqual([false, why]);
       expect(calls.filter((call) => call.startsWith('human.type'))).toEqual([]);
@@ -1303,6 +1307,7 @@ describe('a flow that asks before it acts (F388)', () => {
       at: 'input#a',
       dated: false,
       filled: false,
+      pointed: false,
     }));
     const { ok, calls } = await asked([step], yes, rig({ places }));
     expect(ok).toBe(true);
@@ -1310,11 +1315,15 @@ describe('a flow that asks before it acts (F388)', () => {
   });
 
   it('types over what a field holds, and beside nothing (F529)', async () => {
-    const keysOf = async (text: string, filled: boolean, selects = true) => {
-      const places = [{ takes: true, at: 'input#a', dated: false, filled }];
+    const keysOf = async (text: string, filled: boolean, selects = true, mouse?: boolean) => {
+      const places = [
+        { takes: true, at: 'input#a', dated: false, filled, pointed: mouse === true },
+      ];
       const step = { action: 'type', selector: '#a', text } as const;
-      const { calls, error } = await asked([step], yes, rig({ places, selects }));
-      return [error, ...calls.filter((call) => /^human\.(chord|press|type)/.test(call))];
+      const rigged = rig({ places, selects });
+      const host = { ...rigged.host, selectsByMouse: mouse !== undefined };
+      const { calls, error } = await asked([step], yes, { ...rigged, host });
+      return [error, ...calls.filter((call) => /^human\.(clickT|chord|press|type)/.test(call))];
     };
     expect(await keysOf('x', true)).toEqual([null, 'human.chord Control a', 'human.type x']);
     expect(await keysOf('', true)).toEqual([
@@ -1323,11 +1332,27 @@ describe('a flow that asks before it acts (F388)', () => {
       'human.press Backspace',
     ]);
     expect(await keysOf('x', false)).toEqual([null, 'human.type x']);
+    // With the mouse where three clicks can do it, and with the keys where they did not.
+    expect(await keysOf('x', true, true, true)).toEqual([
+      null,
+      'human.clickThrice',
+      'human.type x',
+    ]);
+    expect(await keysOf('x', true, true, false)).toEqual([
+      null,
+      'human.chord Control a',
+      'human.type x',
+    ]);
+    expect(await keysOf('x', true, false, true)).toEqual([
+      'the page does not let the text that is in #a already be selected',
+      'human.clickThrice',
+      'human.chord Control a',
+    ]);
     expect(await keysOf('x', true, false)).toEqual([
       'the page does not let the text that is in #a already be selected',
       'human.chord Control a',
     ]);
-  });
+  }, 20_000);
 
   it('fails a date the field did not take (F544)', async () => {
     const step = { action: 'type', selector: '#on', text: '12052027' } as const;
