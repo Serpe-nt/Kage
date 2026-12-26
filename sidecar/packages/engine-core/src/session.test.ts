@@ -51,6 +51,7 @@ import {
   READ_ADDRESS,
   READ_DOCUMENT_URI,
   READ_FIRST_PAINT,
+  readShows,
   READ_LIMIT_MS,
   READ_SHOWN,
   entriesToGoBack,
@@ -3777,7 +3778,9 @@ describe('a tab a flow’s page opens (F184)', () => {
         // The clock ticks while it is asked.
         open: () => {
           const until = Date.now() + 2;
-          while (Date.now() < until);
+          while (Date.now() < until) {
+            // Nothing else.
+          }
           return false;
         },
         giveKeys: () => Promise.resolve(false),
@@ -9248,6 +9251,122 @@ describe('a page the browser holds back until it paints (F421)', () => {
   }, 20_000);
 });
 
+describe('a page that shows nothing yet (F555)', () => {
+  /** What the read says, and when, on a page whose times are these. */
+  const reading = async (page: { paints?: number; loads?: number; frames?: number }) => {
+    const { paints = Infinity, loads = Infinity, frames = Infinity } = page;
+    let now = 0;
+    const timers: { at: number; run: () => void }[] = [];
+    const later = (run: () => void, ms: number) => timers.push({ at: now + ms, run });
+    let said: { shows: boolean; at: number } | undefined;
+    const read = runInNewContext(readShows(1000), {
+      performance: {
+        getEntriesByType: (type: string) =>
+          type === 'paint'
+            ? now >= paints
+              ? [{}]
+              : []
+            : [{ loadEventStart: now >= loads ? loads : 0 }],
+      },
+      setTimeout: later,
+      requestAnimationFrame: (run: () => void) => later(run, frames),
+    }) as Promise<boolean>;
+    void read.then((shows) => {
+      said ??= { shows, at: now };
+    });
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      timers.sort((one, other) => one.at - other.at);
+      const next = timers.shift();
+      if (said !== undefined || next === undefined) {
+        return said;
+      }
+      now = next.at;
+      next.run();
+    }
+  };
+
+  it('shows once it painted, loaded or draws, and not before', async () => {
+    expect(await reading({ paints: 0 })).toEqual({ shows: true, at: 0 });
+    expect(await reading({ paints: 300 })).toEqual({ shows: true, at: 300 });
+    // An empty page paints nothing, ever.
+    expect(await reading({ loads: 500 })).toEqual({ shows: true, at: 500 });
+    expect(await reading({ frames: 16 })).toEqual({ shows: true, at: 16 });
+    expect(await reading({})).toEqual({ shows: false, at: 1000 });
+  });
+
+  it('is given no key before it does, and fails the step where it never does', async () => {
+    let shows: () => Promise<unknown> = () => Promise.resolve(true);
+    const did: string[] = [];
+    const press = async (more: object = {}) => {
+      did.length = 0;
+      const { driver } = scriptedDriver();
+      const { page } = driver;
+      const evaluate = page.evaluate.bind(page);
+      Object.assign(page, {
+        evaluate: (expression: string) => {
+          if (!/^new Promise[\s\S]*const loaded = [\s\S]*'paint'/.test(expression)) {
+            return evaluate(expression);
+          }
+          did.push('asked');
+          return shows();
+        },
+        keyboard: {
+          press: () => {
+            did.push('pressed');
+            return Promise.resolve();
+          },
+        },
+      });
+      const on = new PageSession({
+        driver,
+        personaSeed: PERSONA_SEED,
+        selftestPages: [],
+        log: silentLog,
+        readLimitMs: 10_000,
+      });
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'press', key: 'j', human: false, ...more },
+          ],
+          capture: {
+            dom: false,
+            raw: false,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+        },
+        {
+          artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-shows-unused')),
+          defaultArtifactPrefix: 'sidecar/test',
+        },
+        (event) => events.push(event),
+      );
+      return events.filter((event) => event.type === 'step').at(-1)?.error;
+    };
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+    const blank = () => sleep(100).then(() => false);
+    shows = () => (did.length < 4 ? blank() : Promise.resolve(true));
+    expect([await press(), did]).toEqual([null, ['asked', 'asked', 'asked', 'asked', 'pressed']]);
+    // Its stylesheet never comes.
+    shows = blank;
+    expect(await press({ timeout_ms: 400 })).toMatch(
+      /^the page showed nothing within \d+ ms, so j was not pressed$/,
+    );
+    expect(did).not.toContain('pressed');
+    // One that answers nothing, and one that cannot be asked, get the key as before.
+    shows = () => new Promise(() => undefined);
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+    shows = () => Promise.reject(new Error('no such world'));
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+  }, 20_000);
+});
+
 describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
   it('has waited for the first paint before it asks', async () => {
     const { driver } = scriptedDriver();
@@ -9302,7 +9421,8 @@ describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
       },
       () => undefined,
     );
-    expect(did.slice(0, 2)).toEqual(['painted', 'asked']);
+    // Looked at for something to see (F555), and for its first paint.
+    expect(did.slice(0, 3)).toEqual(['painted', 'painted', 'asked']);
     expect(did.at(-1)).toBe('pressed');
   });
 });

@@ -1109,6 +1109,29 @@ const FIRST_PAINT_MS = 650;
 /** The longest a step waits for that, whatever the page does. */
 const FIRST_PAINT_WAIT_MS = 2000;
 
+/** The longest one look at a page that shows nothing takes, and how long a page may be busy with it. */
+const SHOWS_LOOK_MS = 1000;
+const SHOWS_BUSY_MS = 2000;
+
+/**
+ * Whether the page shows something, or would if it had something to show
+ * (F555): it painted, it loaded, or it draws its frames. A browser draws none
+ * while a stylesheet the page needs is on its way.
+ */
+export const readShows = (limitMs: number) => `new Promise((resolve) => {
+  let over = false;
+  const end = (shows) => { over = true; resolve(shows); };
+  setTimeout(() => end(false), ${String(limitMs)});
+  requestAnimationFrame(() => end(true));
+  const look = () => {
+    if (over) return;
+    const loaded = performance.getEntriesByType('navigation')[0]?.loadEventStart > 0;
+    if (loaded || performance.getEntriesByType('paint').length > 0) end(true);
+    else setTimeout(look, 25);
+  };
+  look();
+})`;
+
 /**
  * True as soon as the page has painted something, false once Chrome holds it
  * back no more, `null` after {@link FIRST_PAINT_WAIT_MS} without either. Chrome
@@ -5580,6 +5603,31 @@ export class PageSession {
     clearTimeout(timer);
   }
 
+  /**
+   * {@link FlowHost.shows}. A page that is about to be another, or that
+   * answers nothing, is not waited for: the key goes to it as before.
+   */
+  private async pageShows(withinMs: number): Promise<boolean> {
+    const ends = Date.now() + withinMs;
+    while (this.sending === null) {
+      const left = ends - Date.now();
+      if (left <= 0) {
+        return false;
+      }
+      const limit = Math.min(SHOWS_LOOK_MS, left);
+      const read = this.handRead<unknown>(readShows(limit)).catch(
+        // Its next document is looked at as well.
+        (thrown: unknown) => !(thrown instanceof PageMoved),
+      );
+      const said = await Promise.race([read, sleep(limit + SHOWS_BUSY_MS)]);
+      this.mine();
+      if (said !== false) {
+        return true;
+      }
+    }
+    return true;
+  }
+
   /** {@link FlowHost.otherChoice}. A choice that sends the tab to another page was made: that page is not waited for. */
   private async otherChoice(selector: string, value: string): Promise<string | null> {
     const until = performance.now() + CHOICE_LIMIT_MS;
@@ -7806,6 +7854,7 @@ export class PageSession {
       watchInput: (action) =>
         this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
       heeded: () => this.firstPaint(),
+      shows: (withinMs) => this.pageShows(withinMs),
       tabLeft: async () => {
         await sleep(TAB_LOOK_AFTER_MS);
         return leftByTab(

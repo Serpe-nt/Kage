@@ -1470,6 +1470,14 @@ addEventListener('mousedown', (event) => {
     );
   },
   '/named-tab': (_req, res) => html(res, NAMED_TAB_PAGE),
+  // A page that moves on by itself to one whose stylesheet comes after `ms`: that one is blank until then (F555).
+  '/late-sheet': (_req, res, url) =>
+    html(res, page('Before', `<p>Before</p><script>setTimeout(() => location.assign('/late-sheet/page?ms=${Number(url.searchParams.get('ms') ?? '4000')}'), 1000);</script>`)),
+  '/late-sheet/page': (_req, res, url) =>
+    html(res, page('Late sheet', '<p id="late">Late</p>', `<script>addEventListener('keydown', (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'opener', type: 'keydown', key: event.key, nth: 1 })));</script><link rel="stylesheet" href="/late-sheet/css?ms=${Number(url.searchParams.get('ms') ?? '4000')}">`)),
+  '/late-sheet/css': (_req, res, url) => {
+    setTimeout(() => send(res, 200, 'text/css', 'p { color: #333 }', { 'cache-control': 'no-store' }), Number(url.searchParams.get('ms') ?? '4000'));
+  },
   // A form with links into new tabs between its fields, the last of them to a page that answers late (F533).
   '/late-tab': (_req, res) =>
     html(

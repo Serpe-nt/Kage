@@ -7179,6 +7179,50 @@ export function defineParitySuite(subject: ParitySubject): void {
     const once: unknown = subject.name === 'chromium' ? expect.any(Number) : 1;
     const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: once };
 
+    it('presses a key once the page shows something, or says that it does not (F555)', async () => {
+      for (const [ms, human, more, error, keys] of [
+        [4000, true, {}, null, ['j']],
+        [4000, false, {}, null, ['j']],
+        // Never, for this step.
+        [9000, true, { timeout_ms: 2500 }, 'the page showed nothing within', []],
+      ] as const) {
+        await withContext(`late-sheet-${String(ms)}-${String(human)}`, async (context) => {
+          await site.reset();
+          const events: FlowEvent[] = [];
+          await context.flow(
+            {
+              capture: NO_CAPTURE,
+              timeout_ms: 60_000,
+              behavior: { seed: SEEDS.first },
+              actions: [
+                { action: 'goto', url: named(`/late-sheet?ms=${String(ms)}`) },
+                { action: 'wait_for', selector: '#late' },
+                { action: 'press', key: 'j', human, ...more },
+                rest(500),
+              ],
+            },
+            env,
+            (event) => events.push(event),
+          );
+          await nap(300);
+          const steps = events.filter((event) => event.type === 'step');
+          measured('a key for a page that shows nothing yet', {
+            ms,
+            human,
+            steps: steps.map((step) => [step.action, step.error, step.duration_ms]),
+          });
+          const pressed = steps.find((step) => step.action === 'press');
+          expect([ms, human, pressed === undefined ? 'none' : pressed.error]).toEqual([
+            ms,
+            human,
+            error === null ? null : expect.stringContaining(error),
+          ]);
+          const heard = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          expect([ms, human, heard.map((report) => report['key'])]).toEqual([ms, human, keys]);
+        });
+      }
+    });
+
     it('names a window that closes itself, in the step that opened it (F553)', async () => {
       for (const [how, to] of [
         ['sized', '/closes?ms=0'],

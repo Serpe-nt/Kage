@@ -905,7 +905,9 @@ A flow is a script of steps in one browser, by one persona:
   elements the selector matches is the hidden one); `#go lies out of sight to
   the left` (or right) wants the page's own arrow or menu button (F526, F527);
   `#go is disabled` wants what the page asks for first, a field or a box
-  that is not filled in (F545); `#go takes no text` is of a `type` into
+  that is not filled in (F545); `the page showed nothing within … ms` is of
+  a `press` on a page that is still blank, as one whose stylesheet has not
+  come: give the step a longer `timeout_ms` (F555); `#go takes no text` is of a `type` into
   something that is no field, or one that is only to be read (F529). A date or
   a time is typed in the order of the persona's country, without the signs
   between (`24122026` in Germany, `12242026` in the United States; `0915`, or
