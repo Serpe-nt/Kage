@@ -2112,9 +2112,9 @@ fn targets_of(url: &Url, output: &AttemptOutput) -> Vec<(String, u16)> {
 /// (`blame_the_refusal`) when it noted that the proxy refused a tunnel of
 /// `caller` to one of them; else, when its time was up while the proxy had
 /// said nothing, what `time_ran_out` says; else the site's
-/// (`blame_the_site`) when the
-/// client named a failed proxy although a tunnel of it to one of them was
-/// open, or the proxy answered one with a `5xx` (guard-03).
+/// (`blame_the_site`) when the client named a failed proxy although a tunnel
+/// of it to one of them was open, or the proxy answered one with a `5xx`
+/// (guard-03).
 fn whose_failure(
     meter: Option<&Meter>,
     output: AttemptOutput,

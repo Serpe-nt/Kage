@@ -2035,6 +2035,23 @@ impl Forwarder {
         connected
     }
 
+    /// [`Self::connect_upstream`] for `by`, which waits for the proxy's first
+    /// word on a connection to `host`:`port` from here on (F569).
+    async fn reach_proxy<'a>(
+        &'a self,
+        by: &mut Asker<'a>,
+        (host, port): (&str, u16),
+        upstream: &ProxyEndpoint,
+    ) -> Result<TcpStream, String> {
+        let waits = self.meter.waits_for_proxy(by.caller, host, port);
+        let connected = self.connect_upstream(upstream).await;
+        if connected.is_ok() {
+            waits.taken();
+        }
+        by.waits = Some(waits);
+        connected
+    }
+
     async fn try_upstream(&self, upstream: &ProxyEndpoint) -> Result<TcpStream, String> {
         let addresses: Vec<SocketAddr> = if let Ok(address) = upstream.host.parse::<IpAddr>() {
             vec![SocketAddr::new(address, upstream.port)]
@@ -2178,8 +2195,8 @@ impl Forwarder {
         if self.is_closing() {
             return refuse(client, tunnel, Refused::Closing).await;
         }
-        by.waits = Some(self.meter.waits_for_proxy(caller, &host, port));
-        let mut server = match self.connect_upstream(&upstream).await {
+        let reached = self.reach_proxy(&mut by, (&host, port), &upstream);
+        let mut server = match reached.await {
             // The forwarder stopped while the proxy was connected to:
             // nothing is written to it.
             Ok(_) if self.is_closing() => return refuse(client, tunnel, Refused::Closing).await,
@@ -2189,9 +2206,6 @@ impl Forwarder {
                 return refuse(client, tunnel, Refused::Upstream(reason)).await;
             }
         };
-        if let Some(waits) = &by.waits {
-            waits.taken();
-        }
         let _ = server.set_nodelay(true);
         tracing::trace!(?caller, %host, port, tunnel = head.is_connect(), "relaying");
 
