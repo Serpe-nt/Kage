@@ -477,7 +477,8 @@ docker compose --file deploy/compose.yaml run --rm --no-deps kage job end-flows
 
 It ends every open flow that can click, type, press or select with the reason
 `backup_restored`, tells its webhook and prints how many there were and which.
-Send again those you want. With `--dry-run` it only says which. Flows that only
+Send again those you want. If it fails on the way, it names those it ended
+until then: run it again for the rest. With `--dry-run` it only says which. Flows that only
 read, batches and crawls go on. It refuses while a server runs on the database.
 
 A release before 3.0.0 does not have the command. There, cancel such a flow

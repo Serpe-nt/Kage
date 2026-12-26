@@ -4614,7 +4614,10 @@ every open flow with a step that acts (§10.5) with the reason
 `backup_restored`, tells its webhook and prints which they were. A flow whose
 result is stored, one that only reads, and every other job stay as they are.
 It holds the database's server lock (§16.6), so it refuses while a server
-runs, and writes the audit event `jobs.end_flows` (ADR 0026).
+runs, and writes the audit event `jobs.end_flows` (ADR 0026). Where the
+store fails on the way, it fails after it has named the flows it ended, in
+what it prints and in the event, whose outcome is `failure` then; the next
+run ends the rest, the flow it was cut at among them (F592).
 
 Keys are made, listed, disabled and rotated through the admin endpoints or
 `kage key create|list|revoke|rotate`, which works on the store and needs no

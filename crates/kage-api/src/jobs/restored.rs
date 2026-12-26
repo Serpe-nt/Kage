@@ -24,7 +24,9 @@ pub const BACKUP_RESTORED: &str = "backup_restored";
 const HOLD: Duration = Duration::from_secs(60);
 
 /// Whether what is left of a job is a flow that can act and has not come to
-/// its end: one whose result is stored is over, and is not run again.
+/// its end: one whose result is stored is over, and is not run again. One
+/// whose end by this command was cut has its reason already, and is ended for
+/// good (F592).
 async fn may_act_again(store: &Store, job: &Job) -> Result<bool, StoreError> {
     let Ok(JobRequest::Flow(flow)) = stored_request(&job.spec) else {
         return Ok(false);
@@ -32,30 +34,48 @@ async fn may_act_again(store: &Store, job: &Job) -> Result<bool, StoreError> {
     if !flow.acts() {
         return Ok(false);
     }
+    if job.error.as_deref() == Some(BACKUP_RESTORED) {
+        return Ok(true);
+    }
     let open = store.job_items().open(job.id).await?;
     let Some(request) = open.iter().find_map(|item| item.request_id) else {
         return Ok(!open.is_empty());
     };
-    Ok(store.results().get_by_request(request).await?.is_none())
+    let result = store.results().get_by_request(request).await?;
+    Ok(result.is_none_or(|result| is_ours(&result)))
+}
+
+/// Whether a request was ended by this command.
+fn is_ours(result: &FetchRecord) -> bool {
+    result.reason.as_deref() == Some(BACKUP_RESTORED)
 }
 
 /// Ends every open flow whose script can act with [`BACKUP_RESTORED`], and
 /// tells its webhook; with `dry_run` nothing is written. Flows that only
-/// read, and every other job, are left as they are. Returns the flows. To be
-/// run while no server works on the store: it takes each job from whoever
-/// the backup says holds it.
+/// read, and every other job, are left as they are. To be run while no server
+/// works on the store: it takes each job from whoever the backup says holds
+/// it.
 ///
-/// # Errors
-///
-/// Fails when the store fails. What was ended until then stays so, and
-/// another run ends the rest.
+/// Returns the flows, and what the store failed with, if it did: those it
+/// returns are ended all the same, and another run ends the rest (F592).
 pub async fn end_flows_that_act(
     store: &Store,
     now: Timestamp,
     dry_run: bool,
-) -> Result<Vec<Job>, StoreError> {
-    let now = crate::stored(now);
+) -> (Vec<Job>, Result<(), StoreError>) {
     let mut ended = Vec::new();
+    let done = end_each(store, crate::stored(now), dry_run, &mut ended).await;
+    (ended, done)
+}
+
+/// Does what [`end_flows_that_act`] says, and puts each flow in `ended` once
+/// it is.
+async fn end_each(
+    store: &Store,
+    now: Timestamp,
+    dry_run: bool,
+    ended: &mut Vec<Job>,
+) -> Result<(), StoreError> {
     for job in store.jobs().open_flows().await? {
         if !may_act_again(store, &job).await? {
             continue;
@@ -65,12 +85,12 @@ pub async fn end_flows_that_act(
         }
         ended.push(job);
     }
-    Ok(ended)
+    Ok(())
 }
 
 /// Ends one flow: its request, its items, the job. Where this is cut on the
-/// way, the next run ends the flow, or the server does by its request's
-/// result.
+/// way, the next run ends the flow with the same reason; so does the server
+/// once the items are written, and by its request's result before that.
 async fn end(store: &Store, job: &Job, now: Timestamp) -> Result<(), StoreError> {
     let lease = Lease::new(job.id, Uuid::now_v7());
     store.jobs().take(lease, now, now + HOLD).await?;
@@ -79,7 +99,9 @@ async fn end(store: &Store, job: &Job, now: Timestamp) -> Result<(), StoreError>
     if let Some(id) = request {
         if store.requests().get(id).await?.is_some() {
             let results = store.results();
-            results.insert_under(&record(id, now), lease).await?;
+            if results.get_by_request(id).await?.is_none() {
+                results.insert_under(&record(id, now), lease).await?;
+            }
         } else {
             // Its id was written down, and the request never was.
             request = None;
@@ -95,8 +117,11 @@ async fn end(store: &Store, job: &Job, now: Timestamp) -> Result<(), StoreError>
         // As of any flow: the last item is the flow's own request.
         item.request_id = request.filter(|_| index == last);
     }
-    let job = store.job_items().finish_all(lease, &items, None).await?;
-    let (state, error) = (job.final_state(), Some(BACKUP_RESTORED));
+    let error = Some(BACKUP_RESTORED);
+    // The reason goes with the items: once none is open, it is all that tells
+    // this flow from one that came to its end.
+    let job = store.job_items().finish_all(lease, &items, error).await?;
+    let state = job.final_state();
     store
         .jobs()
         .finish_and_tell(lease, state, error, now, |ended| {

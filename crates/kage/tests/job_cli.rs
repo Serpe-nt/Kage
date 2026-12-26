@@ -287,6 +287,95 @@ async fn the_flows_of_a_restored_backup_that_can_act_are_ended_and_no_others() {
     pool.close().await;
 }
 
+/// F592: the store fails at the second of two flows, once between its items and
+/// the job, once between its request's result and its items. The first is
+/// named all the same, and the next run ends the second for the same reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn flows_that_were_ended_before_the_store_failed_are_named() {
+    let container = Postgres::default()
+        .with_tag("17.11-trixie")
+        .start()
+        .await
+        .expect("cannot start the Postgres test container; is Docker running?");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let host = container.get_host().await.unwrap();
+    let database_url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let dir = TempDir::new().unwrap();
+    let artifacts = dir.path().join("artifacts");
+    let policies = shipped_policies();
+    let env = [
+        ("KAGE__DATABASE__URL", database_url.as_str()),
+        ("KAGE__SIDECAR__TOKEN", TOKEN),
+        ("KAGE__SECRETS__MASTER_KEY", MASTER),
+        ("KAGE__POLICIES__DIR", policies.to_str().unwrap()),
+        ("KAGE__ARTIFACTS__DIR", artifacts.to_str().unwrap()),
+        ("RUST_LOG", "info"),
+    ];
+    ok(kage(&env).arg("migrate"));
+    let pool = PgPoolOptions::new().connect(&database_url).await.unwrap();
+    let store = Store::from_pool(pool.clone());
+    let owner = key("project-a");
+    store.api_keys().insert(&owner).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (table, job) in [("jobs", "id"), ("job_items", "job_id")] {
+        let click = json!({ "action": "click", "selector": "#order" });
+        // Taken in the order they were made.
+        let (first, _) = flow(&store, &owner, click.clone()).await;
+        let (second, _) = flow(&store, &owner, click).await;
+        let refusal = format!(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON {table} FOR EACH ROW
+             WHEN (NEW.{job} = '{}' AND NEW.finished_at IS NOT NULL) EXECUTE FUNCTION refuse()",
+            second.id
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(refusal))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let cut = run(kage(&env).args(["job", "end-flows"]));
+        assert!(!cut.status.success(), "{table}");
+        let said = text(&cut.stdout);
+        let named = format!("ended 1 open flow that can act\n{}", first.id);
+        assert_eq!(said.trim(), named, "{table}");
+        assert!(text(&cut.stderr).contains("another run ends the rest"));
+        let left = store.jobs().get(second.id).await.unwrap().unwrap();
+        assert_eq!(left.finished_at, None, "{table}");
+
+        let allowed = format!("DROP TRIGGER refuse ON {table}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(allowed))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let again = ok(kage(&env).args(["job", "end-flows"]));
+        let named = format!("ended 1 open flow that can act\n{}", second.id);
+        assert_eq!(again.trim(), named, "{table}");
+        for flow in [&first, &second] {
+            let job = store.jobs().get(flow.id).await.unwrap().unwrap();
+            assert_eq!(job.state, JobState::Failed, "{table}");
+            assert_eq!(job.error.as_deref(), Some("backup_restored"), "{table}");
+            assert_eq!((job.items_failed, job.items_pending()), (2, 0), "{table}");
+        }
+        let audited: Vec<(String, Value)> = sqlx::query_as(
+            "SELECT outcome, details FROM audit_events WHERE action = 'jobs.end_flows'
+             ORDER BY at DESC, id DESC LIMIT 2",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let events = [("success", second.id), ("failure", first.id)]
+            .map(|(outcome, flow)| (outcome.to_owned(), json!({ "jobs": [flow] })));
+        assert_eq!(audited, events, "{table}");
+    }
+    pool.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_jobs_of_every_key_or_of_one_are_listed_page_by_page() {
     let container = Postgres::default()
