@@ -2651,7 +2651,9 @@ export interface components {
             /**
              * @description What stands in the way: `domain_paused`, `bandwidth_exhausted`,
              *     `egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor
-             *     is on a break or asleep, or no persona is ready), `server_errors`
+             *     is on a break or asleep, or no persona is ready),
+             *     `plain_exit_unavailable` (level 0 under the pool: the site's plain
+             *     exit cannot carry traffic now), `server_errors`
              *     (the site paused itself with its own 5xx and timeouts in a row, at
              *     any level; nothing of Kage's is wrong),
              *     `request_under_way` (a page's request was being run by a worker
