@@ -8326,7 +8326,7 @@
               "boolean",
               "null"
             ],
-            "description": "Until no request of the page ran for half a second, counted from the\nstart of the step: it never takes less. A request runs until it\nfailed or its answer came to its end. One the site leaves unanswered\n(a long poll), or answers without an end (a stream), runs all the\ntime, and the step fails when its time is up: wait for a `selector`\nthere. Not counted are WebSockets, event streams, video and sound,\nand beacons. In Chrome an answer with `Cache-Control: no-store` to a\n`fetch` counts for at most five seconds after it began, as Chrome does\nnot say whether the page reads it: where such an answer takes longer,\nwait for a `selector` too."
+            "description": "Until no request of the page ran for half a second, counted from the\nstart of the step: it never takes less. A request runs until it\nfailed or its answer came to its end. One the site leaves unanswered\n(a long poll), or answers without an end (a stream), runs all the\ntime, and the step fails when its time is up: wait for a `selector`\nthere. Not counted are web sockets, event streams, video and sound,\nand beacons. In Chrome an answer with `Cache-Control: no-store` to a\n`fetch` counts for at most five seconds after it began, as Chrome does\nnot say whether the page reads it: where such an answer takes longer,\nwait for a `selector` too."
           },
           "selector": {
             "type": [

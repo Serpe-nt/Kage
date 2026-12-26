@@ -296,7 +296,7 @@ pub(crate) struct WaitForStep {
     /// failed or its answer came to its end. One the site leaves unanswered
     /// (a long poll), or answers without an end (a stream), runs all the
     /// time, and the step fails when its time is up: wait for a `selector`
-    /// there. Not counted are WebSockets, event streams, video and sound,
+    /// there. Not counted are web sockets, event streams, video and sound,
     /// and beacons. In Chrome an answer with `Cache-Control: no-store` to a
     /// `fetch` counts for at most five seconds after it began, as Chrome does
     /// not say whether the page reads it: where such an answer takes longer,
