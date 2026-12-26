@@ -1,0 +1,105 @@
+name: measure
+
+# Compiles and tests claude/fix-hanging-proxy before its pull request, never
+# merged. The jobs run beside each other.
+
+on:
+  push:
+    branches: [claude/measure-hanging-proxy]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-hanging-proxy
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just lint-rust
+        if: ${{ !cancelled() }}
+
+  config:
+    name: the configuration, with and without the fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - run: cargo test --package kage-core --all-features --locked --no-fail-fast
+      - name: The new test fails without the check, and with the old default
+        if: ${{ !cancelled() }}
+        run: |
+          result=0
+          # without <name> <file> <sed script> <test>
+          without() {
+            sed -i -E "$3" "$2"
+            if git diff --quiet; then echo "$1: nothing was taken out"; result=1; return; fi
+            git diff
+            if ! cargo test --package kage-core --all-features --locked --no-run > out.log 2>&1; then
+              echo "$1: does not compile"; tail -40 out.log; result=1
+            else
+              cargo test --package kage-core --all-features --locked --no-fail-fast -- "$4" > out.log 2>&1 || true
+              if grep -qE "^test (.*::)?$4 \.\.\. FAILED" out.log; then echo "$1: $4 fails, as it should"
+              else echo "$1: $4 did not fail"; tail -40 out.log; result=1; fi
+            fi
+            git checkout -- "$2"
+          }
+          without check crates/kage-core/src/config.rs 's/if client\.get\(\) > forwarder\.get\(\)/if !client.get().is_zero()/' \
+            a_client_that_gives_up_before_the_forwarder_is_refused
+          without default crates/kage-core/src/config/http.rs '/fn default_http_connect_timeout/,/^}/s/from_secs\(25\)/from_secs(15)/' \
+            the_defaults_are_the_specs
+          exit "$result"
+
+  forwarder:
+    name: a silent proxy for real, with and without the fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast --test silent_proxy --test forwarder --test paths
+      - run: cargo test --package kage --all-features --locked --no-fail-fast --test cli
+        if: ${{ !cancelled() }}
+      - name: The site is blamed again without the fix
+        if: ${{ !cancelled() }}
+        run: |
+          sed -i -E '/fn default_http_connect_timeout/,/^}/s/from_secs\(25\)/from_secs(15)/' crates/kage-core/src/config/http.rs
+          sed -i -E 's/if client\.get\(\) > forwarder\.get\(\)/if !client.get().is_zero()/' crates/kage-core/src/config.rs
+          git diff
+          cargo test --package kage-scheduler --all-features --locked --no-run --test silent_proxy
+          if cargo test --package kage-scheduler --all-features --locked --test silent_proxy > out.log 2>&1; then
+            echo "the test did not fail"; exit 1
+          fi
+          cat out.log
+          # The pool heard of neither.
+          grep -qF 'the pool was told: [None, None]' out.log
+          # Both levels said so, on the line of what the test got.
+          grep -E '^ *left: ' out.log | grep -qE 'Some\("timeout"\).*Some\("timeout"\)'
