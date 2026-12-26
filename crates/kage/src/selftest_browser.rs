@@ -41,6 +41,7 @@ use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::persona::{FirefoxGenerator, locale, screen};
 use kage_core::seed::Seed;
 use kage_persona::Via;
+use kage_persona::selftest::{Verdict, browser_verdict};
 use kage_scheduler::forwarder::RouteRefusal;
 use kage_scheduler::{Routes, Upstream};
 use serde_json::json;
@@ -48,36 +49,12 @@ use serde_json::json;
 use crate::persona_cmd::OwnForwarder;
 use crate::proxy_cmd::{Session, table};
 
-/// What a run of the self-test came to (F105).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunVerdict {
-    /// Every page that was read passed its checks.
-    Passed,
-    /// A page that was read failed a check.
-    Failed,
-    /// No page could be read: nothing was tested, whatever the score says.
-    Inconclusive,
-}
-
-impl RunVerdict {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Passed => "passed",
-            Self::Failed => "failed",
-            Self::Inconclusive => "inconclusive",
-        }
-    }
-}
-
-/// What a report comes to: a run that read none of its pages tested
-/// nothing, and passes nothing (F105), whatever the sidecar says of it (F77).
-fn verdict_of(report: &SelftestResponse) -> RunVerdict {
-    if !report.judged_anything() {
-        RunVerdict::Inconclusive
-    } else if report.passed {
-        RunVerdict::Passed
+/// What was not tested by a run that is no verdict: its table's last line.
+pub(crate) fn inconclusive_line(report: &SelftestResponse) -> &'static str {
+    if report.judged_anything() {
+        "INCONCLUSIVE: a page could not be read, so the test is incomplete; see the pages above"
     } else {
-        RunVerdict::Failed
+        "INCONCLUSIVE: no page could be read, so nothing was tested; see the pages above"
     }
 }
 
@@ -480,8 +457,8 @@ async fn browser_in(
             return Err(error).context("the self-test could not be run");
         }
     };
-    let verdict = verdict_of(&report);
-    let passed = verdict == RunVerdict::Passed;
+    let verdict = browser_verdict(&report);
+    let passed = verdict == Verdict::Passed;
     session
         .audit(
             "selftest.browser",
@@ -497,9 +474,13 @@ async fn browser_in(
 
     write_report(out, options, &seed, &summary, &report).context("cannot write the result")?;
     match verdict {
-        RunVerdict::Passed => Ok(()),
-        RunVerdict::Failed => bail!("the browser self-test failed"),
-        RunVerdict::Inconclusive => bail!(
+        Verdict::Passed => Ok(()),
+        Verdict::Failed => bail!("the browser self-test failed"),
+        Verdict::Inconclusive if report.judged_anything() => bail!(
+            "the browser self-test could not read all of its pages, so it is incomplete: see \
+             the pages above for why each could not be read"
+        ),
+        Verdict::Inconclusive => bail!(
             "the browser self-test read none of its pages, so nothing was tested: see the \
              pages above for why each could not be read"
         ),
@@ -537,13 +518,13 @@ fn write_report(
     summary: &PersonaSummary,
     report: &SelftestResponse,
 ) -> anyhow::Result<()> {
-    let verdict = verdict_of(report);
+    let verdict = browser_verdict(report);
     if options.json {
         let mut document = report_document(report);
         if let Some(object) = document.as_object_mut() {
-            // What the run came to; a run that read no page passed nothing.
+            // What the run came to; one with a page unread passed nothing.
             object.insert("verdict".to_owned(), json!(verdict.as_str()));
-            object.insert("passed".to_owned(), json!(verdict == RunVerdict::Passed));
+            object.insert("passed".to_owned(), json!(verdict == Verdict::Passed));
             object.insert("proxy".to_owned(), json!(options.proxy));
             object.insert("engine".to_owned(), json!(options.engine.as_str()));
             object.insert("seed".to_owned(), json!(seed));
@@ -599,10 +580,9 @@ fn write_report(
         out,
         "{}",
         match verdict {
-            RunVerdict::Passed => "passed: no automation flag, the identity is coherent",
-            RunVerdict::Failed => "FAILED: see the findings above",
-            RunVerdict::Inconclusive =>
-                "INCONCLUSIVE: no page could be read, so nothing was tested; see the pages above",
+            Verdict::Passed => "passed: no automation flag, the identity is coherent",
+            Verdict::Failed => "FAILED: see the findings above",
+            Verdict::Inconclusive => inconclusive_line(report),
         }
     )?;
     Ok(())
@@ -629,8 +609,8 @@ mod tests {
     use kage_scheduler::{Routes, Upstream};
 
     use super::{
-        BrowserSelftestOptions, RunVerdict, StandInRoute, claim_of, echo_expectation, generator_of,
-        page_notes, pages_of, profile_dir_of, seed_of, stand_in_os, verdict_of, write_report,
+        BrowserSelftestOptions, StandInRoute, Verdict, browser_verdict, claim_of, echo_expectation,
+        generator_of, page_notes, pages_of, profile_dir_of, seed_of, stand_in_os, write_report,
     };
 
     fn config() -> Config {
@@ -1001,7 +981,7 @@ mod tests {
         report.passed = true;
         report.complete = false;
         report.score = 100.0;
-        assert_eq!(verdict_of(&report), RunVerdict::Inconclusive);
+        assert_eq!(browser_verdict(&report), Verdict::Inconclusive);
 
         let mut table = Vec::new();
         write_report(&mut table, &options(false), "seed", &summary, &report).expect("a table");
@@ -1025,19 +1005,48 @@ mod tests {
         assert_eq!(document["complete"], false);
         assert_eq!(document["score"], serde_json::Value::Null);
 
-        // One page that was read decides: its checks pass or fail the run.
-        report.pages[0].status = SelftestPageStatus::Ok;
-        report.findings[0].status = FindingStatus::Pass;
-        assert_eq!(verdict_of(&report), RunVerdict::Passed);
-        report.passed = false;
-        assert_eq!(verdict_of(&report), RunVerdict::Failed);
-        // A sidecar that lists no pages: a judged finding is a page read.
+        // A sidecar that lists no pages: nothing was judged all the same.
         report.pages.clear();
-        assert_eq!(verdict_of(&report), RunVerdict::Failed);
-        for finding in &mut report.findings {
-            finding.status = FindingStatus::Unknown;
-        }
-        assert_eq!(verdict_of(&report), RunVerdict::Inconclusive);
+        assert_eq!(browser_verdict(&report), Verdict::Inconclusive);
+    }
+
+    #[test]
+    fn a_run_with_a_page_unread_is_no_pass() {
+        // F676: one page of two arrived and its checks held. The sidecar
+        // calls that passed, and so did the command, with exit code 0.
+        let (summary, mut report) = examples();
+        report.passed = true;
+        report.complete = false;
+        report.findings[0].status = FindingStatus::Pass;
+        assert_eq!(browser_verdict(&report), Verdict::Inconclusive);
+        let mut table = Vec::new();
+        write_report(&mut table, &options(false), "seed", &summary, &report).expect("a table");
+        let table = String::from_utf8(table).expect("text");
+        assert!(
+            table.ends_with(
+                "INCONCLUSIVE: a page could not be read, so the test is incomplete; see the \
+                 pages above\n"
+            ),
+            "{table}"
+        );
+        let mut json = Vec::new();
+        write_report(&mut json, &options(true), "seed", &summary, &report).expect("json");
+        let document: serde_json::Value = serde_json::from_slice(&json).expect("json");
+        assert_eq!(document["passed"], false);
+        assert_eq!(document["verdict"], "inconclusive");
+
+        // What failed hard on the page that was read is a failure.
+        report.findings[0].status = FindingStatus::Fail;
+        report.findings[0].hard = true;
+        report.passed = false;
+        assert_eq!(browser_verdict(&report), Verdict::Failed);
+
+        // Every page read: the sidecar's word holds.
+        report.complete = true;
+        assert_eq!(browser_verdict(&report), Verdict::Failed);
+        report.findings[0].status = FindingStatus::Pass;
+        report.passed = true;
+        assert_eq!(browser_verdict(&report), Verdict::Passed);
     }
 
     #[tokio::test]
@@ -1102,7 +1111,10 @@ mod tests {
         assert_eq!(document["engine"], "chromium");
         assert_eq!(document["seed"], "seed");
         assert_eq!(document["persona"]["browser_major"], 155);
-        assert_eq!(document["passed"], report.passed);
+        // One page of the example was not read: no pass, whatever the
+        // sidecar says (F676).
+        assert!(report.passed);
+        assert_eq!(document["passed"], false);
         assert_eq!(
             document["findings"].as_array().map(Vec::len),
             Some(report.findings.len())

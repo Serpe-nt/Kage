@@ -975,7 +975,9 @@ and a host row are refused. Each run that retires is an audit event (`proxy.reti
 A run of `kage selftest browser` that read none of its pages tested
 nothing: it says so (`verdict: inconclusive`, `passed: false` in its JSON
 document, a line in its table) and exits non-zero, whatever the score of
-no check at all is (F105). Every road of the self-tests does the same
+no check at all is (F105). One that could not read all of them is
+`inconclusive` too, as a persona's is, unless what it read failed hard
+(F676). Every road of the self-tests does the same
 (F185): `kage selftest browser --persona`, `kage selftest http --persona`
 and `kage persona selftest` exit with the status `passed` in their JSON
 document says, which is true only when every part they ran passed; a part
