@@ -162,7 +162,11 @@ export type XhrCapture = z.infer<typeof XhrCaptureSchema>;
 export const CaptureOptionsSchema = z
   .strictObject({
     dom: z.boolean().describe('The document as HTML after the wait settled.'),
-    raw: z.boolean().describe('The body of the main response as the server sent it, decoded.'),
+    raw: z
+      .boolean()
+      .describe(
+        'The body of the main response as the server sent it, its `Content-Encoding` undone.',
+      ),
     xhr: XhrCaptureSchema.nullable().describe('XHR and fetch() responses to keep; null for none.'),
     console: z
       .boolean()
@@ -803,7 +807,7 @@ export const PageResultSchema = z
       ),
     dom_truncated: z.boolean().describe('Whether `dom_html` was cut at `max_body_bytes`.'),
     raw_body: CapturedBodySchema.nullable().describe(
-      'The body of the main response; null when not requested or not available (`missing` says why). Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give.',
+      'The body of the main response; null when not requested or not available (`missing` says why). The bytes are those the site sent, a byte order mark included; where the browser has only text it already read, they are that text in UTF-8, with a byte order mark in front unless it is plain ASCII. Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give.',
     ),
     xhr: z
       .array(XhrResponseSchema)
