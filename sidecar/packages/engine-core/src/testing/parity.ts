@@ -6091,6 +6091,16 @@ export function defineParitySuite(subject: ParitySubject): void {
         const did = await fill('keepsall', [type('new')]);
         expect(did.errors).toEqual([
           'the page does not let the text that is in #f already be selected',
+      it('asks what has the keys as the button goes down, not before the page gave them away', async () => {
+        for (let nth = 0; nth < 3; nth += 1) {
+          const did = await fill('keepslate', [type('hello', 4000)]);
+          expect([did.errors, did.has]).toEqual([
+            ['#f takes no text: <input#own> has the keys'],
+            '|',
+          ]);
+        }
+      }, 120_000);
+
         ]);
         expect(did.has).toBe('old text|');
       }, 120_000);
