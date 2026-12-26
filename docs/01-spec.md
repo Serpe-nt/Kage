@@ -1492,9 +1492,12 @@ one job's, begun once and ended once (QA round three's flows-03).
   QA round three's level0-05). One more ends the attempt `provider_error`, reason
   `too_many_redirects`, not retried, at every level: a browser's chain
   that the check after the navigation finds too long ends the same way,
-  nothing of it kept (F181). 301, 302 and 303 turn a `POST` into a `GET`
-  without its body and the headers that describe one (`Content-Type`,
-  `Content-Encoding`, `Content-Language`, `Content-Location`); any other
+  nothing of it kept (F181). A flow's page is counted as a fetch's is, from
+  the first address that redirected, and an address no redirect led to (a
+  script moved the page) is judged but not counted (F570).
+  301, 302 and 303 turn a `POST` into a `GET` without its body and the
+  headers that describe one (`Content-Type`, `Content-Encoding`,
+  `Content-Language`, `Content-Location`); any other
   request, and every one at 307 and 308, goes on as it was, at level 0 as
   at level 1 (F358). Host names are resolved
   by the proxy; under `security.resolve_on_host` (§19) Kage also resolves
