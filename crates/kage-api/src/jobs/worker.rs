@@ -384,6 +384,17 @@ enum Next {
     Asks,
 }
 
+impl Next {
+    /// For a page that failed while its job ends: a job that is over asks no
+    /// site any more (F662).
+    const fn after(ending: Ending) -> Self {
+        match ending {
+            Ending::Cancelled | Ending::Expired => Self::Ends,
+            Ending::Shutdown | Ending::Lost => Self::Asks,
+        }
+    }
+}
+
 /// How one unit of a job ended.
 #[derive(Debug)]
 enum ItemEnd {
@@ -2668,7 +2679,7 @@ impl Runner {
                     ) => self.finish_stored(item, outcome, reason.as_deref()).await?,
                     (_, ItemEnd::Failed { error, outcome }) => {
                         let end = (JobItemState::Failed, outcome);
-                        self.give_up(item, end, error, Next::Asks).await?;
+                        self.give_up(item, end, error, Next::after(ending)).await?;
                     }
                     (Ending::Shutdown, ItemEnd::Deferred { until, reason, .. }) => {
                         // Told no time, it goes again at once: it waits for

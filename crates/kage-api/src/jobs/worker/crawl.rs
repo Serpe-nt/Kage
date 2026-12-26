@@ -1904,13 +1904,14 @@ impl Crawl {
         Ok(attempts)
     }
 
-    /// Takes a page that came back while the crawl goes on.
+    /// Takes a page that came back. `next` is what the job's next claim does
+    /// with the request of one that failed, where that cannot be ended now.
     async fn page_back(
         &mut self,
         runner: &Runner,
         entry: EntryId,
         flight: &Flight,
-        ended: Ended,
+        (ended, next): (Ended, Next),
     ) -> Result<(), WorkError> {
         let Ended {
             mut item,
@@ -1929,7 +1930,7 @@ impl Crawl {
             ItemEnd::Failed { error, outcome } => {
                 // Its request, when it has one, ends with it, as in a batch
                 // (F109, F394).
-                let read = runner.work.abandon(&item, &error, Next::Asks).await?;
+                let read = runner.work.abandon(&item, &error, next).await?;
                 read.unwrap_or(ItemEnd::Failed { error, outcome })
             }
             end => end,
@@ -2064,7 +2065,8 @@ impl Crawl {
                             matches!(ended.end, ItemEnd::Deferred { .. } | ItemEnd::Stopped);
                         if !waits {
                             // A page that was under way is finished and kept.
-                            self.page_back(runner, entry, &flight, *ended).await?;
+                            let ended = (*ended, Next::after(ending));
+                            self.page_back(runner, entry, &flight, ended).await?;
                         } else if over {
                             // It was never asked for.
                             let said = if ending == Ending::Expired {
@@ -2249,7 +2251,7 @@ impl Crawl {
         (ended, read): (Ended, Option<ItemEnd>),
     ) -> Result<(), WorkError> {
         if let Some(end) = read {
-            let ended = Ended { end, ..ended };
+            let ended = (Ended { end, ..ended }, Next::Ends);
             return self.page_back(runner, entry, flight, ended).await;
         }
         self.kept.flights.remove(&position(entry));
@@ -2436,7 +2438,8 @@ impl Runner {
                 Some(joined) = set.join_next(), if !set.is_empty() => {
                     let written = match joined {
                         Ok(Back::Page { entry, flight, ended }) => {
-                            crawl.page_back(self, entry, &flight, *ended).await
+                            let ended = (*ended, Next::Asks);
+                            crawl.page_back(self, entry, &flight, ended).await
                         }
                         Ok(Back::Sitemap { site, url, end }) => {
                             crawl.sitemap_back(self, site, &url, *end).await

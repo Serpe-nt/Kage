@@ -5262,6 +5262,97 @@ async fn a_page_under_way_is_kept_when_another_items_request_cannot_be_ended() {
     api.shut_down().await;
 }
 
+/// F662: a job is cancelled while it reads a page, the page fails inside
+/// Kage, and its request cannot be ended now. No claim asks for a page of a
+/// job that is over, so nothing speaks against giving the job back: its next
+/// claim ends the request, which nobody would end otherwise.
+#[tokio::test]
+async fn the_request_of_a_page_that_failed_in_a_job_that_is_over_is_ended() {
+    let urls = [Api::url("/visit/2"), "http://shop.other.test/held".into()];
+    let defaults = json!({ "level": 1, "pacing": one_seat(60_000) });
+    for body in [
+        json!({ "type": "batch", "urls": urls, "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": urls, "max_depth": 0, "defaults": defaults }),
+    ] {
+        let mut api = Api::start_with(1, 149, FAST, quick).await;
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        also_serves(&api, "shop.other.test");
+        let (hold, mut answer) = hold_back();
+        let hold = std::sync::Mutex::new(Some(hold));
+        Mock::given(method("GET"))
+            .and(path("/held"))
+            .respond_with(move |_: &wiremock::Request| {
+                let first = hold.lock().unwrap().take();
+                if let Some(hold) = first {
+                    hold();
+                }
+                page("Held")
+            })
+            .mount(&api.lab.site)
+            .await;
+        let work = api.work();
+        persona_has_read(&api, &token).await;
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        answer.asked().await;
+        // The request and the state of the item of a page, once it has both.
+        let page_of = async |ends: &str, state: &str| -> String {
+            for _ in 0..600 {
+                let request: Option<String> = sqlx::query_scalar(
+                    "SELECT request.id::text FROM job_items item
+                     JOIN requests request ON request.id = item.request_id
+                     WHERE item.job_id = $1::uuid AND item.state = $2
+                       AND request.url LIKE '%' || $3",
+                )
+                .bind(&job)
+                .bind(state)
+                .bind(ends)
+                .fetch_optional(api.lab.store().pool())
+                .await
+                .unwrap();
+                if let Some(request) = request {
+                    return request;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("{ends} never was {state}");
+        };
+        // The other page waits: its persona read the site just now.
+        page_of("/visit/2", "running").await;
+        let request = page_of("/held", "running").await;
+        refuse_one(&api, "attempts", NEVER).await;
+        refuse_one(&api, "results", NOT_NOW).await;
+        sqlx::raw_sql(
+            "DROP TRIGGER refuse_one ON results;
+             CREATE TRIGGER refuse_one BEFORE INSERT ON results FOR EACH ROW
+             WHEN (NEW.reason = 'internal') EXECUTE FUNCTION refuse_results()",
+        )
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+        let cancel = format!("/v1/jobs/{job}/cancel");
+        let cancelled = api.post(&token, &cancel, &json!({})).await;
+        assert!(cancelled.status.is_success(), "{:?}", cancelled.json());
+        // The worker knows of it once the page that waited is ended.
+        page_of("/visit/2", "cancelled").await;
+        answer.go();
+
+        let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        assert_eq!(tried(&api, "results").await, 1);
+        assert_eq!(reason_of(&api, &request).await, None);
+        claimed_again(&api, &job).await;
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], "cancelled", "{done}");
+        let reason = reason_of(&api, &request).await;
+        assert_eq!(reason.as_deref(), Some("cancelled"), "{done}");
+        assert_eq!(asked(&api, "/held").await, ["/held"]);
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// Review of F391: a crawl is cancelled while it reads a page of each of two
 /// sites, and what it found on the first cannot be written. Nothing it finds
 /// after that is written either, so that its next claim can read what it

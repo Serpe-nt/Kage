@@ -5714,8 +5714,9 @@ the item could not be written, ends by that result, whatever ends its job
 to end as the job does. The two then differ where a cancel, or the key being
 disabled, came between them: the item says how the job ended, the result what
 ended the request first (F418). When the database refuses it for what it is, or
-the item failed (its site may have been asked, and is not asked again for
-this), the failure is logged as an error, the item ends, and `GET
+the item failed while its job goes on (its site may have been asked, and is not
+asked again for this; the item of a job that is over waits for the next claim
+like the others, F662), the failure is logged as an error, the item ends, and `GET
 /v1/results/{id}` answers from the item. The request of a crawl's page that
 failed is ended by the job's next claim when the item could not be written
 either (F394). A write of a batch or a crawl that the database cuts gives the
