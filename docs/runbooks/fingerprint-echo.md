@@ -134,8 +134,8 @@ What a deployment needs for the result to mean something:
   browsers without touching the browsers' trust stores. For the http path
   alone a private authority works too: name its certificate in
   `selftest.http.echo_ca_file` and the self-test client trusts it in
-  addition to the public roots. `kage config check` refuses a file it
-  cannot read as PEM.
+  addition to the public roots. `kage config check` and the start of
+  `kage serve` refuse a file they cannot read as PEM.
 - **The key readable by the container's user**, uid 65532, and nobody else.
 - **Reachable from the proxies' exits**, which means from the internet: the
   echo is the one service besides `kage` that publishes a port. It may run
@@ -212,8 +212,8 @@ bundles Chrome 155: set `engines.chromium.browser_major: 155`. The Firefox
 image bundles Camoufox 156.0.1-beta.39, which is built from Firefox
 156.0.1: set `engines.firefox.browser_major: 156`. A set major must be served by a
 profile, verified (`VERIFIED_MAJORS`), or recorded as browser-only
-(`BROWSER_ONLY_MAJORS`); anything else fails `kage config check` and the
-profile test. That is the gate working: a persona of that engine would
+(`BROWSER_ONLY_MAJORS`); anything else fails `kage config check`, the start
+of `kage serve` and the profile test. That is the gate working: a persona of that engine would
 otherwise present one browser version in the browser and another over http.
 Both majors of this release are accepted: Firefox 156 is verified on
 Kage's own profile `firefox_156`, so Firefox personas use the http path,

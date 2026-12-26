@@ -46,7 +46,7 @@ use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::engine::Engine;
-use crate::{alerts, migrate};
+use crate::{alerts, config_cmd, migrate};
 
 /// Blobs younger than this are never treated as orphans: a write in
 /// progress has a blob on disk before its row is committed. Nor is a file a
@@ -210,9 +210,11 @@ struct Started {
 
 /// Starts everything `serve` needs and serves until SIGINT or SIGTERM.
 ///
-/// Startup fails, instead of serving in a broken state, when the database
-/// is unreachable or not migrated, or when a policy file is invalid.
+/// Startup fails, instead of serving in a broken state, when this build
+/// cannot do what the configuration says, when the database is unreachable
+/// or not migrated, or when a policy file is invalid.
 pub(crate) async fn run(config: Config, bind: Option<SocketAddr>) -> anyhow::Result<()> {
+    config_cmd::fits_this_build(&config)?;
     let store = migrate::connect(&config).await?;
     let status = store
         .migration_status()

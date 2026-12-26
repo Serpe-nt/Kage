@@ -386,7 +386,8 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
    its major's profile at the next start of a build that has one.
    `engines.chromium.browser_major` and `engines.firefox.browser_major`
    name each engine's bundled major; a major that
-   resolves to no profile fails `kage config check` and a test.
+   resolves to no profile fails `kage config check`, the start of `kage
+   serve` and a test.
 5. **Profile directory.** Created empty. Cookies, storage and history accrue
    over the persona's life. A persona warms up by visiting a small set
    of popular neutral sites during its first hours (`personas.warmup`,
@@ -6038,7 +6039,10 @@ ten years (`3650d`), and `artifacts.retention_days`,
 `jobs.retention_days` and `personas.upgrade_backup_days` at most 3650
 (QA round three api-08: a date counted with a longer one panicked every
 fetch and every session). A date counted from a duration stops at the
-last one a timestamp has rather than panic. `kage config check`
+last one a timestamp has rather than panic. `kage serve` does not start
+with what `kage config check` refuses, and names the key: a browser major or
+a probe profile this build does not have and a certificate file it cannot
+read as well, before it opens anything (F678). `kage config check`
 validates and prints the effective config as JSON with secrets redacted,
 and reports under `proxies` the provider in force, its capabilities and
 the operations it does not offer, the declared list's plain exits, the
@@ -6063,7 +6067,8 @@ the `interval` of its scheduled run), `personas` (`dir`, `mix`,
 `engines` (`engines.<engine>.browser_major`: 155 for the chromium image of
 M4, 156 for the firefox image since the Camoufox 156 milestone (152 in
 M5); a set major must be served by a profile,
-verified or recorded as browser-only, or `kage config check` fails;
+verified or recorded as browser-only, or `kage config check` and `kage
+serve` refuse it;
 `engines.firefox.generator`, `camoufox-js` or `camoufox`, default
 `camoufox-js`; `camoufox` draws the Windows personas only, macOS ones stay
 with the default, and it is refused with a mix that asks for firefox on

@@ -31,6 +31,18 @@ pub(crate) fn load(
     Config::load(file, env).context("configuration is invalid")
 }
 
+/// Checks what only the crates that use a setting can judge: whether this
+/// build has the probe's emulation profile and one for each engine's
+/// configured browser major, and whether the certificate files can be read.
+/// `kage serve` asks it at its start as well, so that it does not start with
+/// what `kage config check` refuses (F678).
+pub(crate) fn fits_this_build(config: &Config) -> anyhow::Result<()> {
+    kage_proxy::check_config(config)
+        .and_then(|()| kage_http::check_config(config))
+        .map_err(|problem| anyhow::anyhow!(problem))
+        .context("configuration is invalid")
+}
+
 /// Validates the configuration, the policy directory it names and the
 /// proxy pool's settings, then writes one JSON document to `out`: the
 /// effective configuration, secrets redacted, a summary of the policies,
@@ -48,16 +60,7 @@ pub(crate) fn check(
     policies
         .check_cache_bound(&config.policies.dir, config.cache.max_ttl.get())
         .context("policies are invalid")?;
-    // What only the proxy crate can judge, such as whether the probe's
-    // emulation profile exists in this build.
-    kage_proxy::check_config(&config)
-        .map_err(|problem| anyhow::anyhow!(problem))
-        .context("configuration is invalid")?;
-    // And what only the http path can judge: that an engine's configured
-    // browser major has an emulation profile.
-    kage_http::check_config(&config)
-        .map_err(|problem| anyhow::anyhow!(problem))
-        .context("configuration is invalid")?;
+    fits_this_build(&config)?;
     let static_proxies = match &config.proxies.static_list {
         Some(list) => StaticProxy::parse_list(list.expose())
             .context("configuration is invalid")?
