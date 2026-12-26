@@ -540,7 +540,7 @@ wakes a sleeper, a synchronous request may), `enforce`, or `ignore`.
   raised. After the pause one request is the trial: served, the domain
   flows again; blocked, the pause doubles (up to
   `scheduler.breaker_max_pause`, 6 h). While the trial is out, another
-  request at level 1, 2 or 3 is answered `domain_paused`, mostly with a
+  request at level 1, 2 or 3 is answered `domain_paused` with a
   `retry_at` up to 10 minutes away (`scheduler.breaker_trial_timeout`), and a
   job waits. The trial may be free much sooner: a flow that finds another of
   its sites on trial already gives its own back at once (F461). The state is
