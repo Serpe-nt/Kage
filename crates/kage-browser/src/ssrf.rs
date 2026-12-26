@@ -1091,6 +1091,15 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(page.capture_notes.len(), 1);
+        // F571: the name of a file is the site's own words, and what is
+        // missing says what the refused page was.
+        page.download =
+            serde_json::from_value(serde_json::json!({ "file_name": "accounts.csv" })).unwrap();
+        page.missing = serde_json::from_value(serde_json::json!([
+            { "what": "dom_html", "reason": "no_document" },
+        ]))
+        .unwrap();
+        assert!(page.download.is_some() && page.missing.len() == 1);
         page.challenge.vendors = vec!["cloudflare".to_owned()];
         page.challenge.script_hosts = vec!["scripts.lan".to_owned()];
         page.challenge.iframe_hosts = vec!["frames.lan".to_owned()];
