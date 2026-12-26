@@ -2743,6 +2743,55 @@ async fn a_job_in_a_session_is_read_by_the_sessions_persona() {
     api.shut_down().await;
 }
 
+/// F607: a session that is ended and opened again under its id is another one,
+/// maybe another persona's. A job made in the first reads nothing in the second
+/// and does not keep it in use.
+#[tokio::test]
+async fn a_job_does_not_go_on_in_a_session_opened_again_under_its_id() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    pages(&api, "/s", page("A page")).await;
+    let scopes = [Scope::Jobs, Scope::Sessions, Scope::Fetch, Scope::Crawl];
+    let token = api.key(&scopes).await;
+    let open = json!({ "id": "proj-9" });
+    let opened = api.post(&token, "/v1/sessions", &open).await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    let page = Api::url("/s/1");
+    let mut jobs = Vec::new();
+    for mut order in [
+        json!({ "type": "batch", "urls": [&page], "defaults": { "level": 1 } }),
+        json!({ "type": "crawl", "seeds": [&page], "defaults": { "level": 1 } }),
+        json!({ "type": "flow", "level": 3, "actions": [{ "action": "goto", "url": &page }] }),
+    ] {
+        order["session_id"] = json!("proj-9");
+        let reply = api.post(&token, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        jobs.push(reply.json()["id"].as_str().unwrap().to_owned());
+    }
+    let session = "/v1/sessions/proj-9";
+    let closed = api.call(Method::DELETE, session, Some(&token), None).await;
+    assert!(closed.status.is_success(), "{:?}", closed.status);
+    let opened = api.post(&token, "/v1/sessions", &open).await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+
+    let work = api.work();
+    for id in &jobs {
+        let done = api.job_until(&token, id, ended).await;
+        assert_eq!(done["state"], "failed", "{done}");
+        for item in api.job_items(&token, id).await {
+            assert_eq!(item["error"], "session_not_found", "{done} {item}");
+        }
+    }
+    work.stop().await;
+    assert_eq!(asked(&api, "/s/").await.len(), 0);
+    assert_eq!(api.lab.chromium.with(|sidecar| sidecar.flows.len()), 0);
+    let unused: bool = sqlx::query_scalar("SELECT last_used_at = created_at FROM sessions")
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+    assert!(unused, "a job of the first session used the second");
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn an_admin_purges_a_keys_data_and_retention_deletes_what_is_old() {
     let mut api = Api::start_with(2, 149, FAST, quick).await;

@@ -593,19 +593,8 @@ impl Crawl {
             u32::try_from(begun).unwrap_or(u32::MAX),
             kept.progress.dropped,
         );
-        let pinned = match &runner.work.session {
-            Some(session) => runner
-                .work
-                .engine
-                .personas
-                .sessions()
-                .resolve(runner.work.key.id, session)
-                .await
-                .ok()
-                .flatten()
-                .map(|found| found.persona.id),
-            None => None,
-        };
+        let session = runner.work.own_session().await.ok().flatten();
+        let pinned = session.map(|found| found.persona.id);
         // A crawl without one is not accepted; were one stored, its pages
         // would be refused when they are planned, with `level_required`.
         let level = request

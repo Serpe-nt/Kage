@@ -5606,7 +5606,9 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
   deadline (`jobs.max_age`, seven days, after it was accepted), with
   `expired`. A session ends `sessions.max_lifetime` (six hours) after it
   was opened, or `sessions.idle_ttl` (ten minutes) after it was last
-  used, and its job's items left then fail `session_not_found`. A job
+  used, and its job's items left then fail `session_not_found`, also when
+  a session was opened under the same id since: that is another one (F607).
+  `idle_ttl` is at least `jobs.lease`. A job
   counts as use of its session while it is worked; one `paused` until its
   persona's next day does not, so a wait longer than `idle_ttl` ends the
   session. `ends_first` is set when the caps
