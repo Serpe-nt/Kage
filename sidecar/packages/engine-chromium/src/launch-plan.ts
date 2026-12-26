@@ -65,6 +65,17 @@ export interface LaunchPlan {
 export interface ProfilePreferences {
   readonly intl: { readonly accept_languages: string; readonly selected_languages: string };
   readonly webrtc: { readonly ip_handling_policy: string };
+  readonly autofill: {
+    /**
+     * Off: Chrome neither keeps what is typed into a form nor offers it.
+     * Its list of earlier entries opens over the field below, took the click
+     * meant for that one and filled in what an earlier caller had typed
+     * (F512). A person has the same switch in Chrome's settings, under the
+     * addresses, and no page can read it. The switch of the payment cards is
+     * left as Chrome has it.
+     */
+    readonly profile_enabled: boolean;
+  };
   readonly browser: {
     /**
      * Where Chrome opens its window, as it writes it down itself when it
@@ -302,6 +313,7 @@ export function launchPlan(
     preferences: {
       intl: { accept_languages: languages, selected_languages: languages },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
+      autofill: { profile_enabled: false },
       browser: {
         window_placement: {
           ...edges,

@@ -3796,13 +3796,19 @@ What the lanes found beside their work (2026-12-23):
   it itself. Left as it is: with no window manager a popup has no title bar, so
   its page can be at the very top of the work area (`screenY` 32), where GNOME's
   and Xfce's window managers put it 24 to 37 pixels lower.
-- **F507 (low, measured, open, fix written):** a page that opened a window in
-  Kage's Chrome and looked at it at once read an outer size of 0 by 0, every
-  time (24 of 24), where a Chrome that nothing drives says the size (0 of 24).
-  The driver has Chrome hold a new window until it has prepared it, and lets it
-  go before the window's page was told its place. The fix holds the window
-  until its page has answered, and is measured again first: where that page
-  answers late, the page that opened it may be held too long.
+- **F507 (low, measured, open):** a page that opened a window in Kage's Chrome
+  and looked at it at once read an outer size of 0 by 0, every time (24 of 24),
+  where a Chrome that nothing drives says the size (0 of 24). The driver has
+  Chrome hold a new window until it has prepared it, and lets it go before the
+  window's page was told its place. A fix that held the window until its page
+  had answered (5 to 60 ms) is not in: a visit whose click on a link also
+  opened such a window then typed the address in place of following the link,
+  in 64 of 96 runs, and in none of 96 without it.
+- **F512 (high, seen in the QA round, fixed):** in Chrome a persona that filled
+  a form a second time typed a text into the wrong field, and the step said
+  `ok`. Chrome's own list of earlier entries opened over the next field, took
+  the click meant for it and filled in what had been typed before, whoever the
+  caller was. The setting is off in the profile now, as Camoufox has it.
 - **F508 (medium, measured, fixed):** a declared list's file that was cut to
   nothing counted as no list. A command then had no provider, and `kage proxy
   retire`, new in 3.0.0, offered every live proxy with its persona as a former

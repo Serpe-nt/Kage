@@ -342,6 +342,7 @@ describe('launchPlan', () => {
       preferences: {
         intl: { accept_languages: 'de-DE,de,en-US,en', selected_languages: 'de-DE,de,en-US,en' },
         webrtc: { ip_handling_policy: WEBRTC_POLICY },
+        autofill: { profile_enabled: false },
         browser: {
           window_placement: {
             left: 0,
@@ -546,6 +547,7 @@ describe('profile preferences', () => {
   const preferences = {
     intl: { accept_languages: 'de-DE,de', selected_languages: 'de-DE,de' },
     webrtc: { ip_handling_policy: WEBRTC_POLICY },
+    autofill: { profile_enabled: false },
     browser: {
       window_placement: {
         left: 0,
@@ -566,6 +568,7 @@ describe('profile preferences', () => {
       intl: { accept_languages: 'en-US', charset_default: 'utf-8' },
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: 'not an object',
+      autofill: { profile_enabled: true, credit_card_enabled: true },
       // Where Chrome's window was as it ended.
       browser: { has_seen_welcome_page: true, window_placement: { left: 7, top: 99 } },
     };
@@ -577,6 +580,7 @@ describe('profile preferences', () => {
       },
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
+      autofill: { profile_enabled: false, credit_card_enabled: true },
       browser: { has_seen_welcome_page: true, ...preferences.browser },
     });
     expect(mergePreferences(null, { a: 1 })).toEqual({ a: 1 });
