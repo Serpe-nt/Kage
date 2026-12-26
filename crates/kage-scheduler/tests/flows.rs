@@ -12,7 +12,7 @@
 mod common;
 
 use common::lab::{HIDDEN, Lab, OnFlow, SITE};
-use kage_browser::contract::{FlowAction, PageResult};
+use kage_browser::contract::{ConsoleCapture, FlowAction, PageResult};
 use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
 use kage_core::outcome::Outcome;
@@ -189,6 +189,11 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
         .unwrap(),
         side_effects: serde_json::from_value(json!(["resize", "beforeprint", "afterprint"]))
             .unwrap(),
+        console: serde_json::from_value(json!([
+            { "level": "warning", "source": "console-api", "text": "out of stock", "url": null },
+        ]))
+        .unwrap(),
+        console_capture: ConsoleCapture::BrowserLog,
         ..product.as_ref().clone()
     };
     let kept = lab
@@ -244,6 +249,14 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
         result.visit.side_effects,
         ["resize", "beforeprint", "afterprint"]
     );
+    // So is the page's log, where the step asked for it (F610).
+    let Some([entry]) = result.visit.console.as_deref() else {
+        panic!("one entry, not {:?}", result.visit.console);
+    };
+    assert_eq!(
+        (entry.level.as_str(), entry.text.as_str()),
+        ("warning", "out of stock")
+    );
     // So is what it lacks (F266).
     let [part] = result.visit.missing.as_slice() else {
         panic!("one part, not {:?}", result.visit.missing);
@@ -261,6 +274,36 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
             .len(),
         0
     );
+
+    // A step that did not ask for the log has none, which is not an empty one.
+    let unasked = PageResult {
+        console: Vec::new(),
+        console_capture: ConsoleCapture::NotRequested,
+        ..product.clone()
+    };
+    let kept = lab
+        .pipeline
+        .keep_capture(Capture {
+            page: &unasked,
+            keep: Keep::default(),
+            api_key: None,
+            job: None,
+            session: None,
+            persona: report.persona.clone(),
+            extract: None,
+            spec: json!({ "flow": report.request, "step": 5, "action": "screenshot" }),
+            level: Level::Human,
+        })
+        .await
+        .unwrap();
+    let result = lab
+        .store()
+        .results()
+        .get_by_request(kept.request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.visit.console, None);
     lab.shut_down().await;
 }
 

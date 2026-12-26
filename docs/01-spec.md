@@ -2048,7 +2048,8 @@ it (`cut`, `not_taken` where there is no file, which `missing` lists too,
 `options_ignored` where the browser cannot follow an option) and why;
 `error` stays null. (A navigation that failed and still has a picture to
 speak of says so here alone.) Chrome takes such a page whole. A flow step's capture
-carries its own notes, and names its own `side_effects` (F583).
+carries its own notes, and names its own `side_effects` (F583); an `extract`
+step that asks for `console` has the page's log up to there (F610).
 
 Reading a page grants it nothing. Both drivers mark an evaluation as a
 user gesture (patchright sends `userGesture: true`; the Juggler of the

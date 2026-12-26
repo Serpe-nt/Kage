@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use kage_browser::contract::{ConsentReport, PageResult, ScrollEnd};
+use kage_browser::contract::{ConsentReport, ConsoleCapture, PageResult, ScrollEnd};
 use kage_core::domain::{
     BehaviorDone, CaptureNote, ConsentDone, ConsoleEntry, MissingPart, PacingApplied, SavedFile,
     Visit,
@@ -114,16 +114,7 @@ pub(super) fn of(
         behavior: last
             .and_then(|last| last.behavior.as_ref())
             .map(|applied| behavior(applied, page)),
-        console: page.filter(|_| console_asked && readable).map(|page| {
-            Visit::console_of(page.console.iter().map(|entry| {
-                ConsoleEntry::bounded(
-                    entry.level.as_str(),
-                    &entry.source,
-                    &entry.text,
-                    entry.url.as_deref(),
-                )
-            }))
-        }),
+        console: page.filter(|_| console_asked && readable).map(console),
         side_effects: page.map_or_else(Vec::new, side_effects),
         download: page
             .filter(|_| readable)
@@ -135,6 +126,24 @@ pub(super) fn of(
             .map_or_else(Vec::new, capture_notes),
         retry_at: None,
     }
+}
+
+/// What a result keeps of the browser's log of a page.
+fn console(page: &PageResult) -> Vec<ConsoleEntry> {
+    Visit::console_of(page.console.iter().map(|entry| {
+        ConsoleEntry::bounded(
+            entry.level.as_str(),
+            &entry.source,
+            &entry.text,
+            entry.url.as_deref(),
+        )
+    }))
+}
+
+/// The browser's log of a page a flow's step captured; `None` where the
+/// sidecar says that the step did not ask for it.
+pub(super) fn asked_console(page: &PageResult) -> Option<Vec<ConsoleEntry>> {
+    (page.console_capture != ConsoleCapture::NotRequested).then(|| console(page))
 }
 
 /// The events the captures of a page fired in it.
