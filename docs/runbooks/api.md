@@ -294,7 +294,9 @@ leaves either out.
 - `extract` is null when the fetch did not get its page (a block, a
   failure) and for a response that is no HTML document (a PDF, JSON, or
   bytes of no `Content-Type` that are no text: whatever has no
-  `raw_body` has no `extract` either).
+  `raw_body` has no `extract` either). A `204` without a `Content-Type`
+  has an object with nothing read in it (`{"title": null}`) at levels 0
+  and 1, and null at levels 2 and 3 (F611).
 - `links` are those a reader sees. At levels 2 and 3 the browser says
   which: a link a style sheet hides is left out, as a crawl leaves it
   out. At levels 0 and 1 only what the markup hides is known.
@@ -912,8 +914,10 @@ A flow is a script of steps in one browser, by one persona:
   Where a flow that only reads would have been tried again, the result says
   `flow_acted` beside the outcome that stopped it, and its attempt says why.
   What it sent may have arrived: look at the site, or at what the steps
-  captured, before you send the job again. A flow that only opened, scrolled or
-  read pages is repeated as a page is.
+  captured, before you send the job again. Chrome itself may send a form again
+  at once where a site closes the connection without an answer: the site then
+  gets it more than once in one attempt of Kage's (F611). A flow that only
+  opened, scrolled or read pages is repeated as a page is.
 - An attempt with `flow_not_permitted` sent no click: before the first one
   Kage writes down that the flow acts, and the write did not come through in
   10 s. Look at the database, not at the site. The flow is tried again.

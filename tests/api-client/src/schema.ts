@@ -2034,7 +2034,7 @@ export interface components {
              *     can in Firefox: not tried again), `browser_ended` (the browser ended
              *     under a flow), `flow_acted` (a flow that had clicked, typed, pressed
              *     a key or selected was stopped, by what `outcome` says: it is never
-             *     run again by itself, so that nothing is sent twice; whether to send
+             *     run again by itself, so that Kage sends nothing twice; whether to send
              *     the job again is the caller's to say), `flow_not_permitted` (Kage
              *     could not write down in time that a flow was about to act: it sent
              *     nothing), `backup_restored` (the operator ended the open flows of a
@@ -2050,7 +2050,11 @@ export interface components {
              *     hop was not asked for, and never from another address) and others.
              */
             reason: string | null;
-            /** @description Every URL visited before `final_url`, in order. */
+            /**
+             * @description The URLs whose redirects led to `final_url`, in order: those of the
+             *     document the result is about. A page that sent the tab on by itself (a
+             *     `meta` refresh, a script) is not among them, nor is what led to it.
+             */
             redirects: string[];
             /**
              * Format: date-time

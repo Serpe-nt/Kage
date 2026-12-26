@@ -599,7 +599,7 @@ pub(crate) struct FetchResult {
     /// can in Firefox: not tried again), `browser_ended` (the browser ended
     /// under a flow), `flow_acted` (a flow that had clicked, typed, pressed
     /// a key or selected was stopped, by what `outcome` says: it is never
-    /// run again by itself, so that nothing is sent twice; whether to send
+    /// run again by itself, so that Kage sends nothing twice; whether to send
     /// the job again is the caller's to say), `flow_not_permitted` (Kage
     /// could not write down in time that a flow was about to act: it sent
     /// nothing), `backup_restored` (the operator ended the open flows of a
@@ -626,7 +626,9 @@ pub(crate) struct FetchResult {
     pub(crate) status: Option<u16>,
     /// The URL after redirects.
     pub(crate) final_url: Option<String>,
-    /// Every URL visited before `final_url`, in order.
+    /// The URLs whose redirects led to `final_url`, in order: those of the
+    /// document the result is about. A page that sent the tab on by itself (a
+    /// `meta` refresh, a script) is not among them, nor is what led to it.
     pub(crate) redirects: Vec<String>,
     /// The headers of the main response; with `include: ["headers"]`.
     pub(crate) headers: Option<Vec<HeaderView>>,
@@ -655,7 +657,8 @@ pub(crate) struct FetchResult {
     pub(crate) truncated: bool,
     /// What the page says; with `include: ["extract"]`. Null for a fetch
     /// that did not get its page and for a response that is no HTML
-    /// document.
+    /// document. A `204` without a `Content-Type` has an object with nothing
+    /// read in it at levels 0 and 1, and null at levels 2 and 3.
     pub(crate) extract: Option<ExtractView>,
     /// The responses the page's scripts fetched; with `include: ["xhr"]`.
     pub(crate) xhr: Option<XhrView>,

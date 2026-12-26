@@ -3322,7 +3322,9 @@ A flow with the mark ends with the attempt that stopped it. Where it would
 have been tried again but for the mark, the result keeps that attempt's
 outcome (`captcha`, `timeout`, `provider_error`) and has the reason
 `flow_acted`; the attempt keeps its own reason. One that ends for good
-anyway (`flow_step_failed`, `tab_closed`) says so as before.
+anyway (`flow_step_failed`, `tab_closed`) says so as before. What Kage does
+not run again Chrome itself may still send again: a form at a site that closes
+the connection without an answer (F611).
 
 A navigation the last step began (a form it submitted, a link it clicked,
 a `select` whose page goes on by itself) is not waited for beyond what the
@@ -4058,7 +4060,9 @@ the http path when it is HTML) at the end of the attempt that got the
 page, never by a second request. `extract` is null for a fetch that did
 not get its page and for a response that is no HTML document: one whose
 `Content-Type` names another type, or one that names none and whose body
-is no text by the sniffing that keeps `raw_body` null (§9; F180). One
+is no text by the sniffing that keeps `raw_body` null (§9; F180). A `204`
+without a `Content-Type` has an object with nothing read in it at levels 0
+and 1, and null in a browser (F611). One
 tree is parsed per page: a crawl reads its links and its text from the tree
 extraction works on (`kage_crawl::html::Document`). How deep a page nests
 is the site's choice, and a page is hostile input: the parse and every
