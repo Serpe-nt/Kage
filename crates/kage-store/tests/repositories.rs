@@ -2557,6 +2557,7 @@ async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     let db = TestDb::migrated().await;
@@ -2573,8 +2574,11 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
 
     assert_eq!(scouts.get("example.org").await.unwrap(), None);
     assert_eq!(scouts.readers("example.org", lately).await.unwrap(), []);
+    assert_eq!(scouts.sites_of(scout.id).await.unwrap(), 0);
 
     scouts.set("example.org", scout.id, at).await.unwrap();
+    assert_eq!(scouts.sites_of(scout.id).await.unwrap(), 1);
+    assert_eq!(scouts.sites_of(reader.id).await.unwrap(), 0);
     assert_eq!(scouts.get("example.org").await.unwrap(), Some(scout.id));
     assert_eq!(scouts.get("example.net").await.unwrap(), None);
     // Said again, nothing changes: the persona has been the scout since
