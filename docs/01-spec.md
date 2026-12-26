@@ -2788,7 +2788,21 @@ presses one key; a combination (`Control+A`) is the driver's.
 Each step reports success, duration and a capture when requested. A
 `wait_for` of `ms` succeeds only when it waited all of it: a wait longer
 than the step's time (its `timeout_ms`, or what is left of the flow's
-budget) fails the step at once and says so (jobs-11). A human
+budget) fails the step at once and says so (jobs-11). A `wait_for` of
+`network_idle` waits until no request of the page ran for 500 ms, counted
+from the start of the step (F542): the session counts the requests itself
+(`engine-core/src/running-requests.ts`), as the drivers' own word for an
+idle network is said once per document and stands from then on. A request
+runs until it failed or its answer came to its end; one the site never
+answers, or answers without an end (a stream), keeps the step waiting until
+its time is up, and it fails. Not counted are WebSockets, event streams,
+video and sound, beacons, and what a frame that is gone had asked for. An
+answer with `Cache-Control: no-store` to a `fetch` counts in Chrome for 5 s
+at most from its beginning, or not at all where it says that it is short:
+Chrome reads such a one only as the page's script does, and tells no end of
+one the script never reads (F543, measured on Chrome 155; Firefox tells it).
+`wait.until: network_idle` of a visit is the
+page's `load` and then the same count, within the request's time. A human
 `scroll` goes on as long as its step has time, less two seconds for the
 flick that is under way: a page too long for the step is scrolled as far as
 that and the step succeeds (a longer `timeout_ms` scrolls further). A human
