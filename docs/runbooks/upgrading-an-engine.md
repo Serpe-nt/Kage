@@ -74,7 +74,8 @@ its runbook; this page is what they share and the order to keep.
 - **Set the major and the image together.** kage stores a move only to
   the major `engines.<engine>.browser_major` names (anything else fails
   the attempt with `persona_error` and the log says why), and
-  `kage config check` refuses a major nobody captured. When the two differ,
+  `kage config check` and the start of `kage serve` refuse a major nobody
+  captured. When the two differ,
   the log warns once per change, without waiting for a persona to be
   opened, with the engine and both majors (`the sidecar runs another
   browser major`).

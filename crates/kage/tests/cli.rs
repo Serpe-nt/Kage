@@ -234,6 +234,47 @@ fn config_check_refuses_what_it_cannot_mean_without_repeating_a_password() {
 }
 
 #[test]
+fn serve_does_not_start_with_what_config_check_refuses() {
+    // F678: the server started with the first two, and the third stopped it
+    // later without its key. The database is nowhere here: it is not asked.
+    let policies = shipped_policies();
+    let policies = policies.to_str().unwrap();
+    for (name, value, key) in [
+        (
+            "KAGE__ENGINES__CHROMIUM__BROWSER_MAJOR",
+            "9999",
+            "engines.chromium.browser_major",
+        ),
+        (
+            "KAGE__SELFTEST__HTTP__ECHO_CA_FILE",
+            "/nonexistent/echo-ca.pem",
+            "selftest.http.echo_ca_file",
+        ),
+        (
+            "KAGE__PROXIES__HEALTH__PROFILE",
+            "chrome_1",
+            "proxies.health.profile",
+        ),
+    ] {
+        let mut env = secrets("postgres://kage@127.0.0.1:9/kage", policies);
+        env.push((name, value));
+        for command in [
+            &["config", "check"][..],
+            &["serve", "--bind", "127.0.0.1:0"],
+        ] {
+            let output = run(kage(&env).args(command));
+            assert_eq!(output.status.code(), Some(1), "{command:?}, {name}");
+            let stderr = text(&output.stderr);
+            assert!(stderr.contains("configuration is invalid"), "{stderr}");
+            assert!(
+                stderr.contains(&format!("{key}: ")),
+                "{command:?}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn fetch_refuses_what_it_cannot_do_before_anything_is_opened() {
     // F133 (cli-03), F137 (cli-10, cli-11): nothing is asked of a site or
     // stored, and the database is never reached (it is nowhere here).
