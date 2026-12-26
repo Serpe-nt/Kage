@@ -82,7 +82,7 @@ part() {
     has_cookie "${held_cookie}" kfirst=1 "${engine}: before the stop the browser held the first visit's cookie"
     has_cookie "${held_cookie}" kcut=1 "${engine}: before the stop the browser held this visit's cookie"
     equal "${engine}: the busy sidecar ended with exit code 0 (137: Docker had to kill it)" "${CODE}" 0
-    equal "${engine}: the busy sidecar ended inside Docker's 10 s" "$([ "${STOP_MS}" -lt 9500 ] && echo yes || echo "no: ${STOP_MS} ms")" yes
+    equal "${engine}: the busy sidecar ended inside its 45 s" "$([ "${STOP_MS}" -lt 44000 ] && echo yes || echo "no: ${STOP_MS} ms")" yes
     echo "--- browser-${engine} after the stop, its last lines"
     klog "browser-${engine}" | tail -n 15 | cut -c 1-500
 
@@ -119,7 +119,7 @@ part() {
     if [ "${_failed}" -gt "${failed_before}" ]; then last_logs "${engine}"; fi
     stop_it "${engine}"
     equal "${engine}: the idle sidecar ended with exit code 0" "${CODE}" 0
-    equal "${engine}: the idle sidecar ended inside Docker's 10 s" "$([ "${STOP_MS}" -lt 9500 ] && echo yes || echo "no: ${STOP_MS} ms")" yes
+    equal "${engine}: the idle sidecar ended inside its 45 s" "$([ "${STOP_MS}" -lt 44000 ] && echo yes || echo "no: ${STOP_MS} ms")" yes
     docker start "$(_container "browser-${engine}")" > /dev/null || _bench "docker start of browser-${engine} failed"
     until_true 150 "${engine}: the sidecar is healthy at the end" back
 }

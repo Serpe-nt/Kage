@@ -6,8 +6,8 @@ source "${QA3}/lib.sh"
 
 # Every page answers after DELAY, so that three places are taken while two
 # callers wait; the responder's own log proves it (three pages asked within
-# DELAY of each other). Lines that start with "F525" are the known refusal of
-# one of two browsers that start at once (context_limit), kept apart from the
+# DELAY of each other). Lines that start with "F525" are the refusal of
+# one of two browsers that start at once (context_limit), mended since: kept apart from the
 # rest.
 
 sed "s#/target/qa/kage/#${QA_REPO}/#" "${HERE}/../../qa/infra/pool/five-proxies.yaml" > "${OUT}/five.yaml"
@@ -111,8 +111,8 @@ judge() {
         fi
     done
     F525=$((F525 + refused))
-    if [ "${refused}" -gt 0 ]; then note "F525 (known) ${label}: ${refused} attempt(s) refused context_limit"; fi
-    if [ -n "${known}" ]; then fail "F525 (known) ${label}: callers ${known}END with context_limit and no page"; fi
+    if [ "${refused}" -gt 0 ]; then fail "F525 ${label}: ${refused} attempt(s) refused context_limit"; fi
+    if [ -n "${known}" ]; then fail "F525 ${label}: callers ${known}END with context_limit and no page"; fi
     equal "${label}: no caller ends without its page for another reason (callers that do)" "${other}" ""
     equal "${label}: no attempt failed for anything but context_limit (those that did)" "${attempts_bad}" ""
     equal "${label}: each caller that is ok has its own page (those that have not)" "${wrong_page}" ""
@@ -316,5 +316,5 @@ engine c chromium linux
 keep_logs
 stack down c > /dev/null 2>&1
 engine f firefox windows
-note "F525 (known): ${F525} attempt(s) refused context_limit in all"
+note "F525: ${F525} attempt(s) refused context_limit in all"
 finish
