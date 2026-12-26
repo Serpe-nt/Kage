@@ -421,6 +421,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     const previous = this.current;
     await this.openTab();
     await previous.close().catch(() => undefined);
+    this.downloads.tabReplaced();
     await this.refocus();
   }
 
