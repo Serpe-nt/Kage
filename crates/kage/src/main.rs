@@ -463,6 +463,13 @@ enum EchoCommand {
         #[arg(long, env = "KAGE_ECHO_KEY", value_name = "FILE")]
         key: PathBuf,
     },
+    /// Probe a running echo; exits non-zero when it does not serve. Used as
+    /// the container healthcheck of the compose service `echo`.
+    Healthcheck {
+        /// Address of the echo to probe.
+        #[arg(long, default_value = "127.0.0.1:8443")]
+        addr: SocketAddr,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -978,6 +985,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 .await
                 .context("the fingerprint echo failed")
         }
+        Command::Echo {
+            command: EchoCommand::Healthcheck { addr },
+        } => healthcheck::run_echo(addr)
+            .await
+            .context("healthcheck failed"),
         Command::Selftest { command } => {
             audited(Box::pin(selftest(command, config_file.as_deref())).await)
         }
@@ -1927,6 +1939,18 @@ mod tests {
                 "{arguments:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_echo_is_probed_where_it_listens() {
+        let cli = Cli::try_parse_from(["kage", "echo", "healthcheck"]).unwrap();
+        let Command::Echo {
+            command: EchoCommand::Healthcheck { addr },
+        } = cli.command
+        else {
+            panic!("expected the echo's healthcheck, got {:?}", cli.command);
+        };
+        assert_eq!(addr.to_string(), "127.0.0.1:8443");
     }
 
     #[test]

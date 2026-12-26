@@ -774,6 +774,11 @@ earlier after a block, when another persona needs the engine's slot
 `SIDECAR_MAX_CONTEXTS`; the least recently used context that is not in the
 middle of a visit goes first), at a stop, and at shutdown. The sidecar's
 own `SIDECAR_CONTEXT_IDLE_MS` (6 min in compose) is only the backstop.
+With `KAGE_SIDECAR_MAX_CONTEXTS` lowered in `deploy/.env` and Kage's number
+left as it was, the pages of further personas end with `context_limit` until
+a browser closes: lower `KAGE__SCHEDULER__MAX_CONTEXTS_PER_ENGINE` of the
+service `kage` with it, in an override file (`docs/runbooks/engine-chromium.md`
+shows one).
 
 ## Processor counts of chromium personas (follow-up F25)
 

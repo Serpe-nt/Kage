@@ -1790,7 +1790,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   is no longer fresh. A Chrome persona's rules are to be
   captured before it has an http path.
 - **Fingerprint self-test.** kage-http contains its own echo (`kage echo
-  serve`; compose profile `echo`, off by default). It terminates TLS and
+  serve`; compose profile `echo`, off by default, its healthcheck `kage echo
+  healthcheck`). It terminates TLS and
   reports the JA4 of the ClientHello, the Akamai HTTP/2 string and the
   request headers in wire order: the HEADERS frame on HTTP/2, the raw lines
   on HTTP/1.1. The expected values per profile and OS are files in
@@ -5905,7 +5906,7 @@ exactly 32 bytes as 64 hex characters, validated at load),
 `KAGE__LIST_URL__SOURCES` (URLs that hold tokens, §7.1). Every
 secret may also be given as `<NAME>_FILE`; an empty variable does not
 conflict with its `_FILE` form. Required for every command except
-`healthcheck`, `openapi` and `echo serve`: database URL, sidecar token,
+`healthcheck`, `openapi` and those of `echo`: database URL, sidecar token,
 master key; the others are
 optional. Startup fails on a missing required secret. A static list given
 as `KAGE__PROXIES__STATIC_LIST_FILE` keeps its path

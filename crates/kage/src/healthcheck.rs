@@ -1,9 +1,9 @@
-//! `kage healthcheck`: a dependency-free liveness probe for the container
-//! healthcheck. The runtime image has no shell and no curl, so the binary
-//! probes itself.
+//! `kage healthcheck` and `kage echo healthcheck`: dependency-free liveness
+//! probes for the container healthchecks. The runtime image has no shell and
+//! no curl, so the binary probes itself.
 //!
-//! This is a loopback request to the local server, not traffic to a target
-//! site, which is why it does not go through the wreq HTTP path.
+//! These are loopback connections to the local server, not traffic to a
+//! target site, which is why they do not go through the wreq HTTP path.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -27,10 +27,40 @@ pub(crate) async fn run(addr: SocketAddr) -> anyhow::Result<()> {
         .with_context(|| format!("no answer from {addr} within {PROBE_TIMEOUT:?}"))?
 }
 
-async fn probe(addr: SocketAddr) -> anyhow::Result<()> {
-    let mut stream = TcpStream::connect(addr)
+/// Succeeds when the fingerprint echo at `addr` takes a connection and ends
+/// it. It listens only once it has read its certificate and key.
+pub(crate) async fn run_echo(addr: SocketAddr) -> anyhow::Result<()> {
+    timeout(PROBE_TIMEOUT, probe_echo(addr))
         .await
-        .with_context(|| format!("cannot connect to {addr}"))?;
+        .with_context(|| format!("no answer from {addr} within {PROBE_TIMEOUT:?}"))?
+}
+
+async fn connect(addr: SocketAddr) -> anyhow::Result<TcpStream> {
+    TcpStream::connect(addr)
+        .await
+        .with_context(|| format!("cannot connect to {addr}"))
+}
+
+/// Says nothing and waits for the echo to hang up, which it does only from
+/// the loop that serves its connections: the system alone takes a connection
+/// for a server that hangs, and never ends it. No handshake, so the echo logs
+/// no client.
+async fn probe_echo(addr: SocketAddr) -> anyhow::Result<()> {
+    let mut stream = connect(addr).await?;
+    stream
+        .shutdown()
+        .await
+        .context("cannot end the probe's side of the connection")?;
+    let read = stream
+        .read(&mut [0_u8; 1])
+        .await
+        .context("cannot read the end of the probe connection")?;
+    ensure!(read == 0, "{addr} answered a client that said nothing");
+    Ok(())
+}
+
+async fn probe(addr: SocketAddr) -> anyhow::Result<()> {
+    let mut stream = connect(addr).await?;
 
     let path = kage_api::HEALTHZ_PATH;
     let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
@@ -72,7 +102,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpSocket};
 
-    use super::{check_status_line, run};
+    use super::{check_status_line, run, run_echo};
     use crate::serve::test_support::RunningServer;
 
     #[tokio::test]
@@ -116,6 +146,33 @@ mod tests {
         let error = run(addr).await.unwrap_err();
 
         assert!(format!("{error:#}").contains("503"), "{error:#}");
+        responder.await.unwrap();
+    }
+
+    /// Every connection waits in the listener's queue, as for a server that
+    /// hangs: the system takes it and nobody serves it.
+    #[tokio::test]
+    async fn an_echo_that_serves_nobody_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let error = run_echo(addr).await.unwrap_err();
+
+        assert!(format!("{error:#}").contains("no answer"), "{error:#}");
+    }
+
+    #[tokio::test]
+    async fn an_echo_that_speaks_first_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let responder = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"SSH-2.0\r\n").await.unwrap();
+        });
+
+        let error = run_echo(addr).await.unwrap_err();
+
+        assert!(format!("{error:#}").contains("said nothing"), "{error:#}");
         responder.await.unwrap();
     }
 

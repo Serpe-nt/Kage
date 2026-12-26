@@ -49,7 +49,6 @@ const SIDECAR_VOLUMES = new Set(['/var/lib/kage/personas', '/var/lib/kage/artifa
 /** Services that may run without a Docker healthcheck, and why. */
 const NO_HEALTHCHECK = {
   migrate: 'it runs once and exits; kage waits for it to complete',
-  echo: "the image's own check probes the API server, which this is not",
   'otel-collector': 'the image is one binary without a shell or a health command; Prometheus watches it',
 };
 

@@ -107,8 +107,12 @@ values. In the compose stack it is the service `echo`, off unless its
 profile is on:
 
 ```bash
-docker compose --file deploy/compose.yaml --profile echo up --detach echo
+docker compose --file deploy/compose.yaml --profile echo up --detach --wait echo
 ```
+
+It is healthy once it has read its certificate and key and takes
+connections (`kage echo healthcheck`). Where it does not become so, its log
+says why.
 
 `KAGE_ECHO_TLS_DIR` in `deploy/.env` names the directory with `cert.pem` and
 `key.pem` (default `deploy/echo-tls`); `KAGE_ECHO_PUBLISH_ADDR` and

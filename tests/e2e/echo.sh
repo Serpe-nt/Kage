@@ -106,11 +106,8 @@ certutil -d "sql:${scratch}/trust" -N --empty-password
 certutil -d "sql:${scratch}/trust" -A -t C,, -n kage-e2e-echo -i "${scratch}/ca.pem"
 
 echo "==> starting the stack with the profile echo"
-# The echo has no healthcheck, and the Compose of GitHub's runners fails at
-# `--wait` over one that is switched off. So it starts by itself and is asked,
-# and the others are waited for without its profile.
-"${compose[@]}" up --detach echo
-"${stack[@]}" up --detach --wait --wait-timeout 300
+# `--wait` holds the echo to its healthcheck as well (F652).
+"${compose[@]}" up --detach --wait --wait-timeout 300
 answered=
 for _ in $(seq 30); do
     if curl --silent --show-error --fail --max-time 5 --output /dev/null --cacert "${scratch}/ca.pem" \

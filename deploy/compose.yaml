@@ -281,7 +281,7 @@ services:
   # its HTTP/2 connection and its headers looked like. Off unless the `echo`
   # profile is on:
   #
-  #   docker compose --file deploy/compose.yaml --profile echo up --detach echo
+  #   docker compose --file deploy/compose.yaml --profile echo up --detach --wait echo
   #
   # It is the one service besides kage that publishes a port, because the
   # proxies' exits must reach it. It needs a certificate for the name it is
@@ -302,7 +302,11 @@ services:
       - "${KAGE_ECHO_PUBLISH_ADDR:-0.0.0.0}:${KAGE_ECHO_PUBLISH_PORT:-8443}:8443"
     healthcheck:
       # The image's own check probes the API server, which this is not.
-      disable: true
+      test: [CMD, /usr/local/bin/kage, echo, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     mem_limit: 256m
     cpus: 1
     pids_limit: 128

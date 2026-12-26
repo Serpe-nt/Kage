@@ -434,6 +434,9 @@ async fn the_echo_command_serves_what_the_self_test_command_asks() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // Nor does the healthcheck of its container.
+    let probe: [&str; 4] = ["echo", "healthcheck", "--addr", &address];
+    ok(&[], &probe).await;
     proxy.route(&format!("{ECHO_HOST}:443"), address.parse().unwrap());
 
     let env = environment(&db, &proxy, &ca_file);
@@ -459,6 +462,7 @@ async fn the_echo_command_serves_what_the_self_test_command_asks() {
         "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"
     );
     drop(server);
+    assert!(!run(&[], &probe).await.status.success());
 
     // Without its files it says which one is missing.
     let output = run(
