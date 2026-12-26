@@ -1,0 +1,112 @@
+name: measure
+
+# Never merged. What the machine that wrote the fixes of F601 to F604 did not
+# run: the lint, their tests with and without them, and the neighbours of the
+# layer they change. A receiver on the runner itself, no site.
+
+on:
+  push:
+    branches: [claude/measure-webhook-receivers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-webhook-receivers
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: the client's types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Made again from the document, they are what is committed
+        working-directory: tests/api-client
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run generate
+          git diff --exit-code
+
+  rust:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: Formatting
+        if: matrix.part == 'lint'
+        run: just fmt-check-rust
+      - name: Clippy
+        if: matrix.part == 'lint' && !cancelled()
+        run: just lint-rust
+      - name: The webhooks and the documents, with the changes
+        if: matrix.part == 'tests'
+        run: |
+          cargo test --package kage-api --all-features --locked --no-fail-fast --lib \
+            --test conformance --test openapi
+          cargo test --package kage-api --all-features --locked --test jobs -- webhook 2>&1 | tee run.log
+          grep --quiet '2 passed' run.log
+      - name: Ten more times, the sender's schedule
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          for _ in $(seq 10); do
+            cargo test --package kage-api --all-features --locked --test jobs -- \
+              a_webhook_is_signed_and_retried_on_its_schedule > run.log 2>&1 || { cat run.log; exit 1; }
+            grep --quiet '1 passed' run.log
+          done
+      - name: And without each change, where its test has to fail
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          hook=crates/kage-api/src/jobs/webhook.rs
+          view=crates/kage-api/src/jobs/view.rs
+          runbook=docs/runbooks/api.md
+          # without <what> <file> <sed script> <words of the failure> <test> <cargo's target>
+          without() {
+            local what="$1" file="$2" script="$3" words="$4" test="$5"
+            shift 5
+            echo "::group::${what}"
+            sed --in-place "${script}" "${file}"
+            if git diff --quiet -- "${file}"; then
+              echo "nothing was taken out for: ${what}"
+              return 1
+            fi
+            cargo test --package kage-api --all-features --locked "$@" -- "${test}" 2>&1 | tee run.log || true
+            git checkout --quiet -- "${file}"
+            echo '::endgroup::'
+            grep --quiet "${test} \.\.\. FAILED" run.log
+            grep --quiet --fixed-strings "${words}" run.log
+          }
+          without 'F601, a date' "${hook}" \
+            's/retry_after(response.headers(), Timestamp::now())/retry_after(response.headers(), Timestamp::now()).filter(|_| !response.headers()["retry-after"].as_bytes().ends_with(b"GMT"))/' \
+            'called `Option::unwrap()` on a `None` value' \
+            a_receivers_wait_is_read_in_seconds_and_as_a_date --lib
+          schedule=a_webhook_is_signed_and_retried_on_its_schedule
+          without 'F602, a 410' "${hook}" \
+            '/AttemptEnd::Failed if status == Some(GONE) => Said::Answers,/d' \
+            '/moved did not get 1 deliveries' "${schedule}" --test jobs
+          without 'F602, an event given up' "${hook}" \
+            's/retry_wait(&self.config, delivery.id, 1, retry_after)/self.config.backoff(5)/' \
+            'panicked at' "${schedule}" --test jobs
+          # Not at the 410: it stopped before that.
+          if grep --quiet --fixed-strings '/moved did not get' run.log; then exit 1; fi
+          without 'F603, the time' "${view}" \
+            's/last.map(|attempt| attempt.started_at)/None/' \
+            'left: Null' a_job_shows_its_progress_and_of_its_webhook_only_the_host --lib
+          without 'F604, a member' "${runbook}" \
+            '/^| `kept` |/d' \
+            'the runbook does not name ["kept"]' the_runbook_names_every_member_of_a_problem --lib
