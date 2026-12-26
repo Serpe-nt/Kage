@@ -46,9 +46,10 @@ pool is no longer synced and nothing is replaced; the log says so at start.
 
 Under `egress.mode: direct` the host's own connection carries everything
 and the pool is idle: neither loop runs, nothing is synced, probed or used,
-`kage proxy health` and the admin probe refuse with "the pool is idle under
-egress.mode direct", and the pool's personas wait (below, "The host's own
-rows", and [levels-and-egress.md](levels-and-egress.md)).
+`kage proxy health`, `kage proxy list --sync` and the admin probe refuse with
+"the pool is idle under egress.mode direct", and the pool's personas wait
+(below, "The host's own rows", and
+[levels-and-egress.md](levels-and-egress.md)).
 
 The `kage proxy` commands work on the same database and may run next to the
 server. Each prints a table, or one JSON document with `--json`; logs go to
