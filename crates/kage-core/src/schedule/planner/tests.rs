@@ -3860,6 +3860,94 @@ fn a_persona_whose_proxy_failed_is_taken_when_the_other_cannot_start_for_hours()
 }
 
 #[test]
+fn a_job_waits_for_the_persona_that_is_known_to_be_back_first() {
+    // state-24: one persona cools for six hours, the other's proxy is in a
+    // backoff that ends in a minute. The job was told to come back in six
+    // hours, and its site stood still until then.
+    let now = noon();
+    let hours = |count| now + SignedDuration::from_hours(count);
+    let refused = |views: Vec<PersonaView>, own: Option<Timestamp>, order: Work| {
+        let mut sim = Sim::new(views);
+        sim.state(id(0), "example.org").cooldown_until = Some(hours(6));
+        sim.state(id(1), "example.org").cooldown_until = own;
+        sim.submit(order);
+        sim.settle();
+        assert!(sim.log.is_empty());
+        let told = sim.refused.first().map(|(_, _, reason, at)| {
+            assert_eq!(*reason, Refusal::NoPersona);
+            at.unwrap()
+        });
+        (told, sim.planner.wake_at())
+    };
+    let away = |ready_at| {
+        let mut views = personas(2);
+        views[1].ready = false;
+        views[1].ready_at = ready_at;
+        views
+    };
+    let patient = |wait| Work {
+        give_up_at: Some(now + wait),
+        ..work("example.org")
+    };
+    let soon = now + secs(60);
+    // Within the job's patience it waits, and looks again then.
+    let (told, wake) = refused(away(Some(soon)), None, patient(secs(300)));
+    assert_eq!(told, None);
+    assert!(wake.is_some_and(|wake| wake <= soon), "{wake:?}");
+    // The backoff is over and its probe has not come yet, or nobody knows when
+    // the persona is back: looked at again in a minute.
+    for unknown in [Some(now - secs(1)), None] {
+        let (told, wake) = refused(away(unknown), None, patient(secs(300)));
+        assert_eq!(told, None);
+        assert!(wake.is_some_and(|wake| wake <= soon), "{wake:?}");
+    }
+    // Past it, the job is told that moment.
+    let told = |views, own, order| refused(views, own, order).0;
+    assert_eq!(told(away(Some(soon)), None, patient(secs(30))), Some(soon));
+    // Not before its own cooling on the site is over.
+    let both = told(away(Some(soon)), Some(hours(2)), patient(secs(300)));
+    assert_eq!(both, Some(hours(2)));
+    // Back later than the first: as before.
+    let first = told(away(Some(hours(7))), None, patient(secs(300)));
+    assert_eq!(first, Some(hours(6)));
+    // A job wakes nobody: one that is asleep then is back in its morning.
+    let mut views = away(Some(soon));
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let up = day::next_up(&views[1].seed, soon, &views[1].timezone, &day_rules());
+    assert!(up > hours(1) && up < hours(6), "{up}");
+    let order = Work {
+        active_hours: ActiveHoursMode::Prefer,
+        ..patient(secs(300))
+    };
+    assert_eq!(told(views, None, order), Some(up));
+    // A job that has the visitors it may have waits for them.
+    let mut sim = Sim::new(away(Some(soon)));
+    let slow = PacingProfile {
+        gap_ms: Distribution::Uniform(Uniform {
+            min: 1_800_000.0,
+            max: 1_800_000.0,
+        }),
+        ..brisk()
+    };
+    let order = |now: Timestamp| Work {
+        pacing: slow,
+        visitors: Some(Visitors {
+            known: vec![id(0)],
+            max: 1,
+        }),
+        give_up_at: Some(now + secs(300)),
+        ..work("example.org")
+    };
+    sim.submit(order(now));
+    sim.run_until(now + secs(10));
+    assert_eq!(sim.log.len(), 1);
+    sim.submit(order(sim.now));
+    sim.settle();
+    let (_, _, _, at) = sim.refused[0];
+    assert!(at.unwrap() > now + secs(1000), "{at:?}");
+}
+
+#[test]
 fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
     // F108, review: the other persona is reading another site, so the work
     // waits for it, and only an attempt's end would plan again. The
