@@ -2104,11 +2104,12 @@ impl Crawl {
                                 }
                             }
                         } else {
+                            let told = self.told.get(&ended.item.id).cloned();
                             let wait = match &ended.end {
                                 ItemEnd::Deferred { until, reason, .. } => {
                                     until.map(|until| (until, reason.as_str()))
                                 }
-                                _ => None,
+                                _ => runner.its_turn(told.as_ref()),
                             };
                             let landed = Landed {
                                 entry,

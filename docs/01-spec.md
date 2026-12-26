@@ -4926,7 +4926,8 @@ Job states: `queued`, `running`, `paused`, `succeeded`, `partial`,
 `failed`, `cancelled`. A job ends `succeeded` when every item succeeded,
 `failed` when none did, `partial` otherwise, and `cancelled` when a cancel
 ended it before every item ran. A crawl has no item for a page it never
-asked for. When its deadline came with pages left to read, it ends `failed`
+took up; one it had taken up and not asked for yet when it was cancelled has
+one, `cancelled` (F549). When its deadline came with pages left to read, it ends `failed`
 when no page succeeded, else `partial`, with the `error`
 `expired: waiting`; when it ends for another reason of its own
 (`key_disabled`, `worker_lost`), the same with that reason (F360).
@@ -4978,9 +4979,12 @@ server errors in a row, §8.3, at any level; QA round three level0-02), a
 visitor
 that sleeps or is on a break, the bandwidth term, the key's daily page
 budget, a pool with no persona ready (every proxy in backoff:
-`no_persona`, asked again when the first backoff ends, F107, F156), a database
-that does not take the count of a page about to leave (`store`, F522): the
-item goes back into
+`no_persona`, asked again when the first backoff ends, F107, F156), the site's
+plain exit at level 0 (`plain_exit_unavailable`, F193), a database
+that does not take the count of a page about to leave (`store`, F522). A wait
+that is known to end within five minutes is waited out in the scheduler: the
+job stays `running` and keeps its place under `jobs.max_running` (F549).
+Otherwise the item goes back into
 the queue with the time to come back,
 its site is left alone until then, and a job whose every remaining item
 waits is `paused` in the store (`paused.reason`, `paused.until`) and in
@@ -5057,8 +5061,8 @@ ended, past that limit, as a cancelled one is (F321): nothing of it is
 fetched any more. One whose last run failed inside Kage waits for its next
 try first (F362). The items left fail with
 `expired: <what it waited for>`, each its own: the reason it was given
-itself, also when its time had come and it was with the scheduler again,
-else that of the site it waits with, else
+itself, also when its time had come and it was with the scheduler again
+(and when the server stopped then, F549), else that of the site it waits with, else
 `waiting` (F268), as it stood at the deadline, however long after it the job
 is ended (F397). A flow is one unit and has one.
 
