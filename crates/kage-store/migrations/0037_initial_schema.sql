@@ -536,13 +536,19 @@ CREATE TABLE crawl_frontier (
     lastmod              timestamptz,
     -- The job item that carries its page.
     item_id              uuid,
-    UNIQUE (job_id, url_key),
     CONSTRAINT crawl_frontier_job_seq_key UNIQUE (job_id, seq),
     CONSTRAINT crawl_frontier_skip_reason_check
         CHECK ((state = 'skipped') = (skip_reason IS NOT NULL)),
     CONSTRAINT crawl_frontier_near_duplicate_check
         CHECK ((near_duplicate_of IS NULL) = (near_duplicate_bits IS NULL))
 );
+
+-- One entry per address of a crawl, by the SHA-256 of its key: an entry of
+-- an index holds 2704 bytes at most, and a link may have 8 KiB (F520).
+-- `decode` gives the bytes of the text; `convert_to` is not immutable, so
+-- no index takes it.
+CREATE UNIQUE INDEX crawl_frontier_url_key_idx ON crawl_frontier
+    (job_id, sha256(decode(replace(url_key, '\', '\\'), 'escape')));
 
 -- The order of reading is the crawl's own (spec §13), not an order of
 -- rows: no index serves it.
