@@ -45,6 +45,10 @@ pub struct MigrationStatus {
     /// Versions applied to the database that this binary does not carry: the
     /// database is ahead of the binary.
     pub unknown_versions: Vec<i64>,
+    /// Tables that a migration which has not been applied creates, and that
+    /// the database has all the same: Kage's own without the record of
+    /// their migrations, or another program's (F588).
+    pub in_the_way: Vec<String>,
 }
 
 impl MigrationStatus {
@@ -74,6 +78,19 @@ impl MigrationStatus {
                 .iter()
                 .any(|version| *version < first.version)
         })
+    }
+
+    /// Why this database is not one the migrations can be applied to, if it
+    /// is not: it is of a release before 3.0.0, or has tables of theirs
+    /// without their record. Kage starts with an empty one then.
+    pub fn refusal(&self) -> Option<StoreError> {
+        if self.is_of_an_older_release() {
+            Some(StoreError::OlderRelease)
+        } else if self.in_the_way.is_empty() {
+            None
+        } else {
+            Some(StoreError::TablesInTheWay(self.in_the_way.clone()))
+        }
     }
 
     /// Whether the schema is exactly what this binary expects.
@@ -383,8 +400,10 @@ impl Store {
     /// # Errors
     ///
     /// Fails when a migration cannot be applied or an applied migration was
-    /// modified afterwards, and with [`StoreError::OlderRelease`], nothing
-    /// changed, on a database of a release before 3.0.0.
+    /// modified afterwards. Nothing is changed in a database of a release
+    /// before 3.0.0 ([`StoreError::OlderRelease`]), nor in one that has
+    /// tables of the migrations without their record
+    /// ([`StoreError::TablesInTheWay`]).
     pub async fn migrate(&self) -> Result<(), StoreError> {
         if self.pool.is_closed() {
             return Err(StoreError::Database(sqlx::Error::PoolClosed));
@@ -528,11 +547,11 @@ impl Store {
     }
 }
 
-/// Applies what `pool`'s database has not, unless it is of a release before
-/// 3.0.0.
+/// Applies what `pool`'s database has not, unless it is none to apply it to
+/// ([`MigrationStatus::refusal`]).
 async fn apply(pool: &PgPool) -> Result<(), StoreError> {
-    if status_of(pool).await?.is_of_an_older_release() {
-        return Err(StoreError::OlderRelease);
+    if let Some(refusal) = status_of(pool).await?.refusal() {
+        return Err(refusal);
     }
     MIGRATOR.run(pool).await?;
     Ok(())
@@ -540,6 +559,22 @@ async fn apply(pool: &PgPool) -> Result<(), StoreError> {
 
 /// What of the migrations this binary carries `pool`'s database has.
 async fn status_of(pool: &PgPool) -> Result<MigrationStatus, StoreError> {
+    // Read before the record: a migration that another process applies
+    // meanwhile brings its tables and its record at once, and is then seen
+    // without its tables, never without its record.
+    let present: Vec<String> = sqlx::query_scalar(
+        "SELECT rel.relname::text FROM pg_class rel
+         JOIN pg_namespace space ON space.oid = rel.relnamespace
+         WHERE space.nspname = current_schema() AND rel.relname::text = ANY($1)",
+    )
+    .bind(
+        MIGRATOR
+            .iter()
+            .flat_map(|migration| created_tables(migration.sql.as_str()))
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(pool)
+    .await?;
     let table_exists: bool =
         sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
             .fetch_one(pool)
@@ -573,10 +608,32 @@ async fn status_of(pool: &PgPool) -> Result<MigrationStatus, StoreError> {
         .map(|(version, _, _)| *version)
         .filter(|version| !MIGRATOR.version_exists(*version))
         .collect();
+    let in_the_way = MIGRATOR
+        .iter()
+        .filter(|migration| {
+            migrations
+                .iter()
+                .any(|state| state.version == migration.version && !state.applied)
+        })
+        .flat_map(|migration| created_tables(migration.sql.as_str()))
+        .filter(|table| present.iter().any(|name| name == table))
+        .map(str::to_owned)
+        .collect();
 
     Ok(MigrationStatus {
         migrations,
         unknown_versions,
+        in_the_way,
+    })
+}
+
+/// The tables a migration creates, in its order: each `CREATE TABLE` begins
+/// a line, as in every migration there is.
+fn created_tables(sql: &str) -> impl Iterator<Item = &str> {
+    sql.lines().filter_map(|line| {
+        line.strip_prefix("CREATE TABLE ")?
+            .split_whitespace()
+            .next()
     })
 }
 
@@ -636,6 +693,7 @@ mod tests {
         let status = MigrationStatus {
             migrations: vec![state(1, true, Some(true)), state(2, true, Some(true))],
             unknown_versions: Vec::new(),
+            in_the_way: Vec::new(),
         };
 
         assert!(status.is_clean());
@@ -648,6 +706,7 @@ mod tests {
         let pending = MigrationStatus {
             migrations: vec![state(1, true, Some(true)), state(2, false, None)],
             unknown_versions: Vec::new(),
+            in_the_way: Vec::new(),
         };
         assert_eq!(pending.pending(), [2]);
         assert!(!pending.is_clean());
@@ -655,6 +714,7 @@ mod tests {
         let modified = MigrationStatus {
             migrations: vec![state(1, true, Some(false))],
             unknown_versions: Vec::new(),
+            in_the_way: Vec::new(),
         };
         assert_eq!(modified.modified(), [1]);
         assert!(!modified.is_clean());
@@ -662,6 +722,7 @@ mod tests {
         let ahead = MigrationStatus {
             migrations: vec![state(1, true, Some(true))],
             unknown_versions: vec![9],
+            in_the_way: Vec::new(),
         };
         assert!(!ahead.is_clean());
     }

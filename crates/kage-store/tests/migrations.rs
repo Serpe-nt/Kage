@@ -1,7 +1,8 @@
 //! The migrations: they apply from an empty database, applying them again
-//! changes nothing, a database of a release before 3.0.0 is refused as it is,
-//! the schema they build is the one spec §18 lists, and a migration builds an
-//! index on a table in use without holding its writes.
+//! changes nothing, a database of a release before 3.0.0 and one without the
+//! record of its tables are refused as they are, the schema they build is the
+//! one spec §18 lists, and a migration builds an index on a table in use
+//! without holding its writes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -205,6 +206,61 @@ async fn a_database_of_before_3_0_is_refused_as_it_is() {
         .await
         .unwrap();
     assert_eq!(kept, [7]);
+}
+
+/// F588: tables of Kage's names that no migration of its record made. They
+/// stay as they are, no record is begun, and what is said helps.
+#[tokio::test]
+async fn tables_without_the_record_of_their_migration_are_refused_as_they_are() {
+    // Another program's `jobs`, in a database that never had a record.
+    let shared = TestDb::empty().await;
+    sqlx::raw_sql(
+        "CREATE TABLE jobs (id bigint PRIMARY KEY);
+         INSERT INTO jobs VALUES (7);
+         CREATE TABLE notes (id bigint PRIMARY KEY);",
+    )
+    .execute(shared.store.pool())
+    .await
+    .unwrap();
+
+    let refused = shared.store.migrate().await.unwrap_err();
+
+    assert!(
+        matches!(&refused, StoreError::TablesInTheWay(names) if names.as_slice() == ["jobs"]),
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("start with an empty database"),
+        "{refused}"
+    );
+    let status = shared.store.migration_status().await.unwrap();
+    assert_eq!(status.in_the_way, ["jobs"]);
+    assert_eq!(tables(&shared.store).await, ["jobs", "notes"]);
+    let recorded: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(shared.store.pool())
+        .await
+        .unwrap();
+    assert!(!recorded);
+    // A table of any other name is in nobody's way.
+    sqlx::raw_sql("DROP TABLE jobs")
+        .execute(shared.store.pool())
+        .await
+        .unwrap();
+    shared.store.migrate().await.unwrap();
+    let whole = shared.store.migration_status().await.unwrap();
+    assert!(whole.is_clean() && whole.in_the_way.is_empty(), "{whole:?}");
+
+    // Kage's own, whose record was emptied.
+    sqlx::raw_sql("DELETE FROM _sqlx_migrations")
+        .execute(shared.store.pool())
+        .await
+        .unwrap();
+    let refused = shared.store.migrate().await.unwrap_err();
+    assert!(
+        matches!(&refused, StoreError::TablesInTheWay(names) if names.len() == SPEC_TABLES.len()),
+        "{refused}"
+    );
+    assert_eq!(applied_count(&shared.store).await, 0);
 }
 
 /// The indexes of the tables that every fetch, every page of a job or every

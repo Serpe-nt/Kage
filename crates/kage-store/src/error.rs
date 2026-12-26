@@ -22,6 +22,16 @@ pub enum StoreError {
          \"Upgrading from 2.x\")"
     )]
     OlderRelease,
+    /// The database has tables of these names, and no record that Kage's
+    /// migrations made them (F588): the record is lost, or they are another
+    /// program's. Nothing in it was changed.
+    #[error(
+        "the database already has tables that Kage creates ({}), without the record of its \
+         migrations, and nothing in it was changed: start with an empty database \
+         (docs/runbooks/fetching.md, \"Tables without their record\")",
+        first_names(.0)
+    )]
+    TablesInTheWay(Vec<String>),
     /// A stored value does not parse back into its type. The schema's CHECK
     /// constraints make this unreachable for data written by this version.
     #[error("stored value in {table}.{column} is invalid: {reason}")]
@@ -68,6 +78,16 @@ pub enum StoreError {
         /// The job the write was made for.
         job: kage_core::ids::JobId,
     },
+}
+
+/// The first three of `names`, and how many more there are.
+fn first_names(names: &[String]) -> String {
+    match names {
+        [first, second, third, _, ..] => {
+            format!("{first}, {second}, {third} and {} more", names.len() - 3)
+        }
+        few => few.join(", "),
+    }
 }
 
 impl From<sqlx::Error> for StoreError {

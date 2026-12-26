@@ -3,7 +3,7 @@
 
 use anyhow::{Context, bail};
 use kage_core::config::Config;
-use kage_store::{MigrationStatus, Store, StoreError};
+use kage_store::{MigrationStatus, Store};
 
 /// Applies every pending migration. Running it again changes nothing.
 pub(crate) async fn run(config: &Config) -> anyhow::Result<()> {
@@ -51,8 +51,9 @@ pub(crate) fn ensure_clean(status: &MigrationStatus) -> anyhow::Result<()> {
     if status.is_clean() {
         return Ok(());
     }
-    if status.is_of_an_older_release() {
-        return Err(StoreError::OlderRelease.into());
+    // `kage migrate` would not help: it refuses such a database too.
+    if let Some(refusal) = status.refusal() {
+        return Err(refusal.into());
     }
     let mut problems = Vec::new();
     let pending = status.pending();
@@ -98,6 +99,7 @@ mod tests {
                 })
                 .collect(),
             unknown_versions: unknown.to_vec(),
+            in_the_way: Vec::new(),
         }
     }
 
@@ -123,6 +125,26 @@ mod tests {
         assert!(refused.contains("an empty database"), "{refused}");
         assert!(!refused.contains("newer version"), "{refused}");
         assert!(!refused.contains("kage migrate"), "{refused}");
+    }
+
+    /// F588: `migrate` cannot help here either, so it is not advised.
+    #[test]
+    fn tables_without_their_record_ask_for_an_empty_database() {
+        let mut found = status(&[(37, false, None)], &[]);
+        found.in_the_way = ["proxies", "personas", "api_keys", "jobs", "requests"]
+            .map(str::to_owned)
+            .to_vec();
+        let refused = ensure_clean(&found).unwrap_err().to_string();
+        assert!(
+            refused.contains("(proxies, personas, api_keys and 2 more)"),
+            "{refused}"
+        );
+        assert!(refused.contains("an empty database"), "{refused}");
+        assert!(!refused.contains("kage migrate"), "{refused}");
+
+        found.in_the_way.truncate(1);
+        let refused = ensure_clean(&found).unwrap_err().to_string();
+        assert!(refused.contains("(proxies)"), "{refused}");
     }
 
     #[test]

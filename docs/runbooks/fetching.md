@@ -355,6 +355,21 @@ is cut off, the next `migrate` says that the index exists already. Once
 `pg_stat_activity` shows no build any more, drop it (`DROP INDEX CONCURRENTLY`
 and the index's name) and run `migrate` again; never run two at once.
 
+### Tables without their record
+
+`migrate` and every other command that reads the database also refuse one that
+has tables of the names Kage uses, but no record that its migrations made them
+(`_sqlx_migrations` is empty or missing), and change nothing in it (F588):
+
+```
+the database already has tables that Kage creates (jobs), without the record of its migrations, and nothing in it was changed: start with an empty database (docs/runbooks/fetching.md, "Tables without their record")
+```
+
+Either another program keeps its tables there: give Kage a database of its own
+and name it in `database.url`. Or it is Kage's and the record was lost, as in a
+restore of some of the tables: restore the whole backup, `_sqlx_migrations`
+included, into an empty database.
+
 ### Upgrading from 2.x
 
 **3.0.0 starts with an empty database.** It does not take over that of an
