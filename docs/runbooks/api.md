@@ -40,7 +40,7 @@ of the secret and cannot show it again. Send it as `Authorization: Bearer
 |---|---|
 | `kage key create --name N --scope S [--scope S …]` | Make a key. `--requests-per-minute` (60), `--max-concurrent` (4), `--daily-page-budget` (none). `--json` for one document. |
 | `kage key list [--all]` | The keys, without tokens. `--all` includes disabled ones. |
-| `kage key revoke <id>` | Disable a key: it stops authenticating at once. The row and its audit trail stay. |
+| `kage key revoke <id>` | Disable a key: it stops authenticating at once, and its running jobs are stopped as by a cancel within `jobs.lease` (a page under way is finished, a flow stops at its step; `error: key_disabled`). A queued or paused one fails with `key_disabled` at once, and asks for nothing. The row and its audit trail stay. |
 | `kage key rotate <id>` | A new secret for the same key; the old token is dead at once. |
 
 The same four exist as `POST /v1/admin/keys`, `GET /v1/admin/keys`,
