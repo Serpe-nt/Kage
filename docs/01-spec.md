@@ -2954,13 +2954,13 @@ presses one key; a combination (`Control+A`) is the driver's, where
 every other.
 Each step reports success, duration and a capture when requested.
 
-A human `click`, `hover`, `type` and `select` go to their element as a
-person sees it (F526, F527). The hand goes to a part of it that shows in the
-window and in every box around it that scrolls or cuts it off; it turns the
-wheel over such a box, not the page, where that brings the element into it,
-and brings the element out from under a bar that stays in the window. Before
-the button goes down it looks once more whether a press at the pointer is for
-the element, and follows an element that moved meanwhile. A press is for the
+A human `click`, `hover`, `type` and `select` go to their element as a person
+sees it (F526, F527). The hand goes to a part of it that shows in the window
+and in every box around it that scrolls or cuts it off; it turns the wheel
+over such a box, not the page, where that brings the element into it, and
+brings the element out from under a bar that stays in the window. Before the
+button goes down it looks once more whether a press at the pointer is for the
+element, and follows an element that moved meanwhile. A press is for the
 element where the browser gives it to the element or to something inside it,
 and where it does the same for a person who presses what they see: on another
 part of the button, link or label the element is in, on a link or a field
@@ -2968,14 +2968,14 @@ nobody sees that lies over it to take its presses, or on the words drawn in an
 empty field. An element that is in the page but does not show, or that
 something else lies over, is waited for until the step's time is over, as one
 that is not there yet is. So is a control that is `disabled`, but for a
-`hover` (F545). The flow counts as having acted (D63, below) once the element
-has a place on the page and takes a press, before the hand goes there. When
-the time is over the step fails, nothing was pressed, and its error says why:
-`#go is in the page but not shown`, `#go is covered by <div#banner>`, `#go
-lies out of sight to the left` (or right), `#go did not stay where it was`,
-`#go is disabled`. Before, a step could say `ok` though its element had not
-been pressed, and an element without a box failed the step within a third of
-a second.
+`hover` (F545); a link in the label of such a field is none (F670). The flow
+counts as having acted (D63, below) once the element has a place on the page
+and takes a press, before the hand goes there. When the time is over the step
+fails, nothing was pressed, and its error says why: `#go is in the page but
+not shown`, `#go is covered by <div#banner>`, `#go lies out of sight to the
+left` (or right), `#go did not stay where it was`, `#go is disabled`. Before,
+a step could say `ok` though its element had not been pressed, and an element
+without a box failed the step within a third of a second.
 
 A `type` looks where the keys go once it clicked (F529): to the element, to
 something inside it, or to the field the page brought for the click. Where

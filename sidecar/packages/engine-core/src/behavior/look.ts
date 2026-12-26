@@ -192,7 +192,10 @@ export function lookExpression(selector: string, at: Point | null): string {
   const rects = Array.from(element.getClientRects()).slice(0, 200).filter((rect) => rect.width > 0 && rect.height > 0);
   const style = styleOf(element);
   const control = element.closest('button, input, select, textarea, label');
-  const disabled = [element, control, control?.control].some((node) => node?.matches(':disabled') === true);
+  // A link in a label is pressed for itself, whatever the label's field is (F670).
+  const link = element.closest('a[href], summary');
+  const labelled = link && control?.contains(link) ? null : control?.control;
+  const disabled = [element, control, labelled].some((node) => node?.matches(':disabled') === true);
   const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, first: null, inward: null, beside: null, takes: [], cover: null, outward: null, on: false };
   if (rects.length === 0) return look;
   const shownOf = (rect) => cut(clips.reduce(cut, rect), view);

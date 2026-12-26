@@ -708,6 +708,9 @@ const SEEN_PAGES = {
   // A button that takes a press only after a while (F545), and one that never does.
   grey: '<button id="t" disabled>Go</button><script>setTimeout(() => { t.disabled = false; }, 5000);</script>',
   greyed: '<fieldset disabled><button id="t">Go</button></fieldset>',
+  // A link in the label of a box that is off takes a press (F670), the words beside it none.
+  terms: '<label><input type="checkbox" disabled> I accept <a id="t" href="#read">the terms</a></label>',
+  offwords: '<label><input type="checkbox" disabled> <span id="t">I accept</span></label>',
   // What nobody could press.
   covered: `<button id="t">Go</button><div id="other" style="${VEIL}"></div>`,
   dialog: '<button id="t">Go</button><dialog id="other"><p>Shall we?</p></dialog><script>addEventListener("load", () => other.showModal());</script>',

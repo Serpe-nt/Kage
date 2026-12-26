@@ -6755,7 +6755,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       it('presses what is there to be pressed, whatever is drawn on it, around it or over it', async () => {
         const own = [
           ...['plain', 'label', 'words', 'through', 'open', 'closed'],
-          ...['lines', 'tall', 'hover', 'part'],
+          ...['lines', 'tall', 'hover', 'part', 'terms'],
         ];
         // The button and the link that take the press for what is seen in them.
         const stands = ['icon', 'card'];
@@ -6785,6 +6785,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           right: '#t lies out of sight to the right',
           foot: '#t is covered by <div#other>',
           greyed: '#t is disabled',
+          offwords: '#t is disabled',
         };
         const found = await clicksOn(Object.keys(why), 6000);
         expect(found).toEqual(
