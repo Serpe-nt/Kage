@@ -6365,7 +6365,14 @@ tag `latest` names the highest version (ADR 0025).
   kage's forwarder at `http://kage:8899` on the compose network. `kage`
   has a `stop_grace_period` of 200 s: `jobs.wind_down` (150 s, §16.6) and
   50 s for the rest of a stop, because Docker kills a container 10 s
-  after it was told to stop unless the file says otherwise.
+  after it was told to stop unless the file says otherwise. The sidecars
+  have one of 45 s: a sidecar told to stop takes no request any more, ends
+  the visits under way with their browsers and answers them, and closes
+  every browser, which writes its profile to the end; one that does not
+  close is killed after 30 s. A sidecar that was killed, or whose container
+  was replaced, leaves no profile locked: a profile is held by a lock that
+  ends with its browser's process, and the lock file of a browser that is
+  gone is cleared before the next one starts (F515).
 - Runbooks in `docs/runbooks/`: first start, adding proxies, replacing an
   IP, rotating keys, upgrading an engine, reading a block report.
 - Local dev: `just dev` brings up Postgres and sidecars in compose and runs
