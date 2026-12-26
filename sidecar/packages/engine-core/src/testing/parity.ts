@@ -6049,6 +6049,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         for (const [name, error, has] of [
           ['locked', '#f takes no text: <input#f> has the keys', 'kept|'],
           ['words', '#f takes no text', ''],
+          ['keeps', '#f takes no text: <input#own> has the keys', '|'],
         ] as const) {
           const did = await fill(name, [type('hello', 4000)]);
           expect([name, did.errors]).toEqual([name, [error]]);
@@ -6061,6 +6062,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           ['opens', 'hello|'],
           ['within', 'hello|'],
           ['brings', 'hello|'],
+          ['returns', 'hello|'],
         ] as const) {
           const did = await fill(name, [type('hello')]);
           expect([name, did.errors, did.has]).toEqual([name, [null], has]);
