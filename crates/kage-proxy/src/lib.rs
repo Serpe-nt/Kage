@@ -31,7 +31,7 @@ pub mod rate;
 #[cfg(test)]
 mod test_support;
 
-use kage_core::config::Config;
+use kage_core::config::{Config, ResolvedProvider, StaticProxy};
 
 pub use clock::{Clock, ManualClock, SystemClock, TokioClock};
 pub use crypto::{CredentialCipher, CredentialField, CryptoError};
@@ -78,12 +78,22 @@ pub fn plain_exit_entries(config: &Config) -> Vec<String> {
         .proxies
         .static_list
         .as_ref()
-        .and_then(|list| kage_core::config::StaticProxy::parse_list(list.expose()).ok())
+        .and_then(|list| StaticProxy::parse_list(list.expose()).ok())
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| entry.country.is_none())
         .map(|entry| entry.id)
         .collect()
+}
+
+/// Whether the declared list is the provider in force and names no proxy, as
+/// a file cut to nothing does (F508). `kage serve` warns about it at start,
+/// and `kage config check` says it.
+pub fn declared_list_is_empty(config: &Config) -> bool {
+    config.proxy_provider() == ResolvedProvider::Static
+        && config.proxies.static_list.as_ref().is_some_and(|list| {
+            StaticProxy::parse_list(list.expose()).is_ok_and(|entries| entries.is_empty())
+        })
 }
 
 /// What the operator declared about the lists served at a URL
@@ -102,7 +112,23 @@ pub fn list_sources(config: &Config) -> Vec<kage_core::config::ListSource> {
 mod tests {
     use kage_core::config::Config;
 
-    use super::{CRATE_NAME, check_config, plain_exit_entries};
+    use super::{CRATE_NAME, check_config, declared_list_is_empty, plain_exit_entries};
+
+    #[test]
+    fn a_declared_list_that_names_no_proxy_is_told_from_none() {
+        let none_yet = ("KAGE__PROXIES__STATIC_LIST", "# none yet\n");
+        assert!(declared_list_is_empty(&config(&[none_yet])));
+        assert!(!declared_list_is_empty(&config(&[])));
+        // Another provider is in force: nothing hangs on the list.
+        assert!(!declared_list_is_empty(&config(&[
+            none_yet,
+            ("KAGE__WEBSHARE__API_KEY", "key"),
+        ])));
+        assert!(!declared_list_is_empty(&config(&[(
+            "KAGE__PROXIES__STATIC_LIST",
+            "198.51.100.10:8080:user:pass:AT\n",
+        )])));
+    }
 
     #[test]
     fn entries_without_a_country_are_named_as_plain_exits() {

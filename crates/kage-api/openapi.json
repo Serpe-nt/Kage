@@ -5228,7 +5228,7 @@
               "string",
               "null"
             ],
-            "description": "The body of the main response as text, read in the encoding a\nbrowser takes for it (its byte order mark, the `charset` of its\n`Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with\n`include: [\"raw\"]`, and on the http path with `include: [\"dom\"]`\ntoo. Null when the body is not text: `artifacts.raw_body` has its\nbytes, always. For a file a browser saved instead of showing a page\n(the reason `download`, levels 2 and 3) it is that file, with\n`include: [\"dom\"]` too: there is no document then, and `download`\nnames the file."
+            "description": "The body of the main response as text, read in the encoding a\nbrowser takes for it (its byte order mark, the `charset` of its\n`Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with\n`include: [\"raw\"]`, and on the http path with `include: [\"dom\"]`\ntoo. Null when the body is not text: `artifacts.raw_body` has its\nbytes, always. For a file a browser saved instead of showing a page\n(the reason `download`, levels 2 and 3) it is that file, with\n`include: [\"dom\"]` too: there is no document then, and `download`\nnames the file. Null, with no artifact, for a body too large\nfor the browser to hand over, which does not affect the page: for a\nChrome persona above some 16 MB unpacked; for a Firefox persona above\n16 MB unpacked, above 10 MiB as sent, or of a size the browser does\nnot tell, where its cache does not hold it either."
           },
           "reason": {
             "type": [
@@ -6614,7 +6614,7 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
+            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body, or it is too large\nto be read.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
           },
           "what": {
             "type": "string",
@@ -8482,7 +8482,7 @@
             "items": {
               "$ref": "#/components/schemas/FreeForm"
             },
-            "description": "The responses that matched the request's filter: each with `url`,\n`method`, `kind` (`xhr` or `fetch`), `status`, `content_type`,\n`bytes`, `truncated`, and its body as `body` (text, when it is at\nmost 256 kB) or as `body_artifact` (an artifact's id)."
+            "description": "The responses that matched the request's filter: each with `url`,\n`method`, `kind` (`xhr` or `fetch`), `status`, `content_type`,\n`bytes`, `truncated`, and its body as `body` (text, when it is at\nmost 256 kB) or as `body_artifact` (an artifact's id). `bytes` is\nnull where the body could not be had, as for one too large for the\nbrowser to hand over: for a Chrome persona above some 20 MB\nunpacked; for a Firefox persona above 16 MB unpacked, above 10 MiB\nas sent, or of a size the browser does not tell, where its cache\ndoes not hold it either."
           }
         }
       }
