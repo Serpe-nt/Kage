@@ -1956,12 +1956,8 @@ impl Pipeline {
                 Ok(grant) => grant,
                 Err(mut refused) => {
                     // Its last persona may have been given such an address
-                    // while the request waited. Not where one that is still to
-                    // be made may take it (F659).
-                    if refused.reason == Refusal::NoPersona
-                        && refused.retry_at.is_none()
-                        && self.kept_off(&course).await?
-                    {
+                    // while the request waited.
+                    if refused.reason == Refusal::NoPersona && self.kept_off(&course).await? {
                         refused = crate::scheduler::Refused {
                             reason: Refusal::KnownAsPlainExit,
                             retry_at: None,
@@ -2355,6 +2351,7 @@ impl Pipeline {
     /// everyone else of the engines and countries it asks for is a site's
     /// scout, set aside by the caller, or, at level 1, of a browser without
     /// an http profile. Said as what it is, not as a pool without personas.
+    /// Not while one that may take it is still to be made (F659).
     async fn kept_off(&self, course: &Course) -> Result<bool, SchedulerError> {
         if course.former_exits.is_empty()
             || course.order.scout
@@ -2365,8 +2362,12 @@ impl Pipeline {
         }
         let work = self.work(course);
         let kept = self.scouts_of(course);
-        let personas = self.backend().personas().await?;
-        let fitting: Vec<PersonaId> = personas
+        let roster = self.backend().roster().await?;
+        if roster.coming.iter().any(|one| one.fits(&work)) {
+            return Ok(false);
+        }
+        let fitting: Vec<PersonaId> = roster
+            .personas
             .iter()
             .filter(|view| {
                 work.engines.contains(&view.engine)
