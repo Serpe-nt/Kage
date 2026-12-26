@@ -725,6 +725,35 @@ async fn a_list_that_is_empty_or_far_too_short_retires_nothing() {
     assert_eq!(harness.alerts_of(AlertKind::ProviderListSuspect), 2);
 }
 
+/// Only syncs in a row count (spec §7.3): a list too short to be believed
+/// retires nothing, and a proxy it names is not missing.
+#[tokio::test]
+async fn a_short_list_that_names_a_missing_proxy_ends_its_row() {
+    let harness = harness(6).await;
+    let missing = harness.healthy_pool().await[0].id;
+    let saved = harness.mock.with(|state| state.proxies.clone());
+    let sync = async |listed: &[usize]| {
+        let named = listed.iter().map(|index| saved[*index].clone()).collect();
+        harness.mock.with(|state| state.proxies = named);
+        harness.pool.reconcile().await.unwrap()
+    };
+    let without: &[usize] = &[1, 2, 3, 4, 5];
+    for _ in 0..2 {
+        assert_eq!(sync(without).await.missing, [missing]);
+    }
+
+    // Two of six: not believed, and it names the proxy.
+    let short = sync(&[0, 1]).await;
+    assert!(short.suspect);
+    assert!(!short.missing.contains(&missing));
+
+    for time in 1..=2 {
+        let report = sync(without).await;
+        assert_eq!(report.retired, [], "sync {time} without it");
+    }
+    assert_eq!(sync(without).await.retired.len(), 1);
+}
+
 #[tokio::test]
 async fn a_provider_that_cannot_be_read_raises_one_alert_and_changes_nothing() {
     let harness = harness(3).await;

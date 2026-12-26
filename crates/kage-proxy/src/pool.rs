@@ -1292,6 +1292,11 @@ impl Pool {
             })
             .collect();
         report.gone = gone.len();
+        // A proxy that is listed again starts from zero, also when the list
+        // that names it is not believed below: only syncs in a row count.
+        self.memory()
+            .missing
+            .retain(|id, _| gone.iter().any(|proxy| proxy.id == *id));
         // The operator's own file is taken at its word (F72): only an empty
         // one is doubted, which is what a file emptied by mistake looks like.
         let short = listed.len() * 2 < live.len();
@@ -1381,7 +1386,7 @@ impl Pool {
                 report.missing.push(proxy.id);
             }
         }
-        // A proxy that is listed again starts from zero.
+        // One that is retired is counted no longer.
         self.memory()
             .missing
             .retain(|id, _| report.missing.contains(id));
