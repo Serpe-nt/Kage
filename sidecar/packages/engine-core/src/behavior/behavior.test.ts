@@ -1251,6 +1251,28 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await expect(human.click('#go')).rejects.toMatchObject({ reason: 'element_covered' });
   });
 
+  it('waits for a control that is disabled, and presses nothing where it stays so (F545)', async () => {
+    const until = (enabled: number) =>
+      rig({
+        boxes,
+        look: (seen, at) =>
+          seen === null || at > enabled ? undefined : { ...seen, disabled: true },
+      });
+    const soon = until(4000);
+    await soon.human.click('#go', 31_000);
+    expect(soon.elapsed()).toBeGreaterThan(4000);
+    expect(inside(pressedAt(soon.log), go)).toBe(true);
+    const never = until(Infinity);
+    await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
+      reason: 'element_disabled',
+      message: '#go is disabled',
+    });
+    // The hand stays where it is meanwhile; one that only points goes there.
+    expect(never.log.filter((line) => line.startsWith('move'))).toEqual([]);
+    await never.human.hover('#go', 9000);
+    expect(never.log.filter((line) => line.startsWith('move'))).not.toEqual([]);
+  });
+
   it('presses where a button takes a press only once the pointer is over it', async () => {
     const { human, log } = rig({
       boxes,

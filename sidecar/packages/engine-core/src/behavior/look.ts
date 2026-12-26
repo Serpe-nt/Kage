@@ -30,6 +30,8 @@ export interface ElementLook {
   readonly shown: Box | null;
   /** Whether it is drawn there (`visibility`). */
   readonly visible: boolean;
+  /** Whether it is a control that takes no press now, or is in one, or is the label of one (`disabled`; F545). */
+  readonly disabled: boolean;
   /** What brings it into the box around it that hides it; `null` where none does, or nothing would. */
   readonly inward: Turn | null;
   /** The side of the window, or of a box around it, that it lies beyond. */
@@ -183,7 +185,9 @@ export function lookExpression(selector: string, at: Point | null): string {
   fixed ||= position === 'fixed';
   const rects = Array.from(element.getClientRects()).slice(0, 200).filter((rect) => rect.width > 0 && rect.height > 0);
   const style = styleOf(element);
-  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', inward: null, beside: null, takes: [], cover: null, outward: null, on: false };
+  const control = element.closest('button, input, select, textarea, label');
+  const disabled = [element, control, control?.control].some((node) => node?.matches(':disabled') === true);
+  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, inward: null, beside: null, takes: [], cover: null, outward: null, on: false };
   if (rects.length === 0) return look;
   const shownOf = (rect) => cut(clips.reduce(cut, rect), view);
   const size = (rect) => Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
