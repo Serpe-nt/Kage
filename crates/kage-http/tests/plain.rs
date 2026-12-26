@@ -619,6 +619,35 @@ async fn redirects_are_followed_through_the_guard_and_a_303_drops_the_body() {
     );
 }
 
+/// A `Location` in Latin-1 is asked for by its own bytes, as the browsers do;
+/// one in UTF-8 as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_location_that_is_no_utf8_is_asked_for_by_its_bytes() {
+    let world = World::start().await;
+    let moved = |to: &[u8]| {
+        let to = http::HeaderValue::from_bytes(to).unwrap();
+        ResponseTemplate::new(302).insert_header("location", to)
+    };
+    page(&world.site, "/latin", moved(b"/f\xFCr?q=\xE9")).await;
+    page(&world.site, "/utf8", moved("/f\u{fc}r?q=\u{e9}".as_bytes())).await;
+    let client = world.client();
+    for (from, to) in [
+        ("latin", "http://site.kage.test/f%FCr?q=%E9"),
+        ("utf8", "http://site.kage.test/f%C3%BCr?q=%C3%A9"),
+    ] {
+        let spec = get(&format!("http://site.kage.test/{from}"));
+        let fetched = client.fetch(&spec).await.unwrap();
+        assert_eq!(fetched.final_url.as_str(), to, "{from}");
+        let asked = received(&world.site).await;
+        let asked = asked.last().unwrap();
+        assert!(
+            to.ends_with(&asked.url[url::Position::BeforePath..]),
+            "{}",
+            asked.url
+        );
+    }
+}
+
 /// F358: as at level 1, only a `POST` that a redirect turns into a `GET`
 /// leaves the headers of its body behind, all four of them. Within one
 /// origin, where a redirect drops no header for another reason.

@@ -3759,6 +3759,56 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('takes no page whose connection ends half way for one (F516)', async () => {
+      await withContext('half-pages', async (context) => {
+        const body = { ...DOM, raw: true };
+        for (const by of ['length', 'chunks']) {
+          const half = await go(context, named(`/half?by=${by}`), { capture: body });
+          expect(half.error, by).toMatchObject({ code: 'navigation_failed' });
+          // It did answer, and nothing of what came is a page.
+          expect(half, by).toMatchObject({
+            status: 200,
+            final_url: named(`/half?by=${by}`),
+            title: null,
+            dom_html: null,
+            raw_body: null,
+          });
+          // Soon after the connection ended, not once the time is over.
+          expect(half.timing.total_ms, by).toBeLessThan(10_000);
+
+          const whole = await go(context, named(`/half?by=${by}&whole`), { capture: body });
+          expect(whole.error, by).toBeNull();
+          expect(whole.dom_html, by).toContain('<p id="rest">rest</p>');
+
+          // A click that leads there, and a `goto`, end the flow there.
+          const clicked = await flow(context, {
+            timeout_ms: 60_000,
+            capture: body,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(`/half?by=${by}`)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              { action: 'wait_for', selector: '#rest', timeout_ms: 8000 },
+            ],
+          });
+          const typed = await flow(context, {
+            timeout_ms: 60_000,
+            capture: body,
+            actions: [{ action: 'goto', url: named(`/half?by=${by}`) }],
+          });
+          for (const { steps, final } of [clicked, typed]) {
+            expect(steps.at(-1)?.error, by).toContain('navigation_failed');
+            expect(final.ok, by).toBe(false);
+            expect(final.result, by).toMatchObject({
+              final_url: named(`/half?by=${by}`),
+              dom_html: null,
+              raw_body: null,
+              error: { code: 'navigation_failed' },
+            });
+          }
+        }
+      });
+    });
+
     it('reports failures as what they are and keeps what it has', async () => {
       await withContext('failures', async (context) => {
         const slow = await go(context, named('/slow?ms=4000'), { timeout_ms: 1000 });

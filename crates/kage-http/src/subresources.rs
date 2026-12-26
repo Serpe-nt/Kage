@@ -79,7 +79,9 @@ use url::Url;
 
 use crate::asset_cache::CacheDecision;
 use crate::client::HttpClient;
-use crate::fetch::{Chain, Fetched, Guard, Outgoing, check_target_addresses, read_body};
+use crate::fetch::{
+    Chain, Fetched, Guard, Outgoing, check_target_addresses, location_text, read_body,
+};
 use crate::headers::{CallerHeaders, Cors, FetchSite, Hint, Load, Markup, RequestKind, Via};
 use crate::preflight::permits_origin;
 use crate::site;
@@ -683,7 +685,7 @@ impl AssetRun<'_> {
                 .then(|| headers.get(LOCATION))
                 .flatten()
                 .filter(|_| status != StatusCode::NOT_MODIFIED)
-                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+                .map(location_text);
             let Some(location) = location else {
                 if has_asset {
                     remember();
@@ -696,7 +698,7 @@ impl AssetRun<'_> {
                     .map_err(|reason| format!("a redirect the page may not read: {reason}"))?;
             }
             let next = url
-                .join(location.trim())
+                .join(&location)
                 .map_err(|_| "redirected to something that is not a URL".to_owned())?;
             if !self.is_the_pages_own(&next) {
                 return Err("redirected to another site".to_owned());

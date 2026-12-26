@@ -21,6 +21,7 @@
 //! of whose items is refused.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use kage_browser::contract::{CaptureOptions, FlowAction};
@@ -44,7 +45,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::extract::typed_value;
 use crate::fetch::request::{
     ExtractField, FetchRequest, Include, PacingField, PdfField, PersonaHints, Planned,
-    ScreenshotField, XhrField, is_credential, level_of, pacing_of, plan, url_refused,
+    ScreenshotField, XhrField, check_header_names, is_credential, level_of, pacing_of, plan,
+    url_refused,
 };
 use crate::fetch::terms::{CacheUse, check_level, settle};
 use crate::resolve::{HostResolver, guard};
@@ -940,6 +942,33 @@ fn merged(
     Value::Object(request)
 }
 
+/// A caller's credential in a job, which Kage would have to hold.
+fn credential_refused(name: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::HeaderDenied,
+        format!(
+            "the header {name:?} is the caller's own credential, and a job keeps its items until \
+             they run: Kage holds no credential. Send the request with POST /v1/fetch"
+        ),
+    )
+    .with("header", name)
+}
+
+/// Checks the headers of a batch's defaults by themselves: they are kept
+/// with the job also where every item has headers of its own, and no item
+/// speaks for them then (F513).
+fn check_default_headers(defaults: &Map<String, Value>) -> ApiResult<()> {
+    let Some(headers) = defaults.get("headers") else {
+        return Ok(());
+    };
+    let headers: BTreeMap<String, String> = typed_value(headers.clone())
+        .map_err(|error| ApiError::field("defaults.headers", error.detail().to_owned()))?;
+    if let Some(name) = headers.keys().find(|name| is_credential(name)) {
+        return Err(credential_refused(name));
+    }
+    check_header_names(headers.keys())
+}
+
 /// Checks the items of a batch, each as the fetch it is.
 ///
 /// # Errors
@@ -975,6 +1004,7 @@ pub(crate) async fn plan_batch(
                 ));
             }
         }
+        check_default_headers(defaults)?;
     }
     let from_urls = batch.urls.iter().map(|url| {
         let mut item = Map::new();
@@ -1003,18 +1033,7 @@ pub(crate) async fn plan_batch(
         if let Some(name) = request.headers.keys().find(|name| is_credential(name)) {
             // Only a fetch the caller waits for may carry one: Kage holds
             // no caller's credential, and a job keeps its items.
-            return Err(at_item(
-                ApiError::new(
-                    ErrorCode::HeaderDenied,
-                    format!(
-                        "the header {name:?} is the caller's own credential, and a job keeps its \
-                         items until they run: Kage holds no credential. Send the request with \
-                         POST /v1/fetch"
-                    ),
-                )
-                .with("header", name.as_str()),
-                index,
-            ));
+            return Err(at_item(credential_refused(name), index));
         }
         if one.level == Level::Plain && batch.visitors.is_some() {
             return Err(at_item(
@@ -1990,6 +2009,31 @@ mod tests {
             .unwrap_err();
             assert_eq!(kept.code(), ErrorCode::HeaderDenied, "{name}");
             assert_eq!(kept.problem().extensions["header"], name);
+        }
+        // Nor in the defaults, whose headers no item uses here: they are
+        // kept with the job all the same (F513).
+        for (headers, code) in [
+            (json!({ "Cookie": "sid=1" }), ErrorCode::HeaderDenied),
+            (json!({ "AUTHORIZATION": "t0k3n" }), ErrorCode::HeaderDenied),
+            (
+                json!({ " Authorization": "t0k3n" }),
+                ErrorCode::HeaderInvalid,
+            ),
+            (json!({ "Cookie\t": "sid=1" }), ErrorCode::HeaderInvalid),
+            (json!([["Cookie", "sid=1"]]), ErrorCode::ValidationFailed),
+        ] {
+            let kept = plan_batch(
+                &as_written(json!({
+                    "type": "batch",
+                    "defaults": { "level": 0, "headers": headers },
+                    "items": [{ "url": "https://shop.example/a", "headers": { "X-A": "1" } }],
+                })),
+                checks,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(kept.code(), code, "{headers}");
+            assert!(!kept.to_string().contains("t0k3n"), "{kept}");
         }
         // Visitors are personas, which level 0 has none of.
         let visitors = plan_batch(

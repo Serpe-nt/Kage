@@ -315,6 +315,14 @@ export class FirefoxEngine implements Engine {
         viewport: null,
         timeout: LAUNCH_TIMEOUT_MS,
         downloadsPath: downloadDir,
+        // The server alone answers the container's stop. The driver would close
+        // the browser at the signal too, and takes the server's own close for a
+        // second one, at which it kills the browser: the profile is then not
+        // written to its end (F515). A lock left behind keeps no Firefox out:
+        // it goes by a lock of the kernel's, which ends with its process.
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
         firefoxUserPrefs: { ...plan.preferences },
         proxy: plan.proxy,
         // The browser's whole environment. Nothing of the sidecar's own

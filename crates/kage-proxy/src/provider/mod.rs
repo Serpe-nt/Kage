@@ -121,11 +121,15 @@ pub enum ProviderError {
     /// The provider's answer is not what its documentation describes.
     #[error("the provider API answer could not be read: {0}")]
     Decode(String),
-    /// The operator's declared list cannot be read or does not parse. The
-    /// message names the entry and the rule, never the list's content; the
-    /// pool keeps what it has.
+    /// The operator's declared list does not parse. The message names the
+    /// entry and the rule, never the list's content; the pool keeps what it
+    /// has.
     #[error("the declared proxy list is not in force: {0}; the last good list stays")]
     InvalidList(String),
+    /// The file of the operator's declared list cannot be read: it is gone,
+    /// or this process may not read it. The pool keeps what it has.
+    #[error("the declared proxy list's file cannot be read: {0}; the last good list stays")]
+    UnreadableList(String),
     /// The subscription has no replacements left.
     #[error("the subscription has no proxy replacements left")]
     QuotaExhausted,

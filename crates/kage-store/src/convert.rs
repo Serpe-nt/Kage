@@ -58,12 +58,49 @@ pub(crate) fn from_json_opt<T: DeserializeOwned>(
     value.map(|value| from_json(place, value)).transpose()
 }
 
-/// Encodes a value for a jsonb column.
+/// The character Postgres takes in no `text` and no `jsonb`. A page may
+/// hold it wherever it holds text.
+const NUL: char = '\0';
+
+/// Text for a column, with U+FFFD for each zero character, as a browser
+/// shows one in HTML (F521).
+pub(crate) fn text(text: &str) -> String {
+    text.replace(NUL, "\u{FFFD}")
+}
+
+/// Text for a nullable column, as [`text`].
+pub(crate) fn text_opt(value: Option<&str>) -> Option<String> {
+    value.map(text)
+}
+
+/// Puts U+FFFD for each zero character in every string and every name of
+/// a document.
+fn without_nul(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(held) if held.contains(NUL) => *held = text(held),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
+        serde_json::Value::Object(members) => {
+            members.values_mut().for_each(without_nul);
+            if members.keys().any(|name| name.contains(NUL)) {
+                *members = std::mem::take(members)
+                    .into_iter()
+                    .map(|(name, member)| (text(&name), member))
+                    .collect();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Encodes a value for a jsonb column, without the zero characters such a
+/// column refuses.
 pub(crate) fn to_json<T: Serialize>(
     place: Place,
     value: &T,
 ) -> Result<serde_json::Value, StoreError> {
-    serde_json::to_value(value).map_err(|error| corrupt(place, error))
+    let mut json = serde_json::to_value(value).map_err(|error| corrupt(place, error))?;
+    without_nul(&mut json);
+    Ok(json)
 }
 
 /// Encodes an optional value for a nullable jsonb column.
@@ -120,8 +157,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        bits_to_i64, bits_to_u64, from_json, from_json_opt, parse, parse_opt, to_i32, to_i64,
-        to_json, to_json_opt, to_u16, to_u16_opt, to_u32, to_u64,
+        bits_to_i64, bits_to_u64, from_json, from_json_opt, parse, parse_opt, text, text_opt,
+        to_i32, to_i64, to_json, to_json_opt, to_u16, to_u16_opt, to_u32, to_u64,
     };
     use crate::StoreError;
 
@@ -173,6 +210,26 @@ mod tests {
             from_json::<Screen>(PLACE, json!({ "width": "wide" })),
             Err(StoreError::Corrupt { .. })
         ));
+    }
+
+    #[test]
+    fn a_zero_character_is_stored_as_a_browser_shows_it() {
+        assert_eq!(text("a\0b\0"), "a\u{FFFD}b\u{FFFD}");
+        assert_eq!(text("plain"), "plain");
+        assert_eq!(text_opt(Some("\0")).as_deref(), Some("\u{FFFD}"));
+        assert_eq!(text_opt(None), None);
+        let held = json!({
+            "text": "a\0b",
+            "list": ["\0", 7, null, { "deep": "c\0" }],
+            "na\0me": true,
+        });
+        let kept = json!({
+            "text": "a\u{FFFD}b",
+            "list": ["\u{FFFD}", 7, null, { "deep": "c\u{FFFD}" }],
+            "na\u{FFFD}me": true,
+        });
+        assert_eq!(to_json(PLACE, &held).unwrap(), kept);
+        assert_eq!(to_json_opt(PLACE, Some(&held)).unwrap(), Some(kept));
     }
 
     #[test]

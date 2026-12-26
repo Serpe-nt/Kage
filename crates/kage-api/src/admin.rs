@@ -1485,8 +1485,10 @@ async fn known_key(state: &ApiState, id: ApiKeyId) -> ApiResult<ApiKey> {
         .ok_or_else(|| ApiError::new(ErrorCode::KeyNotFound, "there is no such API key"))
 }
 
-/// Disable an API key. It stops authenticating at once; its row and its
-/// audit trail stay. Disabling a disabled key changes nothing.
+/// Disable an API key. It stops authenticating at once, and its jobs are
+/// stopped: a running one within `jobs.lease`, as by a cancel, any other at
+/// once, and it asks for no page. The key's row and its audit trail
+/// stay. Disabling a disabled key changes nothing.
 #[utoipa::path(
     delete,
     path = "/v1/admin/keys/{id}",

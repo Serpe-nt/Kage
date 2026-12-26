@@ -683,6 +683,16 @@ export function buildApp(options: AppOptions): App {
     },
   );
 
+  // Before the server waits for the requests that still run: a visit may take
+  // minutes and a stop has seconds, so it ends with its browser, which writes
+  // its profile first (F515). No request comes in any more.
+  server.addHook('preClose', () => {
+    // The connection a visit is answered on is kept for the next request, and
+    // the server waits for it as well: 72 s, unless told otherwise.
+    server.server.keepAliveTimeout = 1;
+    return manager.closeAll();
+  });
+
   server.addHook('onClose', async () => {
     if (stallTimer !== null) {
       clearInterval(stallTimer);
