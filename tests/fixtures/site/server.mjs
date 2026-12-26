@@ -597,6 +597,48 @@ for (const type of ['blur', 'focus', 'visibilitychange', 'mousedown']) addEventL
 // Pages with one element to go to, `#t`, that shows in a way of its own, or
 // not (F526, F527). `#other` is what a press must not reach.
 const VEIL = 'position:fixed;inset:0;background:#0009';
+/**
+ * Selects of every kind a form has, for a flow's `select` (F528). Each is
+ * `#s`, in a form of its own whose button sends it to `/chosen`.
+ */
+const optionsOf = (list) => list.map(([value, more = '']) => `<option value="${value}" ${more}>${value || 'Choose'}</option>`).join('');
+const eightOptions = optionsOf([...'abcdefgh'].map((value) => [value]));
+const SELECT_PAGES = {
+  separator: `<select id="s" name="s">${optionsOf([[''], ['us'], ['gb'], ['-', 'disabled'], ['at'], ['be'], ['de']])}</select>`,
+  holder: `<select id="s" name="s">${optionsOf([['', 'disabled selected'], ['x'], ['y']])}</select>`,
+  hidden: `<select id="s" name="s">${optionsOf([[''], ['at'], ['be', 'hidden'], ['dk'], ['fr'], ['it']])}</select>`,
+  group: `<select id="s" name="s">${optionsOf([['']])}<optgroup label="This week" disabled>${optionsOf([['mon'], ['tue']])}</optgroup><optgroup label="Next week">${optionsOf([['wed'], ['thu'], ['fri']])}</optgroup></select>`,
+  up: `<select id="s" name="s">${optionsOf([['a'], ['b', 'disabled'], ['c'], ['d', 'selected']])}</select>`,
+  multiple: `<select id="s" name="s" multiple>${eightOptions}</select>`,
+  sized: `<select id="s" name="s" size="3">${eightOptions}</select>`,
+  // Off until the page filled it.
+  later: `<select id="s" name="s" disabled><option value="">Choose a country first</option></select>
+<script>setTimeout(() => { s.innerHTML = '<option value="">Choose</option><option value="vie">Vienna</option><option value="gra">Graz</option>'; s.disabled = false; }, 4000);</script>`,
+  off: `<select id="s" name="s" disabled>${optionsOf([[''], ['a']])}</select>`,
+  // The page has the choice, and takes it away again.
+  back: `<select id="s" name="s" onchange="had.textContent += this.value; this.value = ''">${optionsOf([[''], ['a'], ['b']])}</select>`,
+  anew: `<div id="w"><select id="s" name="s" onchange="had.textContent += this.value; w.innerHTML = '<select id=s><option value=other>other</select>'">${optionsOf([[''], ['a'], ['b']])}</select></div>`,
+  leaves: `<select id="s" name="s" onchange="location.href = '/chosen?s=' + this.value">${optionsOf([[''], ['a'], ['b']])}</select>`,
+  // An entry comes before the wanted one as the list opens.
+  grows: `<select id="s" name="s" onmousedown="this.options[0].after(new Option('new', 'new'))">${optionsOf([[''], ['a'], ['b'], ['c']])}</select>`,
+};
+
+/** Fields a `type` goes to (F529, F532, F544): each is `#f`, and the page writes down what is in every one. */
+const FIELD_PAGES = {
+  plain: '<input id="f">',
+  locked: '<input id="f" value="kept" readonly>',
+  // Locked against what a browser fills in by itself: a click opens it.
+  opens: '<input id="f" readonly onfocus="setTimeout(() => f.removeAttribute(\'readonly\'), 300)">',
+  words: '<div id="f" style="width:300px;height:40px">No field at all</div>',
+  within: '<div id="f" style="padding:10px;width:300px"><input name="q"></div>',
+  // What only looks like a field brings the field itself.
+  brings: '<div id="f" style="width:300px;height:40px;background:#eee" onclick="own.hidden = false; own.focus()">Search</div><input id="own" hidden>',
+  hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
+  date: '<input id="f" type="date">',
+  time: '<input id="f" type="time">',
+  colour: '<input id="c" type="color"><input id="f" style="display:block;margin-top:40px"><button id="b" type="button" onclick="this.textContent = \'pressed\'">Go</button>',
+};
+
 const SEEN_PAGES = {
   // What a person can press, and what lies over it is no obstacle.
   plain: '<button id="t">Go</button>',
@@ -621,6 +663,9 @@ const SEEN_PAGES = {
   veil: `<button id="t">Go</button><div id="other" style="${VEIL}"></div><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (Math.hypot(clientX - 417, clientY - 210) < 60) setTimeout(() => other.remove(), 1500); });</script>`,
   late: '<button id="t" style="display:none">Go</button><script>setTimeout(() => { t.style.display = ""; }, 5000);</script>',
   moved: '<button id="t" style="margin-top:150px">Go</button><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (window.other || Math.hypot(clientX - 420, clientY - 370) > 200) return; const advert = document.createElement("a"); advert.id = "other"; advert.href = "#advert"; advert.style = "display:block;width:500px;height:260px;background:#fc9"; t.before(advert); });</script>',
+  // A button that takes a press only after a while (F545), and one that never does.
+  grey: '<button id="t" disabled>Go</button><script>setTimeout(() => { t.disabled = false; }, 5000);</script>',
+  greyed: '<fieldset disabled><button id="t">Go</button></fieldset>',
   // What nobody could press.
   covered: `<button id="t">Go</button><div id="other" style="${VEIL}"></div>`,
   dialog: '<button id="t">Go</button><dialog id="other"><p>Shall we?</p></dialog><script>addEventListener("load", () => other.showModal());</script>',
@@ -1434,6 +1479,25 @@ addEventListener('mousedown', (event) => {
     );
   },
   '/named-tab': (_req, res) => html(res, NAMED_TAB_PAGE),
+  // A page that moves on by itself to one whose stylesheet comes after `ms`: that one is blank until then (F555).
+  '/late-sheet': (_req, res, url) =>
+    html(res, page('Before', `<p>Before</p><script>setTimeout(() => location.assign('/late-sheet/page?ms=${Number(url.searchParams.get('ms') ?? '4000')}'), 1000);</script>`)),
+  '/late-sheet/page': (_req, res, url) =>
+    html(res, page('Late sheet', '<p id="late">Late</p>', `<script>addEventListener('keydown', (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'opener', type: 'keydown', key: event.key, nth: 1 })));</script><link rel="stylesheet" href="/late-sheet/css?ms=${Number(url.searchParams.get('ms') ?? '4000')}">`)),
+  '/late-sheet/css': (_req, res, url) => {
+    setTimeout(() => send(res, 200, 'text/css', 'p { color: #333 }', { 'cache-control': 'no-store' }), Number(url.searchParams.get('ms') ?? '4000'));
+  },
+  // A form with links into new tabs between its fields, the last of them to a page that answers late (F533).
+  '/late-tab': (_req, res) =>
+    html(
+      res,
+      page(
+        'Order',
+        `<style>a,input{display:block;width:420px;height:44px;margin:14px 0;background:#ddd}</style>
+<input id="name"><a id="terms" target="_blank" rel="noopener" href="/named-tab/help">Terms</a><a id="privacy" target="_blank" rel="noopener" href="/named-tab/help">Privacy</a>
+<input id="street"><a id="shipping" target="_blank" rel="noopener" href="/held?ms=15000">Delivery</a><input id="q">${openerRecorder('opener')}`,
+      ),
+    ),
   // The same layout, so that a press meant for the other page meets something here.
   '/named-tab/help': (_req, res) =>
     html(res, page('Help', `<input id="other" autofocus style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('opened')}`)),
@@ -1462,6 +1526,22 @@ addEventListener('mousedown', (event) => {
       ),
     );
   },
+  '/input/fields': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Fields',
+        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre>
+<script>
+const tell = () => { has.textContent = Array.from(document.querySelectorAll('input'), (one) => one.value).join('|'); };
+addEventListener('input', tell);
+tell();
+</script>`,
+      ),
+    ),
+  '/input/selects': (_req, res, url) =>
+    html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
+  '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[a-z]*$/.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
   // `focus=1` gives its input the focus, so that a stray Enter submits the

@@ -84,24 +84,20 @@ export const READ_SCROLL_BOX = `(() => {
 
 /**
  * Says of points of the window whether the wheel, turned there, scrolls the
- * page (or the box it is read in), and not something else: a box that has a
- * way to go, or keeps what is left of a turn (`overscroll-behavior`), a
- * frame, a map. Only reads.
+ * page (or the box it is read in), and not something else: another box, a
+ * frame, a map. A box that is at its end is one as well: the turns that
+ * brought it there were its own, and the browser gives it those that follow
+ * within a moment (Chrome and Firefox). Only reads.
  */
-export function wheelReachesExpression(points: readonly Point[], way: 'up' | 'down'): string {
-  return `((points, way) => {
+export function wheelReachesExpression(points: readonly Point[]): string {
+  return `((points) => {
   ${SCROLLING}
   const page = boxOfPage();
-  const takes = (node) => (way === 'down' ? doneOf(node) < wayOf(node) - 1 : doneOf(node) > 1) || styleOf(node).overscrollBehaviorY !== 'auto';
   return points.map(({ x, y }) => {
     const hit = hitAt(x, y);
     if (!hit) return page === null;
     if (/^(iframe|frame|object|embed|canvas)$/.test(hit.localName)) return false;
-    for (const box of boxesAt(hit)) {
-      if (box === page) return true;
-      if (takes(box)) return false;
-    }
-    return page === null;
+    return (boxesAt(hit)[0] ?? null) === page;
   });
-})(${JSON.stringify(points.map(({ x, y }) => ({ x, y })))}, ${JSON.stringify(way)})`;
+})(${JSON.stringify(points.map(({ x, y }) => ({ x, y })))})`;
 }

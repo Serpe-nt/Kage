@@ -2367,7 +2367,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   painted something, for about half a second at most, and drops the moves,
   presses and keys that come meanwhile; before those a step waits for the
   first paint, or for 0.65 s after the page loaded where it paints nothing,
-  at most 2 s (F421). After the wheel the hand goes to an
+  at most 2 s (F421). A `press` waits longer, in both browsers: a page
+  whose stylesheet is on its way is blank and hears no key, so none is
+  pressed before the page shows something, and a step whose time ends first
+  fails with `the page showed nothing within … ms` (F555). After the wheel the hand goes to an
   element only once the page rests (asked after each time it draws, until
   two looks find it in the same place, at most about 3 s): a page glides
   to where a flick sent it, on a slow machine for longer than the hand's
@@ -2500,7 +2503,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   German letters' it was for every layout up to F244 (QA round four
   typing-04: on AZERTY a slip `y` for `s`); a German persona's typos are
   the ones they were, draw for draw, and a letter on a key the table does
-  not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A line
+  not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A field
+  that refuses the wrong key (digits only, or full) shows nothing of it, and
+  then nothing is taken back: the hand looks whether the field changed before
+  its `Backspace` (F532; up to it a right letter went). A line
   break is one `Enter`, `\r\n` too (typing-02: two). A capital lent a key
   (below) is lent its small letter's key, which carries both, and typed
   with `Shift`, as a hand types it (F244), also where the small letter has
@@ -2747,13 +2753,28 @@ part of the button, link or label the element is in, on a link or a field
 nobody sees that lies over it to take its presses, or on the words drawn in an
 empty field. An element that is in the page but does not show, or that
 something else lies over, is waited for until the step's time is over, as one
-that is not there yet is. The flow counts as having acted (D63, below) once
-the element has a place on the page, before the hand goes there. When the
-time is over the step fails, nothing was pressed, and its error says why:
+that is not there yet is. So is a control that is `disabled`, but for a
+`hover` (F545). The flow counts as having acted (D63, below) once the element
+has a place on the page and takes a press, before the hand goes there. When
+the time is over the step fails, nothing was pressed, and its error says why:
 `#go is in the page but not shown`, `#go is covered by <div#banner>`, `#go
-lies out of sight to the left` (or right), `#go did not stay where it was`.
-Before, a step could say `ok` though its element had not been pressed, and an
-element without a box failed the step within a third of a second.
+lies out of sight to the left` (or right), `#go did not stay where it was`,
+`#go is disabled`. Before, a step could say `ok` though its element had not
+been pressed, and an element without a box failed the step within a third of
+a second.
+
+A `type` looks where the keys go once it clicked (F529): to the element, to
+something inside it, or to the field the page brought for the click. Where
+that takes no text (a field that is only to be read, a button, nothing at
+all) the page has two seconds to change that, then the step fails with `#go
+takes no text` and has typed nothing. Of a date's or a time's field the hand clicks the first part,
+as the day or the hour, and types from there; the step fails where the field
+does not hold the date or the time afterwards (F544). The text is in the order
+of the persona's language, as a person of that country types it, with `a` or
+`p` after a time where the clock has twelve hours. In Chrome a
+click on a colour opens a window over the page that takes every key and
+press: the hand shuts it with `Escape`, which the page does not hear, before
+the next step that acts on an element; a `press` is for that window.
 
 A `wait_for` of `ms` succeeds only when it waited all of it: a wait longer
 than the step's time (its `timeout_ms`, or what is left of the flow's
@@ -2813,7 +2834,14 @@ either: it fires `focus`, `document.hasFocus()` stays `false`, and no key
 comes. There the hand does not go back, and the page hears the `blur` alone.
 The tab ends with the flow, as every flow's does. A human
 step is done by the behavior engine through the display: a `select` is
-opened with a click and chosen with the arrow keys and `Enter`, `back` is
+opened with a click and chosen with the arrow keys and `Enter`, counted over
+the options the open list stops at; in a list that is open on the page
+(`multiple`, or a `size` above one) the option itself is clicked, which
+leaves it the only one chosen. An option that is disabled, by itself or with
+its group, or hidden fails the step before anything is pressed, and so does a
+select that has another option after it (`#country did not take the option
+with the value "at": it has "be"`), unless the page heard the choice and set
+the select back itself, or was left (F528). `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
 driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
@@ -2985,6 +3013,9 @@ tells of that neither the sidecar nor the page: while a flow's page has a
 tab open, the page is put in front before every step that acts and before
 every press of the button, whether or not something came in front of it, and
 a `type` or a `press` whose keys the page did not all hear fails (F531). A
+tab that is in front still after that, as one can be in Firefox whose site
+answers late, is gone back from again, a moment later each time, for as long
+as the step has time (F533). A
 step after which the flow's page does not have the focus again (the tab
 stays in front) fails with `a tab the page opened (<address>) stays in
 front of the flow's page`, and the flow ends there: no input of the
@@ -2993,7 +3024,8 @@ focus while no tab is reported yet is given 1.5 s for the report, since a
 driver reports a tab once its first document has come. The step during
 which the browser reported the tab names it in its result (`opened_tabs`,
 the address the tab was loading, in the sidecar's step event and the
-public job item's `step`). One longer than 8192 characters without its
+public job item's `step`), also where the tab has closed itself by then
+(F553). One longer than 8192 characters without its
 fragment is told of in words that are no address and end on its origin
 (F293, F414):
 `an address of more than 8192 characters at https://ads.example`. The words
@@ -3271,7 +3303,9 @@ tried again: the page would do the same. (Firefox quits with its last tab, a
 moment later; a sidecar held up just then takes it for the next case.)
 `browser_ended`: the browser ended and the tab with it; it is tried again
 unless the flow had acted. The step that was cut short says in its error what
-went (`tab_closed: …`, `browser_ended: …`), not the time it had. A step that
+went (`tab_closed: …`, `browser_ended: …`), not the time it had. The end
+of a `type` and of a `press` asks for that too: their keys go to the display,
+which takes them whether or not a browser hears them (F541). A step that
 was done as its tab went (a click that closes it) stays `ok`.
 
 **A flow that has acted is never run again by itself** (D63, ADR 0026),

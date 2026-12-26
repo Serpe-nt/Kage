@@ -62,6 +62,7 @@ export class BehaviorError extends Error {
   constructor(
     readonly reason:
       | 'element_covered'
+      | 'element_disabled'
       | 'element_not_found'
       | 'element_not_reachable'
       | 'element_not_shown'
@@ -645,7 +646,7 @@ export class Human {
         continue;
       }
       if (Human.inView(box, metrics)) {
-        if (look === null || look.shown !== null) {
+        if (look?.shown !== null) {
           return { box: look?.shown ?? box, metrics, look };
         }
         // It is there, and no turn of the wheel brings it: a closed panel, a menu beside the window.
@@ -677,7 +678,7 @@ export class Human {
         const shown = Human.inView(now.box, now.metrics)
           ? now.box
           : Human.shownPart(now.box, now.metrics);
-        if (shown !== null && (now.look === null || now.look.shown !== null)) {
+        if (shown !== null && now.look?.shown !== null) {
           return { ...now, box: now.look?.shown ?? shown };
         }
         if (paged > 2) {
@@ -761,9 +762,19 @@ export class Human {
     await this.flick(way, by * random.uniform(0.85, 1.1));
   }
 
-  /** Waits until an element shows something, for a step that is not to begin before; does nothing with the hand. */
+  /**
+   * Waits until an element shows something and takes a press, for a step
+   * that is not to begin before; does nothing with the hand.
+   */
   async shows(selector: string, until: number): Promise<void> {
-    await this.place(selector, until);
+    while ((await this.place(selector, until)).look?.disabled === true) {
+      await this.waited(until, () => Human.disabled(selector));
+    }
+  }
+
+  /** Why a control is not pressed that a person sees to be grey (F545). */
+  private static disabled(selector: string): BehaviorError {
+    return new BehaviorError('element_disabled', `${selector} is disabled`);
   }
 
   /**
@@ -771,12 +782,13 @@ export class Human {
    *
    * @param until as {@link Human.click} has it. Without it the caller looks
    *   at what the pointer rests on itself, and the element only has to be there.
+   * @param first as {@link Human.click} has it.
    */
-  async hover(selector: string, until?: number): Promise<void> {
+  async hover(selector: string, until?: number, first = false): Promise<void> {
     // Nobody points at a page a tab is in front of (F280).
     await this.uncovered();
     if (until !== undefined) {
-      await this.reach(selector, until);
+      await this.reach(selector, until, first);
       return;
     }
     const { box, metrics } = await this.reveal(selector);
@@ -800,7 +812,7 @@ export class Human {
    * where the wheel does that, and waited for otherwise: once the pointer
    * is there, as many a page shows a button only then.
    */
-  private async reach(selector: string, until: number): Promise<void> {
+  private async reach(selector: string, until: number, first: boolean): Promise<void> {
     let turned = 0;
     for (let there = false; ;) {
       const { box, metrics, look } = await this.reveal(selector, until);
@@ -815,7 +827,9 @@ export class Human {
       let last = look;
       if (free || !there) {
         there = true;
-        await this.pointAt(this.aimAt(box, takes), box, metrics);
+        const part = first ? (look?.first ?? null) : null;
+        const point = part === null ? this.aimAt(box, takes) : planClickPoint(part, this.stream);
+        await this.pointAt(point, part ?? box, metrics);
         last = await this.under(selector);
         if (last?.on === true) {
           return;
@@ -860,15 +874,18 @@ export class Human {
    *
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
+   * @param first whether the hand is to type there: of a date's or a time's field it clicks the first part (F544).
    * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
    */
-  async click(selector: string, until = AT_ONCE): Promise<void> {
+  async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
     for (;;) {
-      await this.hover(selector, until);
+      await this.shows(selector, until);
+      await this.hover(selector, until, first);
       try {
-        const pressed = await this.pressButton(
-          async () => (await this.under(selector))?.on === true,
-        );
+        const pressed = await this.pressButton(async () => {
+          const look = await this.under(selector);
+          return look?.on === true && !look.disabled;
+        });
         if (pressed) {
           return;
         }
@@ -1002,7 +1019,7 @@ export class Human {
           await this.seeing();
           metrics = await surface.metrics();
         }
-        if (!(await this.offWhatTookIt(way, metrics)) && again) {
+        if (!(await this.offWhatTookIt(metrics)) && again) {
           return 'page';
         }
         continue;
@@ -1040,12 +1057,12 @@ export class Human {
    *
    * @returns whether it moved: not where the wheel scrolls the page already, or does so nowhere.
    */
-  private async offWhatTookIt(way: 'up' | 'down', metrics: SurfaceMetrics): Promise<boolean> {
+  private async offWhatTookIt(metrics: SurfaceMetrics): Promise<boolean> {
     const { surface } = this.parts;
     const { origin, viewport } = metrics;
     const pointer = await this.position();
     const from = { x: pointer.x - origin.x, y: pointer.y - origin.y };
-    const [reaches] = (await surface.wheelReaches?.([from], way)) ?? [];
+    const [reaches] = (await surface.wheelReaches?.([from])) ?? [];
     if (reaches !== false) {
       return false;
     }
@@ -1055,7 +1072,7 @@ export class Human {
       x: on.x + on.width * random.uniform(0.02, 0.97),
       y: on.y + on.height * random.uniform(0.05, 0.95),
     }));
-    const free = (await surface.wheelReaches?.(places, way)) ?? [];
+    const free = (await surface.wheelReaches?.(places)) ?? [];
     const away = ({ x, y }: Point) => Math.hypot(x - from.x, y - from.y);
     const [place] = places
       .filter((_, nth) => free[nth] === true)
@@ -1167,6 +1184,8 @@ export class Human {
       }
       this.lastInput = null;
       let sent: SentKey[] = [];
+      // Whether the field took the wrong key that went out last.
+      let slipped: (() => Promise<boolean>) | undefined;
       // The modifiers the next key is typed with, which came up for a cover.
       let lifted: string[] = [];
       let started = this.clock.now();
@@ -1240,6 +1259,18 @@ export class Human {
         }
         if (action.action === 'down') {
           await stillThere();
+          if (action.slip === true) {
+            const from = this.clock.now();
+            slipped = await hearing?.slip?.();
+            started += this.clock.now() - from;
+          } else if (action.key === 'Backspace' && slipped !== undefined) {
+            const took = await slipped();
+            slipped = undefined;
+            if (!took) {
+              // Nothing came of the wrong key: there is nothing to take back (F532).
+              continue;
+            }
+          }
           const press = async (key: string) => {
             // The plan keeps `Shift` and `AltGraph` up a moment before they go
             // down again; a release the machine sent late keeps it too.
@@ -1646,6 +1677,14 @@ export class Human {
     );
   }
 
+  /**
+   * Shuts the window of a field's own that lies over the page (F544). The
+   * page is not asked for the key: that window takes it.
+   */
+  async shutPicker(): Promise<void> {
+    await this.chord([], 'Escape', false);
+  }
+
   /** The physical key a key is pressed on: modifiers by their name. */
   private physicalOf(key: string): string {
     return key === 'Shift' || key === 'AltGraph' || key.startsWith('Dead:')
@@ -1717,10 +1756,11 @@ export class Human {
   /**
    * Presses a key while holding others, as for a keyboard shortcut.
    *
+   * @param page whether the key is for the page, which is asked then whether it was given it.
    * @throws {BehaviorError} `tab_left` when it was a `Tab` that left the page; `unheard` when the
    *   page was not given the key.
    */
-  async chord(modifiers: readonly string[], key: string): Promise<void> {
+  async chord(modifiers: readonly string[], key: string, page = true): Promise<void> {
     const { cover } = this.parts;
     let random = this.stream;
     let lost = false;
@@ -1729,7 +1769,7 @@ export class Human {
       try {
         const sent: SentKey[] = [];
         const watched = await this.pressChord(modifiers, key, random, sent, async () => {
-          hearing = await this.parts.ear?.begin();
+          hearing = page ? await this.parts.ear?.begin() : undefined;
         });
         const { at } = sent.at(-1) ?? { at: 0 };
         if (key === 'Tab' && (await this.tabLeft(at, () => this.interrupted(watched)))) {

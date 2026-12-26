@@ -3208,7 +3208,10 @@ export interface components {
              */
             reached: number | null;
         };
-        /** @description Choose an option of a select element. */
+        /**
+         * @description Choose an option of a select element. The step fails where the option is
+         *     disabled or hidden, and where the select has another one afterwards.
+         */
         SelectStep: {
             /** @description See `click`. */
             human?: boolean | null;
@@ -3219,7 +3222,10 @@ export interface components {
              * @description The step's own budget in milliseconds; 30000 unless said.
              */
             timeout_ms?: number | null;
-            /** @description The value of the option. */
+            /**
+             * @description The value of the option. Of a list where several can be chosen it is
+             *     the only one chosen afterwards.
+             */
             value: string;
         };
         /** @description One path of a self-test. */
@@ -3526,13 +3532,20 @@ export interface components {
          * @enum {string}
          */
         TruncatedField: "max_body_bytes" | "parse_time" | "extract_size";
-        /** @description Type text into an element. */
+        /**
+         * @description Type text into an element. The step fails, with nothing typed, where
+         *     that takes no text.
+         */
         TypeStep: {
             /** @description See `click`. */
             human?: boolean | null;
             /** @description The CSS selector of the input. */
             selector: string;
-            /** @description The text. */
+            /**
+             * @description The text. A date or a time is typed in the order of the persona's
+             *     country, without the signs between: `24122026` in Germany, `12242026`
+             *     in the United States; `0915`, or `0915a` on a clock of twelve hours.
+             */
             text: string;
             /**
              * Format: int64

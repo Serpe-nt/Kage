@@ -51,6 +51,7 @@ import {
   READ_ADDRESS,
   READ_DOCUMENT_URI,
   READ_FIRST_PAINT,
+  readShows,
   READ_LIMIT_MS,
   READ_SHOWN,
   entriesToGoBack,
@@ -391,7 +392,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
   const driven: Driven = { loaded: [], input: [], opened: 0 };
   // When the whole of an answer that stalls is there (F261).
   const wholes = new WeakMap<DriverResponse, Promise<void>>();
-  let reportTab: () => void = () => undefined;
+  let reportTab: (pending?: boolean, tab?: DriverTab) => void = () => undefined;
   const tabs: Tabs = {
     fresh: 0,
     opened: [],
@@ -442,7 +443,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       };
       tabs.opened.push(entry);
       tabs.focused = false;
-      reportTab();
+      reportTab(false, entry.tab);
     },
   };
   // What only the browser's debugger saw of the latest navigation (F167).
@@ -3697,6 +3698,161 @@ describe('a tab a flow’s page opens (F184)', () => {
     return { steps, final };
   };
 
+  it('names a tab that closed itself before the step ended, once, and none of a request before (F553)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    let report: Parameters<typeof driver.onOpenedTab>[0] = () => undefined;
+    const listens = driver.onOpenedTab.bind(driver);
+    driver.onOpenedTab = (listener) => {
+      report = listener;
+      listens(listener);
+    };
+    const own = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const opens: (() => void)[] = [
+      // It loads, is reported and closes.
+      () => {
+        report(true);
+        tabs.open(site('/closes'));
+        for (const entry of tabs.opened) {
+          entry.closed = true;
+        }
+      },
+      // The browser begins to open it, and reports it only as it closes.
+      () => {
+        report(true);
+        report(false, { url: () => site('/closed') });
+      },
+      // It closed before any document came.
+      () => {
+        report(true);
+        report(false, { url: () => '' });
+      },
+      // More than a step can name.
+      () => {
+        for (let nth = 0; nth < 101; nth += 1) {
+          report(true);
+          report(false, { url: () => site('/many') });
+        }
+      },
+      // Closed, and this flow began to open none for it: of the request before.
+      () => {
+        report(false, { url: () => site('/before') });
+      },
+      () => undefined,
+    ];
+    Object.assign(driver.page.keyboard, {
+      press: () => {
+        opens.shift()?.();
+        return Promise.resolve();
+      },
+    });
+    const press = { action: 'press', key: 'Enter', human: false } as const;
+    const { steps } = await flow(own, [
+      { action: 'goto', url: site('/a') },
+      ...opens.map(() => press),
+    ]);
+    expect(steps.map((step) => step.error)).toEqual(steps.map(() => null));
+    expect(steps.map((step) => [step.opened_tabs[0], step.opened_tabs.length])).toEqual([
+      [undefined, 0],
+      [site('/closes'), 1],
+      [site('/closed'), 1],
+      [undefined, 0],
+      [site('/many'), 100],
+      [undefined, 0],
+      [undefined, 0],
+    ]);
+  }, 20_000);
+
+  it('names no window of the browser’s in the words of a step that met none', async () => {
+    const { session: on, driver } = session();
+    const refuses = { press: () => Promise.reject(new Error('no such key')) };
+    Object.assign(driver.page.keyboard, refuses);
+    Object.assign(driver, {
+      dialog: {
+        // The clock ticks while it is asked.
+        open: () => {
+          const until = Date.now() + 2;
+          while (Date.now() < until) {
+            // Nothing else.
+          }
+          return false;
+        },
+        giveKeys: () => Promise.resolve(false),
+        takeKeys: () => Promise.resolve(),
+      },
+    });
+    const { steps } = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'press', key: 'Enter', human: false },
+    ]);
+    expect(steps.at(-1)?.error).toBe('no such key');
+  });
+
+  it('fails a key sent as the browser ended, and no other (F541)', async () => {
+    for (const ends of [true, false]) {
+      const { session: on, driver, tabs } = session();
+      const { keyboard } = driver.page;
+      Object.assign(keyboard, {
+        press: () => {
+          tabs.ended = ends;
+          return Promise.resolve();
+        },
+      });
+      const { steps } = await flow(on, [
+        { action: 'goto', url: site('/a') },
+        { action: 'press', key: 'Enter', human: false },
+      ]);
+      expect(steps.map((step) => step.ok)).toEqual([true, !ends]);
+      if (ends) {
+        expect(steps[1]?.error).toContain('browser_ended');
+      }
+    }
+  });
+
+  it('gives the page a moment to have a choice, and takes one that sends the tab on for made (F528)', async () => {
+    const { session: on, driver, tabs } = session();
+    await flow(on, [{ action: 'goto', url: site('/a') }]);
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    let says = (): Promise<string | null> => Promise.resolve(null);
+    let looks = 0;
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (!expression.includes('kageChoice')) {
+          return evaluate(expression);
+        }
+        looks += 1;
+        return says();
+      },
+    });
+    const other = () =>
+      (
+        on as unknown as { otherChoice(selector: string, value: string): Promise<string | null> }
+      ).otherChoice('#s', 'v');
+    // Another process of the browser's has the list: the page has the choice a little later.
+    says = () => Promise.resolve(looks < 4 ? 'w' : null);
+    expect([await other(), looks]).toEqual([null, 4]);
+    says = () => Promise.resolve('w');
+    const began = Date.now();
+    expect(await other()).toBe('w');
+    expect(Date.now() - began).toBeGreaterThanOrEqual(990);
+    // A page that is busy with it is waited for.
+    says = () => sleep(1300).then(() => null);
+    expect(await other()).toBeNull();
+    // The document goes, or the read waits for the next one.
+    says = () => new Promise(() => undefined);
+    setTimeout(() => {
+      tabs.sendOn(site('/b'), false, true);
+    }, 100);
+    const sent = Date.now();
+    expect(await other()).toBeNull();
+    expect(Date.now() - sent).toBeLessThan(900);
+  }, 20_000);
+
   it('is none where a Tab of the driver’s left the page: the hand goes back, and the step says so', async () => {
     for (const [key, back] of [
       ['Tab', ['Shift', 'Tab']],
@@ -4504,7 +4660,7 @@ describe('a tab a flow’s page opens (F184)', () => {
       const began = Date.now();
       const run = await flow(on, [
         { action: 'goto', url: site('/a') },
-        { action: 'click', selector: '#blank-ad', human: false },
+        { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
       ]);
       return { fronts: tabs.fronts, step: run.steps[1], took: Date.now() - began };
     };
@@ -4570,7 +4726,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     const began = Date.now();
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
     ]);
     expect(run.steps[1]?.error).toBe(
       `a tab the page opened (${site('/ad')}) stays in front of the flow's page`,
@@ -4584,7 +4740,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     tabs.frontable = false;
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
       { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
     ]);
     expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
@@ -6321,6 +6477,49 @@ describe('a page that stops answering (F103)', () => {
     }
   });
 
+  it('turns the driver’s wheel until the page is there, where one turn does not take it that far (F530)', async () => {
+    const { session: on, driver } = session(5000);
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    const turns: number[] = [];
+    let scrollY = 0;
+    // The browser moves by no more than a window's height at a time, up and down.
+    const wheel = (_x: number, y: number) => {
+      turns.push(Math.round(y));
+      scrollY += Math.max(-800, Math.min(800, y));
+      return Promise.resolve();
+    };
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression.includes('iw: innerWidth')
+          ? Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 })
+          : evaluate(expression),
+      mouse: { move: () => Promise.resolve(), wheel },
+    });
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          ...[0.75, 0.75, 0].map((depth) => ({ action: 'scroll', depth, human: false }) as const),
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+      },
+    );
+    expect(events.flatMap((event) => (event.type === 'step' ? [event.error] : []))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    // Down in three turns, one that has nowhere to go, and up in three.
+    expect(turns).toEqual([2400, 1600, 800, 0, -2400, -1600, -800]);
+  });
+
   const FF_PAGE = site('/a');
   /** A flow on Firefox whose page is sent on by `leaves` before its next steps. */
   const sentFrom = async (
@@ -7989,7 +8188,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
         if (expression.includes('iw: innerWidth')) {
           return Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 });
         }
-        if (expression.includes('overscrollBehaviorY')) {
+        if (expression.includes('const page = boxOfPage()')) {
           return Promise.resolve([]);
         }
         if (expression.includes('elementFromPoint')) {
@@ -8606,6 +8805,8 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     const random = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`);
     return Array.from({ length: count }, () => drawEmptyTabLook(tempo(PERSONA_SEED), random));
   };
+  /** Time for the first look and for one go back to the page, not for another (F533). */
+  const oneGo = () => Math.ceil((looksOf(1)[0] ?? 0) + 1500);
   const rig = () => {
     const { driver, tabs } = scriptedDriver();
     const at: { opened: number; fronts: number[] } = { opened: 0, fronts: [] };
@@ -8671,7 +8872,10 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
   it('reads on meanwhile, and fails the next step that acts where the page does not get the focus', async () => {
     const { tabs, run } = rig();
     tabs.frontable = false;
-    const { steps } = await run([{ action: 'wait_for', ms: 5 }, next]);
+    const { steps } = await run([
+      { action: 'wait_for', ms: 5 },
+      { ...next, timeout_ms: oneGo() },
+    ]);
     expect(steps.map((step) => [step.action, step.ok, step.error])).toEqual([
       ['wait_for', true, null],
       [
@@ -8700,7 +8904,12 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
         return front();
       };
       const { steps } = await run([
-        { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+        {
+          action: 'click',
+          selector: 'a[href="https://www.example.org/b"]',
+          human: false,
+          timeout_ms: oneGo(),
+        },
       ]);
       expect([gets, calls, steps[0]?.ok, steps[0]?.error]).toEqual([
         gets,
@@ -8745,6 +8954,27 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(acted - second).toBeGreaterThan(690);
   }, 20_000);
 
+  it('goes back to its page again and again while the step has time, and acts then (F533)', async () => {
+    for (const refuses of [false, true]) {
+      const { driver, tabs, run } = rig();
+      const front = driver.front.bind(driver);
+      let calls = 0;
+      driver.front = () => {
+        calls += 1;
+        // Firefox puts it in front and the page has no focus; Chrome does not say that it did.
+        tabs.frontable = calls >= 7;
+        return refuses && calls < 3 ? Promise.reject(new Error('no answer')) : front();
+      };
+      if (refuses) {
+        tabs.frontable = true;
+      }
+      const { steps } = await run([{ ...next, timeout_ms: 20_000 }]);
+      expect(steps.map((step) => step.error)).toEqual([null]);
+      expect(calls).toBeGreaterThanOrEqual(refuses ? 3 : 7);
+      expect(steps[0]?.duration_ms).toBeLessThan(15_000);
+    }
+  }, 40_000);
+
   it('fails a step whose time is over before the look is', async () => {
     const { tabs, run } = rig();
     const { steps } = await run([{ ...next, timeout_ms: 200 }]);
@@ -8787,7 +9017,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(slow.steps).toMatchObject([{ ok: true }]);
     expect(slow.steps[0]?.duration_ms).toBeGreaterThanOrEqual(look + 250);
     takes = 5000;
-    const never = await run([follow], opened);
+    const never = await run([{ ...follow, timeout_ms: oneGo() }], opened);
     expect(never.steps).toMatchObject([{ ok: false }]);
     expect(never.steps[0]?.error).toContain('stays in front');
   });
@@ -9105,6 +9335,122 @@ describe('a page the browser holds back until it paints (F421)', () => {
   }, 20_000);
 });
 
+describe('a page that shows nothing yet (F555)', () => {
+  /** What the read says, and when, on a page whose times are these. */
+  const reading = async (page: { paints?: number; loads?: number; frames?: number }) => {
+    const { paints = Infinity, loads = Infinity, frames = Infinity } = page;
+    let now = 0;
+    const timers: { at: number; run: () => void }[] = [];
+    const later = (run: () => void, ms: number) => timers.push({ at: now + ms, run });
+    let said: { shows: boolean; at: number } | undefined;
+    const read = runInNewContext(readShows(1000), {
+      performance: {
+        getEntriesByType: (type: string) =>
+          type === 'paint'
+            ? now >= paints
+              ? [{}]
+              : []
+            : [{ loadEventStart: now >= loads ? loads : 0 }],
+      },
+      setTimeout: later,
+      requestAnimationFrame: (run: () => void) => later(run, frames),
+    }) as Promise<boolean>;
+    void read.then((shows) => {
+      said ??= { shows, at: now };
+    });
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      timers.sort((one, other) => one.at - other.at);
+      const next = timers.shift();
+      if (said !== undefined || next === undefined) {
+        return said;
+      }
+      now = next.at;
+      next.run();
+    }
+  };
+
+  it('shows once it painted, loaded or draws, and not before', async () => {
+    expect(await reading({ paints: 0 })).toEqual({ shows: true, at: 0 });
+    expect(await reading({ paints: 300 })).toEqual({ shows: true, at: 300 });
+    // An empty page paints nothing, ever.
+    expect(await reading({ loads: 500 })).toEqual({ shows: true, at: 500 });
+    expect(await reading({ frames: 16 })).toEqual({ shows: true, at: 16 });
+    expect(await reading({})).toEqual({ shows: false, at: 1000 });
+  });
+
+  it('is given no key before it does, and fails the step where it never does', async () => {
+    let shows: () => Promise<unknown> = () => Promise.resolve(true);
+    const did: string[] = [];
+    const press = async (more: object = {}) => {
+      did.length = 0;
+      const { driver } = scriptedDriver();
+      const { page } = driver;
+      const evaluate = page.evaluate.bind(page);
+      Object.assign(page, {
+        evaluate: (expression: string) => {
+          if (!/^new Promise[\s\S]*const loaded = [\s\S]*'paint'/.test(expression)) {
+            return evaluate(expression);
+          }
+          did.push('asked');
+          return shows();
+        },
+        keyboard: {
+          press: () => {
+            did.push('pressed');
+            return Promise.resolve();
+          },
+        },
+      });
+      const on = new PageSession({
+        driver,
+        personaSeed: PERSONA_SEED,
+        selftestPages: [],
+        log: silentLog,
+        readLimitMs: 10_000,
+      });
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'press', key: 'j', human: false, ...more },
+          ],
+          capture: {
+            dom: false,
+            raw: false,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+        },
+        {
+          artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-shows-unused')),
+          defaultArtifactPrefix: 'sidecar/test',
+        },
+        (event) => events.push(event),
+      );
+      return events.filter((event) => event.type === 'step').at(-1)?.error;
+    };
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+    const blank = () => sleep(100).then(() => false);
+    shows = () => (did.length < 4 ? blank() : Promise.resolve(true));
+    expect([await press(), did]).toEqual([null, ['asked', 'asked', 'asked', 'asked', 'pressed']]);
+    // Its stylesheet never comes.
+    shows = blank;
+    expect(await press({ timeout_ms: 400 })).toMatch(
+      /^the page showed nothing within \d+ ms, so j was not pressed$/,
+    );
+    expect(did).not.toContain('pressed');
+    // One that answers nothing, and one that cannot be asked, get the key as before.
+    shows = () => new Promise(() => undefined);
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+    shows = () => Promise.reject(new Error('no such world'));
+    expect([await press(), did]).toEqual([null, ['asked', 'pressed']]);
+  }, 20_000);
+});
+
 describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
   it('has waited for the first paint before it asks', async () => {
     const { driver } = scriptedDriver();
@@ -9159,7 +9505,8 @@ describe('a flow that asks before it acts, in Chrome (F388, F421)', () => {
       },
       () => undefined,
     );
-    expect(did.slice(0, 2)).toEqual(['painted', 'asked']);
+    // Looked at for something to see (F555), and for its first paint.
+    expect(did.slice(0, 3)).toEqual(['painted', 'painted', 'asked']);
     expect(did.at(-1)).toBe('pressed');
   });
 });

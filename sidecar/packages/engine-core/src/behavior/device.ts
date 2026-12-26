@@ -164,6 +164,12 @@ export interface Hearing {
    *   surely reached the page with their letters; none unless said.
    */
   heard(keys: readonly (string | null)[], sure?: number): Promise<HeardKeys>;
+  /**
+   * Notes what is in the field before a wrong key goes there. What it gives
+   * says later whether the field changed since: one that takes no such sign
+   * shows none (F532). Yes also where nobody can tell.
+   */
+  slip?(): Promise<() => Promise<boolean>>;
   /** Hears no more, and forgets what it heard. Waits for nothing. */
   end(): void;
 }
@@ -201,7 +207,7 @@ export interface PageSurface {
    * Whether the wheel, turned at each of these points of the window, scrolls
    * the page (or the box it is read in), and not something else there (F530).
    */
-  wheelReaches?(points: readonly Point[], way: 'up' | 'down'): Promise<readonly boolean[]>;
+  wheelReaches?(points: readonly Point[]): Promise<readonly boolean[]>;
   /** Words of text inside the viewport right now. */
   visibleWords(): Promise<number>;
   /**

@@ -1354,6 +1354,94 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await expect(human.click('#go')).rejects.toMatchObject({ reason: 'element_covered' });
   });
 
+  it('waits for a control that is disabled, and presses nothing where it stays so (F545)', async () => {
+    const until = (enabled: number) =>
+      rig({
+        boxes,
+        look: (seen, at) =>
+          seen === null || at > enabled ? undefined : { ...seen, disabled: true },
+      });
+    const soon = until(4000);
+    await soon.human.click('#go', 31_000);
+    expect(soon.elapsed()).toBeGreaterThan(4000);
+    expect(inside(pressedAt(soon.log), go)).toBe(true);
+    const never = until(Infinity);
+    await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
+      reason: 'element_disabled',
+      message: '#go is disabled',
+    });
+    // The hand stays where it is meanwhile; one that only points goes there.
+    expect(never.log.filter((line) => line.startsWith('move'))).toEqual([]);
+    await never.human.hover('#go', 9000);
+    expect(never.log.filter((line) => line.startsWith('move'))).not.toEqual([]);
+  });
+
+  it('clicks the first part of a date’s field where it is to type there, and its middle otherwise (F544)', async () => {
+    const wide = { x: 300, y: 300, width: 200, height: 30 };
+    const first = { x: 306, y: 300, width: 15, height: 30 };
+    const at = async (types: boolean) => {
+      const { human, log } = rig({
+        boxes: { '#on': wide },
+        look: (seen) => (seen === null ? undefined : { ...seen, first }),
+      });
+      await human.click('#on', 31_000, types);
+      return pressedAt(log);
+    };
+    expect(inside(await at(true), first)).toBe(true);
+    expect(inside(await at(false), first)).toBe(false);
+  });
+
+  it('asks no page for the key that shuts a field’s own window (F544)', async () => {
+    let begun = 0;
+    const ear: KeyEar = {
+      begin: () => {
+        begun += 1;
+        return Promise.resolve({
+          heard: () =>
+            Promise.resolve({ is: 'heard', count: 0, moved: false, changed: false } as const),
+          end: () => undefined,
+        });
+      },
+    };
+    // A tab may be in front unsaid (F531): a key the page did not hear fails.
+    const cover: Cover = {
+      on: () => false,
+      lifted: () => Promise.resolve(),
+      random: () => stream('empty-tab:picker'),
+      mayBe: () => true,
+    };
+    const keys: string[] = [];
+    const { human } = rig({ ear, cover, onKey: (key) => keys.push(key) });
+    await human.shutPicker();
+    expect([keys, begun]).toEqual([['Escape'], 0]);
+    await expect(human.press('Escape')).rejects.toMatchObject({ reason: 'unheard' });
+  });
+
+  it('takes a wrong key back only where the field took it (F532)', async () => {
+    const text = 'the quick brown fox jumps over the lazy dog '.repeat(20);
+    for (const takes of [true, false]) {
+      const keys: string[] = [];
+      const { human } = rig({
+        onKey: (key) => keys.push(key),
+        ear: {
+          begin: () =>
+            Promise.resolve({
+              heard: (sent) =>
+                Promise.resolve({ is: 'heard', count: sent.length, moved: false, changed: false }),
+              slip: () => Promise.resolve(() => Promise.resolve(takes)),
+              end: () => undefined,
+            }),
+        },
+      });
+      await human.type(text, { typos: true });
+      const letters = keys.filter((key) => key !== 'Shift');
+      const wrong = human.counts.typos;
+      expect(wrong).toBeGreaterThan(2);
+      expect(letters.filter((key) => key === 'Backspace')).toHaveLength(takes ? wrong : 0);
+      expect(letters).toHaveLength(text.length + (takes ? 2 : 1) * wrong);
+    }
+  });
+
   it('presses where a button takes a press only once the pointer is over it', async () => {
     const { human, log } = rig({
       boxes,

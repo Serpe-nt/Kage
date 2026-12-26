@@ -893,7 +893,18 @@ A flow is a script of steps in one browser, by one persona:
   banner first; `#go is in the page but not shown` wants the step that opens
   the menu or the tab it is in, or another selector (often the first of two
   elements the selector matches is the hidden one); `#go lies out of sight to
-  the left` (or right) wants the page's own arrow or menu button (F526, F527).
+  the left` (or right) wants the page's own arrow or menu button (F526, F527);
+  `#go is disabled` wants what the page asks for first, a field or a box
+  that is not filled in (F545); `the page showed nothing within … ms` is of
+  a `press` on a page that is still blank, as one whose stylesheet has not
+  come: give the step a longer `timeout_ms` (F555); `#go takes no text` is of a `type` into
+  something that is no field, or one that is only to be read (F529). A date or
+  a time is typed in the order of the persona's country, without the signs
+  between (`24122026` in Germany, `12242026` in the United States; `0915`, or
+  `0915a` where the clock has twelve hours; F544). A `select` takes one option by its value,
+  also of a list where several can be chosen; one that is disabled or hidden
+  fails the step, and so does a list that has another option afterwards
+  (F528).
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
   persona from the first step, unless the flow had acted by then (below); a

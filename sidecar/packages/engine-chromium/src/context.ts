@@ -39,6 +39,7 @@ import {
   type DriverDownload,
   type DriverPage,
   type DriverResponse,
+  type DriverTab,
   type EngineContext,
   type EngineLog,
   type GivenUp,
@@ -222,6 +223,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly readsWaitForCommit = true;
   /** Chrome holds the first paint of a new document, as it does for everybody (ADR 0014, F421). */
   readonly holdsFirstPaint = true;
+  /** Chrome shows the colours to choose from over the page (F544). */
+  readonly pickerTakesKeys = true;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
@@ -484,10 +487,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return this.came[nth];
   }
 
-  onOpenedTab(listener: (pending: boolean) => void): void {
+  onOpenedTab(listener: (pending: boolean, tab?: DriverTab) => void): void {
     this.parts.context.on('page', (page) => {
       if (!this.opening && page !== this.tab.page) {
-        listener(false);
+        listener(false, page);
       }
     });
     this.parts.targets.onOpened(() => {

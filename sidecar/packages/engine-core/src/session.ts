@@ -137,6 +137,20 @@ import {
   inputSeenExpression,
   type InputSeen,
 } from './flow/input-reached.js';
+import {
+  NOTE_FOCUS,
+  READ_PICKER,
+  dateTakenExpression,
+  keysPlaceExpression,
+  type KeysPlace,
+} from './flow/field.js';
+import {
+  CHOICE_LIMIT_MS,
+  CHOICE_LOOK_MS,
+  choiceExpression,
+  selectExpression,
+  type SelectState,
+} from './flow/select.js';
 import { urlMatcher } from './flow/url-glob.js';
 import {
   ADDRESS_LIMIT,
@@ -338,6 +352,12 @@ export interface SessionDriver {
    */
   readonly holdsFirstPaint?: boolean;
   /**
+   * Whether the browser's window for a colour or a date lies over the page
+   * and takes its keys and presses until it is shut (Chrome's, F544).
+   * Firefox's is a window of the system's, which is seen to as one.
+   */
+  readonly pickerTakesKeys?: boolean;
+  /**
    * Whether `Shift+Tab` gives a page the keys again that a `Tab` took out of
    * it. Where it does not, the persona does not go back: the flow has failed
    * by then, and its tab ends with it. An engine without it says yes.
@@ -418,9 +438,9 @@ export interface SessionDriver {
    * Calls `listener` whenever the browser reports a tab a page opened
    * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
    * engine that knows of a tab before it can report it calls it then too,
-   * with `pending` (F280).
+   * with `pending` (F280). A tab it reports may be closed already.
    */
-  onOpenedTab(listener: (pending?: boolean) => void): void;
+  onOpenedTab(listener: (pending?: boolean, tab?: DriverTab) => void): void;
   /** Turns what the driver threw for a navigation into the contract's error. */
   classifyError(thrown: unknown): NavigationError;
   /** Waits until the browser has settled after a failed navigation. */
@@ -804,6 +824,9 @@ const RESPONSE_GRACE_MS = 200;
  * either.
  */
 const BROWSER_END_MS = 20;
+/** How many opened tabs a step names, as the contract bounds them. */
+const OPENED_TABS_LIMIT = 100;
+
 /** How the page of a tab that closed is reported, by itself or with its browser. */
 const TAB_CLOSED = 'the tab closed: the page could not be read';
 /** Why a flow stopped whose browser ended, for Kage to read. */
@@ -850,6 +873,14 @@ const SILENT_LOOK_MS = 50;
 const CLICKS_ASK_MS = 1000;
 /** How many clicks the browser gave the document, by its own count. */
 const READ_CLICKS = "performance.eventCounts?.get('click') ?? null";
+/** How often the driver turns the wheel for one step, at the most: a turn takes the page a window further. */
+const DRIVER_TURNS = 200;
+/** How often it is looked how far a turn of the driver's wheel took the page. */
+const GLIDE_LOOK_MS = 50;
+/** For how long a page that does not move may still begin to. */
+const GLIDE_DUE_MS = 500;
+/** How long it is waited for at the most: a page may go on moving by itself. */
+const GLIDE_LIMIT_MS = 3000;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
 /**
@@ -901,6 +932,12 @@ const FRONT_LIMIT_MS = 5000;
  * has the focus again (F280).
  */
 const EMPTY_TAB_LOOKS = 3;
+
+/** How long the persona looks at a tab that is in front still before it clicks its own tab again, in ms (F533). */
+const OWN_TAB_AGAIN_MS = [600, 1500] as const;
+
+/** A tab the page opened is in front of the flow's page after the persona went back to it. */
+class TabStays extends FlowStepError {}
 
 /** How often the persona closes the browser's file window in a row before a step says that it stays (F292). */
 const DIALOG_CLOSINGS = 3;
@@ -1080,6 +1117,29 @@ const readPainted = (limitMs: number) => `new Promise((resolve) => {
 const FIRST_PAINT_MS = 650;
 /** The longest a step waits for that, whatever the page does. */
 const FIRST_PAINT_WAIT_MS = 2000;
+
+/** The longest one look at a page that shows nothing takes, and how long a page may be busy with it. */
+const SHOWS_LOOK_MS = 1000;
+const SHOWS_BUSY_MS = 2000;
+
+/**
+ * Whether the page shows something, or would if it had something to show
+ * (F555): it painted, it loaded, or it draws its frames. A browser draws none
+ * while a stylesheet the page needs is on its way.
+ */
+export const readShows = (limitMs: number) => `new Promise((resolve) => {
+  let over = false;
+  const end = (shows) => { over = true; resolve(shows); };
+  setTimeout(() => end(false), ${String(limitMs)});
+  requestAnimationFrame(() => end(true));
+  const look = () => {
+    if (over) return;
+    const loaded = performance.getEntriesByType('navigation')[0]?.loadEventStart > 0;
+    if (loaded || performance.getEntriesByType('paint').length > 0) end(true);
+    else setTimeout(look, 25);
+  };
+  look();
+})`;
 
 /**
  * True as soon as the page has painted something, false once Chrome holds it
@@ -1870,6 +1930,10 @@ interface FlowTabs {
   readonly fronted: Set<DriverTab>;
   /** Those a step has reported. */
   readonly reported: Set<DriverTab>;
+  /** Those the browser told of, the ones that closed again included (F553). */
+  readonly told: Set<DriverTab>;
+  /** How many the browser began to open for the flow. */
+  begun: number;
   /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
   /** How many windows the browser had begun to open when the page was last seen to have the keys (F282). */
@@ -2155,8 +2219,8 @@ export class PageSession {
     this.use = { page: parts.driver.page, document: newDocument() };
     this.listen(parts.driver.page);
     parts.driver.onOpenedTab(
-      heard((pending?: boolean) => {
-        this.tabOpened(pending === true);
+      heard((pending?: boolean, tab?: DriverTab) => {
+        this.tabOpened(pending === true, tab);
       }),
     );
   }
@@ -2171,18 +2235,27 @@ export class PageSession {
    *
    * @param pending whether its site has not answered yet (F280): a flow
    *   looks at it for a moment and goes back to its page.
+   * @param tab the tab, once the browser reports it.
    */
-  private tabOpened(pending: boolean): void {
+  private tabOpened(pending: boolean, tab?: DriverTab): void {
     if (this.replacing) {
       // The fresh tab's own report, or one that comes while it opens: the
       // request it is for closes what is not its tab once it has one.
       return;
     }
-    if (this.flowTabs === null) {
+    const tabs = this.flowTabs;
+    if (tabs === null) {
       void this.closeOtherTabs();
     } else if (pending) {
-      this.lookAtEmptyTab(this.flowTabs);
+      tabs.begun += 1;
+      this.lookAtEmptyTab(tabs);
     } else {
+      // One that is reported as it closes may be the request's before, whose
+      // end closed it: the flow's own began to open in it.
+      const open = tab !== undefined && this.parts.driver.otherTabs().includes(tab);
+      if (tab !== undefined && (open || tabs.told.size < tabs.begun)) {
+        tabs.told.add(tab);
+      }
       this.keepFront().catch(() => undefined);
     }
   }
@@ -2211,6 +2284,8 @@ export class PageSession {
     const tabs: FlowTabs = {
       fronted: new Set(),
       reported: new Set(),
+      told: new Set(),
+      begun: 0,
       covered: false,
       comings: this.parts.driver.comings?.() ?? 0,
       look: null,
@@ -2274,6 +2349,11 @@ export class PageSession {
         await driver.closeTab?.(tab);
       }),
     );
+  }
+
+  /** What is left of the time of the flow that runs, in ms. A step whose own time is over ends its work before ({@link PageSession.mine}). */
+  private flowLeft(): number {
+    return Math.max(0, (this.waitEndsBy ?? Date.now()) - Date.now());
   }
 
   /** Whether the open page has the focus: whether the persona's keys reach it. */
@@ -2342,13 +2422,7 @@ export class PageSession {
         // the waits after this read: a step fails where the browser does
         // not put the page in front in time, and where the page has no
         // focus then.
-        refused = await Promise.race([
-          this.parts.driver.front().then(
-            () => false,
-            () => true,
-          ),
-          sleep(FRONT_LOOKS * FRONT_REST_MS).then(() => true),
-        ]);
+        refused = await this.refusesFront();
       }
       if (tabs.look === look) {
         tabs.look = null;
@@ -2415,11 +2489,13 @@ export class PageSession {
         return null;
       }
       if (!closed) {
-        throw new FlowStepError(
-          again
-            ? `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`
-            : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
-        );
+        throw again
+          ? new FlowStepError(
+              `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`,
+            )
+          : new TabStays(
+              "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+            );
       }
       if (looking()) {
         // The page opened the next tab while a message was closed.
@@ -2440,12 +2516,59 @@ export class PageSession {
    * was reported yet is given a moment for the report: a driver may report
    * a tab only once its first document came.
    *
+   * A tab that is in front still, as one is in Firefox whose site answers
+   * late, is gone back from again, as a person clicks their own tab again,
+   * for as long as there is time (F533).
+   *
    * @param withinMs how long a look at a tab whose site has not answered is
-   *   waited for (F280), and the closing of a window or a message (F292, F390).
+   *   waited for (F280), the closing of a window or a message (F292, F390),
+   *   and a tab that stays; without it, and in a visit, the page is gone back to once.
    * @returns as {@link FlowHost.keepFront}.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
   private async keepFront(withinMs = Number.POSITIVE_INFINITY): Promise<number | null> {
+    const began = Date.now();
+    let before = 0;
+    for (;;) {
+      try {
+        const waited = await this.broughtFront(withinMs - before);
+        return waited === null ? null : before + waited;
+      } catch (thrown) {
+        const tabs = this.flowTabs;
+        // A visit has no step whose time this could take: it goes on behind the tab.
+        const step = tabs !== null && tabs !== this.visitTabs && Number.isFinite(withinMs);
+        if (!(thrown instanceof TabStays) || !step) {
+          throw thrown;
+        }
+        const rest = tabs.random().uniform(...OWN_TAB_AGAIN_MS);
+        if (Date.now() - began + rest + FRONT_LOOKS * FRONT_REST_MS > withinMs) {
+          throw thrown;
+        }
+        await sleep(rest);
+        this.ofFlow(tabs);
+        if (tabs.covered && tabs.look === null) {
+          // Chrome's page says that it has the focus whatever is in front of it: the browser's word counts.
+          tabs.refused = await this.refusesFront();
+          this.ofFlow(tabs);
+        }
+        before = Date.now() - began;
+      }
+    }
+  }
+
+  /** Puts the open tab in front: whether the browser did not say in time that it is. */
+  private refusesFront(): Promise<boolean> {
+    return Promise.race([
+      this.parts.driver.front().then(
+        () => false,
+        () => true,
+      ),
+      sleep(FRONT_LOOKS * FRONT_REST_MS).then(() => true),
+    ]);
+  }
+
+  /** One go of {@link PageSession.keepFront}. */
+  private async broughtFront(withinMs: number): Promise<number | null> {
     this.mine();
     const tabs = this.flowTabs;
     if (tabs === null) {
@@ -2572,7 +2695,8 @@ export class PageSession {
    */
   private async closeDialog(tabs: FlowTabs, withinMs: number): Promise<number | null> {
     const { dialog } = this.parts.driver;
-    if (dialog === undefined) {
+    // The clock may tick meanwhile: a step that failed would name a window that never was.
+    if (dialog === undefined || (tabs.closing === null && !dialog.open())) {
       return 0;
     }
     const began = Date.now();
@@ -2760,11 +2884,11 @@ export class PageSession {
     if (closed !== false) {
       return closed === null ? null : this.backFromMessage(tabs, began);
     }
-    throw new FlowStepError(
-      others.length === 0
-        ? "a window of the browser's stays in front of the flow's page"
-        : `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
-    );
+    throw others.length === 0
+      ? new FlowStepError("a window of the browser's stays in front of the flow's page")
+      : new TabStays(
+          `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
+        );
   }
 
   /** The persona is back at its page from a message it closed: the ms since then. */
@@ -2878,7 +3002,7 @@ export class PageSession {
     const cleared = await this.messageCleared(tabs);
     const { driver } = this.parts;
     if (driver.otherTabs().length > 0 || driver.mayBeBehind?.() === true) {
-      await this.keepFront();
+      await this.keepFront(this.flowLeft());
     }
     return cleared;
   }
@@ -3000,18 +3124,21 @@ export class PageSession {
   /**
    * The addresses of the tabs the flow's page opened that no step has
    * reported yet (F184). One too long to name is told of in words: the tab
-   * was opened all the same (F293).
+   * was opened all the same (F293), and so was one that closed itself since (F553).
    */
   private openedTabs(): string[] {
     const tabs = this.flowTabs;
     if (tabs === null) {
       return [];
     }
-    const fresh = this.parts.driver.otherTabs().filter((tab) => !tabs.reported.has(tab));
+    // One that closed before its first document came has no address to name.
+    const fresh = [...new Set([...tabs.told, ...this.parts.driver.otherTabs()])].filter(
+      (tab) => !tabs.reported.has(tab) && tab.url() !== '',
+    );
     for (const tab of fresh) {
       tabs.reported.add(tab);
     }
-    return fresh.map((tab) => nameable(tab.url()));
+    return fresh.slice(0, OPENED_TABS_LIMIT).map((tab) => nameable(tab.url()));
   }
 
   /**
@@ -5370,8 +5497,8 @@ export class PageSession {
         box: m.box ?? null,
       };
     },
-    wheelReaches: (points: readonly Point[], way: 'up' | 'down') =>
-      this.handRead<readonly boolean[]>(wheelReachesExpression(points, way)),
+    wheelReaches: (points: readonly Point[]) =>
+      this.handRead<readonly boolean[]>(wheelReachesExpression(points)),
     visibleWords: () => this.handRead<number>(READ_WORDS),
     boxOf: (selector: string) => {
       const consent = consentFindOf(selector);
@@ -5424,6 +5551,62 @@ export class PageSession {
   }
 
   /**
+   * {@link FlowHost.shows}. A page that is about to be another, or that
+   * answers nothing, is not waited for: the key goes to it as before.
+   */
+  private async pageShows(withinMs: number): Promise<boolean> {
+    const ends = Date.now() + withinMs;
+    while (this.sending === null) {
+      const left = ends - Date.now();
+      if (left <= 0) {
+        return false;
+      }
+      const limit = Math.min(SHOWS_LOOK_MS, left);
+      const read = this.handRead<unknown>(readShows(limit)).catch(
+        // Its next document is looked at as well.
+        (thrown: unknown) => !(thrown instanceof PageMoved),
+      );
+      const said = await Promise.race([read, sleep(limit + SHOWS_BUSY_MS)]);
+      this.mine();
+      if (said !== false) {
+        return true;
+      }
+    }
+    return true;
+  }
+
+  /** {@link FlowHost.otherChoice}. A choice that sends the tab to another page was made: that page is not waited for. */
+  private async otherChoice(selector: string, value: string): Promise<string | null> {
+    const until = performance.now() + CHOICE_LIMIT_MS;
+    let over = false;
+    const sent = async () => {
+      while (!over && this.sending === null) {
+        await sleep(CHOICE_LOOK_MS);
+      }
+      return null;
+    };
+    const look = () =>
+      this.handRead<string | null>(choiceExpression(selector, value)).catch((thrown: unknown) => {
+        if (thrown instanceof PageMoved) {
+          return null;
+        }
+        throw thrown;
+      });
+    try {
+      for (;;) {
+        this.mine();
+        const other = await Promise.race([sent(), look()]);
+        if (other === null || performance.now() >= until) {
+          return this.sending === null ? other : null;
+        }
+        await sleep(CHOICE_LOOK_MS);
+      }
+    } finally {
+      over = true;
+    }
+  }
+
+  /**
    * {@link PageSession.firstPaint} before the driver points.
    *
    * @returns what is left of the time the driver has for it.
@@ -5432,6 +5615,54 @@ export class PageSession {
     const began = performance.now();
     await this.firstPaint();
     return Math.max(1, timeout - (performance.now() - began));
+  }
+
+  /**
+   * The driver's scroll. One turn of its wheel moves a box in Firefox by no
+   * more than the box is high: it is turned again until the page, or the
+   * box it is read in, is there or moves no more (F530).
+   */
+  private async scrollByDriver(depth: number): Promise<void> {
+    const { mouse } = this.page;
+    const { box, scrollY, scrollHeight, viewport } = await this.surface.metrics();
+    const end = box?.end ?? Math.max(0, scrollHeight - viewport.height);
+    const target = end * depth;
+    let at = box?.at ?? scrollY;
+    this.mine();
+    if (box != null) {
+      // The wheel scrolls what the driver's mouse is over.
+      const { x, y, width, height } = box.over;
+      await mouse.move(x + width / 2, y + height / 2);
+    }
+    for (let turn = 0; turn < DRIVER_TURNS; turn += 1) {
+      this.mine();
+      await mouse.wheel(0, target - at);
+      const now = await this.glidedTo(at);
+      if (now === null || now === at || Math.abs(target - now) < 2) {
+        return;
+      }
+      at = now;
+    }
+  }
+
+  /** Where the page came to rest after a turn of the wheel at `from`; `null` where it is about to be another. */
+  private async glidedTo(from: number): Promise<number | null> {
+    const began = performance.now();
+    let last = from;
+    for (;;) {
+      await sleep(GLIDE_LOOK_MS);
+      const metrics = this.sending === null ? await this.surface.metrics().catch(() => null) : null;
+      if (metrics === null) {
+        return null;
+      }
+      const now = metrics.box?.at ?? metrics.scrollY;
+      const waited = performance.now() - began;
+      const rests = now === last && (now !== from || waited >= GLIDE_DUE_MS);
+      if (rests || waited >= GLIDE_LIMIT_MS) {
+        return now;
+      }
+      last = now;
+    }
   }
 
   /**
@@ -7323,7 +7554,7 @@ export class PageSession {
       (random) => {
         acting.current?.human.backOnPage(random);
       },
-      () => this.keepFront(),
+      () => this.keepFront(this.flowLeft()),
     );
     this.flowTabs = tabs;
     const started = Date.now();
@@ -7603,12 +7834,24 @@ export class PageSession {
         this.read<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`, true),
       text: () => this.read<string>(READ_TEXT, true),
       selectState: (selector, value) =>
-        this.read<{ index: number; wanted: number } | null>(`(() => {
-          const select = document.querySelector(${JSON.stringify(selector)});
-          if (!select || !select.options) return null;
-          const wanted = Array.from(select.options).findIndex((option) => option.value === ${JSON.stringify(value)});
-          return { index: select.selectedIndex, wanted };
-        })()`),
+        this.read<SelectState | null>(selectExpression(selector, value)),
+      otherChoice: (selector, value) => this.otherChoice(selector, value),
+      noteKeys: () => this.handRead<void>(NOTE_FOCUS),
+      keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
+      dateTaken: async (text) => {
+        if (this.sending !== null) {
+          return true;
+        }
+        // A form may go on by itself once its last part is in.
+        return this.handRead<boolean>(dateTakenExpression(text)).catch((thrown: unknown) => {
+          if (thrown instanceof PageMoved) {
+            return true;
+          }
+          throw thrown;
+        });
+      },
+      pickerOpen: async () =>
+        this.parts.driver.pickerTakesKeys === true && (await this.read<boolean>(READ_PICKER)),
       driver: {
         // Asked for after the step's waits: one given up on meanwhile acts
         // no more (the review of #116).
@@ -7631,18 +7874,7 @@ export class PageSession {
           this.mine();
           await page.selectOption(selector, value, { timeout });
         },
-        scroll: async (depth) => {
-          const { box, scrollY, scrollHeight, viewport } = await this.surface.metrics();
-          this.mine();
-          if (box != null) {
-            // The wheel scrolls what the driver's mouse is over.
-            const { x, y, width, height } = box.over;
-            await page.mouse.move(x + width / 2, y + height / 2);
-            await page.mouse.wheel(0, box.end * depth - box.at);
-            return;
-          }
-          await page.mouse.wheel(0, Math.max(0, scrollHeight - viewport.height) * depth - scrollY);
-        },
+        scroll: (depth) => this.scrollByDriver(depth),
       },
       extract: (options) => snapshot(options, null),
       screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),
@@ -7651,6 +7883,7 @@ export class PageSession {
       watchInput: (action) =>
         this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
       heeded: () => this.firstPaint(),
+      shows: (withinMs) => this.pageShows(withinMs),
       tabLeft: async () => {
         await sleep(TAB_LOOK_AFTER_MS);
         return leftByTab(
@@ -7674,6 +7907,10 @@ export class PageSession {
         return `${why.code}: ${why.message}`;
       },
       tabGone: () => this.tabGone(),
+      browserEnded: async () => {
+        const gone = await this.tabGone();
+        return gone === BROWSER_ENDED ? gone : null;
+      },
       crashed: () =>
         this.unanswering?.message === RENDERER_CRASHED ? this.unanswering.message : null,
       stepFailed: (error) => {

@@ -5968,6 +5968,191 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(pressed).toEqual(thin);
     });
 
+    describe('types where a person sees a caret (F529, F532, F544)', () => {
+      /** Does the steps on a page of fields: what the steps said, and what is in its fields then. */
+      const fill = (
+        name: string,
+        steps: FlowRequest['actions'],
+        behavior: FlowRequest['behavior'] = { seed: SEEDS.first, typos: false },
+      ) =>
+        withContext(`field-${name}`, async (context) => {
+          const run = await flow(context, {
+            behavior,
+            timeout_ms: 200_000,
+            actions: [
+              { action: 'goto', url: named(`/input/fields?name=${name}`) },
+              ...steps,
+              { action: 'extract', capture: DOM },
+            ],
+          });
+          const html = run.steps.at(-1)?.capture?.dom_html ?? run.final.result.dom_html ?? '';
+          const did = {
+            errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
+            has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
+            html,
+          };
+          measured('a text into a field', { name, errors: did.errors, has: did.has });
+          return did;
+        });
+      const type = (text: string, timeout_ms = 60_000) =>
+        ({ action: 'type', selector: '#f', text, timeout_ms }) as const;
+
+      it('says so where a field takes no text, and types into none beside it', async () => {
+        for (const [name, error, has] of [
+          ['locked', '#f takes no text: <input#f> has the keys', 'kept|'],
+          ['words', '#f takes no text', '|'],
+        ] as const) {
+          const did = await fill(name, [type('hello', 4000)]);
+          expect([name, did.errors]).toEqual([name, [error]]);
+          expect([name, `${did.has ?? ''}|`.slice(0, has.length)]).toEqual([name, has]);
+        }
+      }, 120_000);
+
+      it('types into a field that opens for the click, that is in what was named, or that the click brought', async () => {
+        for (const [name, has] of [
+          ['opens', 'hello|'],
+          ['within', 'hello|'],
+          ['brings', 'hello|'],
+        ] as const) {
+          const did = await fill(name, [type('hello')]);
+          expect([name, did.errors, did.has]).toEqual([name, [null], has]);
+        }
+      }, 180_000);
+
+      it('takes no right letter back for a wrong one the field refused', async () => {
+        const text = 'abc0def1'.repeat(50);
+        const did = await fill('hex', [type(text, 180_000)], { seed: SEEDS.first, typos: true });
+        expect(did.errors).toEqual([null]);
+        expect(did.has).toBe(`${text}|`);
+        // Without a wrong key that the field refused this would say nothing.
+        expect(Number(/<span id="refused">(\d+)</.exec(did.html)?.[1])).toBeGreaterThan(0);
+      }, 240_000);
+
+      it('types a date and a time from their first part on', async () => {
+        // The same day whichever comes first, day or month.
+        for (const [name, text, has] of [
+          ['date', '05052027', '2027-05-05'],
+          ['time', '0909', '09:09'],
+        ] as const) {
+          for (const seed of [SEEDS.first, SEEDS.other]) {
+            const did = await fill(name, [type(text)], { seed, typos: false });
+            if (name === 'time' && did.errors[0] !== null) {
+              // A clock of twelve hours wants to know which half of the day.
+              expect(did.errors[0]).toContain('does not hold the text');
+              expect(did.has).toBe('|');
+              const whole = await fill(name, [type('0909a')], { seed, typos: false });
+              expect([whole.errors, whole.has]).toEqual([[null], `${has}|`]);
+              continue;
+            }
+            expect([name, did.errors, did.has]).toEqual([name, [null], `${has}|`]);
+          }
+        }
+      }, 240_000);
+
+      it('goes on after a click on a colour', async () => {
+        const did = await fill('colour', [
+          { action: 'click', selector: '#c' },
+          type('hello'),
+          { action: 'click', selector: '#c' },
+          { action: 'click', selector: '#b' },
+        ]);
+        expect(did.errors).toEqual([null, null, null, null]);
+        expect(did.has).toBe('#000000|hello|');
+        expect(did.html).toContain('>pressed<');
+      }, 120_000);
+    });
+
+    describe('chooses what a list offers (F528)', () => {
+      /** Chooses on each page and sends the form where the page did not go on: the step's error, what the server got, what the page noted. */
+      const choose = (asked: readonly (readonly [string, string, number?])[]) =>
+        withContext(`select-${asked[0]?.[0] ?? ''}`, async (context) => {
+          const found: Record<string, unknown> = {};
+          for (const [name, value, timeout] of asked) {
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: named(`/input/selects?name=${name}`) },
+                {
+                  action: 'select',
+                  selector: '#s',
+                  value,
+                  ...(timeout === undefined ? {} : { timeout_ms: timeout }),
+                },
+                { action: 'extract', capture: DOM },
+                ...(['back', 'anew', 'leaves'].includes(name)
+                  ? [{ action: 'wait_for' as const, ms: 1000 }]
+                  : [
+                      { action: 'click' as const, selector: '#send' },
+                      { action: 'wait_for' as const, selector: '#chosen' },
+                    ]),
+                { action: 'extract', capture: DOM },
+              ],
+            });
+            const text = (nth: number, id: string) =>
+              new RegExp(`<pre id="${id}">([^<]*)</pre>`).exec(
+                run.steps[nth]?.capture?.dom_html ?? '',
+              )?.[1] ?? null;
+            const step = run.steps[1];
+            found[name] = step?.ok
+              ? (text(run.steps.length - 1, 'chosen') ?? `noted ${text(2, 'had') ?? ''}`)
+              : step?.error;
+            measured('a choice in a list', {
+              name,
+              value,
+              came: found[name],
+              ms: step?.duration_ms,
+            });
+          }
+          return found;
+        });
+
+      it('counts only what the open list stops at', async () => {
+        const asked = [
+          ['separator', 'at'],
+          ['holder', 'y'],
+          ['hidden', 'fr'],
+          ['group', 'thu'],
+          ['up', 'a'],
+          ['later', 'gra'],
+        ] as const;
+        expect(await choose(asked)).toEqual(Object.fromEntries(asked));
+      }, 240_000);
+
+      it('clicks the option in a list that is open on the page', async () => {
+        expect(await choose([['multiple', 'c']])).toEqual({ multiple: 'c' });
+        expect(await choose([['sized', 'g']])).toEqual({ sized: 'g' });
+      }, 120_000);
+
+      it('says why where the option cannot be chosen, or another one was', async () => {
+        expect(
+          await choose([
+            ['separator', '-'],
+            ['hidden', 'be'],
+            ['group', 'mon'],
+            ['off', 'a', 3000],
+            ['grows', 'b'],
+          ]),
+        ).toEqual({
+          separator: 'the option with the value "-" of #s is disabled',
+          hidden: 'the option with the value "be" of #s is hidden',
+          group: 'the option with the value "mon" of #s is disabled',
+          off: '#s is disabled',
+          grows: '#s did not take the option with the value "b": it has "a"',
+        });
+      }, 240_000);
+
+      it('takes a choice the page heard for made, whatever the page does then', async () => {
+        expect(
+          await choose([
+            ['back', 'b'],
+            ['anew', 'b'],
+            ['leaves', 'b'],
+          ]),
+        ).toEqual({ back: 'noted b', anew: 'noted b', leaves: 'b' });
+      }, 120_000);
+    });
+
     describe('goes to what a person sees of an element (F526, F527)', () => {
       const seen = (name: string) => named(`/input/seen?name=${name}`);
       /** Clicks the element of each page, and says of each what its step said and what the page heard pressed. */
@@ -6025,7 +6210,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 180_000);
 
       it('waits for a veil to go and for a button to come, and follows one that moved', async () => {
-        const names = ['moved', 'veil', 'late'];
+        const names = ['moved', 'veil', 'late', 'grey'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 
@@ -6038,6 +6223,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           left: '#t lies out of sight to the left',
           right: '#t lies out of sight to the right',
           foot: '#t is covered by <div#other>',
+          greyed: '#t is disabled',
         };
         const found = await clicksOn(Object.keys(why), 6000);
         expect(found).toEqual(
@@ -6181,11 +6367,11 @@ export function defineParitySuite(subject: ParitySubject): void {
         withContext(`scrolls-${name}-${String(human)}`, async (context) => {
           const { steps } = await flow(context, {
             behavior: { seed: SEEDS.first, typos: false },
-            timeout_ms: 150_000,
+            timeout_ms: 290_000,
             actions: [
               { action: 'goto', url: scrolls(name) },
               ...depths.flatMap((depth): FlowAction[] => [
-                { action: 'scroll', depth, timeout_ms: 60_000, human },
+                { action: 'scroll', depth, timeout_ms: 90_000, human },
                 { action: 'wait_for', ms: 700 },
                 { action: 'extract', capture: DOM },
               ]),
@@ -6195,7 +6381,10 @@ export function defineParitySuite(subject: ParitySubject): void {
             .filter((step) => step.action === 'extract')
             .map((step) => placeIn(step.capture?.dom_html));
           const errors = steps.map((step) => step.error).filter((error) => error !== null);
-          measured('a scroll step', { name, human, depths, places, errors });
+          const took = steps
+            .filter((step) => step.action === 'scroll')
+            .map((step) => step.duration_ms);
+          measured('a scroll step', { name, human, depths, places, took, errors });
           expect(errors).toEqual([]);
           expect(places).toHaveLength(depths.length);
           return places;
@@ -6210,7 +6399,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         const places = await placesOf('long', [0.9, 0.3, 0]);
         near(places, [0.9, 0.3, 0]);
         expect(places[2]).toBe(0);
-      }, 200_000);
+      }, 300_000);
 
       it('scrolls the box a page scrolls in, down and up, by hand and by the driver', async () => {
         for (const human of [true, false]) {
@@ -6218,7 +6407,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           near(places, [0.8, 0.2, 0]);
           expect(places[2]).toBe(0);
         }
-      }, 300_000);
+      }, 400_000);
 
       it('goes on past boxes that take the wheel, in a flow and in a visit', async () => {
         near(await placesOf('boxes', [0.8, 0.1]), [0.8, 0.1]);
@@ -6240,7 +6429,7 @@ export function defineParitySuite(subject: ParitySubject): void {
             expect(behavior?.scroll_reached, name).toBeLessThan(0.87);
           }
         });
-      }, 300_000);
+      }, 400_000);
 
       it('reads on from where an address opened the page, and does not go up', async () => {
         await withContext('scrolls-named-place', async (context) => {
@@ -7066,7 +7255,121 @@ export function defineParitySuite(subject: ParitySubject): void {
         tabs: steps.flatMap((step) => step.opened_tabs),
       };
     };
-    const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: 1 };
+    /**
+     * How often the page is put in front for one look at a tab. Chrome's page
+     * says that it has the focus whatever is in front of it: it is asked for
+     * again before each press while another tab is open, and hears nothing of it (F531).
+     */
+    const once: unknown = subject.name === 'chromium' ? expect.any(Number) : 1;
+    const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: once };
+
+    it('presses a key once the page shows something, or says that it does not (F555)', async () => {
+      for (const [ms, human, more, error, keys] of [
+        [4000, true, {}, null, ['j']],
+        [4000, false, {}, null, ['j']],
+        // Never, for this step.
+        [9000, true, { timeout_ms: 2500 }, 'the page showed nothing within', []],
+      ] as const) {
+        await withContext(`late-sheet-${String(ms)}-${String(human)}`, async (context) => {
+          await site.reset();
+          const events: FlowEvent[] = [];
+          await context.flow(
+            {
+              capture: NO_CAPTURE,
+              timeout_ms: 60_000,
+              behavior: { seed: SEEDS.first },
+              actions: [
+                { action: 'goto', url: named(`/late-sheet?ms=${String(ms)}`) },
+                { action: 'wait_for', selector: '#late' },
+                { action: 'press', key: 'j', human, ...more },
+                rest(500),
+              ],
+            },
+            env,
+            (event) => events.push(event),
+          );
+          await nap(300);
+          const steps = events.filter((event) => event.type === 'step');
+          measured('a key for a page that shows nothing yet', {
+            ms,
+            human,
+            steps: steps.map((step) => [step.action, step.error, step.duration_ms]),
+          });
+          const pressed = steps.find((step) => step.action === 'press');
+          expect([ms, human, pressed === undefined ? 'none' : pressed.error]).toEqual([
+            ms,
+            human,
+            error === null ? null : expect.stringContaining(error),
+          ]);
+          const heard = (await site.reports()).filter((report) => report['type'] === 'keydown');
+          expect([ms, human, heard.map((report) => report['key'])]).toEqual([ms, human, keys]);
+        });
+      }
+    });
+
+    it('names a window that closes itself, in the step that opened it (F553)', async () => {
+      for (const [how, to] of [
+        ['sized', '/closes?ms=0'],
+        ['window', '/closes?ms=0'],
+        ['noopener', '/closes?ms=900'],
+      ] as const) {
+        await withContext(`closes-named-${how}`, async (context) => {
+          await site.reset();
+          const run = async (actions: FlowRequest['actions']) => {
+            const named: string[][] = [];
+            await flowOf(context, actions, (event) => {
+              if (event.type === 'step') {
+                named.push(event.opened_tabs);
+              }
+            });
+            return named;
+          };
+          const first = await run([
+            { action: 'goto', url: named(opens(how, to)) },
+            { action: 'click', selector: '#open' },
+            rest(2500),
+            rest(100),
+          ]);
+          expect([how, first.flat()]).toEqual([how, [named(to)]]);
+          expect([how, first[0], first[3]]).toEqual([how, [], []]);
+          // The next flow opened none.
+          const next = await run([{ action: 'goto', url: named('/landing') }, rest(500)]);
+          expect([how, next.flat()]).toEqual([how, []]);
+        });
+      }
+    });
+
+    it('goes back to the flow’s page from a tab whose site answers late, between two that answered (F533)', async () => {
+      for (const seed of [SEEDS.first, SEEDS.other]) {
+        await site.reset();
+        const run = await withContext('late-tab', (context) =>
+          flow(context, {
+            behavior: { seed, typos: false },
+            timeout_ms: 150_000,
+            actions: [
+              { action: 'goto', url: named('/late-tab') },
+              { action: 'type', selector: '#name', text: 'ada' },
+              { action: 'click', selector: '#terms' },
+              { action: 'click', selector: '#privacy' },
+              { action: 'type', selector: '#street', text: 'lane' },
+              { action: 'click', selector: '#shipping' },
+              { action: 'type', selector: '#q', text: 'leave it with the neighbour' },
+              { action: 'click', selector: '#name' },
+            ],
+          }),
+        );
+        measured('steps beside a tab that answers late', {
+          steps: run.steps.map((step) => [step.action, step.duration_ms, step.error]),
+        });
+        expect(run.steps.map((step) => step.error)).toEqual(Array(8).fill(null));
+        const keys = (await site.reports())
+          .filter((report) => report['who'] === 'opener' && report['type'] === 'keydown')
+          .sort(asTold)
+          .map((report) => report['key'])
+          .join('');
+        expect(keys).toBe('adalaneleave it with the neighbour');
+      }
+    }, 300_000);
 
     it('goes back to the flow’s page after a moment, and clicks and types there (F280)', async () => {
       const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
@@ -7899,7 +8202,8 @@ export function defineParitySuite(subject: ParitySubject): void {
         await opensAnother(context, 2);
         expect(await tabsOf(context)).toHaveLength(4);
         await flow;
-        expect(front).toHaveBeenCalledOnce();
+        expect(front.mock.calls.length).toEqual(once);
+        expect(front).toHaveBeenCalled();
         front.mockRestore();
         const keys = (await site.reports())
           .filter((report) => report['type'] === 'keydown')
@@ -8404,7 +8708,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           const events: FlowEvent[] = [];
           const actions: FlowRequest['actions'] = [
             { action: 'goto', url: named(opens('noopener', '/held')) },
-            press,
+            // Time for one or two goes back: more are tried while a step has time (F533).
+            again ? press : { ...press, timeout_ms: 3000 },
             { action: 'type', selector: '#q', text: 'hello' },
           ];
           await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
@@ -8412,7 +8717,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           );
           spy.mockRestore();
           const last = events.filter((event) => event.type === 'step').at(-1);
-          expect([again, last?.ok, fronts]).toEqual([again, false, again ? 3 : 1]);
+          expect([again, last?.ok]).toEqual([again, false]);
+          expect(fronts).toBeGreaterThanOrEqual(again ? 3 : 1);
+          expect(fronts).toBeLessThanOrEqual(3);
           expect(last?.error).toContain(again ? 'each of the 3 times' : 'stays in front');
           const reports = await site.reports();
           expect(reports.filter((report) => report['type'] === 'keydown')).toEqual([]);

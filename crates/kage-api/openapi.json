@@ -7742,7 +7742,7 @@
       },
       "SelectStep": {
         "type": "object",
-        "description": "Choose an option of a select element.",
+        "description": "Choose an option of a select element. The step fails where the option is\ndisabled or hidden, and where the select has another one afterwards.",
         "required": [
           "selector",
           "value"
@@ -7773,7 +7773,7 @@
           },
           "value": {
             "type": "string",
-            "description": "The value of the option.",
+            "description": "The value of the option. Of a list where several can be chosen it is\nthe only one chosen afterwards.",
             "maxLength": 1000
           }
         },
@@ -8244,7 +8244,7 @@
       },
       "TypeStep": {
         "type": "object",
-        "description": "Type text into an element.",
+        "description": "Type text into an element. The step fails, with nothing typed, where\nthat takes no text.",
         "required": [
           "selector",
           "text"
@@ -8265,7 +8265,7 @@
           },
           "text": {
             "type": "string",
-            "description": "The text.",
+            "description": "The text. A date or a time is typed in the order of the persona's\ncountry, without the signs between: `24122026` in Germany, `12242026`\nin the United States; `0915`, or `0915a` on a clock of twelve hours.",
             "maxLength": 10000
           },
           "timeout_ms": {
