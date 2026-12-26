@@ -600,10 +600,14 @@ refuses a caller's `Cookie` or `Authorization` header (`header_denied`), in
 `defaults` too where every item has headers of its own.
 
 A job is accepted whole or not at all: one item the API would refuse as a
-fetch refuses the job (`item` in the problem says which, `step` for a
-flow's step, and `field` the member as written: `items[1].timeout_ms`,
-`defaults.level`, `actions[2].selector`), and nothing is stored. A member
-given twice is refused, never the last one taken.
+fetch refuses the job, and nothing is stored. `item` in the problem says
+which, counted from 0, the `urls` before the `items`; `step` says which step
+of a flow; and `field` names the member. One that cannot be read (a wrong
+type, a name the API does not know, a null) is named where it was written:
+`items[1].timeout_ms`, `defaults.level`, `actions[2].selector`. A value of a
+batch's item that was read and is refused, such as a `timeout_ms` out of
+range, is named by the member alone (`timeout_ms`), wherever it was written.
+A member given twice is refused, never the last one taken.
 
 `GET /v1/jobs?limit=50` returns the key's own jobs, newest first, at most
 200 a page; pass `next_cursor` as `cursor` for the page after, until it is
@@ -1185,6 +1189,10 @@ linked from nowhere, not as a habit.
   sitemap (`.xml.gz`) as a file and shows nothing of it, and such a file
   is then `sitemap_unreadable`. Keep a Firefox persona in the mix if you
   rely on gzipped sitemaps.
+- A file is read up to `http.max_body_bytes` (10 MB). A longer one is cut
+  there and is `sitemap_unreadable`, or `read` with the addresses before the
+  cut where it can still be read. Name smaller files in `sitemaps` where the
+  site has them, or raise the limit.
 - With a single usable persona nothing is asked (`no_scout`): the reader
   never fetches a sitemap.
 - At level 0 the plain client asks for the sitemaps from the site's plain

@@ -1251,9 +1251,11 @@ status). Not retried either, though a `provider_error`, is an attempt whose
 page or flow the sidecar answered with more than Kage reads of an answer
 (`answer_too_large`, §10, "How much of a page is read"; F304). Three 5xx or timeouts in a row from one domain pause it for 30 s,
 doubling to 10 min (`scheduler.server_errors`), with no cooldown and no
-breaker count; a fetch waits for a pause that ends within the time it may
-wait and is refused for a longer one, and a job's item waits,
-with the reason `server_errors` (§16.6). A page that is itself a 5xx is
+breaker count. A synchronous fetch waits for the pause's end; where its wall
+time ends first it is answered `202` and waits on as a job's page does (§8.4).
+A job's page is put off until the pause's end, with the reason
+`server_errors`, where that is later than it may wait in the scheduler
+(§16.6). A page that is itself a 5xx is
 its own site's, even when it then sent its tab on to an address that
 never answered (F236); a flow's own `goto` that finds no answer is the
 site's it went to, whatever page came before. An attempt that
@@ -4244,7 +4246,11 @@ addresses per file, in the scout's own window (the sidecar returns the file as
 the server sent it, `capture.raw`). At level 0 the plain client asks for each
 file from the site's plain exit (§25), and the file is read from the body it
 got, as a browser's is (F99: it was not read, and every sitemap at level 0 was
-`sitemap_unreadable`). What they name are places to start from at depth 0,
+`sitemap_unreadable`). At every level a file is read up to
+`http.max_body_bytes` (10 MB): a longer one is cut there and is
+`sitemap_unreadable`, or, where the cut leaves it readable (between two
+tags, or in a text), `read` with the addresses before it, and nothing says that it was
+cut. What they name are places to start from at depth 0,
 inside the scope and `max_pages`; `lastmod` is kept and shown and orders
 nothing. Where no persona but the reader could ask (`no_scout`) nobody asks,
 and a scout the site turned away is not waited for through its cooldown: the
@@ -5508,7 +5514,9 @@ it is met once a lease until it is repaired, and its count of lost workers
 begins anew (F466).
 A lease is renewed no longer than its runner lives
 (F427): the job of a runner that panicked is claimed again once the lease ran
-out, as after a server that was lost. A claim that finds the token of the one
+out, as after a server that was lost. Kage drops the pages that runner had
+under way, a fetch it carried on included; a browser finishes the step it is
+in, which the next claim's visit may meet. A claim that finds the token of the one
 before it follows a worker that was lost, since a job that is given back (a
 stop, a wait, a write that was cut) has none; the claim counts it in the same
 statement (`jobs.lost_leases`), and an item that ends sets the count to 0. The
@@ -5544,10 +5552,7 @@ times. A job that is over (cancelled, past its deadline) is claimed beside any
 other to be ended, and counts beside others only while its last pages are
 finished. That holds for one that lost five workers or more as well: if the
 ending of a job itself took the server down, nothing would bound that, and a
-job on its last chance beside it would end with it (F472).
-Kage drops the pages that runner had under way, a fetch it carried
-on included; a browser finishes the step it is in, which the next claim's
-visit may meet. The records
+job on its last chance beside it would end with it (F472). The records
 of a request (its attempts, its result) are not the job's and are written
 whoever holds it: they are what the next holder finds the page came to. Of the
 results that end a request, only one is written under the lease: the one that
@@ -6006,7 +6011,7 @@ a health event, §18, F595). `security` holds `allow_ip_targets`,
 (10 000), `max_running` (8), `max_items_in_flight` (24), `max_open_per_key`
 (20, at least 1), `max_open_carried_per_key` (20, at least 1; §16.2),
 `max_queued_items_per_key` (unset: twice `max_items`, at least 20 000; §16.2),
-`max_age` (7 d), `retention_days` (14), `lease` (1 m), `poll_interval` (2 s),
+`max_age` (7 d, at least 1 m), `retention_days` (14), `lease` (1 m), `poll_interval` (2 s),
 `idempotency_ttl` (1 d) and `wind_down` (150 s, at most 15 m: how long a server
 that stops waits for the pages that are being read, §16.6). `webhooks` holds
 `allowed_origins` and `private_origins` (both empty: no job may have a webhook;

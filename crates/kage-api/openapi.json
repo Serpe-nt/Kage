@@ -8070,7 +8070,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`waiting`, `read` (a list of pages), `index` (a list of sitemaps),\n`missing` (the site has none there), `sitemap_unreadable` (the\nscout's browser cannot show what it is: a gzipped file in Chrome,\nor no sitemap at all), `failed` (the request did not get through, was\nredirected to an address `deny` matches, or was not made as the guard\nrefuses the address),\n`no_scout` (no persona but the site's reader could have asked: it\nwas not asked for), or `not_read`\n(the crawl ended first, or the site has more files than\n`crawl.max_sitemaps`: up to 1000 of those are listed). A file `deny`\nmatches is not listed.",
+            "description": "`waiting`, `read` (a list of pages, in XML or as text with one\naddress a line: a text that names none is `read` with 0 `urls`),\n`index` (a list of sitemaps), `missing` (the site has none there),\n`sitemap_unreadable` (the scout's browser cannot show what it is: a\ngzipped file in Chrome; or it is no sitemap at all; or it is longer\nthan `http.max_body_bytes`, 10 MB unless set, and was cut there: one\nthat can be read all the same is `read`, with what came before the\ncut), `failed` (the request did not get through, was judged a block,\nas an empty file sent as `text/html` is, was redirected to an address\n`deny` matches, or was not made as the guard refuses the address),\n`no_scout` (no persona but the site's reader could have asked: it\nwas not asked for), or `not_read`\n(the crawl ended first, or the site has more files than\n`crawl.max_sitemaps`: up to 1000 of those are listed). A file `deny`\nmatches is not listed.",
             "example": "read"
           },
           "url": {
