@@ -54,6 +54,7 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 use ipnet::{Ipv4Net, Ipv6Net};
 use serde::{Deserialize, Serialize};
@@ -268,14 +269,49 @@ fn classify_v6(address: Ipv6Addr) -> Option<DeniedRange> {
     None
 }
 
-/// Guard settings from the `security` section of the configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The guard's settings: `security.allow_ip_targets`, and the names of
+/// `egress.direct.private_names` where they count
+/// ([`Config::ssrf`](crate::config::Config::ssrf)).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SsrfPolicy {
     /// Allow URLs whose host is a literal IP address. The denied ranges
     /// apply either way.
-    #[serde(default)]
     pub allow_ip_targets: bool,
+    /// The names the operator listed, in their normal form; `None` for
+    /// none.
+    private_names: Option<Arc<[String]>>,
+}
+
+impl SsrfPolicy {
+    /// A guard that knows no name of the operator's own network.
+    pub const fn new(allow_ip_targets: bool) -> Self {
+        Self {
+            allow_ip_targets,
+            private_names: None,
+        }
+    }
+
+    /// The same guard, which lets the exact names of
+    /// `egress.direct.private_names` pass the check of a host's name (F613).
+    /// Only for traffic that leaves from the host's own connection: nothing
+    /// else may reach the operator's network. It says nothing of the
+    /// addresses such a name may have ([`check_resolved_with`]).
+    #[must_use]
+    pub fn with_private_names<N: AsRef<str>>(mut self, names: impl IntoIterator<Item = N>) -> Self {
+        let names: Arc<[String]> = names
+            .into_iter()
+            .filter_map(|name| crate::policy::normalize_host(name.as_ref()))
+            .collect();
+        self.private_names = (!names.is_empty()).then_some(names);
+        self
+    }
+
+    /// Whether the operator listed `name`, which is in its normal form.
+    fn lists(&self, name: &str) -> bool {
+        self.private_names
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|listed| listed == name))
+    }
 }
 
 /// Why the guard refused a URL or a redirect hop.
@@ -377,10 +413,13 @@ impl Target {
     }
 }
 
-/// Host names that never name a public site. Each entry is matched as the
-/// whole name or as a suffix after a dot.
-const DENIED_NAMES: [(&str, &str); 9] = [
-    ("localhost", "it names this machine"),
+/// The names of this machine, which no list opens. Each entry of this list
+/// and of the next is matched as the whole name or as a suffix after a dot.
+const THIS_MACHINE: [&str; 2] = ["localhost", "localdomain"];
+
+/// Host names that never name a public site. The operator may list exact
+/// names under them as its own ([`SsrfPolicy::with_private_names`]).
+const DENIED_NAMES: [(&str, &str); 7] = [
     ("local", "mDNS names resolve on the local network"),
     ("internal", "reserved for private networks"),
     ("intranet", "reserved for private networks"),
@@ -388,8 +427,20 @@ const DENIED_NAMES: [(&str, &str); 9] = [
     ("home", "reserved for private networks"),
     ("corp", "reserved for private networks"),
     ("home.arpa", "reserved for home networks"),
-    ("localdomain", "it names this machine"),
 ];
+
+/// Whether `name` is `suffix` or a name under it.
+fn is_under(name: &str, suffix: &str) -> bool {
+    name.strip_suffix(suffix)
+        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
+/// Whether a host name in its normal form names this machine (`localhost`,
+/// `localdomain` and what is under them): refused whatever
+/// `egress.direct.private_names` lists.
+pub fn names_this_machine(name: &str) -> bool {
+    THIS_MACHINE.iter().any(|suffix| is_under(name, suffix))
+}
 
 /// The ports the browsers refuse to connect to, whatever the scheme (the
 /// security review's G3): the union of Chromium's `kRestrictedPorts`
@@ -418,7 +469,7 @@ pub fn is_unsafe_port(port: u16) -> bool {
 /// # Errors
 ///
 /// Returns the reason the URL is refused.
-pub fn check_url(url: &Url, policy: SsrfPolicy) -> Result<Target, SsrfDenial> {
+pub fn check_url(url: &Url, policy: &SsrfPolicy) -> Result<Target, SsrfDenial> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(SsrfDenial::Scheme(url.scheme().to_owned()));
     }
@@ -445,7 +496,7 @@ pub fn check_url(url: &Url, policy: SsrfPolicy) -> Result<Target, SsrfDenial> {
                     reason: "a host name has no empty label",
                 })?
                 .to_ascii_lowercase();
-            check_name(&name)?;
+            check_name(&name, policy)?;
             return Ok(Target {
                 host: TargetHost::Name(name),
                 port,
@@ -469,7 +520,9 @@ pub fn check_url(url: &Url, policy: SsrfPolicy) -> Result<Target, SsrfDenial> {
     })
 }
 
-fn check_name(name: &str) -> Result<(), SsrfDenial> {
+/// Judges a host name in its normal form. A name of the operator's own
+/// network passes when the operator listed it, exactly as it is (F613).
+fn check_name(name: &str, policy: &SsrfPolicy) -> Result<(), SsrfDenial> {
     let denied = |reason| SsrfDenial::Name {
         host: name.to_owned(),
         reason,
@@ -477,11 +530,14 @@ fn check_name(name: &str) -> Result<(), SsrfDenial> {
     if name.is_empty() {
         return Err(SsrfDenial::NoHost);
     }
+    if names_this_machine(name) {
+        return Err(denied("it names this machine"));
+    }
+    if policy.lists(name) {
+        return Ok(());
+    }
     for (suffix, reason) in DENIED_NAMES {
-        let is_suffix = name
-            .strip_suffix(suffix)
-            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
-        if is_suffix {
+        if is_under(name, suffix) {
             return Err(denied(reason));
         }
     }
@@ -569,7 +625,7 @@ impl RedirectDenied {
 /// Re-checks every hop of a redirect chain (spec §19).
 ///
 /// ```text
-/// let mut chain = RedirectChain::start(&url, policy, DEFAULT_MAX_REDIRECTS)?;
+/// let mut chain = RedirectChain::start(&url, &policy, DEFAULT_MAX_REDIRECTS)?;
 /// check_resolved(chain.target(), &resolve(chain.target()))?;
 /// // ... send the request; on a 3xx with a Location header:
 /// chain.follow(location)?;
@@ -594,10 +650,10 @@ impl RedirectChain {
     /// # Errors
     ///
     /// Fails when the first URL itself is refused.
-    pub fn start(url: &Url, policy: SsrfPolicy, max_redirects: usize) -> Result<Self, SsrfDenial> {
+    pub fn start(url: &Url, policy: &SsrfPolicy, max_redirects: usize) -> Result<Self, SsrfDenial> {
         let target = check_url(url, policy)?;
         Ok(Self {
-            policy,
+            policy: policy.clone(),
             max_redirects,
             hops: vec![RedirectHop {
                 url: url.clone(),
@@ -655,7 +711,7 @@ impl RedirectChain {
             .current()
             .join(location.trim())
             .map_err(|_| denied(SsrfDenial::InvalidUrl(location.to_owned())))?;
-        let target = check_url(&next, self.policy).map_err(denied)?;
+        let target = check_url(&next, &self.policy).map_err(denied)?;
         // A hop's host in its normal form, as a target's (F104, F181): one
         // trailing dot is the name's own, so the hop is asked for, judged
         // and matched (`egress.direct.private_names`, the forwarder's
@@ -693,12 +749,8 @@ mod tests {
         check_resolved, check_url, classify_ip,
     };
 
-    const STRICT: SsrfPolicy = SsrfPolicy {
-        allow_ip_targets: false,
-    };
-    const IPS_ALLOWED: SsrfPolicy = SsrfPolicy {
-        allow_ip_targets: true,
-    };
+    const STRICT: SsrfPolicy = SsrfPolicy::new(false);
+    const IPS_ALLOWED: SsrfPolicy = SsrfPolicy::new(true);
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
@@ -901,33 +953,33 @@ mod tests {
 
     #[test]
     fn a_public_name_passes_and_reports_what_to_resolve() {
-        let target = check_url(&url("https://Example.ORG/listing?page=2"), STRICT).unwrap();
+        let target = check_url(&url("https://Example.ORG/listing?page=2"), &STRICT).unwrap();
 
         assert_eq!(target.host(), &TargetHost::Name("example.org".to_owned()));
         assert_eq!(target.name(), Some("example.org"));
         assert_eq!(target.port(), 443);
 
         assert_eq!(
-            check_url(&url("http://example.org/"), STRICT)
+            check_url(&url("http://example.org/"), &STRICT)
                 .unwrap()
                 .port(),
             80
         );
         assert_eq!(
-            check_url(&url("http://example.org:8080/"), STRICT)
+            check_url(&url("http://example.org:8080/"), &STRICT)
                 .unwrap()
                 .port(),
             8080
         );
         assert_eq!(
-            check_url(&url("https://example.org:8443/"), STRICT)
+            check_url(&url("https://example.org:8443/"), &STRICT)
                 .unwrap()
                 .port(),
             8443
         );
         // A fully qualified name with a trailing dot is the same name.
         assert_eq!(
-            check_url(&url("https://example.org./"), STRICT)
+            check_url(&url("https://example.org./"), &STRICT)
                 .unwrap()
                 .name(),
             Some("example.org")
@@ -962,24 +1014,22 @@ mod tests {
             ("http://fixture..kage.test/", "fixture..kage.test"),
             ("https://Example.ORG../", "example.org.."),
         ] {
-            assert_eq!(check_url(&url(text), STRICT), Err(empty(host)), "{text}");
-            let open = SsrfPolicy {
-                allow_ip_targets: true,
-            };
+            assert_eq!(check_url(&url(text), &STRICT), Err(empty(host)), "{text}");
+            let open = SsrfPolicy::new(true);
             assert_eq!(check_url(&url(text), open), Err(empty(host)), "{text}");
         }
         // One dot is the name's own: refused as the name is, or passed.
         assert!(matches!(
-            check_url(&url("http://localhost./"), STRICT),
+            check_url(&url("http://localhost./"), &STRICT),
             Err(SsrfDenial::Name { .. })
         ));
         assert!(matches!(
-            check_url(&url("http://127.0.0.1./"), STRICT),
+            check_url(&url("http://127.0.0.1./"), &STRICT),
             Err(SsrfDenial::Address { .. })
         ));
-        assert!(check_url(&url("http://fixture.kage.test./"), STRICT).is_ok());
+        assert!(check_url(&url("http://fixture.kage.test./"), &STRICT).is_ok());
 
-        let mut chain = RedirectChain::start(&url("https://example.org/"), STRICT, 10).unwrap();
+        let mut chain = RedirectChain::start(&url("https://example.org/"), &STRICT, 10).unwrap();
         let refused = chain.follow("http://127.0.0.1../").unwrap_err();
         assert_eq!(refused.hop, 1);
         assert_eq!(refused.reason, empty("127.0.0.1.."));
@@ -992,7 +1042,7 @@ mod tests {
     #[test]
     fn a_hops_trailing_dot_is_dropped_as_a_targets_is() {
         let mut chain =
-            RedirectChain::start(&url("http://qa.kage.test:8091/r"), STRICT, 10).unwrap();
+            RedirectChain::start(&url("http://qa.kage.test:8091/r"), &STRICT, 10).unwrap();
         let next = chain.follow("http://QA.kage.test.:8091/hop?x=1#f").unwrap();
         assert_eq!(next.as_str(), "http://qa.kage.test:8091/hop?x=1#f");
         assert_eq!(
@@ -1019,7 +1069,7 @@ mod tests {
         for port in super::UNSAFE_PORTS {
             let text = format!("http://example.org:{port}/");
             assert_eq!(
-                check_url(&url(&text), STRICT),
+                check_url(&url(&text), &STRICT),
                 Err(SsrfDenial::UnsafePort(port)),
                 "{text}"
             );
@@ -1035,11 +1085,11 @@ mod tests {
         ] {
             assert!(!super::is_unsafe_port(port), "{port}");
             let text = format!("https://example.org:{port}/");
-            assert!(check_url(&url(&text), STRICT).is_ok(), "{text}");
+            assert!(check_url(&url(&text), &STRICT).is_ok(), "{text}");
         }
         // A scheme's default port is judged as the port it is.
-        assert!(check_url(&url("http://example.org/"), STRICT).is_ok());
-        let mut chain = RedirectChain::start(&url("https://example.org/"), STRICT, 10).unwrap();
+        assert!(check_url(&url("http://example.org/"), &STRICT).is_ok());
+        let mut chain = RedirectChain::start(&url("https://example.org/"), &STRICT, 10).unwrap();
         let refused = chain.follow("http://example.org:25/").unwrap_err();
         assert_eq!(refused.reason, SsrfDenial::UnsafePort(25));
         assert_eq!(chain.redirects(), 0);
@@ -1051,7 +1101,7 @@ mod tests {
     /// denied; any other name may not.
     #[test]
     fn a_listed_private_name_may_resolve_into_the_operators_networks_only() {
-        let target = check_url(&url("http://nas.kage.test/"), STRICT).unwrap();
+        let target = check_url(&url("http://nas.kage.test/"), &STRICT).unwrap();
         for own in [
             "192.168.80.7",
             "10.1.2.3",
@@ -1107,7 +1157,7 @@ mod tests {
         ] {
             let scheme = text.split(':').next().unwrap().to_owned();
             assert_eq!(
-                check_url(&url(text), STRICT),
+                check_url(&url(text), &STRICT),
                 Err(SsrfDenial::Scheme(scheme)),
                 "{text}"
             );
@@ -1117,15 +1167,15 @@ mod tests {
     #[test]
     fn credentials_and_port_zero_are_refused() {
         assert_eq!(
-            check_url(&url("https://user:pass@example.org/"), STRICT),
+            check_url(&url("https://user:pass@example.org/"), &STRICT),
             Err(SsrfDenial::Credentials)
         );
         assert_eq!(
-            check_url(&url("https://user@example.org/"), STRICT),
+            check_url(&url("https://user@example.org/"), &STRICT),
             Err(SsrfDenial::Credentials)
         );
         assert_eq!(
-            check_url(&url("http://example.org:0/"), STRICT),
+            check_url(&url("http://example.org:0/"), &STRICT),
             Err(SsrfDenial::Port)
         );
     }
@@ -1134,10 +1184,10 @@ mod tests {
     fn literal_ip_targets_need_the_configuration_flag() {
         let public = url("http://93.184.216.34/");
         assert_eq!(
-            check_url(&public, STRICT),
+            check_url(&public, &STRICT),
             Err(SsrfDenial::IpLiteral(ip("93.184.216.34")))
         );
-        let target = check_url(&public, IPS_ALLOWED).unwrap();
+        let target = check_url(&public, &IPS_ALLOWED).unwrap();
         assert_eq!(target.host(), &TargetHost::Address(ip("93.184.216.34")));
         assert_eq!(target.name(), None);
         // A literal target needs no resolution; the second step passes.
@@ -1145,15 +1195,15 @@ mod tests {
 
         let v6 = url("https://[2606:4700:4700::1111]/");
         assert!(matches!(
-            check_url(&v6, STRICT),
+            check_url(&v6, &STRICT),
             Err(SsrfDenial::IpLiteral(_))
         ));
-        assert!(check_url(&v6, IPS_ALLOWED).is_ok());
+        assert!(check_url(&v6, &IPS_ALLOWED).is_ok());
     }
 
     #[test]
     fn the_flag_never_opens_a_denied_range() {
-        for policy in [STRICT, IPS_ALLOWED] {
+        for policy in [&STRICT, &IPS_ALLOWED] {
             for (text, range) in [
                 ("http://127.0.0.1/", DeniedRange::Loopback),
                 ("http://10.0.0.5:8080/", DeniedRange::Private),
@@ -1184,7 +1234,7 @@ mod tests {
             "http://0x7f.1/",
         ] {
             assert_eq!(
-                check_url(&url(text), IPS_ALLOWED),
+                check_url(&url(text), &IPS_ALLOWED),
                 Err(SsrfDenial::Address {
                     address: ip("127.0.0.1"),
                     range: DeniedRange::Loopback
@@ -1212,7 +1262,7 @@ mod tests {
             "postgres",
             "browser-chromium",
         ] {
-            let result = check_url(&url(&format!("http://{host}/")), STRICT);
+            let result = check_url(&url(&format!("http://{host}/")), &STRICT);
             assert!(
                 matches!(result, Err(SsrfDenial::Name { .. })),
                 "{host}: {result:?}"
@@ -1227,15 +1277,104 @@ mod tests {
             "local.example.org",
         ] {
             assert!(
-                check_url(&url(&format!("http://{host}/")), STRICT).is_ok(),
+                check_url(&url(&format!("http://{host}/")), &STRICT).is_ok(),
                 "{host}"
             );
         }
     }
 
+    /// F613: a name the operator listed passes the check of the name, in
+    /// every spelling a URL may give it and on every hop; nothing beside it
+    /// or under it does, and no list opens this machine's own names.
+    #[test]
+    fn a_listed_name_passes_the_check_of_the_name_and_nothing_near_it_does() {
+        let own = SsrfPolicy::new(false).with_private_names([
+            "NAS.Home.Arpa.",
+            "printer",
+            "wiki.corp",
+            "shop.example",
+            "localhost",
+            "app.localhost",
+            "localdomain",
+            "nas.localdomain",
+        ]);
+        for listed in [
+            "nas.home.arpa",
+            "nas.home.arpa.",
+            "Nas.HOME.arpa",
+            "printer",
+            "printer.",
+            "wiki.corp:8443",
+        ] {
+            let listed = url(&format!("http://{listed}/x"));
+            let target = check_url(&listed, &own).unwrap();
+            assert!(target.name().is_some_and(|name| !name.ends_with('.')));
+            assert!(
+                matches!(check_url(&listed, &STRICT), Err(SsrfDenial::Name { .. })),
+                "{listed}"
+            );
+            // What it may resolve to is another question, asked as before.
+            assert!(check_resolved(&target, &[ip("192.168.1.5")]).is_err());
+            assert!(super::check_resolved_with(&target, &[ip("169.254.169.254")], true).is_err());
+        }
+        let near = [
+            "home.arpa",
+            "tv.home.arpa",
+            "disk.nas.home.arpa",
+            "xnas.home.arpa",
+            "nas.home.arpa.lan",
+            "nas.home.arpa..",
+            "nas",
+            "wiki",
+            "corp",
+            "printer2",
+            "printer.lan",
+            "print.corp",
+            "localhost",
+            "localhost.",
+            "app.localhost",
+            "localdomain",
+            "nas.localdomain",
+            "localhost.localdomain",
+        ];
+        for refused in near {
+            let refused = url(&format!("http://{refused}/"));
+            assert!(
+                matches!(check_url(&refused, &own), Err(SsrfDenial::Name { .. })),
+                "{refused}"
+            );
+        }
+        // The rest of the guard holds for a listed name too.
+        assert_eq!(
+            check_url(&url("http://nas.home.arpa:22/"), &own),
+            Err(SsrfDenial::UnsafePort(22))
+        );
+        assert_eq!(
+            check_url(&url("http://me@nas.home.arpa/"), &own),
+            Err(SsrfDenial::Credentials)
+        );
+
+        // A redirect is judged as the first address is.
+        let mut chain =
+            RedirectChain::start(&url("https://shop.example/"), &own, DEFAULT_MAX_REDIRECTS)
+                .unwrap();
+        chain.follow("http://nas.home.arpa./a").unwrap();
+        chain.follow("//printer/b").unwrap();
+        assert_eq!(chain.current().as_str(), "http://printer/b");
+        for refused in near {
+            let denied = chain.follow(&format!("http://{refused}/")).unwrap_err();
+            assert!(
+                matches!(denied.reason, SsrfDenial::Name { .. }),
+                "{refused}: {denied}"
+            );
+        }
+        // No list is no name.
+        assert_eq!(STRICT.with_private_names(Vec::<String>::new()), STRICT);
+    }
+
     #[test]
     fn one_denied_address_among_the_resolved_ones_denies_the_target() {
-        let target = check_url(&url("https://example.org/"), STRICT).unwrap();
+        let target = check_url(&url("https://example.org/"), &STRICT).unwrap();
 
         assert_eq!(check_resolved(&target, &[ip("93.184.216.34")]), Ok(()));
         assert_eq!(
@@ -1263,13 +1402,13 @@ mod tests {
     }
 
     fn chain(start: &str) -> RedirectChain {
-        RedirectChain::start(&url(start), STRICT, DEFAULT_MAX_REDIRECTS).unwrap()
+        RedirectChain::start(&url(start), &STRICT, DEFAULT_MAX_REDIRECTS).unwrap()
     }
 
     #[test]
     fn a_chain_starts_with_the_same_check_as_a_single_url() {
         assert_eq!(
-            RedirectChain::start(&url("http://127.0.0.1/"), STRICT, 10).unwrap_err(),
+            RedirectChain::start(&url("http://127.0.0.1/"), &STRICT, 10).unwrap_err(),
             SsrfDenial::Address {
                 address: ip("127.0.0.1"),
                 range: DeniedRange::Loopback
@@ -1389,7 +1528,7 @@ mod tests {
 
     #[test]
     fn the_hop_limit_cuts_the_chain() {
-        let mut chain = RedirectChain::start(&url("https://example.org/0"), STRICT, 3).unwrap();
+        let mut chain = RedirectChain::start(&url("https://example.org/0"), &STRICT, 3).unwrap();
 
         for n in 1..=3 {
             chain.follow(&format!("/{n}")).unwrap();
@@ -1400,7 +1539,7 @@ mod tests {
         assert_eq!(chain.current().as_str(), "https://example.org/3");
         assert_eq!(chain.redirects(), 3);
 
-        let mut none = RedirectChain::start(&url("https://example.org/"), STRICT, 0).unwrap();
+        let mut none = RedirectChain::start(&url("https://example.org/"), &STRICT, 0).unwrap();
         assert_eq!(
             none.follow("/a").unwrap_err().reason,
             SsrfDenial::TooManyRedirects(0)
@@ -1486,7 +1625,7 @@ mod tests {
     fn literal_hops_follow_the_flag_but_never_into_a_denied_range() {
         let mut chain = RedirectChain::start(
             &url("https://example.org/"),
-            IPS_ALLOWED,
+            &IPS_ALLOWED,
             DEFAULT_MAX_REDIRECTS,
         )
         .unwrap();

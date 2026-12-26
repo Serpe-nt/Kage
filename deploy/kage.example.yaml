@@ -260,8 +260,9 @@ egress:
     # Engines the host personas may be drawn on; null: personas.mix.
     engines: null
     # Exact names that may resolve to a private or loopback address under
-    # direct: the operator's own network. Link-local, metadata and
-    # multicast addresses are refused for every name.
+    # direct: the operator's own network, as nas.home.arpa or printer.
+    # Link-local, metadata and multicast addresses are refused for every
+    # name, and localhost and localdomain whatever the list holds.
     private_names: []
 
 # The http path (spec §9): wreq with a browser's TLS, HTTP/2 and headers.

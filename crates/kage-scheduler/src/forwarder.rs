@@ -90,6 +90,12 @@ use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
+/// The guard of a target's URL that a proxy is asked for. A page may load
+/// from a public address by number; what the guard refuses by range is
+/// refused here too. Whether a request may *name* an address is decided
+/// where requests are accepted.
+static THROUGH_PROXY: SsrfPolicy = SsrfPolicy::new(true);
+
 /// The longest request or response head the forwarder reads.
 const HEAD_LIMIT: usize = 32 * 1024;
 
@@ -1470,8 +1476,7 @@ impl ForwarderSettings {
             operator_hosts,
             private_names: config
                 .egress
-                .direct
-                .private_names
+                .private_names()
                 .iter()
                 .filter_map(|name| kage_core::policy::normalize_host(name))
                 .collect(),
@@ -1663,6 +1668,9 @@ impl Denials {
 #[derive(Debug)]
 pub struct Forwarder {
     settings: ForwarderSettings,
+    /// The guard of a target's URL on a route with no upstream, which knows
+    /// the operator's own names (F613).
+    own: SsrfPolicy,
     tokens: Arc<Tokens>,
     routes: Arc<dyn Routes>,
     meter: Arc<Meter>,
@@ -1720,6 +1728,7 @@ impl Forwarder {
         let forwarder = Arc::new(Self {
             connections: Arc::new(Semaphore::new(settings.max_connections.max(1))),
             names: Names::new(Arc::clone(&settings.resolver)),
+            own: SsrfPolicy::new(true).with_private_names(&settings.private_names),
             settings,
             tokens: Arc::new(tokens),
             routes,
@@ -2024,7 +2033,7 @@ impl Forwarder {
             client: from,
             asks: self.meter.browser_asks((caller, from)),
         };
-        if let Err(reason) = self.check_target(&url, &host, port) {
+        if let Err(reason) = self.check_target(&url, &host, port, &self.own) {
             self.denials.record(caller, &host, &reason);
             return refuse(client, tunnel, Refused::Target(reason)).await;
         }
@@ -2059,7 +2068,7 @@ impl Forwarder {
         if let Some(reason) = self.stopped() {
             return refuse(client, tunnel, Refused::Stopped(reason)).await;
         }
-        if let Err(refused) = self.screen(caller, &host, port).await {
+        if let Err(refused) = self.screen(caller, &url, &host, port).await {
             return refuse(client, tunnel, refused).await;
         }
         // A connection whose head was read just before the forwarder
@@ -2285,7 +2294,19 @@ impl Forwarder {
     /// resolve to a private or loopback address; `egress.direct.private_names`
     /// is for the host's own connection and does not reach the pool.
     /// Without the setting the proxy resolves and nothing is looked up.
-    async fn screen(&self, caller: Caller, host: &str, port: u16) -> Result<(), Refused> {
+    ///
+    /// The name itself is judged without that list first (F613).
+    async fn screen(
+        &self,
+        caller: Caller,
+        url: &Url,
+        host: &str,
+        port: u16,
+    ) -> Result<(), Refused> {
+        if let Err(reason) = self.check_target(url, host, port, &THROUGH_PROXY) {
+            self.denials.record(caller, host, &reason);
+            return Err(Refused::Target(reason));
+        }
         if !self.settings.resolve_names {
             return Ok(());
         }
@@ -2383,8 +2404,16 @@ impl Forwarder {
         tokio::join!(up, down);
     }
 
-    /// The guard: whether the forwarder may ask the proxy for this target.
-    fn check_target(&self, url: &Url, host: &str, port: u16) -> Result<(), String> {
+    /// The guard: whether the forwarder may ask for this target. `policy`
+    /// is that of the connection with no upstream, which knows the
+    /// operator's own names, or [`THROUGH_PROXY`].
+    fn check_target(
+        &self,
+        url: &Url,
+        host: &str,
+        port: u16,
+        policy: &SsrfPolicy,
+    ) -> Result<(), String> {
         if self
             .settings
             .operator_hosts
@@ -2392,12 +2421,6 @@ impl Forwarder {
         {
             return Ok(());
         }
-        // A page may load from a public address by number; what the guard
-        // refuses by range it refuses here too. Whether a request may
-        // *name* an address is decided where requests are accepted.
-        let policy = SsrfPolicy {
-            allow_ip_targets: true,
-        };
         check_url(url, policy)
             .map(|_| ())
             .map_err(|denial| denial.to_string())
@@ -2595,15 +2618,14 @@ impl Forwarder {
         else {
             return false;
         };
-        if let Err(reason) = self.check_target(&url, &host, port) {
+        if through_proxy {
+            return self.screen(caller, &url, &host, port).await.is_ok();
+        }
+        if let Err(reason) = self.check_target(&url, &host, port, &self.own) {
             self.denials.record(caller, &host, &reason);
             return false;
         }
-        if through_proxy {
-            self.screen(caller, &host, port).await.is_ok()
-        } else {
-            opened_for == Some(&(host, port))
-        }
+        opened_for == Some(&(host, port))
     }
 }
 

@@ -1053,13 +1053,9 @@ pub(crate) async fn plan_batch(
             CacheUse::ReadAndFill,
         )
         .map_err(|error| at_item(error, index))?;
-        guard(
-            &one.order.url,
-            checks.config.security.ssrf(),
-            checks.resolver,
-        )
-        .await
-        .map_err(|denial| at_item(url_refused(&denial), index))?;
+        guard(&one.order.url, &checks.config.ssrf(), checks.resolver)
+            .await
+            .map_err(|denial| at_item(url_refused(&denial), index))?;
         let site = one
             .order
             .url
@@ -1239,7 +1235,7 @@ async fn steps_of(
                             index,
                         )
                     })?;
-                guard(&url, checks.config.security.ssrf(), checks.resolver)
+                guard(&url, &checks.config.ssrf(), checks.resolver)
                     .await
                     .map_err(|denial| {
                         at_step(
@@ -1750,7 +1746,7 @@ pub(crate) async fn plan_webhook(
     // A receiver the operator said is its own may sit where the guard lets
     // nobody else go; every other one passes the guard as a target does.
     if !webhooks.is_private(&url) {
-        guard(&url, checks.config.security.ssrf(), checks.resolver)
+        guard(&url, &checks.config.security.ssrf(), checks.resolver)
             .await
             .map_err(|denial| {
                 let refused = url_refused(&denial);

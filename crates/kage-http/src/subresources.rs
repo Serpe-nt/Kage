@@ -533,7 +533,7 @@ fn is_permitted(cors: Cors, origin: &str, headers: &HeaderMap) -> Result<(), &'s
 struct AssetRun<'a> {
     client: &'a HttpClient,
     document: &'a Url,
-    guard: Guard,
+    guard: &'a Guard,
     budget: &'a AtomicUsize,
     requests: &'a AtomicUsize,
     deadline: Instant,
@@ -717,7 +717,7 @@ impl HttpClient {
     pub(crate) async fn fetch_assets(
         &self,
         page: &Fetched,
-        guard: Guard,
+        guard: &Guard,
         seed: Option<Seed>,
         fetch_deadline: Instant,
     ) -> Option<SubresourceReport> {
@@ -1231,7 +1231,7 @@ mod tests {
             let run = AssetRun {
                 client: &client,
                 document: &document,
-                guard: Guard::OperatorEndpoint,
+                guard: &Guard::OperatorEndpoint,
                 budget: &budget,
                 requests: &requests,
                 deadline: Instant::now() + Duration::from_secs(60),

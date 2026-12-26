@@ -783,6 +783,15 @@ impl Config {
         }
     }
 
+    /// The SSRF guard of a target, in every place a name is judged: the
+    /// address asked for, a redirect, a sitemap, what a browser asked for.
+    /// It knows the operator's own names under `egress.mode: direct` (F613).
+    pub fn ssrf(&self) -> crate::ssrf::SsrfPolicy {
+        self.security
+            .ssrf()
+            .with_private_names(self.egress.private_names())
+    }
+
     /// The proxy provider in force. `auto` resolves to Webshare when its API
     /// key is set, else to the static list when one is set, else to the
     /// lists served at a URL when sources are set, else to none.

@@ -82,7 +82,7 @@ fn same_document(a: &Url, b: &Url) -> bool {
 /// The first refused hop.
 pub fn check_chain(
     result: &PageResult,
-    policy: SsrfPolicy,
+    policy: &SsrfPolicy,
     max_redirects: usize,
 ) -> Result<(), DeniedHop> {
     check_from(&result.url, result, policy, max_redirects)
@@ -110,7 +110,7 @@ fn is_local(url: &str) -> bool {
 /// The first refused hop.
 pub fn check_capture(
     result: &PageResult,
-    policy: SsrfPolicy,
+    policy: &SsrfPolicy,
     max_redirects: usize,
 ) -> Result<(), DeniedHop> {
     let Some(start) = capture_start(result) else {
@@ -153,7 +153,7 @@ fn capture_start(result: &PageResult) -> Option<&str> {
 fn check_from(
     start: &str,
     result: &PageResult,
-    policy: SsrfPolicy,
+    policy: &SsrfPolicy,
     max_redirects: usize,
 ) -> Result<(), DeniedHop> {
     let first = Url::parse(start).map_err(|_| DeniedHop {
@@ -230,7 +230,7 @@ fn check_from(
 /// Checks the documents a page's tab went through ([`document_hops`]),
 /// whatever came of them: each was asked for. `hop` numbers one that is no
 /// address: the browser went there, and nobody can say where that is.
-fn check_documents(result: &PageResult, policy: SsrfPolicy, hop: usize) -> Result<(), DeniedHop> {
+fn check_documents(result: &PageResult, policy: &SsrfPolicy, hop: usize) -> Result<(), DeniedHop> {
     let mut listed = result.documents.iter();
     if let Some(unread) = listed.find(|url| Url::parse(url).is_err()) {
         return Err(DeniedHop {
@@ -407,7 +407,7 @@ pub fn unanswered_addresses(result: &PageResult) -> Vec<Url> {
 /// # Errors
 ///
 /// The refused address.
-pub fn check_unanswered(result: &PageResult, policy: SsrfPolicy) -> Result<(), DeniedHop> {
+pub fn check_unanswered(result: &PageResult, policy: &SsrfPolicy) -> Result<(), DeniedHop> {
     let Some((hop, url)) = unanswered_hop(result) else {
         return Ok(());
     };
@@ -490,9 +490,46 @@ mod tests {
     fn check(url: &str, redirects: &[(&str, &str)], final_url: &str) -> Result<(), DeniedHop> {
         check_chain(
             &result(url, redirects, final_url),
-            SsrfPolicy::default(),
+            &SsrfPolicy::default(),
             DEFAULT_MAX_REDIRECTS,
         )
+    }
+
+    #[test]
+    fn a_browser_may_reach_the_names_the_operator_listed_and_none_near_them() {
+        // F613: asked for, as a redirect's target, as the last address and as
+        // a document on the way, of a fetch as of a flow.
+        let own = SsrfPolicy::new(false).with_private_names(["nas.home.arpa", "printer"]);
+        let way = |to: &str| {
+            let mut through = result("https://example.org/", &[], "https://example.org/");
+            through.documents = vec![to.to_owned()];
+            [
+                result(to, &[], to),
+                result("https://example.org/", &[("https://example.org/", to)], to),
+                result("https://example.org/", &[], to),
+                through,
+            ]
+        };
+        for listed in ["http://nas.home.arpa/", "http://printer/"] {
+            for page in way(listed) {
+                assert_eq!(check_chain(&page, &own, 10), Ok(()), "{listed}");
+                assert_eq!(check_capture(&page, &own, 10), Ok(()), "{listed}");
+                let strict = SsrfPolicy::default();
+                assert!(check_chain(&page, &strict, 10).is_err(), "{listed}");
+                assert!(check_capture(&page, &strict, 10).is_err(), "{listed}");
+            }
+        }
+        for near in [
+            "http://tv.home.arpa/",
+            "http://disk.nas.home.arpa/",
+            "http://nas/",
+            "http://localhost/",
+        ] {
+            for page in way(near) {
+                assert!(check_chain(&page, &own, 10).is_err(), "{near}");
+                assert!(check_capture(&page, &own, 10).is_err(), "{near}");
+            }
+        }
     }
 
     #[test]
@@ -504,8 +541,8 @@ mod tests {
         for hidden in ["http://127.0.0.1/admin", "http://169.254.169.254/latest"] {
             page.documents = vec![start.to_owned(), hidden.to_owned(), start.to_owned()];
             for denied in [
-                check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
-                check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_chain(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_capture(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
             ] {
                 let DeniedHop { url, .. } = denied.unwrap_err();
                 assert_eq!(url, hidden);
@@ -513,7 +550,7 @@ mod tests {
         }
         // One that is no address is not passed over.
         page.documents = vec![start.to_owned(), "http://[zz]/x".to_owned()];
-        let denied = check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+        let denied = check_chain(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
         assert!(matches!(
             denied.unwrap_err().reason,
             SsrfDenial::InvalidUrl(_)
@@ -535,8 +572,8 @@ mod tests {
             page.documents = vec![start.to_owned(), app.to_owned(), start.to_owned()];
             page.documents_unanswered = vec![1];
             for judged in [
-                check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
-                check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_chain(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_capture(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
             ] {
                 assert_eq!(judged, Ok(()), "{app}");
             }
@@ -544,7 +581,7 @@ mod tests {
             // A site's own redirect there is a hop of the chain.
             let mut led = result(start, &[(start, app)], start);
             led.documents = vec![start.to_owned()];
-            let denied = check_chain(&led, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+            let denied = check_chain(&led, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
             assert_eq!(denied.unwrap_err().url, app);
         }
     }
@@ -555,7 +592,7 @@ mod tests {
         let judged = |documents: &[&str]| {
             let mut page = result("about:blank", &[], local);
             page.documents = documents.iter().map(|&url| url.to_owned()).collect();
-            check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
+            check_capture(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
         };
         assert_eq!(judged(&["https://example.org/", local]), Ok(()));
         let hidden = "http://169.254.169.254/latest";
@@ -575,8 +612,8 @@ mod tests {
         let mut page = result(first, &[], last);
         page.documents = [first, words, last].map(str::to_owned).to_vec();
         for judged in [
-            check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
-            check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            check_chain(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            check_capture(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
         ] {
             // The words are nobody's address: the page's own is named.
             let denied = judged.unwrap_err();
@@ -651,7 +688,7 @@ mod tests {
         documents.push("about:blank".to_owned());
         page.documents = documents;
         assert_eq!(
-            check_chain(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            check_chain(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
             Ok(())
         );
         assert_eq!(document_hops(&page).len(), DEFAULT_MAX_REDIRECTS + 5);
@@ -667,9 +704,9 @@ mod tests {
             );
             page.unanswered_url = unanswered.map(str::to_owned);
             // The chain says nothing of it.
-            let chain = check_capture(&page, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
+            let chain = check_capture(&page, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS);
             assert_eq!(chain, Ok(()));
-            check_unanswered(&page, SsrfPolicy::default())
+            check_unanswered(&page, &SsrfPolicy::default())
         };
         assert_eq!(judged(None), Ok(()));
         assert_eq!(judged(Some("https://pay.example/checkout")), Ok(()));
@@ -691,7 +728,7 @@ mod tests {
         let capture = |url: &str, redirects: &[(&str, &str)], final_url: &str| {
             check_capture(
                 &result(url, redirects, final_url),
-                SsrfPolicy::default(),
+                &SsrfPolicy::default(),
                 DEFAULT_MAX_REDIRECTS,
             )
         };
@@ -808,15 +845,15 @@ mod tests {
                 "NS_ERROR_CORRUPTED_CONTENT",
             );
             let denied =
-                check_chain(&firefox, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+                check_chain(&firefox, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
             assert_eq!((denied.hop, denied.url.as_str()), (1, target));
             assert_eq!(denied.reason, SsrfDenial::InvalidUrl(target.to_owned()));
             // Chrome refuses it before its debugger hears the answer: no
             // hop, the page where it was sent, and its error alone.
             let chrome = failed(&start, &[], &start, "ERR_INVALID_REDIRECT");
             for denied in [
-                check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
-                check_capture(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
+                check_chain(&chrome, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
+                check_capture(&chrome, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err(),
             ] {
                 assert_eq!((denied.hop, denied.url.as_str()), (1, start.as_str()));
                 assert!(
@@ -835,7 +872,7 @@ mod tests {
             "ERR_INVALID_REDIRECT",
         );
         let denied =
-            check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+            check_chain(&chrome, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
         assert_eq!(
             (denied.hop, denied.url.as_str()),
             (2, "https://example.org/b")
@@ -848,7 +885,7 @@ mod tests {
             "ERR_INVALID_REDIRECT",
         );
         let denied =
-            check_chain(&chrome, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+            check_chain(&chrome, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
         assert_eq!(denied.url, "http://10.0.0.1/b");
         // Any other failure of the browser's is no refused hop.
         for net in [
@@ -858,7 +895,7 @@ mod tests {
         ] {
             let other = failed("https://example.org/a", &[], "https://example.org/a", net);
             assert_eq!(
-                check_chain(&other, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+                check_chain(&other, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
                 Ok(()),
                 "{net}"
             );
@@ -924,7 +961,7 @@ mod tests {
             "http://10.0.0.5/admin",
         );
         let denied =
-            check_chain(&refused, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
+            check_chain(&refused, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS).unwrap_err();
         assert!(
             hops(&refused, false)
                 .iter()
@@ -1061,7 +1098,7 @@ mod tests {
             location: None,
         }];
         assert_eq!(
-            check_chain(&odd, SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
+            check_chain(&odd, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS)
                 .unwrap_err()
                 .hop,
             1
@@ -1071,13 +1108,11 @@ mod tests {
     #[test]
     fn a_literal_address_follows_the_policy_and_the_ranges_hold_either_way() {
         let page = result("https://93.184.216.34/", &[], "https://93.184.216.34/");
-        assert!(check_chain(&page, SsrfPolicy::default(), 10).is_err());
-        let allow = SsrfPolicy {
-            allow_ip_targets: true,
-        };
-        assert_eq!(check_chain(&page, allow, 10), Ok(()));
+        assert!(check_chain(&page, &SsrfPolicy::default(), 10).is_err());
+        let allow = SsrfPolicy::new(true);
+        assert_eq!(check_chain(&page, &allow, 10), Ok(()));
         let private = result("https://10.1.2.3/", &[], "https://10.1.2.3/");
-        assert!(check_chain(&private, allow, 10).is_err());
+        assert!(check_chain(&private, &allow, 10).is_err());
     }
 
     #[test]
@@ -1095,8 +1130,8 @@ mod tests {
             .map(|(from, to)| (from.as_str(), to.as_str()))
             .collect();
         let page = result("https://example.org/0", &hops, "https://example.org/4");
-        assert_eq!(check_chain(&page, SsrfPolicy::default(), 4), Ok(()));
-        let denied = check_chain(&page, SsrfPolicy::default(), 3).unwrap_err();
+        assert_eq!(check_chain(&page, &SsrfPolicy::default(), 4), Ok(()));
+        let denied = check_chain(&page, &SsrfPolicy::default(), 3).unwrap_err();
         assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(3));
         assert_eq!(denied.hop, 4);
     }
@@ -1113,8 +1148,8 @@ mod tests {
         let [first, last] = ["https://example.org/0", "https://example.org/3"];
         // The second is what a `goto` leaves that was answered with no page.
         for page in [result(last, &hops, last), result(first, &hops, last)] {
-            assert_eq!(check_capture(&page, SsrfPolicy::default(), 3), Ok(()));
-            let denied = check_capture(&page, SsrfPolicy::default(), 2).unwrap_err();
+            assert_eq!(check_capture(&page, &SsrfPolicy::default(), 3), Ok(()));
+            let denied = check_capture(&page, &SsrfPolicy::default(), 2).unwrap_err();
             assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(2));
             assert_eq!((denied.hop, denied.url.as_str()), (3, last));
             let numbered: Vec<_> = super::capture_hops(&page)
@@ -1134,14 +1169,14 @@ mod tests {
             result(first, &hops, "https://example.org/on"),
             result(last, &hops, "https://example.org/on"),
         ] {
-            assert_eq!(check_capture(&page, SsrfPolicy::default(), 3), Ok(()));
+            assert_eq!(check_capture(&page, &SsrfPolicy::default(), 3), Ok(()));
         }
         let moved = result(first, &hops, "https://example.org/on");
-        assert_eq!(check_chain(&moved, SsrfPolicy::default(), 3), Ok(()));
+        assert_eq!(check_chain(&moved, &SsrfPolicy::default(), 3), Ok(()));
         let moved = result(first, &hops, "http://10.0.0.5/admin");
         for denied in [
-            check_chain(&moved, SsrfPolicy::default(), 3).unwrap_err(),
-            check_capture(&moved, SsrfPolicy::default(), 3).unwrap_err(),
+            check_chain(&moved, &SsrfPolicy::default(), 3).unwrap_err(),
+            check_capture(&moved, &SsrfPolicy::default(), 3).unwrap_err(),
         ] {
             assert_eq!(
                 (denied.hop, denied.url.as_str()),
@@ -1156,7 +1191,7 @@ mod tests {
             ("not a url", false),
         ] {
             let page = result(read_at, &hops, last);
-            let denied = check_capture(&page, SsrfPolicy::default(), 3).unwrap_err();
+            let denied = check_capture(&page, &SsrfPolicy::default(), 3).unwrap_err();
             assert_eq!((denied.hop, denied.url.as_str()), (4, read_at));
             assert_eq!(document_hops(&page).len(), usize::from(web), "{read_at}");
         }

@@ -380,6 +380,28 @@ fn a_wildcard_is_no_private_name_and_no_origin() {
 }
 
 #[test]
+fn the_guard_knows_the_operators_names_under_direct_only() {
+    // F613: the list opens a name on the host's own connection and nothing
+    // under the pool; a webhook's guard never knows it.
+    let names = ("KAGE__EGRESS__DIRECT__PRIVATE_NAMES", "[\"nas.home.arpa\"]");
+    let country = ("KAGE__EGRESS__DIRECT__COUNTRY", "DE");
+    let nas = url::Url::parse("http://nas.home.arpa/").unwrap();
+    let direct = Config::load(
+        None,
+        with(&[("KAGE__EGRESS__MODE", "direct"), country, names]),
+    )
+    .unwrap();
+    assert!(crate::ssrf::check_url(&nas, &direct.ssrf()).is_ok());
+    assert!(crate::ssrf::check_url(&nas, &direct.security.ssrf()).is_err());
+
+    let pool = Config::load(None, with(&[names])).unwrap();
+    assert_eq!(pool.egress.direct.private_names, ["nas.home.arpa"]);
+    assert!(pool.egress.private_names().is_empty());
+    assert_eq!(pool.ssrf(), pool.security.ssrf());
+    assert!(crate::ssrf::check_url(&nas, &pool.ssrf()).is_err());
+}
+
+#[test]
 fn a_refused_value_names_its_key_and_where_it_came_from() {
     // QA round four, api-03: the message said `"global.robots.ttl" in
     // (alloc::string::String, figment::value::value::Value)` for a variable,

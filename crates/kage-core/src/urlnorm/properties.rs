@@ -406,10 +406,10 @@ proptest! {
             return Ok(());
         };
         prop_assert!(normal_url(&url).is_err(), "{}", url);
-        let refused = crate::ssrf::check_url(&url, crate::ssrf::SsrfPolicy { allow_ip_targets: true });
+        let refused = crate::ssrf::check_url(&url, &crate::ssrf::SsrfPolicy::new(true));
         prop_assert!(refused.is_err(), "{}", url);
         // The same URL with its host whole passes the guard.
-        let whole = crate::ssrf::check_url(&parts.url(), crate::ssrf::SsrfPolicy { allow_ip_targets: true });
+        let whole = crate::ssrf::check_url(&parts.url(), &crate::ssrf::SsrfPolicy::new(true));
         prop_assert!(whole.is_ok(), "{}", parts.url());
     }
 }

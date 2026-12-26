@@ -1194,7 +1194,7 @@ impl Crawl {
         site: &str,
         slot: usize,
     ) -> Result<Begun, WorkError> {
-        let ssrf = runner.work.state.config().security.ssrf();
+        let ssrf = runner.work.state.config().ssrf();
         let tab: Vec<EntryId> = self
             .slot(site, slot)
             .tab
@@ -1220,7 +1220,7 @@ impl Crawl {
                 self.persist(runner).await?;
                 continue;
             }
-            if guard(&url, ssrf, runner.work.state.resolver())
+            if guard(&url, &ssrf, runner.work.state.resolver())
                 .await
                 .is_err()
             {
@@ -1416,9 +1416,9 @@ impl Crawl {
             };
             // As a page's: the name may have changed since the crawl was
             // accepted, and an index may name any (F490).
-            let ssrf = runner.work.state.config().security.ssrf();
+            let ssrf = runner.work.state.config().ssrf();
             let resolver = runner.work.state.resolver();
-            if guard(&url, ssrf, resolver).await.is_err() {
+            if guard(&url, &ssrf, resolver).await.is_err() {
                 self.leave_sitemap(runner, &file, "failed", "ssrf_denied")
                     .await?;
                 continue;

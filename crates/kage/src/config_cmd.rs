@@ -214,6 +214,23 @@ fn egress(config: &Config) -> serde_json::Value {
             egress.direct.private_names.join(", ")
         ));
     }
+    let never: Vec<&str> = egress
+        .direct
+        .private_names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| {
+            kage_core::policy::normalize_host(name)
+                .is_some_and(|name| kage_core::ssrf::names_this_machine(&name))
+        })
+        .collect();
+    if !never.is_empty() {
+        warnings.push(format!(
+            "egress.direct.private_names holds {}, which is refused all the same: no list opens \
+             localhost, localdomain or a name under them",
+            never.join(", ")
+        ));
+    }
     serde_json::json!({
         "mode": egress.mode,
         "plain": egress.plain_exit(),
@@ -599,6 +616,28 @@ mod tests {
             );
             assert!(message.contains(said), "{message}");
         }
+    }
+
+    #[test]
+    fn a_listed_name_that_no_list_opens_is_warned_about() {
+        // F613: no list opens this machine's own names, and it says so.
+        let dir = TempDir::new().unwrap();
+        let own_file = dir.path().join("own.yaml");
+        std::fs::write(
+            &own_file,
+            "egress:\n  mode: direct\n  direct:\n    private_names: [nas.home.arpa, LocalHost., db.localdomain]\n",
+        )
+        .unwrap();
+        let own = report(Some(&own_file), &[]);
+        let warnings = own["egress"]["warnings"].as_array().unwrap();
+        let never: Vec<&str> = warnings
+            .iter()
+            .filter_map(|warning| warning.as_str())
+            .filter(|warning| warning.contains("refused all the same"))
+            .collect();
+        assert_eq!(never.len(), 1, "{warnings:?}");
+        assert!(never[0].contains("LocalHost., db.localdomain"), "{never:?}");
+        assert!(!never[0].contains("nas.home.arpa"), "{never:?}");
     }
 
     #[test]

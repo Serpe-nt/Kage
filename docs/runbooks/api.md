@@ -1514,7 +1514,10 @@ private, loopback, link-local, CGNAT or metadata range), `localhost`,
 with an empty label (`localhost..`, `127.0.0.1..`, `.example.org`). Every
 redirect hop is checked the same way; a denied hop ends the fetch as
 `ssrf_denied` and nothing read from it is returned. So are a batch's
-items, a crawl's seeds, a flow's pages and a webhook's URL.
+items, a crawl's seeds, a flow's pages and a webhook's URL. Under
+`egress.mode: direct` the operator may list names of its own network that
+pass (`egress.direct.private_names`, `docs/runbooks/levels-and-egress.md`);
+for a webhook's URL the list opens no name.
 
 One dot at the end of a host is the name itself, the root of the DNS:
 `example.org.` is the site `example.org`, paced, paused, cooled and cached

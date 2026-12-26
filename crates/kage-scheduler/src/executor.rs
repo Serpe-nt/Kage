@@ -1380,7 +1380,7 @@ const NAMES_AT_ONCE: usize = 8;
 async fn judged_names(
     resolver: &Arc<dyn HopResolver>,
     hops: &[(usize, Url, bool)],
-    security: SsrfPolicy,
+    security: &SsrfPolicy,
     within: Duration,
 ) -> HashMap<String, Result<(), SsrfDenial>> {
     let until = tokio::time::Instant::now() + within;
@@ -2276,7 +2276,7 @@ impl PathExecutor {
             manager,
             verdicts,
             browser: config.browser,
-            security: config.security.ssrf(),
+            security: config.ssrf(),
             max_redirects: usize::try_from(config.http.max_redirects).unwrap_or(usize::MAX),
             meter,
             last_pages: Mutex::new(HashMap::new()),
@@ -2351,10 +2351,10 @@ impl PathExecutor {
     /// resolves.
     async fn denied_by_address(&self, hops: Vec<(usize, Url, bool)>) -> Option<DeniedHop> {
         let resolver = self.manager.http().resolver()?;
-        let names = judged_names(resolver, &hops, self.security, NAMES_WITHIN).await;
+        let names = judged_names(resolver, &hops, &self.security, NAMES_WITHIN).await;
         for (hop, url, unanswered) in hops {
             // What the URL check refuses was refused before this.
-            let Ok(target) = check_url(&url, self.security) else {
+            let Ok(target) = check_url(&url, &self.security) else {
                 continue;
             };
             let Some(name) = target.name() else {
@@ -2431,7 +2431,7 @@ impl PathExecutor {
             method: job.method.clone(),
             headers: job.headers.clone(),
             body: job.body.clone(),
-            guard: Guard::Target(self.security),
+            guard: Guard::Target(self.security.clone()),
             timeout: Some(job.timeout),
             max_body_bytes: job
                 .max_body_bytes
@@ -2618,7 +2618,7 @@ impl PathExecutor {
             headers,
             body: job.body.clone(),
             kind: job.kind,
-            guard: Guard::Target(self.security),
+            guard: Guard::Target(self.security.clone()),
             timeout: Some(job.timeout),
             max_body_bytes: job
                 .max_body_bytes
@@ -2903,7 +2903,7 @@ impl PathExecutor {
             .iter()
             .filter_map(|step| step.capture.as_deref())
             .chain(std::iter::once(page.as_ref()))
-            .find_map(|seen| ssrf::check_capture(seen, self.security, self.max_redirects).err());
+            .find_map(|seen| ssrf::check_capture(seen, &self.security, self.max_redirects).err());
         // A step or the end that did not arrive because the forwarder
         // refused its address is the guard's refusal too (F102).
         let arrived = ok && page.error.is_none() && page.status.is_some();
@@ -3091,7 +3091,7 @@ impl PathExecutor {
         let at_an_address = (courtesy == Courtesy::ServerError
             && found_no_answer(outcome, reason.as_deref()))
             || reason.as_deref() == Some(PROXY_FAILED);
-        if at_an_address && let Err(denied) = ssrf::check_unanswered(&page, self.security) {
+        if at_an_address && let Err(denied) = ssrf::check_unanswered(&page, &self.security) {
             tracing::warn!(
                 context = %context,
                 reason = denied.reason.loggable(),
@@ -3167,7 +3167,7 @@ impl PathExecutor {
         // left after a time that is the same for every page.
         let wall = navigation_bound(&request) + NAVIGATION_GRACE;
         let asked = ask_waiting(sidecar, context, wall, || {
-            sidecar.navigate_checked(context, &request, self.security, self.max_redirects)
+            sidecar.navigate_checked(context, &request, &self.security, self.max_redirects)
         })
         .await;
         let navigation = match asked {
@@ -3444,7 +3444,7 @@ mod tests {
         hops.push(hop(71, "landing", false));
         let begun = tokio::time::Instant::now();
 
-        let judged = judged_names(&resolver, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
+        let judged = judged_names(&resolver, &hops, &SsrfPolicy::default(), NAMES_WITHIN).await;
 
         assert_eq!(begun.elapsed(), NAMES_WITHIN);
         assert_eq!(judged["landing.example.org"], Ok(()));
@@ -3471,7 +3471,7 @@ mod tests {
             .map(|at| hop(at, &format!("slow-{at}"), false))
             .collect();
         let begun = tokio::time::Instant::now();
-        let judged = judged_names(&resolver, &hops, SsrfPolicy::default(), NAMES_WITHIN).await;
+        let judged = judged_names(&resolver, &hops, &SsrfPolicy::default(), NAMES_WITHIN).await;
         assert_eq!(judged.len(), 20);
         assert!(judged.values().all(Result::is_ok), "{judged:?}");
         assert_eq!(begun.elapsed(), Duration::from_millis(1800));
@@ -5370,8 +5370,8 @@ mod tests {
             seed: Seed::from_u64(7),
         };
         let policy = SsrfPolicy::default();
-        assert!(kage_browser::ssrf::check_chain(&page, policy, 3).is_ok());
-        let denied = kage_browser::ssrf::check_chain(&page, policy, 2).unwrap_err();
+        assert!(kage_browser::ssrf::check_chain(&page, &policy, 3).is_ok());
+        let denied = kage_browser::ssrf::check_chain(&page, &policy, 2).unwrap_err();
 
         let output = super::denied_hop(denied, Box::new(page.clone()), behavior.clone());
         let level0 = PathExecutor::http_failure(&HttpError::TooManyRedirects {
@@ -5395,7 +5395,7 @@ mod tests {
 
         // A refused hop of the same chain is the guard's.
         page.redirects[1].location = Some("http://127.0.0.1/".to_owned());
-        let denied = kage_browser::ssrf::check_chain(&page, policy, 10).unwrap_err();
+        let denied = kage_browser::ssrf::check_chain(&page, &policy, 10).unwrap_err();
         let output = super::denied_hop(denied, Box::new(page), behavior);
         assert_eq!(output.outcome(), Outcome::SsrfDenied);
         assert_eq!(output.final_url.as_deref(), Some("http://127.0.0.1/"));

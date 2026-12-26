@@ -70,8 +70,7 @@ impl HostResolver {
             Arc::new(
                 config
                     .egress
-                    .direct
-                    .private_names
+                    .private_names()
                     .iter()
                     .filter_map(|name| kage_core::policy::normalize_host(name))
                     .collect(),
@@ -154,7 +153,7 @@ impl HopResolver for HostResolver {
 /// The guard's refusal.
 pub async fn guard(
     url: &Url,
-    policy: SsrfPolicy,
+    policy: &SsrfPolicy,
     resolver: Option<&HostResolver>,
 ) -> Result<(), SsrfDenial> {
     let target = check_url(url, policy)?;
@@ -175,7 +174,7 @@ pub async fn guard(
 /// URL.
 pub async fn guard_webhook(
     url: &str,
-    policy: SsrfPolicy,
+    policy: &SsrfPolicy,
     resolver: Option<&HostResolver>,
 ) -> Result<Url, SsrfDenial> {
     let parsed = Url::parse(url).map_err(|_| SsrfDenial::InvalidUrl(url.to_owned()))?;
@@ -226,9 +225,7 @@ mod tests {
         ]))))
     }
 
-    const STRICT: SsrfPolicy = SsrfPolicy {
-        allow_ip_targets: false,
-    };
+    const STRICT: SsrfPolicy = SsrfPolicy::new(false);
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
@@ -239,7 +236,7 @@ mod tests {
         let resolver = resolver();
         let check = |text: &'static str| {
             let resolver = resolver.clone();
-            async move { guard(&url(text), STRICT, Some(&resolver)).await }
+            async move { guard(&url(text), &STRICT, Some(&resolver)).await }
         };
 
         assert_eq!(check("https://public.example/page").await, Ok(()));
@@ -277,18 +274,18 @@ mod tests {
         let resolver = resolver();
 
         assert!(matches!(
-            guard(&url("http://localhost/"), STRICT, Some(&resolver)).await,
+            guard(&url("http://localhost/"), &STRICT, Some(&resolver)).await,
             Err(SsrfDenial::Name { .. })
         ));
         assert!(matches!(
-            guard(&url("http://127.0.0.1/"), STRICT, Some(&resolver)).await,
+            guard(&url("http://127.0.0.1/"), &STRICT, Some(&resolver)).await,
             Err(SsrfDenial::Address {
                 range: DeniedRange::Loopback,
                 ..
             })
         ));
         assert!(matches!(
-            guard(&url("ftp://public.example/"), STRICT, Some(&resolver)).await,
+            guard(&url("ftp://public.example/"), &STRICT, Some(&resolver)).await,
             Err(SsrfDenial::Scheme(_))
         ));
     }
@@ -298,15 +295,13 @@ mod tests {
         // The default: the proxy resolves. A name that would resolve into
         // a private range passes here and is the proxy's to refuse.
         assert_eq!(
-            guard(&url("https://intranet.example/"), STRICT, None).await,
+            guard(&url("https://intranet.example/"), &STRICT, None).await,
             Ok(())
         );
         // A literal address needs no lookup, with or without a resolver.
-        let open = SsrfPolicy {
-            allow_ip_targets: true,
-        };
+        let open = SsrfPolicy::new(true);
         assert_eq!(
-            guard(&url("https://93.184.216.34/"), open, Some(&resolver())).await,
+            guard(&url("https://93.184.216.34/"), &open, Some(&resolver())).await,
             Ok(())
         );
     }
@@ -314,9 +309,7 @@ mod tests {
     #[tokio::test]
     async fn a_webhook_url_in_a_denied_range_is_refused() {
         let resolver = resolver();
-        let open = SsrfPolicy {
-            allow_ip_targets: true,
-        };
+        let open = SsrfPolicy::new(true);
 
         // By number: denied ranges stay denied whatever the switch says.
         for (url, range) in [
@@ -328,7 +321,7 @@ mod tests {
             ("http://[::1]/hook", DeniedRange::Loopback),
             ("http://[fd00::1]/hook", DeniedRange::UniqueLocal),
         ] {
-            for policy in [STRICT, open] {
+            for policy in [&STRICT, &open] {
                 let refused = guard_webhook(url, policy, None).await.unwrap_err();
                 assert!(
                     matches!(refused, SsrfDenial::Address { range: found, .. } if found == range),
@@ -338,18 +331,18 @@ mod tests {
         }
         // The metadata address of a cloud, by number.
         assert!(matches!(
-            guard_webhook("http://169.254.169.254/latest/meta-data/", open, None).await,
+            guard_webhook("http://169.254.169.254/latest/meta-data/", &open, None).await,
             Err(SsrfDenial::Address { .. })
         ));
         // By a name that never names a public host.
         assert!(matches!(
-            guard_webhook("https://hooks.internal/kage", STRICT, None).await,
+            guard_webhook("https://hooks.internal/kage", &STRICT, None).await,
             Err(SsrfDenial::Name { .. })
         ));
         // By a name that resolves into a private range, when the host
         // looks names up.
         assert!(matches!(
-            guard_webhook("https://intranet.example/hook", STRICT, Some(&resolver)).await,
+            guard_webhook("https://intranet.example/hook", &STRICT, Some(&resolver)).await,
             Err(SsrfDenial::Address {
                 range: DeniedRange::Private,
                 ..
@@ -357,17 +350,21 @@ mod tests {
         ));
         // Not a URL, not http.
         assert!(matches!(
-            guard_webhook("hooks.example.org/kage", STRICT, None).await,
+            guard_webhook("hooks.example.org/kage", &STRICT, None).await,
             Err(SsrfDenial::InvalidUrl(_))
         ));
         assert!(matches!(
-            guard_webhook("file:///etc/passwd", STRICT, None).await,
+            guard_webhook("file:///etc/passwd", &STRICT, None).await,
             Err(SsrfDenial::Scheme(_))
         ));
         // A public receiver passes, and comes back parsed.
-        let url = guard_webhook("https://public.example/hooks/kage", STRICT, Some(&resolver))
-            .await
-            .unwrap();
+        let url = guard_webhook(
+            "https://public.example/hooks/kage",
+            &STRICT,
+            Some(&resolver),
+        )
+        .await
+        .unwrap();
         assert_eq!(url.host_str(), Some("public.example"));
     }
 
@@ -397,7 +394,7 @@ mod tests {
             vec!["Intranet.Example.".to_owned(), "mixed.example".to_owned()];
         let check = |config: &Config, text: &'static str| {
             let resolver = resolver().with_private_names(config);
-            async move { guard(&url(text), STRICT, Some(&resolver)).await }
+            async move { guard(&url(text), &STRICT, Some(&resolver)).await }
         };
 
         // Under `proxies` (the default) the list is not looked at.

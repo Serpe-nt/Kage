@@ -33,9 +33,7 @@ use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const STRICT: SsrfPolicy = SsrfPolicy {
-    allow_ip_targets: false,
-};
+const STRICT: SsrfPolicy = SsrfPolicy::new(false);
 
 const AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
 

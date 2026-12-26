@@ -592,6 +592,139 @@ async fn in_a_browser_a_crawl_clicks_its_way_and_never_follows_what_nobody_sees(
     api.shut_down().await;
 }
 
+/// The host's own connection, with names of the operator's network that no
+/// public site has.
+fn own_network(config: &mut Config) {
+    quick(config);
+    config.egress.mode = kage_core::config::EgressMode::Direct;
+    config.egress.direct.private_names = vec!["nas.home.arpa".to_owned(), "printer".to_owned()];
+    config.security.resolve_on_host = true;
+    config.webhooks.allowed_origins = vec!["http://nas.home.arpa".to_owned()];
+}
+
+/// F613: under `egress.mode: direct` a listed name is read wherever it
+/// comes up: asked for, as a redirect's target, as a crawl's seed and in
+/// its sitemap; a name beside it is refused in each of these places.
+#[tokio::test]
+async fn a_listed_name_of_the_operators_network_is_read_and_none_near_it() {
+    let mut api = Api::start_with(0, 149, FAST, own_network).await;
+    // All of them are this machine: only the list tells them apart.
+    *api.lab.names.here.lock().unwrap() = [
+        "nas.home.arpa",
+        "printer",
+        "tv.home.arpa",
+        "disk.nas.home.arpa",
+        "scanner",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let port = api.lab.site.address().port();
+    let at = |host: &str, path: &str| format!("http://{host}:{port}{path}");
+    serve(&api, &[leaf("/", &[]), leaf("/named", &[])], Duration::ZERO).await;
+    for (from, to) in [
+        ("/to-printer", at("printer", "/named")),
+        ("/to-tv", at("tv.home.arpa", "/named")),
+        ("/to-disk", at("disk.nas.home.arpa", "/named")),
+        ("/to-scanner", at("scanner", "/named")),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(from))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", to))
+            .mount(&api.lab.site)
+            .await;
+    }
+    let map = format!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\
+         <url><loc>{}</loc></url></urlset>",
+        at("nas.home.arpa", "/named")
+    );
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Crawl]).await;
+    let fetch = async |url: String| {
+        let body = json!({ "url": url, "level": 0 });
+        api.post(&token, "/v1/fetch", &body).await
+    };
+
+    for (host, path, last) in [
+        ("nas.home.arpa", "/named", at("nas.home.arpa", "/named")),
+        ("NAS.Home.Arpa.", "/named", at("nas.home.arpa", "/named")),
+        ("nas.home.arpa", "/to-printer", at("printer", "/named")),
+    ] {
+        let reply = fetch(at(host, path)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        let result = reply.json();
+        assert_eq!(result["outcome"], "ok", "{result}");
+        assert_eq!(result["final_url"], json!(last), "{result}");
+    }
+    let before = asked(&api).await.len();
+    for near in ["tv.home.arpa", "disk.nas.home.arpa", "scanner", "localhost"] {
+        fetch(at(near, "/named"))
+            .await
+            .problem(StatusCode::UNPROCESSABLE_ENTITY, "ssrf_denied");
+    }
+    assert_eq!(asked(&api).await.len(), before);
+    for hop in ["/to-tv", "/to-disk", "/to-scanner"] {
+        let result = fetch(at("nas.home.arpa", hop)).await.json();
+        assert_eq!(result["outcome"], "ssrf_denied", "{hop}: {result}");
+    }
+    // Of the refused hops only the address that sent there was asked for.
+    assert_eq!(asked(&api).await.len(), before + 3);
+
+    let crawl = |seed: String| {
+        json!({
+            "type": "crawl", "seeds": [seed], "use_sitemaps": true,
+            "defaults": { "level": 0 },
+        })
+    };
+    api.post(&token, "/v1/jobs", &crawl(at("tv.home.arpa", "/")))
+        .await
+        .problem(StatusCode::UNPROCESSABLE_ENTITY, "ssrf_denied");
+    // A webhook's receiver has a list of its own.
+    let mut told = crawl(at("nas.home.arpa", "/"));
+    told["webhook"] = json!({
+        "url": "http://nas.home.arpa/hook", "secret": "a-secret-of-sixteen-bytes",
+    });
+    api.post(&token, "/v1/jobs", &told)
+        .await
+        .problem(StatusCode::UNPROCESSABLE_ENTITY, "ssrf_denied");
+    let reply = api
+        .post(&token, "/v1/jobs", &crawl(at("nas.home.arpa", "/")))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    let mut seen = asked(&api).await.split_off(before + 3);
+    seen.sort();
+    assert_eq!(seen, ["/", "/named", "/sitemap.xml"], "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F613: under `egress.mode: proxies` the list opens nothing.
+#[tokio::test]
+async fn under_the_pool_a_listed_name_is_refused_like_any_other() {
+    let mut api = Api::start_with(1, 149, FAST, |config| {
+        own_network(config);
+        config.egress.mode = kage_core::config::EgressMode::Proxies;
+    })
+    .await;
+    *api.lab.names.here.lock().unwrap() = vec!["nas.home.arpa".to_owned()];
+    let token = api.key(&[Scope::Fetch]).await;
+    for level in 0..=3 {
+        let body = json!({ "url": "http://nas.home.arpa/", "level": level });
+        api.post(&token, "/v1/fetch", &body)
+            .await
+            .problem(StatusCode::UNPROCESSABLE_ENTITY, "ssrf_denied");
+    }
+    assert_eq!(asked(&api).await, Vec::<String>::new());
+    api.shut_down().await;
+}
+
 /// A gzipped sitemap that names `/packed/only` of the lab's site, as
 /// base64: what Firefox hands over of a file it saved.
 const PACKED: &str = "H4sIAAAAAAACCjWOTQ6CMBSEr0K6NfQ9MBokpew8AR6gKQ0Q+xdeFby9AXEzi8n3TUa0q7PZ28w0Bd+wgiPLjNehn/zQsEd3zyvWSvGaLZmUrc56atiYUqwBlmXhNCXjVCQe5gFIj8YpgqME5De2u1LYoOWh0Rgif6rB8GQoQVT6aXoI3n4EbJiwipILvSyxvOYF5njpsKrPWCOecEsBf0TAvg6/f/ILsWnS0s4AAAA=";

@@ -82,6 +82,8 @@ pub struct LabNames {
     pub asked: Mutex<Vec<String>>,
     /// Names that have moved into the private network since.
     pub moved: Mutex<Vec<String>>,
+    /// Names of the operator's own network, which are this machine.
+    pub here: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -89,7 +91,9 @@ impl HopResolver for LabNames {
     async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.asked.lock().unwrap().push(host.to_owned());
         let moved = self.moved.lock().unwrap().iter().any(|name| name == host);
+        let here = self.here.lock().unwrap().iter().any(|name| name == host);
         match host {
+            _ if here => Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
             name if moved || name == HIDDEN => Ok(vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))]),
             name if name.ends_with(".kage.test") => {
                 Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])

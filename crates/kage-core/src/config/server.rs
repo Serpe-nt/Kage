@@ -213,11 +213,11 @@ pub struct SecurityConfig {
 }
 
 impl SecurityConfig {
-    /// The settings of the SSRF guard's own checks.
+    /// The guard of what is not a target: a webhook's receiver. That of a
+    /// target is [`Config::ssrf`](crate::config::Config::ssrf), which knows
+    /// the operator's own names.
     pub const fn ssrf(&self) -> SsrfPolicy {
-        SsrfPolicy {
-            allow_ip_targets: self.allow_ip_targets,
-        }
+        SsrfPolicy::new(self.allow_ip_targets)
     }
 }
 

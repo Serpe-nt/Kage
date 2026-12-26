@@ -391,13 +391,9 @@ pub(crate) async fn fetch(
         caller.key.id,
         CacheUse::ReadAndFill,
     )?;
-    guard(
-        &planned.order.url,
-        state.config().security.ssrf(),
-        state.resolver(),
-    )
-    .await
-    .map_err(|denial| url_refused(&denial))?;
+    guard(&planned.order.url, &state.config().ssrf(), state.resolver())
+        .await
+        .map_err(|denial| url_refused(&denial))?;
 
     let session = planned.session.clone();
     let mut found = None;

@@ -2080,6 +2080,10 @@ fn the_settings_come_from_the_configuration() {
         ("KAGE__SELFTEST__HTTP__ECHO_URL", "https://Echo:8443/"),
     ]);
     config.egress.direct.private_names = vec!["Fixture.Kage.Test.".to_owned()];
+    // The list is for the host's own connection (F613).
+    let pool = ForwarderSettings::from_config(&config);
+    assert_eq!(pool.private_names, HashSet::new());
+    config.egress.mode = kage_core::config::EgressMode::Direct;
 
     let settings = ForwarderSettings::from_config(&config);
 
@@ -2389,5 +2393,79 @@ async fn a_proxy_that_drops_the_syn_fails_within_seconds_and_once() {
         "{:?}",
         started.elapsed()
     );
+    rig.stop().await;
+}
+
+/// Every name is this machine.
+#[derive(Debug)]
+struct AllHere;
+
+#[async_trait]
+impl HopResolver for AllHere {
+    async fn resolve(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+    }
+}
+
+/// F613: a name of the operator's own network that no public site has is
+/// relayed from the host's own connection when it is listed, for a plain
+/// client and for a host persona's browser; a name beside it or under it is
+/// not, and through a proxy none is, listed or not.
+#[tokio::test]
+async fn a_listed_name_no_public_site_has_is_relayed_without_a_proxy_only() {
+    let mut rig = Rig::start(ForwarderSettings {
+        private_names: ["nas.home.arpa", "printer", "localhost"]
+            .map(str::to_owned)
+            .into(),
+        resolver: Arc::new(AllHere),
+        ..settings()
+    })
+    .await;
+    rig.table.set_plain(PlainRoute::Host, Ok(Upstream::Direct));
+    rig.table.set_direct(id(1));
+    let shop = shop().await;
+    let port = shop.address().port();
+    let host = rig.plain_credential(PlainRoute::Host);
+    let mark = rig.forwarder.denials().mark();
+
+    for credential in [host.clone(), rig.credential(id(1))] {
+        for listed in ["nas.home.arpa", "NAS.home.arpa.", "printer"] {
+            let (mut client, head) = rig
+                .tunnel_with(&credential, &format!("{listed}:{port}"))
+                .await;
+            assert_eq!(
+                head, "HTTP/1.1 200 Connection established\r\n\r\n",
+                "{listed}"
+            );
+            client
+                .send("GET /page HTTP/1.1\r\nHost: nas.home.arpa\r\nConnection: close\r\n\r\n")
+                .await;
+            assert!(client.rest().await.ends_with("hello from the shop"));
+        }
+        for near in ["tv.home.arpa", "disk.nas.home.arpa", "nas", "localhost"] {
+            let (_client, head) = rig
+                .tunnel_with(&credential, &format!("{near}:{port}"))
+                .await;
+            assert!(head.starts_with("HTTP/1.1 403 "), "{near}: {head}");
+        }
+    }
+    let denied = rig.forwarder.denials().since(
+        Caller::Plain(PlainRoute::Host),
+        mark,
+        &["tv.home.arpa".to_owned()],
+    );
+    assert!(denied.is_some());
+
+    // Persona 0 leaves through a proxy: it is not asked for a listed name.
+    for listed in ["nas.home.arpa", "printer"] {
+        let (_client, head) = rig.tunnel(id(0), &format!("{listed}:{port}")).await;
+        assert!(head.starts_with("HTTP/1.1 403 "), "{listed}: {head}");
+        let denied =
+            rig.forwarder
+                .denials()
+                .since(Caller::Persona(id(0)), mark, &[listed.to_owned()]);
+        assert!(denied.is_some(), "{listed}");
+    }
+    assert_eq!(rig.provider.seen().len(), 0);
     rig.stop().await;
 }

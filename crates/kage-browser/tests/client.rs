@@ -1325,7 +1325,7 @@ async fn a_navigation_is_checked_against_the_ssrf_guard_afterwards() {
         .navigate_checked(
             context(),
             &request,
-            SsrfPolicy::default(),
+            &SsrfPolicy::default(),
             DEFAULT_MAX_REDIRECTS,
         )
         .await
@@ -1339,7 +1339,7 @@ async fn a_navigation_is_checked_against_the_ssrf_guard_afterwards() {
         .navigate_checked(
             context(),
             &request,
-            SsrfPolicy::default(),
+            &SsrfPolicy::default(),
             DEFAULT_MAX_REDIRECTS,
         )
         .await

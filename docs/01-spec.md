@@ -5752,7 +5752,8 @@ drawn on it; F137) and
 `private_names` (exact names that may resolve to a private or loopback
 address on the host's own connection, a wildcard refused since it would
 match nothing; empty, and `kage config check` warns while it is not;
-F136). `kage config check` reports `egress` with its
+F136; a name no public site has is one too, §19, and the check says when
+the list holds one that no list opens, F613). `kage config check` reports `egress` with its
 warnings: a provider configured under `direct` (the pool is idle), no
 way to place the host's personas, private names.
 
@@ -5971,7 +5972,11 @@ gzip-compressed on disk.
   name of one label, a name with an empty label such as `localhost..` or
   `127.0.0.1..`, …; one trailing dot is the name's own, §13, on a
   redirect hop as on a target, and a hop is asked for and judged without
-  it, F181) and literal
+  it, F181; under `egress.mode: direct` a name of
+  `egress.direct.private_names` passes this check of the name exactly as it
+  is listed, `nas.home.arpa` or `printer`, in every place a target's name is
+  judged, but no list opens `localhost`, `localdomain` or a name under them,
+  and for a webhook's host the list opens no name, F613) and literal
   addresses in loopback, link-local, RFC
   1918, CGNAT, multicast, IPv6 ULA and the cloud metadata ranges are
   denied, as is any literal address unless `security.allow_ip_targets`. A

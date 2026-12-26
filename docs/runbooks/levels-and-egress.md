@@ -322,8 +322,17 @@ seen by the sites it reads. Under `direct`:
 - **`egress.direct.private_names`** lists exact host names (no scheme, no
   port, no path, no wildcard: `*.home.arpa` would match nothing and is
   refused; at most 64) that may resolve to a private or loopback
-  address: the operator's own network. `kage config check` warns while
-  the list is not empty. List only what you run yourself. With
+  address: the operator's own network. A name that no public site has may
+  stand there too: one under `home.arpa`, `lan`, `local`, `internal`,
+  `home`, `corp` or `intranet`, or of a single label (`printer`). It is
+  fetched where it is asked for, on a redirect, in a crawl and its
+  sitemaps, and by a browser (before F613 it was `422 ssrf_denied`,
+  listed or not). The list opens exactly the names it holds: with
+  `nas.home.arpa` in it, `tv.home.arpa` and `disk.nas.home.arpa` stay
+  refused. No list opens `localhost`, `localdomain` or a name under them,
+  and a webhook's receiver has its own list
+  (`webhooks.private_origins`). `kage config check` warns while
+  the list is not empty, and about a name it cannot open. List only what you run yourself. With
   `security.resolve_on_host` on as well, the guard's own lookup follows
   the list: a listed name is fetched, not refused at acceptance (before
   F181 it was `422 ssrf_denied`). A redirect to a listed name spelled
@@ -494,6 +503,7 @@ is refused there) and reports where requests leave from:
 | `egress.mode is direct and a proxy provider is configured` | The pool is idle. Remove the provider's key, or go back to `proxies`. |
 | `egress.mode is direct with neither egress.direct.country nor proxies.health.geo_url` | No host persona can be made: only level 0 works. Declare the country. |
 | `egress.direct.private_names lets … name(s) resolve to a private or loopback address` | The names that may reach your own network from the host's connection. |
+| `egress.direct.private_names holds …, which is refused all the same` | `localhost`, `localdomain` and what is under them name this machine; take them out of the list and give the service a name of its own. |
 
 Then one request at each level you mean to use, against a site you may
 fetch:

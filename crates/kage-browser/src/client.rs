@@ -712,7 +712,7 @@ impl SidecarClient {
         &self,
         context: Uuid,
         request: &NavigateRequest,
-        policy: SsrfPolicy,
+        policy: &SsrfPolicy,
         max_redirects: usize,
     ) -> Result<Navigation, BrowserError> {
         let mut result = self.navigate(context, request).await?;

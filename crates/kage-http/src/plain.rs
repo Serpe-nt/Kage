@@ -367,7 +367,7 @@ impl PlainClient {
             .max_body_bytes
             .unwrap_or(self.settings.max_body_bytes)
             .min(self.settings.max_body_bytes);
-        let mut trail = Trail::start(&spec.url, spec.guard, max_redirects)?;
+        let mut trail = Trail::start(&spec.url, &spec.guard, max_redirects)?;
         let started = Instant::now();
         let deadline = started + spec.timeout.unwrap_or(self.settings.timeout);
         let jar = Arc::new(CookieJar::new());

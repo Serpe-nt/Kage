@@ -743,7 +743,7 @@ const fn waits(refused: &crate::scheduler::Refused) -> bool {
 const SIDECAR_MAX_BODY_BYTES: u64 = 100_000_000;
 
 /// What the pipeline works with besides the scheduler.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PipelineSettings {
     /// Longest one http attempt takes by default.
     pub http_timeout: Duration,
@@ -772,7 +772,7 @@ impl PipelineSettings {
             browser_timeout: config.browser.timeout.get(),
             sync_wall_time: config.scheduler.sync_wall_time.get(),
             retry_pause: config.scheduler.retry_pause.distribution(),
-            security: config.security.ssrf(),
+            security: config.ssrf(),
             expose_set_cookie: config.security.expose_set_cookie,
             plain_exit: config.egress.plain_exit(),
             max_body_bytes: config.http.max_body_bytes,
@@ -1799,7 +1799,7 @@ impl Pipeline {
         let id = course.request.id;
         let finished = |report| Ok(Ran::Finished(Box::new(report)));
         // The guard looks at the URL before anything is sent anywhere.
-        if let Err(denial) = check_url(&course.order.url, self.settings.security) {
+        if let Err(denial) = check_url(&course.order.url, &self.settings.security) {
             tracing::info!(request = %id, %denial, "the URL is refused");
             return finished(
                 self.conclude(
