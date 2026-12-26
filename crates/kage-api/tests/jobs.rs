@@ -1092,6 +1092,18 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
     assert_eq!(delivery["last_status"], 500);
     // The job itself is none the worse for it.
     assert_eq!(job["state"], "succeeded");
+    // One that waits meanwhile, and whose secret Kage cannot read any more, as
+    // after a change of the master key.
+    let reply = api
+        .post(&token, "/v1/jobs", &job_to("/hooks?unread", None))
+        .await;
+    let unread = reply.json()["id"].as_str().unwrap().to_owned();
+    api.job_until(&token, &unread, ended).await;
+    sqlx::query("UPDATE jobs SET webhook_secret = '\\x00' WHERE id = $1::uuid")
+        .bind(&unread)
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
     // The next event probes the receiver now, after as long as a first retry
     // waits and not after as long as the one before had come to (F602).
     let reply = api
@@ -1115,6 +1127,11 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
         })
         .await;
     assert_eq!(delivery_of(&job)["attempts"], 1);
+    // The unreadable one was due before it and failed. The receiver was not
+    // asked, so nothing waited for that (F656).
+    let job = api.get(&token, &format!("/v1/jobs/{unread}")).await.json();
+    assert_eq!(delivery_of(&job)["state"], "failed");
+    assert_eq!(delivery_of(&job)["last_error"], "secret_unreadable");
     clock.advance(jiff::SignedDuration::from_hours(12));
     sender.wake();
     tokio::time::sleep(Duration::from_millis(300)).await;
