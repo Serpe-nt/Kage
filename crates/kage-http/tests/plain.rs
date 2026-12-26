@@ -29,6 +29,8 @@ use kage_http::{
     ClientFactory, Guard, HttpError, PLAIN_ACCEPT, PLAIN_ACCEPT_ENCODING, PlainClient, PlainSpec,
 };
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -688,6 +690,40 @@ async fn only_a_post_turned_into_a_get_leaves_its_bodys_headers_behind() {
             }
         }
     }
+}
+
+/// F567: a redirect whose body never ends is followed all the same, as a
+/// browser follows it; it took all the time the fetch had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_whose_body_never_ends_is_followed() {
+    let world = World::start().await;
+    page(
+        &world.site,
+        "/landed",
+        ResponseTemplate::new(200).set_body_string("landed"),
+    )
+    .await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    world
+        .proxy
+        .route("endless.kage.test:80", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 4096]).await;
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://site.kage.test/landed\r\n\
+                  Transfer-Encoding: chunked\r\n\r\n2\r\nno\r\n",
+            )
+            .await;
+        // Nothing more until the client hangs up.
+        while matches!(stream.read(&mut [0; 4096]).await, Ok(read) if read > 0) {}
+    });
+    let mut spec = get("http://endless.kage.test/");
+    spec.timeout = Some(std::time::Duration::from_secs(20));
+    let fetched = world.client().fetch(&spec).await.unwrap();
+    assert_eq!(fetched.text(), "landed");
+    assert_eq!(fetched.hops.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
