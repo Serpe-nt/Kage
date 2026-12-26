@@ -3602,7 +3602,11 @@ a screenshot or a PDF, which paint the whole page) marks the
 page as one that does not answer. Every later read of it fails at once, the
 request ends with a typed error (`navigation_failed` for a crash,
 `timeout` otherwise), nothing of the page is kept, and the next request
-takes a fresh tab whatever it names. In Chrome, which answers no read of
+takes a fresh tab whatever it names. A flow's reads end 7 s past the flow's own
+time at the latest, before the server's bound would take the whole answer
+with every step's result (F625): the tab is given up for it, the final page
+keeps what was read of it, and `missing` names the rest with the reason
+`timeout`. In Chrome, which answers no read of
 a tab between two documents until the next one comes, a read while the
 tab waits for a new document of its main frame (asked for, and neither
 it nor a redirect's next hop of it answered, failed, finished or turned

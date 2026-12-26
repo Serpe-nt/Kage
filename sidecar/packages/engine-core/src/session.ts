@@ -620,6 +620,8 @@ export interface SessionParts {
    * does not answer (F103); {@link READ_LIMIT_MS} unless a test says.
    */
   readonly readLimitMs?: number;
+  /** How long past its own time a flow's captures may go on; {@link FLOW_CAPTURES_MS} unless a test says. */
+  readonly flowCapturesMs?: number;
 }
 
 /**
@@ -646,6 +648,14 @@ const ARTIFACT_READS = 2;
  * with room for the file to be read and the answer to be sent.
  */
 export const NAVIGATION_IMAGES_MS = 20_000;
+
+/**
+ * How long past a flow's own time its captures may go on (F625). The server
+ * ends the context `FLOW_SLACK_MS` (10 s) past that time, and every step's
+ * result with it: this leaves room for the tabs to close and the answer to
+ * travel.
+ */
+export const FLOW_CAPTURES_MS = 7000;
 
 /** Why the open page answers no read any more (F103). */
 interface Unanswering {
@@ -679,6 +689,16 @@ interface Sending {
    */
   readonly redirected: boolean;
 }
+
+/**
+ * What ends the reads of a flow whose time for its captures is over (F625):
+ * the tab is given up, as one whose page answers no read is, and what was
+ * read of the page until then is kept.
+ */
+const CAPTURES_OVER: Unanswering = {
+  code: 'timeout',
+  message: "the flow's time was over before its page was read",
+};
 
 /** The last redirect of a load that ended with no document (F351). */
 export interface GivenUp {
@@ -2136,6 +2156,8 @@ export class PageSession {
    * requests.
    */
   private waitEndsBy: number | null = null;
+  /** When the captures of the flow under way are over, read or not (F625). */
+  private capturesEndBy: number | null = null;
   /** The requests whose answers were read to their end (F620). */
   private readonly finished = new WeakSet<DriverRequest>();
   /**
@@ -4229,7 +4251,8 @@ export class PageSession {
     // or begun, meanwhile.
     const ends = () => {
       const pending = this.waitsFor(hold);
-      return { pending, at: pending === null ? began + limit : this.waitEnds(pending) };
+      const at = pending === null ? began + limit : this.waitEnds(pending);
+      return { pending, at: Math.min(at, this.capturesEndBy ?? at) };
     };
     return new Promise<T>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
@@ -4251,6 +4274,10 @@ export class PageSession {
         const { pending, at } = ends();
         if (at > Date.now()) {
           timer = setTimeout(expire, at - Date.now());
+          return;
+        }
+        if (this.capturesEndBy !== null && Date.now() >= this.capturesEndBy) {
+          this.stopAnswering(CAPTURES_OVER);
           return;
         }
         if (pending !== null) {
@@ -6960,7 +6987,10 @@ export class PageSession {
     // #112).
     // Nor does one that broke off while it was read stay a page (F516).
     const half = own && state === this.document ? this.halfPage() : null;
-    const unread = unanswering ?? this.unreadable(hold) ?? half;
+    // A flow whose time ended while its page was read keeps what was read
+    // of it, and says what is missing (F625).
+    const cutOff = unanswering === null && this.unanswering === CAPTURES_OVER;
+    const unread = unanswering ?? (cutOff ? null : this.unreadable(hold)) ?? half;
     // A file the browser saved did answer, and what failed since is the
     // page's: it is not booked to the file's site (the review of #119).
     const answeredByFile =
@@ -7047,7 +7077,7 @@ export class PageSession {
     };
     if (failure === null || (failure.code === 'aborted' && withoutPage) || emptyAnswer) {
       if (options.dom) {
-        lacks('dom_html', domHtml !== null && domRead, 'unreadable');
+        lacks('dom_html', domHtml !== null && domRead, cutOff ? 'timeout' : 'unreadable');
       }
       if (options.raw || (options.dom && saved !== null && options.file !== false)) {
         lacks(
@@ -7063,10 +7093,14 @@ export class PageSession {
         );
       }
       if (options.screenshot !== null) {
-        lacks('screenshot', screenshot !== null, 'unreadable');
+        lacks('screenshot', screenshot !== null, cutOff ? 'timeout' : 'unreadable');
       }
       if (options.pdf !== null) {
-        lacks('pdf', pdf !== null, printRefused ? 'print_unavailable' : 'unreadable');
+        lacks(
+          'pdf',
+          pdf !== null,
+          printRefused ? 'print_unavailable' : cutOff ? 'timeout' : 'unreadable',
+        );
       }
     }
     const httpVersion =
@@ -7084,7 +7118,7 @@ export class PageSession {
       // A page that stopped answering while it was read is reported as
       // unread: what came of it is a fragment, or nothing (F103).
       title: loaded && unread === null ? extra.observation.title : null,
-      dom_html: unread === null ? domHtml : null,
+      dom_html: unread === null && (domRead || !cutOff) ? domHtml : null,
       dom_truncated: unread === null && domTruncated,
       raw_body: saved !== null ? fileBody : unread === null ? rawBody : null,
       download:
@@ -7141,6 +7175,7 @@ export class PageSession {
       // Its time bounds no read once it is over (F273): a read between
       // requests (a state export) waits as it did.
       this.waitEndsBy = null;
+      this.capturesEndBy = null;
       try {
         await grant.revoke();
         await outsideRequest(() => this.leaveTab(request));
@@ -7761,6 +7796,7 @@ export class PageSession {
     // the flow's time (review of #112).
     const flowEnds = asked + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);
     this.waitEndsBy = flowEnds;
+    this.capturesEndBy = flowEnds + (this.parts.flowCapturesMs ?? FLOW_CAPTURES_MS);
     const page = this.page;
     // A tab the flow's page opens is the flow's until the flow ends (F184).
     // The flow's seed, drawn here when the request has none, is reported once
