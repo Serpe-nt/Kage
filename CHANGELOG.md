@@ -120,18 +120,19 @@ version's date is the day, in UTC, its tag was made.
   They are now the paper a new Firefox prints on with "Save to PDF": US
   Letter where the persona claims Windows or macOS, whatever its country,
   and US Letter or A4 by the country of its locale where it claims Linux.
-  `capture_notes` names `options_ignored` only where `pdf.format` (`a4` by
-  default), `pdf.landscape` or `pdf.print_background` asked for something
-  else, no longer with every PDF. A page's styles for print see the paper's
-  width.
+  `pdf.format` (`a4` by default), `pdf.landscape` and `pdf.print_background`
+  have no effect on it, and `capture_notes` says `options_ignored` where one
+  of them asked for something else. A page's styles for print see the
+  paper's width.
 
-- **Times are written with the digits they need (D65).** A time in an answer,
-  a webhook or an extracted page that ended in zeros after the point loses
-  them: `…:45.1Z` where it was `…:45.100Z`. So the number of digits after the
-  point varies, from none to nine. All are RFC 3339: read a time with a parser
-  of dates, and never compare or sort it as text. The last
-  moment Kage can say is 9999-12-30T22:00:00Z, and a year before 0 has six
-  digits (`-004713-11-25T00:00:00Z`).
+- **Times are written with the digits they need (D65).** A time in an
+  answer, a webhook or an extracted page that ended in zeros after the point
+  loses them: `…:45.1Z` where it was `…:45.100Z`. So the number of digits
+  after the point varies, from none to nine. All are RFC 3339, but for a
+  page's own `published_at` and `modified_at` where the page names no zone:
+  read a time with a parser of dates, and never compare or sort it as text.
+  The last moment Kage can say is 9999-12-30T22:00:00Z, and a year before 0
+  has six digits (`-004713-11-25T00:00:00Z`).
 
 - **A comment behind an entry of a proxy list is refused (F509).** In the line
   form `host:port:user:pass # vienna` had the password `pass # vienna`, which
@@ -141,14 +142,15 @@ version's date is the day, in UTC, its tag was made.
   any other `#` in a password is read as before. This holds for a list at a URL
   too, which has the line form only.
 - **Disabling an API key stops its jobs (F519).** `kage key revoke` and
-  `DELETE /v1/admin/keys/{id}` only kept the key from authenticating: a job of it
-  that was running read on to its end, for hours, and a paused or queued one
-  stayed open until its turn came. A running job is stopped now as by a cancel,
-  within a third of `jobs.lease`: a page under way is finished, a flow stops at
-  its step, and the job ends `cancelled`. One that is paused or queued ends
-  `failed` at once. Either says `error: key_disabled`. **What you may have to
-  change:** let a key's jobs end before you disable it, or give them to another
-  key, if you want their pages.
+  `DELETE /v1/admin/keys/{id}` only kept the key from authenticating: a job
+  of it that was running read on to its end, for hours, and a paused or
+  queued one stayed open until its turn came. A running job is stopped now
+  as by a cancel, within a third of `jobs.lease`: a page under way is
+  finished, a flow stops at its step, and the job ends `cancelled`. One that
+  is paused or queued ends at once, `failed`, or `partial` where it had read
+  a page. Each says `error: key_disabled`. **What you may have to change:**
+  let a key's jobs end before you disable it, or send that work with another
+  key, if you want the pages.
 - **Header names are taken as written, and a batch's defaults hold no
   credential (F513).** A header name with a space, a tab or a line break
   around it is refused with `header_invalid`, and `Cookie` or
@@ -199,6 +201,12 @@ version's date is the day, in UTC, its tag was made.
 - **`kage proxy list --sync` refuses under `egress.mode: direct` (F568).**
   The pool is idle there, and the command synced it all the same. Without
   `--sync` it lists what is stored, as before.
+- **More that a caller may have to change is under "Changed" below:** a
+  redirect to another origin leaves most of a caller's headers behind
+  (F307); a script's request from an `https` page to plain `http` is refused
+  with `mixed_content` (F32); a synchronous fetch that no persona may read
+  for in time ends at once with `no_persona` (F285); and a crawl that
+  expired is `failed` or `partial`, not `succeeded` (F360).
 
 ### Added
 
@@ -251,10 +259,10 @@ version's date is the day, in UTC, its tag was made.
   link and no API: `KAGE__LIST_URL__SOURCES` (or `_FILE`;
   `KAGE_LIST_SOURCES_FILE` with the shipped compose file) names each https
   URL with the country, locale, zone and city its proxies stand for, and
-  Kage reads the lists at every sync. `proxies.provider` may be
-  `list_url`, which `auto` picks last. The URL is a secret and is never
-  shown; no redirect is followed; a source that fails changes nothing.
-  The list is fetched from the server's own address. Migration 0027.
+  Kage reads the lists at every sync. `proxies.provider` may be `list_url`,
+  which `auto` picks last. The URL is a secret and is never shown; no
+  redirect is followed; a source that fails changes nothing. The list is
+  fetched from the server's own address.
 - **What leaves from your server's own address is one list (D60, ADR
   0023).** The documents said "nothing but webhooks" in one place and named
   more in another. Under the pool no request to a site ever does; what else
@@ -298,17 +306,15 @@ version's date is the day, in UTC, its tag was made.
   at the default `min_score`; before, one on a run of CreepJS alone did.
 - **A download at levels 2 and 3 returns the file (F225).** Where the
   browser answered an address by saving a file (reason `download`), the
-  result has the file: `download.file_name`, and its bytes as the
-  `raw_body` artifact with `include: ["dom"]` or `["raw"]` (in `raw_body`
-  too when it is text). They come from the browser's own download, so the
-  site is asked once. A file longer than `max_body_bytes` is cut there,
-  marked `truncated`, and its download ends; one that is not whole when the
-  time is over is a `timeout`, as at level 1. Other files a page saves go on
-  as before, up to 10 MB each and 40 MB together per browser. The name is the site's words:
-  do not use it as a path. No file stays in the browser's directory after
-  its request.
-  Cached results of earlier releases are not served any more: one kept of
-  a file has no body, and nothing in it says so.
+  result has the file: `download.file_name`, and its bytes as the `raw_body`
+  artifact with `include: ["dom"]` or `["raw"]` (in `raw_body` too when it
+  is text). They come from the browser's own download, so the site is asked
+  once. A file longer than `max_body_bytes` is cut there, marked
+  `truncated`, and its download ends; one that is not whole when the time is
+  over is a `timeout`, as at level 1. Other files a page saves go on as
+  before, up to 10 MB each and 40 MB together per browser. The name is the
+  site's words: do not use it as a path. No file stays in the browser's
+  directory after its request.
 - **A result says what it lacks (F266).** `missing` lists each part
   `include` asked for that the result does not have though the site
   answered, with the reason: a flow's final PDF the browser could not print
@@ -322,13 +328,12 @@ version's date is the day, in UTC, its tag was made.
   font list and speech voices per persona. It makes Windows personas on
   three screens; macOS ones stay with the default generator, and the start
   log says so. It is best left off until the Camoufox pin moves to a Firefox
-  159 build: the build of today cannot show every window as it was
-  recorded, and devices with another one are refused. No persona that exists
-  changes, and one made again because its declared country or locale was
-  corrected keeps its own generator. A device that fails a check is refused,
-  never repaired. The model is fetched by checksum when the Firefox image is
-  built, or by `just setup-camoufox`; nothing is downloaded while Kage runs.
-  The Firefox image grows by 211 MB.
+  159 build: the build of today cannot show every window as it was recorded,
+  and devices with another one are refused. A persona made again because its
+  declared country or locale was corrected keeps its own generator. A device
+  that fails a check is refused, never repaired. The model is fetched by
+  checksum when the Firefox image is built, or by `just setup-camoufox`;
+  nothing is downloaded while Kage runs. The Firefox image grows by 211 MB.
   ([ADR 0019](docs/adr/0019-the-official-launcher-as-a-second-generator.md),
   D57).
 
@@ -340,9 +345,7 @@ version's date is the day, in UTC, its tag was made.
   again now, as a page is. One that had acted ends, with `flow_acted`.
 - **A Windows Firefox persona with a touch screen shows 5 touch points
   (F62).** About one in nine was drawn with 1 or 2, which no Windows touch
-  screen reports; Firefox 156 shows a page 5 for a real one. **What a site
-  sees once:** a stored persona that showed 1 shows 5 from its next start on.
-  Nothing has to be done, and all others stay as they are.
+  screen reports; Firefox 156 shows a page 5 for a real one.
 - **A consent dialog is answered as the site that shows it says (F313).**
   After a redirect to another site, a client redirect included, the
   `consent` of the site the visit came to counts; before, that of the site
@@ -358,8 +361,7 @@ version's date is the day, in UTC, its tag was made.
 - **A proxy that both the old and the new provider name keeps its persona
   (F343).** After a change of `proxies.provider` the same proxy (host, port
   and user name) came into the pool a second time and carried nothing. Its
-  row now goes over to the new provider. A pool that has it twice from
-  before stays so until you retire one of them.
+  row now goes over to the new provider.
 - **A level-0 redirect to another origin leaves most of a caller's headers
   behind (F307).** It took along every header but `Cookie` and
   `Authorization`, an `X-Api-Key` included. It now takes ten: `Accept`,
@@ -398,16 +400,17 @@ version's date is the day, in UTC, its tag was made.
   carried on as a job (`202`), as a fetch that was blocked once still is
   while it waits for its retry. **Send work that may wait that long as a
   job:** the pages of a job, a batch or a crawl wait as they did.
-- **A crawl that expires with pages left to read no longer ends
-  `succeeded` (F360).** When its deadline (`jobs.max_age`) came before it
-  was through and none of its items had failed, it did, also with no page
-  read at all, and its webhook said `job.completed`. It now ends `failed`
-  when no page of it succeeded, with `job.failed`, and `partial` when one
-  did. The job's `error` says `expired: waiting` in both cases;
-  `crawl.ended` says `expired` as before. A crawl that ends for another
-  reason of its own (its key was disabled, or it cannot be taken up again)
-  is `partial` as well, not `succeeded`, when all it read had succeeded.
-  Any other crawl, one that was cancelled included, ends as before.
+- **A crawl that expires with pages left to read no longer ends `succeeded`
+  (F360).** When its deadline (`jobs.max_age`) came before it was through
+  and none of its items had failed, it did, also with no page read at all,
+  and its webhook said `job.completed`. It now ends `failed` when no page of
+  it succeeded, with `job.failed`, and `partial` when one did. The job's
+  `error` says `expired: waiting` in both cases; `crawl.ended` says
+  `expired` as before. A crawl that ends for another reason of its own (its
+  key was disabled while no server worked it, or it cannot be taken up
+  again) is `partial` as well, not `succeeded`, when all it read had
+  succeeded. Any other crawl, one that was cancelled included, ends as
+  before.
 - **Level 1 resumes TLS sessions as often as Firefox behind an HTTP proxy.**
   Like Firefox there, it takes two of a site's session tickets for each
   connection and offers the second, and it keeps ten for a host. How often a
@@ -505,8 +508,9 @@ version's date is the day, in UTC, its tag was made.
 - **A crawl that fails as a whole shows no sitemap as `waiting` (F499).** Those
   it never read are `not_read`, as in a crawl that is cancelled.
 - **A crawl that could not go on says so (F502).** Its `crawl.ended` stayed
-  null after the job had ended. It is `failed` now, a new value of the field,
-  and the job's `error` says why: its key was disabled, for example.
+  null after the job had ended. It is `failed` now, a new value of the
+  field, and the job's `error` says why: its key was disabled while no
+  server worked it, for example.
 - **A sitemap that waited and was then cut by a kill counts as two pages
   (F500).** It was asked for twice and counted once.
 - **The request of a sitemap that the server's stop cut off ends (F492).** The
@@ -587,20 +591,14 @@ version's date is the day, in UTC, its tag was made.
   link itself is `ok`. What comes after such a link goes into a flow of its own,
   which gets a fresh tab. Only a flow whose page, or a frame in it (F474),
   opened such a link is checked, and a site sees no difference.
-- **A flow goes on after a page opened the browser's file window.** In
-  Chrome too the persona closes it by hand, with no file chosen, before the
-  next thing it does.
 - **A flow that ran is not run a second time when the server stops while
   what it came to is written down (F374).** Its steps were ended one by one,
   the first of them without the flow's request: a server that stopped, or a
   database that failed, before the last one was written had the next claim
   run the whole flow again, clicks and forms included. They end in one write
-  now. A flow that was over and whose attempt was written, but not its
-  result, is not run again either, and the attempt is written first. The
-  steps of such a flow are `failed`, as a rule with `interrupted`: what they
-  did is not known any more. A flow that was still running when its server
-  went away, or whose attempt could not be written because the database could
-  not be reached, is begun again, as before.
+  now, and the attempt is written before them. Of a flow whose server went
+  away earlier, one that had acted ends and one that only read is run again
+  (F388, above).
 - **A job does not end without its webhook event (F364).** The job's end was
   written first and the `job.completed` or `job.failed` it owes after it: a
   server that stopped between the two, or a second write that failed, left an
@@ -752,26 +750,19 @@ version's date is the day, in UTC, its tag was made.
   persona's cookies: not made, and tried again up to three times.
 - **Old results are deleted without reading the whole cache for each
   (F381).** With half a million cache entries, deleting 500 requests took
-  about 10 s and now takes 0.03 s. Migration 0030 builds the index without
-  holding writes.
+  about 10 s and now takes 0.03 s.
 - **A level-0 request keeps its `Content-Type` over a `303` (F358).** Only a
   `POST` that a redirect turns into a `GET` leaves the headers of its body
   behind, as at level 1, and then all four: `Content-Encoding`,
   `Content-Language` and `Content-Location` used to go along.
-- **A page too tall for one picture is kept (F333).** A full-page
-  screenshot of a page over 32,767 pixels failed the whole visit on
-  Firefox and closed the persona's browser. The page now comes back whole
-  with a picture of its first part, and the result's new `capture_notes`
-  says so, for a flow's steps too. It also says why the last page of a
-  flow has no PDF. The sidecar contract is 1.15.0 (an addition).
+- **A page too tall for one picture is kept (F333).** A full-page screenshot
+  of a page over 32,767 pixels failed the whole visit on Firefox and closed
+  the persona's browser. The page now comes back whole with a picture of its
+  first part, and the result's new `capture_notes` says so, for a flow's
+  steps too. It also says why the last page of a flow has no PDF.
 - **A screenshot of Firefox shows the page as it is, a blinking text cursor
   included (F354).** Kage changes nothing in the page for a picture, its
   fields included, for the viewport, a full page and a flow alike.
-- **A PDF from Firefox says what it did not follow (F340).** Its pages have
-  the size of the persona's screen, not A4 as the runbook said, and
-  `pdf.format`, `pdf.landscape` and `pdf.print_background: false` have no
-  effect on them. The PDF itself is as before; `capture_notes` now says so
-  (`options_ignored`), and the documents are corrected.
 - **A page whose print loads an image of its own gets its PDF from Firefox
   (F345).** Where that image took some hundred milliseconds the visit
   failed. The PDF now waits for it, up to 16 s; where the image never comes
@@ -871,12 +862,10 @@ version's date is the day, in UTC, its tag was made.
 - **A flow whose key was disabled while the server was away counts no page
   twice (F323).** A page of a second site that one of its steps names was
   counted a second time against the persona's day there.
-- **A fetch no longer reads every waiting item of its key's jobs (F316).** For
-  its advisory a fetch above level 0 read them all, whatever their site: 27 ms
-  with 100 000 of them, 52 ms when all were on the fetch's own site. It now
-  reads those of its own site from an index: 0.3 ms and 4 ms. Migration
-  0029 builds an index on `job_items`, beside the server's writes: 0.1 s
-  for 300 000 items.
+- **A fetch no longer reads every waiting item of its key's jobs (F316).**
+  For its advisory a fetch above level 0 read them all, whatever their site:
+  27 ms with 100 000 of them, 52 ms when all were on the fetch's own site.
+  It now reads those of its own site from an index: 0.3 ms and 4 ms.
 - **A fetch no longer counts the items of its key's open crawls (F363).**
   For its advisory a fetch above level 0 counted them all: 6 ms with
   100 000 of them. It takes the number from the crawl's own count: 0.2 ms.
@@ -1049,14 +1038,10 @@ version's date is the day, in UTC, its tag was made.
   changes. Where the answer starts a download, the page stays and the persona
   goes on from where it is (F375).
 - **A Firefox persona's window is placed and sized as the browser can show
-  it (F298, F302).** **What a site sees once:** at the next start of a
-  stored persona its window may have moved since the last visit, or be a
-  few pixels smaller. Nothing has to be done: the stored persona stays as
-  it is, and so do its cookies and its profile. Chrome personas are not
-  affected.
+  it (F298, F302).** Chrome personas are not affected.
 - **A card is drawn that fits the processor of a new Firefox persona
   (F303).** The same seed may give a new persona another card than before,
-  and everything else as before. Personas that exist stay as they are.
+  and everything else as before.
 - **Four log lines of the server name an address by its origin only
   (F318).** They wrote it whole, with a path and query that may hold a
   token: what the SSRF guard refuses of a browser's page, its redirects
@@ -1075,9 +1060,9 @@ version's date is the day, in UTC, its tag was made.
   such a run, so `kage_selftest_score` has no sample for the persona until a
   run reads something, and the admin API's `browser.score`, the `score` of
   `kage selftest browser --json` and of `kage persona selftest --json` are
-  null there; the self-test's table says `no score`. A run stored before the
-  upgrade is read the same way. As before, the run cools nobody
-  down, the commands exit non-zero, and the verdict is `inconclusive`.
+  null there; the self-test's table says `no score`. As before, the run
+  cools nobody down, the commands exit non-zero, and the verdict is
+  `inconclusive`.
 - **A persona whose old browser is still closing costs a request no attempt
   (F266).** The sidecar refused to open its new browser as `internal`, a
   failure; it is `context_busy` now, which Kage waits out.
@@ -1136,11 +1121,9 @@ version's date is the day, in UTC, its tag was made.
   persona of the version `engines.<engine>.browser_major` names; where the
   sidecar cannot move it, nothing is sent. `kage persona show` says when a
   persona waits for that move (`http_path_moves_to`).
-- **A persona's cookies keep one order at both levels (F447).** The jar of the
-  http path gives a renewed cookie the place the persona's browser gives it,
-  and the order moves with the cookies in both directions. Migration 0032 adds
-  a column to `http_cookie_changes`; the sidecar contract is 1.18.0, with no
-  field changed.
+- **A persona's cookies keep one order at both levels (F447).** The jar of
+  the http path gives a renewed cookie the place the persona's browser gives
+  it, and the order moves with the cookies in both directions.
 - **A cookie named `__Http-…` or `__Host-Http-…` needs `Secure` and
   `HttpOnly` (F448).** Both browsers refuse one without them; level 0 and
   level 1 took it and sent it back.
