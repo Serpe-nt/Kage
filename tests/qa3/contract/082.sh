@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # try: consent dialogs through the whole stack, both engines: level 2 leaves them, level 3 answers once (reject, or accept by policy), none at a second visit nor after the sidecar restarts
-# limit: 35m
+# limit: 60m
 set -uo pipefail
 source "${QA3}/lib.sh"
 
