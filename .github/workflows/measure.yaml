@@ -1,0 +1,137 @@
+name: measure
+
+# Never merged. F578, F581 and F609 on the runner: the tests with and without the
+# change, the checks and the generated documents, and what Chrome's pictures
+# hold and a page notices of them. Kage's own fixture pages, no site.
+
+on:
+  push:
+    branches: [claude/measure-tall-picture]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-tall-picture
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The change alone: this commit adds nothing but these.
+      - run: rm -r .github/workflows/measure.yaml tests/measure
+      - uses: ./.github/actions/setup-node
+      - run: just lint-node
+      - if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - if: ${{ !cancelled() }}
+        run: just lint-docs lint-scripts test-scripts contract-check
+
+  documents:
+    name: the generated documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-rust
+      - run: just patched-crates
+      - run: just openapi
+      - run: git diff --exit-code
+      - if: ${{ !cancelled() }}
+        run: cargo fmt --all --check
+
+  with:
+    name: with the change (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: cd sidecar && pnpm run build
+      - name: The parity tests of pictures and files
+        run: cd sidecar && pnpm exec vitest run --project 'parity-${{ matrix.engine }}-*' --reporter=verbose -t 'F578|F609|F178|F266|F464|F333|F354|F389|F390|F477|F225|F292|F565|captures a page|leaves in the page only|ends a flow without its PDF'
+      - name: The unit tests and the engine's own suite
+        if: ${{ !cancelled() }}
+        run: cd sidecar && pnpm exec vitest run --project rest --reporter=verbose packages/engine-${{ matrix.engine }}/src packages/engine-core/src
+
+  without:
+    name: without the change (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            test: 'F578|F609|F333'
+          - engine: firefox
+            test: 'F389'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: |
+          cp tests/measure/before/context.ts sidecar/packages/engine-chromium/src/context.ts
+          cp tests/measure/before/sent-bodies.ts sidecar/packages/engine-chromium/src/sent-bodies.ts
+          cp tests/measure/before/downloads.ts sidecar/packages/engine-core/src/downloads.ts
+          cp tests/measure/before/session.ts sidecar/packages/engine-core/src/session.ts
+          cd sidecar && pnpm run build
+      - name: The unit tests fail
+        run: |
+          cd sidecar
+          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-core/src/downloads.test.ts -t 'F581'; then exit 1; fi
+          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-core/src/session.test.ts -t 'F333'; then exit 1; fi
+          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-chromium/src/sent-bodies.test.ts -t 'F609'; then exit 1; fi
+      - name: The tests in the browser fail
+        if: ${{ !cancelled() }}
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          cd sidecar
+          if pnpm exec vitest run --project 'parity-${{ matrix.engine }}-*' --reporter=verbose -t "${TEST}"; then exit 1; fi
+
+  seen:
+    name: what the pictures hold and a page notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: |
+          node tests/measure/probe.mjs
+          mkdir -p out/after
+          cp sidecar/packages/engine-chromium/src/{context,sent-bodies}.ts out/after/
+      - name: Before, before again, after
+        run: |
+          for arm in before again after; do
+            if [ "${arm}" = after ]; then from=out/after; else from=tests/measure/before; fi
+            cp "${from}"/{context,sent-bodies}.ts sidecar/packages/engine-chromium/src/
+            (cd sidecar && pnpm run build && KAGE_PICTURES_OUT="${GITHUB_WORKSPACE}/out/${arm}.json" pnpm exec vitest run --project parity-chromium-1 --disable-console-intercept -t 'zz-pictures')
+          done
+      - name: What differs
+        if: ${{ !cancelled() }}
+        run: |
+          node tests/measure/compare.mjs out/before.json out/again.json
+          node tests/measure/compare.mjs out/before.json out/after.json
+          node -e 'for (const arm of ["before", "after"]) for (const [what, seen] of Object.entries(JSON.parse(fs.readFileSync(`out/${arm}.json`, "utf8")))) console.log(arm, what, JSON.stringify(seen))'
