@@ -1,0 +1,66 @@
+name: measure
+
+# Never merged. How many redirects a flow's page may follow (F570).
+
+on:
+  push:
+    branches: [claude/measure-flow-redirects]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-flow-redirects
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  redirects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just patched-crates
+        if: ${{ !cancelled() }}
+      - run: cargo test --package kage-browser --all-features --locked --no-fail-fast --lib
+        if: ${{ !cancelled() }}
+      - name: The new test fails with either half of the fix taken out
+        if: ${{ !cancelled() }}
+        run: |
+          file=crates/kage-browser/src/ssrf.rs
+          test=a_page_of_a_flow_may_follow_as_many_redirects_as_a_fetch
+          result=0
+          without() {
+            sed -i -E "$2" "$file"
+            if git diff --quiet -- "$file"; then echo "$1: nothing was taken out"; result=1; return; fi
+            git diff -- "$file"
+            if ! cargo test --package kage-browser --all-features --locked --lib --no-run > out.log 2>&1; then
+              echo "$1: does not compile"; tail -40 out.log; result=1
+            else
+              cargo test --package kage-browser --all-features --locked --lib -- "$test" > out.log 2>&1 || true
+              if grep -qE "^test (.*::)?$test \.\.\. FAILED" out.log; then echo "$1: fails, as it should"; tail -20 out.log
+              else echo "$1: did not fail"; tail -40 out.log; result=1; fi
+            fi
+            git checkout -- "$file"
+          }
+          without start 's/^        \.take\(1\)$/        .take(0)/'
+          without last 's/^    let mut last = chain/    step(\&result.final_url, false)?;\n    let mut last = chain/'
+          exit "$result"
+      - run: cargo clippy --package kage-browser --all-targets --all-features --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - name: The scheduler's flows, and where redirects lead
+        if: ${{ !cancelled() }}
+        run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast --lib --test flows --test landing
