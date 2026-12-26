@@ -691,6 +691,7 @@ impl Config {
             self.sidecar.timeout.get(),
         )
         .map_err(ConfigError::Invalid)?;
+        self.the_forwarder_gives_up_first()?;
         jobs::validate(&self.jobs, &self.webhooks).map_err(ConfigError::Invalid)?;
         crawl::validate(&self.crawl).map_err(ConfigError::Invalid)?;
         telemetry::validate(&self.telemetry).map_err(ConfigError::Invalid)?;
@@ -700,6 +701,20 @@ impl Config {
         extract::validate(self.extract, &self.cache, self.artifacts.retention_days)
             .map_err(ConfigError::Invalid)?;
         self.provider_secret()
+    }
+
+    /// The forwarder is done with a proxy that does not answer before the
+    /// http path's client gives up (F517): only the forwarder knows that it
+    /// was the proxy, and what it says after that nobody hears.
+    fn the_forwarder_gives_up_first(&self) -> Result<(), ConfigError> {
+        let (client, forwarder) = (self.http.connect_timeout, self.forwarder.connect_timeout);
+        if client.get() > forwarder.get() {
+            return Ok(());
+        }
+        Err(ConfigError::Invalid(format!(
+            "http.connect_timeout ({client}) must be longer than forwarder.connect_timeout \
+             ({forwarder}): otherwise a proxy that does not answer counts as the site's failure"
+        )))
     }
 
     /// The provider the operator named has the secret it reads with.
@@ -1143,6 +1158,44 @@ mod tests {
         ] {
             let message = invalid(Config::load(None, with(&[(name, value)])));
             assert!(message.starts_with(key), "{name}={value}: {message}");
+        }
+    }
+
+    /// F517: a proxy that never answers is told as the proxy's failure by the
+    /// forwarder alone, so a client that gives up before it, or with it, is a
+    /// configuration that cannot work.
+    #[test]
+    fn a_client_that_gives_up_before_the_forwarder_is_refused() {
+        const CLIENT: &str = "KAGE__HTTP__CONNECT_TIMEOUT";
+        const FORWARDER: &str = "KAGE__FORWARDER__CONNECT_TIMEOUT";
+
+        let shipped = Config::load(None, required()).unwrap();
+        assert!(shipped.http.connect_timeout.get() > shipped.forwarder.connect_timeout.get());
+        // The forwarder's limit begins once the proxy took the connection,
+        // which may take 5 s.
+        assert!(
+            shipped.http.connect_timeout.get()
+                >= shipped.forwarder.connect_timeout.get() + Duration::from_secs(5)
+        );
+        assert!(shipped.http.timeout.get() > shipped.http.connect_timeout.get());
+
+        for (client, forwarder) in [("15s", "20s"), ("20s", "20s"), ("25s", "1m")] {
+            let message = invalid(Config::load(
+                None,
+                with(&[(CLIENT, client), (FORWARDER, forwarder)]),
+            ));
+            assert_eq!(
+                message,
+                format!(
+                    "http.connect_timeout ({client}) must be longer than \
+                     forwarder.connect_timeout ({forwarder}): otherwise a proxy that does \
+                     not answer counts as the site's failure"
+                )
+            );
+        }
+        for (client, forwarder) in [("21s", "20s"), ("8s", "3s")] {
+            let set = with(&[(CLIENT, client), (FORWARDER, forwarder)]);
+            assert!(Config::load(None, set).is_ok(), "{client}, {forwarder}");
         }
     }
 

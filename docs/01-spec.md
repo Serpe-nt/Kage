@@ -1082,8 +1082,14 @@ page of it that failed meanwhile is told from the site's failure (§8.3,
 F211). The connection to a proxy takes at most 5 s
 (`PROXY_CONNECT_TIMEOUT`, within `forwarder.connect_timeout`, which bounds
 the proxy's answer to a `CONNECT`); a proxy that could not be reached, its
-name looked up within 5 s, is refused at once for 15 s (F159, F197). Health probes do not pass the forwarder: they
-present the provider's credentials themselves. A CLI command that opens a
+name looked up within 5 s, is refused at once for 15 s (F159, F197). A
+proxy that takes the connection and never answers a `CONNECT` is known to
+the forwarder alone, so `http.connect_timeout` (default 25 s) must be longer than
+`forwarder.connect_timeout` (default 20 s): a client of level 0 or 1 that
+gave up first would count the proxy's silence as the site's `timeout`, and
+the pool would not be told, so that the proxy is probed only when it is due.
+A configuration that has it otherwise is refused at start and by `kage config check` (F517). Health probes do not
+pass the forwarder: they present the provider's credentials themselves. A CLI command that opens a
 context in its own process (`kage fetch`, `kage persona selftest`, `kage
 selftest http|browser --persona`) binds a forwarder of its own on a free
 port. So does the stand-in self-test of a proxy's browser (`kage selftest
