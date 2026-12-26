@@ -1321,7 +1321,9 @@ nothing booked, no count toward the server-error pause; a flow's `goto`
 that stopped there fails its step as the script's (`flow_step_failed`),
 not retried (QA round three, browser-02: it was `navigation_failed`,
 `connection_failed` in a flow, retried on another persona and counted
-toward the pause). An empty `5xx` stays a failed navigation.
+toward the pause). An empty `5xx` stays a failed navigation, and so does a
+page of any status but `403` and `429` whose connection ended before all of
+it came (§10.2): that is no empty answer (F621).
 Circuit breaker
 per domain: if `block_count_1h` over all personas ≥
 `policy.breaker_threshold` (default 5), the domain is `paused` for

@@ -3902,6 +3902,8 @@ export class PageSession {
     }
     return {
       code: 'navigation_failed',
+      // Kage tells by these words such a page from an empty error answer
+      // (`BROKE_OFF` in kage-scheduler's `verdicts.rs`; F621).
       message: 'the page broke off before it was whole',
       net_error: cutShort.name,
     };

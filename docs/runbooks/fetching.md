@@ -159,7 +159,8 @@ shows its own page for it and the attempt is `navigation_failed` (with
 the `status` the browser saw), nobody's block. Over `https` such an empty
 answer can only be the site's: a `403` or `429` is its block, and any
 other `4xx` is `ok` with its status, asked of nobody else (QA round three,
-browser-02). A proxy that took a plain `http://` request and ended the
+browser-02). One whose page broke off half way is no empty answer: it is
+`navigation_failed`, as any other page that did (F621). A proxy that took a plain `http://` request and ended the
 connection without an answer cannot be told from the site either: at levels 0
 and 1 the attempt is `connection_failed`, with a server error's courtesy, and
 the pool is not told. The next connection to a proxy that is down is

@@ -3809,6 +3809,24 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('says of an error page that broke off what it says of any other (F621)', async () => {
+      await withContext('half-errors', async (context) => {
+        for (const by of ['length', 'chunks']) {
+          const half = await go(context, named(`/half?by=${by}&status=404`), {
+            capture: { ...DOM, raw: true },
+          });
+          expect(half, by).toMatchObject({
+            status: 404,
+            final_url: named(`/half?by=${by}&status=404`),
+            dom_html: null,
+            raw_body: null,
+            // The words Kage knows it by.
+            error: { code: 'navigation_failed', message: 'the page broke off before it was whole' },
+          });
+        }
+      });
+    });
+
     it('reports failures as what they are and keeps what it has', async () => {
       await withContext('failures', async (context) => {
         const slow = await go(context, named('/slow?ms=4000'), { timeout_ms: 1000 });
