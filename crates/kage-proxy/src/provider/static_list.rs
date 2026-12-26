@@ -13,8 +13,9 @@
 //!
 //! A list given as a file (`KAGE__PROXIES__STATIC_LIST_FILE`) is read
 //! again at every listing, so an edit is picked up at the next sync; a
-//! version that does not parse is [`ProviderError::InvalidList`] and the
-//! pool keeps what it has. A list given in the variable needs a restart.
+//! version that does not parse is [`ProviderError::InvalidList`], a file
+//! that cannot be read is [`ProviderError::UnreadableList`], and the pool
+//! keeps what it has. A list given in the variable needs a restart.
 
 use std::path::PathBuf;
 
@@ -76,9 +77,9 @@ impl StaticListProvider {
             return Ok(self.proxies.clone());
         };
         // The error names the file's state, never its content.
-        let text = tokio::fs::read_to_string(path).await.map_err(|error| {
-            ProviderError::InvalidList(format!("the file cannot be read ({})", error.kind()))
-        })?;
+        let text = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|error| ProviderError::UnreadableList(error.to_string()))?;
         StaticProxy::parse_list(&text)
             .map_err(|error| ProviderError::InvalidList(error.to_string()))
     }

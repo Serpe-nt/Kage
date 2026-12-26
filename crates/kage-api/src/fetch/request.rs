@@ -277,7 +277,10 @@ pub(crate) struct PacingField {
     pub(crate) custom: Option<PacingProfile>,
 }
 
-/// The lifecycle point a browser waits for.
+/// The lifecycle point a browser waits for. `network_idle` is the load
+/// event and then no request of the page for half a second, counted as for
+/// the flow step `wait_for`: where the site leaves a request unanswered, the
+/// render ends with `timeout`, and a `selector` is the better wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WaitUntilField {
@@ -288,7 +291,7 @@ pub(crate) enum WaitUntilField {
     /// The load event.
     #[default]
     Load,
-    /// No request for half a second.
+    /// The load event, then no request for half a second.
     NetworkIdle,
 }
 
@@ -809,6 +812,22 @@ fn able_to_send(
     Ok((able, Some(Narrowed { accepted, refusal })))
 }
 
+/// Checks that every name is a header's as it stands. The clients drop a
+/// space around a name; one that was taken here with it would be sent as a
+/// credential and kept as something else (F513).
+///
+/// # Errors
+///
+/// `header_invalid`, naming the first that is not.
+pub(crate) fn check_header_names<'a>(names: impl Iterator<Item = &'a String>) -> ApiResult<()> {
+    for name in names {
+        if http::HeaderName::from_bytes(name.as_bytes()).is_err() {
+            return Err(header_refused(&HeaderError::InvalidName(name.clone())));
+        }
+    }
+    Ok(())
+}
+
 /// The caller's headers, each with its value.
 type CallerPairs = Vec<(String, String)>;
 
@@ -850,6 +869,7 @@ fn check_headers(
             }));
         }
     }
+    check_header_names(request.headers.keys())?;
     if level == Level::Plain {
         // The caller's request as given: its own Referer is a header like
         // any other.
@@ -1579,6 +1599,35 @@ fast:
         assert!(!lost_credential(&request));
         let read_back: FetchRequest = serde_json::from_value(kept).unwrap();
         assert!(lost_credential(&read_back));
+    }
+
+    /// F513: a name with a space around it was sent as the credential it
+    /// is, and kept with its value.
+    #[test]
+    fn a_header_name_is_taken_as_written_or_refused() {
+        for level in [0, 1] {
+            for name in [
+                " Authorization",
+                "Authorization ",
+                "\tCookie",
+                "Cookie\r\n",
+                "\u{a0}Authorization",
+                "Authorization:",
+                " X-Api-Key",
+                "",
+            ] {
+                let refused = refused(json!({
+                    "url": "https://example.org/", "level": level, "headers": { name: "t0k3n" },
+                }));
+                assert_eq!(
+                    refused.code(),
+                    ErrorCode::HeaderInvalid,
+                    "{level}: {name:?}"
+                );
+                assert_eq!(refused.problem().extensions["header"], name);
+                assert!(!refused.to_string().contains("t0k3n"), "{refused}");
+            }
+        }
     }
 
     fn planned_ok(body: Value) -> Planned {

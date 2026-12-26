@@ -448,11 +448,12 @@ exactly as long as the pause to the next. Through the display none of that
 shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
-- A persona with a Mac has a Mac's keyboard: the left Windows key of its
-  display is Command, and Firefox takes its shortcuts with it
+- A persona with a Mac has a Command key, the left Windows key of its
+  display, and Firefox takes its shortcuts with it
   (`ui.key.accelKey` 224, Firefox's own value on a Mac), so the hand selects
   all with Cmd+A (F529) and prints with Cmd+P (F564). Every other persona
-  keeps Ctrl.
+  keeps Ctrl. A `back` is Cmd+[ there where the layout has the `[` without
+  another key, and else Alt and the left arrow, as for everybody (F576).
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,
@@ -1101,7 +1102,8 @@ The container: user 65532, read-only root filesystem, every capability
 dropped, `no-new-privileges`, Docker's default seccomp profile, writable
 `/tmp`, the personas volume and the sidecars' own files (`sidecar-files`,
 below `/var/lib/kage/artifacts/sidecar`; never the stored results), 1 GB of
-`/dev/shm`. The
+`/dev/shm`, 45 s to stop (`engine-chromium.md`, "What the container needs";
+the lock a killed Firefox leaves in its profile keeps no other out). The
 stack smoke test checks it on a running container with a context open
 (`tests/e2e/firefox-hardening.mjs`).
 

@@ -191,13 +191,15 @@ pub enum ConfigError {
         /// The secret's variable.
         env: &'static str,
     },
-    /// The file named by a `_FILE` variable could not be read.
-    #[error("{env}_FILE: cannot read {}: {source}", path.display())]
+    /// The file named by a `_FILE` variable could not be read. The path is
+    /// not said: it is the secret itself where that was written there (F511).
+    #[error(
+        "{env}_FILE names a file that cannot be read: {source} (it takes the path of a file \
+         that holds the secret, never the secret itself)"
+    )]
     SecretFile {
         /// The secret's variable.
         env: &'static str,
-        /// The file it names.
-        path: PathBuf,
         /// The I/O error.
         source: std::io::Error,
     },
@@ -691,6 +693,7 @@ impl Config {
             self.sidecar.timeout.get(),
         )
         .map_err(ConfigError::Invalid)?;
+        self.the_forwarder_gives_up_first()?;
         jobs::validate(&self.jobs, &self.webhooks).map_err(ConfigError::Invalid)?;
         crawl::validate(&self.crawl).map_err(ConfigError::Invalid)?;
         telemetry::validate(&self.telemetry).map_err(ConfigError::Invalid)?;
@@ -700,6 +703,20 @@ impl Config {
         extract::validate(self.extract, &self.cache, self.artifacts.retention_days)
             .map_err(ConfigError::Invalid)?;
         self.provider_secret()
+    }
+
+    /// The forwarder is done with a proxy that does not answer before the
+    /// http path's client gives up (F517): only the forwarder knows that it
+    /// was the proxy, and what it says after that nobody hears.
+    fn the_forwarder_gives_up_first(&self) -> Result<(), ConfigError> {
+        let (client, forwarder) = (self.http.connect_timeout, self.forwarder.connect_timeout);
+        if client.get() > forwarder.get() {
+            return Ok(());
+        }
+        Err(ConfigError::Invalid(format!(
+            "http.connect_timeout ({client}) must be longer than forwarder.connect_timeout \
+             ({forwarder}): otherwise a proxy that does not answer counts as the site's failure"
+        )))
     }
 
     /// The provider the operator named has the secret it reads with.
@@ -979,11 +996,8 @@ fn env_key(name: &str) -> Result<String, ConfigError> {
 }
 
 fn read_secret_file(env: &'static str, path: &Path) -> Result<String, ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|source| ConfigError::SecretFile {
-        env,
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let text =
+        std::fs::read_to_string(path).map_err(|source| ConfigError::SecretFile { env, source })?;
     let text = text.strip_suffix('\n').unwrap_or(&text);
     let text = text.strip_suffix('\r').unwrap_or(text);
     Ok(text.to_owned())
@@ -1143,6 +1157,44 @@ mod tests {
         ] {
             let message = invalid(Config::load(None, with(&[(name, value)])));
             assert!(message.starts_with(key), "{name}={value}: {message}");
+        }
+    }
+
+    /// F517: a proxy that never answers is told as the proxy's failure by the
+    /// forwarder alone, so a client that gives up before it, or with it, is a
+    /// configuration that cannot work.
+    #[test]
+    fn a_client_that_gives_up_before_the_forwarder_is_refused() {
+        const CLIENT: &str = "KAGE__HTTP__CONNECT_TIMEOUT";
+        const FORWARDER: &str = "KAGE__FORWARDER__CONNECT_TIMEOUT";
+
+        let shipped = Config::load(None, required()).unwrap();
+        assert!(shipped.http.connect_timeout.get() > shipped.forwarder.connect_timeout.get());
+        // The forwarder's limit begins once the proxy took the connection,
+        // which may take 5 s.
+        assert!(
+            shipped.http.connect_timeout.get()
+                >= shipped.forwarder.connect_timeout.get() + Duration::from_secs(5)
+        );
+        assert!(shipped.http.timeout.get() > shipped.http.connect_timeout.get());
+
+        for (client, forwarder) in [("15s", "20s"), ("20s", "20s"), ("25s", "1m")] {
+            let message = invalid(Config::load(
+                None,
+                with(&[(CLIENT, client), (FORWARDER, forwarder)]),
+            ));
+            assert_eq!(
+                message,
+                format!(
+                    "http.connect_timeout ({client}) must be longer than \
+                     forwarder.connect_timeout ({forwarder}): otherwise a proxy that does \
+                     not answer counts as the site's failure"
+                )
+            );
+        }
+        for (client, forwarder) in [("21s", "20s"), ("8s", "3s")] {
+            let set = with(&[(CLIENT, client), (FORWARDER, forwarder)]);
+            assert!(Config::load(None, set).is_ok(), "{client}, {forwarder}");
         }
     }
 
@@ -1629,29 +1681,33 @@ reputation:
     }
 
     #[test]
-    fn an_unreadable_secret_file_names_the_variable_and_the_path() {
-        let error = Config::load(
-            None,
-            env(&[
-                ("KAGE__DATABASE__URL_FILE", "/nonexistent/database_url"),
-                ("KAGE__SIDECAR__TOKEN", TOKEN),
-                ("KAGE__SECRETS__MASTER_KEY", MASTER),
-            ]),
-        )
-        .unwrap_err();
-
-        assert!(matches!(
-            error,
-            ConfigError::SecretFile {
-                env: "KAGE__DATABASE__URL",
-                ..
+    fn an_unreadable_secret_file_names_the_variable_and_never_the_path() {
+        // F511: what stands there may be the secret, written into the wrong
+        // variable.
+        for (name, value) in [
+            ("KAGE__WEBSHARE__API_KEY_FILE", "hunter2"),
+            ("KAGE__REPUTATION__ABUSEIPDB_KEY_FILE", "hunter2"),
+            (
+                "KAGE__LIST_URL__SOURCES_FILE",
+                "https://vendor.example/hunter2",
+            ),
+            (
+                "KAGE__PROXIES__STATIC_LIST_FILE",
+                "198.51.100.10:8080:u:hunter2",
+            ),
+        ] {
+            let error = Config::load(None, with(&[(name, value)])).unwrap_err();
+            assert!(
+                matches!(&error, ConfigError::SecretFile { env, .. } if name.starts_with(env)),
+                "{name}: {error:?}"
+            );
+            let said = error.to_string();
+            let start = format!("{name} names a file that cannot be read: ");
+            assert!(said.starts_with(&start), "{said}");
+            for said in [said, format!("{error:?}")] {
+                assert!(!said.contains("hunter2"), "{said}");
             }
-        ));
-        assert!(
-            error
-                .to_string()
-                .starts_with("KAGE__DATABASE__URL_FILE: cannot read /nonexistent/database_url")
-        );
+        }
     }
 
     #[test]

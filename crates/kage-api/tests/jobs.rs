@@ -477,6 +477,20 @@ async fn a_job_is_accepted_whole_or_not_at_all() {
             "header_denied",
             Some(("header", json!("Cookie"))),
         ),
+        // The defaults' headers too, though every item has its own (F513).
+        (
+            json!({
+                "type": "batch", "defaults": { "level": 0, "headers": { "Cookie": "sid=1" } },
+                "items": [{ "url": Api::url("/b"), "headers": { "X-A": "1" } }],
+            }),
+            "header_denied",
+            Some(("header", json!("Cookie"))),
+        ),
+        (
+            batch(json!({ "defaults": { "level": 0, "headers": { " Cookie": "sid=1" } } })),
+            "header_invalid",
+            Some(("header", json!(" Cookie"))),
+        ),
         // Visitors are personas, and a plain client has none.
         (
             batch(json!({ "visitors": 1, "defaults": { "level": 0 } })),
@@ -2301,6 +2315,283 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     api.shut_down().await;
 }
 
+/// F518: a server that lost a flow's job while the flow ran stores nothing of
+/// what its steps captured: whoever holds the job ends it by the flow's result.
+#[tokio::test]
+async fn a_flow_that_another_server_took_over_leaves_no_captures() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let pool = api.lab.store().pool().clone();
+    // Another claim takes the job as the flow's own result is written.
+    for statement in [
+        "CREATE FUNCTION take_over() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             UPDATE jobs SET worker = gen_random_uuid(),
+                             lease_until = now() + interval '1 hour';
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER take_over AFTER INSERT ON results FOR EACH ROW
+         EXECUTE FUNCTION take_over()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "extract", "include": ["dom"] },
+        ],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let work = api.work();
+    for _ in 0..400 {
+        if count(&api, "results").await > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Its runner ends before the server does.
+    work.stop().await;
+    assert_eq!(count(&api, "results").await, 1);
+    assert_eq!(count(&api, "requests").await, 1);
+    assert_eq!(count(&api, "job_items WHERE state = 'succeeded'").await, 0);
+    api.shut_down().await;
+}
+
+/// F519: a key that is disabled while its job runs stops the job, as a cancel
+/// does: the page under way is finished, and no other is asked for.
+#[tokio::test]
+async fn a_disabled_key_stops_its_running_job_as_a_cancel_does() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let work = api.work();
+    let order = batch_of(&[Api::url("/held/1"), Api::url("/held/2")]);
+    let (id, _, answer) = under_way(&api, &order).await;
+    let pool = api.lab.store().pool().clone();
+    let states = "SELECT state FROM job_items WHERE job_id = $1::uuid ORDER BY seq";
+
+    sqlx::query("UPDATE api_keys SET disabled_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The lease is renewed every second, and the page is held until this has
+    // been seen.
+    let mut now: Vec<String> = Vec::new();
+    for _ in 0..400 {
+        now = sqlx::query_scalar(states)
+            .bind(&id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        if now[1] == "cancelled" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(now, ["running", "cancelled"]);
+    answer.go();
+
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    let done = api.job_until(&auditor, &id, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(done["error"], "key_disabled");
+    assert_eq!(done["cancel_requested"], false);
+    assert_eq!(done["items"]["succeeded"], 1);
+    assert_eq!(asked(&api, "/held").await, ["/held/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F519: a job that nobody works, paused for a day or queued behind the limit,
+/// ends as soon as its key is disabled, as after a cancel.
+#[tokio::test]
+async fn a_disabled_key_ends_its_waiting_jobs_at_once() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.jobs.max_running = 1;
+    })
+    .await;
+    let work = api.work();
+    // The one place there is stays taken until the others have ended.
+    let (held, token, answer) = page_under_way(&api).await;
+    let (key, theirs) = api
+        .key_with(&[Scope::Jobs, Scope::Fetch], common::ROOMY)
+        .await;
+    let mut waiting = Vec::new();
+    for number in [2, 3] {
+        let order = batch_of(&[Api::url(&format!("/held/{number}"))]);
+        let reply = api.post(&theirs, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        waiting.push(reply.json()["id"].as_str().unwrap().to_owned());
+    }
+    let pool = api.lab.store().pool().clone();
+    sqlx::query(
+        "UPDATE jobs SET state = 'paused', paused_reason = 'no_persona',
+                paused_until = now() + interval '1 day'
+         WHERE id = $1::uuid",
+    )
+    .bind(&waiting[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("UPDATE api_keys SET disabled_at = now() WHERE id = $1")
+        .bind(key.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    for id in &waiting {
+        let done = api.job_until(&auditor, id, ended).await;
+        assert_eq!(done["state"], "failed", "{done}");
+        assert_eq!(done["error"], "key_disabled");
+    }
+    read_once(&api, &token, &held, answer).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F520: a crawl whose frontier the database never takes is tried again every
+/// half a minute, and a cancel ends it all the same.
+#[tokio::test]
+async fn a_cancel_ends_a_crawl_that_cannot_be_saved() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let linked = article("Linked").replace("</body>", "<a href=\"/c/2\">On</a></body>");
+    assert!(linked.contains("/c/2"));
+    let linked = ResponseTemplate::new(200).set_body_raw(linked, "text/html; charset=utf-8");
+    pages(&api, "/c", linked).await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON crawl_frontier FOR EACH ROW
+         WHEN (NEW.url LIKE '%/c/2') EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let order = json!({ "type": "crawl", "seeds": [Api::url("/c/1")], "max_depth": 1,
+                        "defaults": { "level": 1 } });
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let given_back = |job: &Value| ended(job) || job["paused"]["reason"] == "error";
+    let cut = api.job_until(&token, &id, given_back).await;
+    assert_eq!(cut["state"], "paused", "{cut}");
+
+    let cancel = format!("/v1/jobs/{id}/cancel");
+    let cancelled = api.call(Method::POST, &cancel, Some(&token), None).await;
+    assert_eq!(cancelled.status, StatusCode::OK);
+    // Its half a minute is over with that, and it is not given back again.
+    let again = |job: &Value| {
+        let until = job["paused"]["until"].as_str();
+        ended(job)
+            || until.is_some_and(|until| until.parse::<Timestamp>().unwrap() > Timestamp::now())
+    };
+    let done = api.job_until(&token, &id, again).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(done["crawl"]["ended"], "cancelled");
+    assert_eq!(done["items"]["pending"], 0);
+    assert_eq!(asked(&api, "/c/").await, ["/c/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F514: a session's fetch that outlasted its wall time was read by any
+/// persona once another worker took its job up, also after the session was
+/// ended. The job is the session's as the fetch was.
+#[tokio::test]
+async fn a_carried_fetch_of_a_session_stays_the_sessions_after_a_restart() {
+    let mut api = Api::start_with(4, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    let pool = api.lab.store().pool().clone();
+    pages(&api, "/s", page("A page")).await;
+    for id in ["kept", "over"] {
+        let opened = api.post(&token, "/v1/sessions", &json!({ "id": id })).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+    let persona: uuid::Uuid =
+        sqlx::query_scalar("SELECT persona_id FROM sessions WHERE id = 'kept'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    // Each session read a page a moment ago, so that its next one outlasts the
+    // wall time in its persona's gap.
+    let mut pacing = one_seat(20_000);
+    pacing["custom"]["domain_concurrency"] = json!(4);
+    let fetch = |id: &str, number: u32| {
+        json!({ "url": Api::url(&format!("/s/{number}")), "level": 1,
+                "session_id": id, "pacing": pacing })
+    };
+    let mut carried = Vec::new();
+    for (id, number) in [("kept", 1), ("over", 2)] {
+        let first = api.post(&token, "/v1/fetch", &fetch(id, number + 10)).await;
+        if first.status == StatusCode::ACCEPTED {
+            // The host was too slow for the wall time.
+            let job = first.json()["job_id"].as_str().unwrap().to_owned();
+            api.job_until(&token, &job, ended).await;
+        } else {
+            assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+        }
+        let reply = api.post(&token, "/v1/fetch", &fetch(id, number)).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        carried.push(reply.json()["job_id"].as_str().unwrap().to_owned());
+    }
+    // Then nobody is ready any more, and nobody knows until when: both jobs
+    // wait in the store.
+    sqlx::query("UPDATE personas SET state = 'cooling', cooling_reason = 'selftest_failed'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for job in &carried {
+        let seen = api
+            .job_until(&token, job, |job| ended(job) || job["state"] == "paused")
+            .await;
+        assert_eq!(seen["paused"]["reason"], "no_persona", "{seen}");
+    }
+    let over = api.delete(&token, "/v1/sessions/over").await;
+    assert_eq!(over.status, StatusCode::NO_CONTENT);
+
+    // Everybody is back, and what the jobs waited for is over.
+    for change in [
+        "UPDATE personas SET state = 'active', cooling_reason = NULL",
+        "UPDATE job_items SET not_before = now() - interval '1 second' WHERE finished_at IS NULL",
+        "UPDATE jobs SET paused_until = now() - interval '1 second' WHERE finished_at IS NULL",
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+    }
+    let restarted = api.restarted_state();
+    let work = Background::start(&restarted, Arc::new(DirectTransport::system()));
+    let kept = api.job_until(&token, &carried[0], ended).await;
+    let lost = api.job_until(&token, &carried[1], ended).await;
+
+    assert_eq!(lost["state"], "failed", "{lost}");
+    assert_eq!(kept["state"], "succeeded", "{kept}");
+    assert_eq!(kept["session_id"], "kept");
+    let items = api.job_items(&token, &carried[0]).await;
+    let request = items[0]["request_id"].as_str().unwrap();
+    let attempts = api
+        .lab
+        .store()
+        .attempts()
+        .list_for_request(request.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(attempts[0].persona_id.unwrap().as_uuid(), persona);
+    let items = api.job_items(&token, &carried[1]).await;
+    assert_eq!(items[0]["error"], "session_not_found", "{items:?}");
+    let read = asked(&api, "/s/").await;
+    assert!(!read.contains(&"/s/2".to_owned()), "{read:?}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_job_in_a_session_is_read_by_the_sessions_persona() {
     let mut api = Api::start_with(3, 149, FAST, quick).await;
@@ -3154,6 +3445,63 @@ async fn an_item_whose_end_is_tried_again_says_what_it_waited_for() {
         let given_back = api.job_until(&token, &job, ended_or_given_back).await;
         assert_eq!(given_back["state"], "paused", "{given_back}");
         claimed_again(&api, &job).await;
+        let done = api.job_until(&token, &job, ended).await;
+        for item in api.job_items(&token, &job).await {
+            assert_eq!(item["error"], "expired: domain_paused", "{done} {item}");
+        }
+        assert_eq!(asked(&api, "/visit/2").await.len(), 0);
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
+/// F549: a page whose time had come was with the scheduler again as its server
+/// stopped, and the job's deadline came before another server took it up. The
+/// item says what it had waited for all the same.
+#[tokio::test]
+async fn an_item_that_was_sent_again_before_a_stop_says_what_it_waited_for() {
+    let pacing = one_seat(60_000);
+    let defaults = json!({ "level": 1, "pacing": pacing });
+    for body in [
+        json!({ "type": "batch", "urls": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({ "type": "crawl", "seeds": [Api::url("/visit/2")], "defaults": defaults }),
+        json!({
+            "type": "flow", "level": 3, "pacing": pacing,
+            "actions": [{ "action": "goto", "url": Api::url("/visit/2") }],
+        }),
+    ] {
+        let mut api = Api::start_with(1, 149, FAST, quick).await;
+        let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+        let work = api.work();
+        persona_has_read(&api, &token).await;
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let job = created.json()["id"].as_str().unwrap().to_owned();
+        first_request(&api, &job).await;
+        work.stop().await;
+        let last = last_seq(&api, &job).await;
+        for seq in 0..=last {
+            put_off(&api, &job, seq, "domain_paused", -1.0).await;
+        }
+        let sent = first_claims(&api, &job).await;
+
+        // A server sends it again, and stops while it waits there.
+        let work = api.work();
+        for tries in 0.. {
+            assert!(tries < 600, "{body}: it was not sent again");
+            if first_claims(&api, &job).await > sent {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        work.stop().await;
+        sqlx::query("UPDATE jobs SET deadline = now() WHERE id = $1::uuid")
+            .bind(&job)
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+
+        let work = api.work();
         let done = api.job_until(&token, &job, ended).await;
         for item in api.job_items(&token, &job).await {
             assert_eq!(item["error"], "expired: domain_paused", "{done} {item}");
@@ -4843,7 +5191,10 @@ async fn read_before_its_job_was_over(
             sqlx::query(disabled).execute(pool).await.unwrap();
         }
     }
-    claimed_again(&api, &job).await;
+    // A cancel ends the job's wait itself (F520).
+    if !matches!(by, EndedBy::Cancel) {
+        claimed_again(&api, &job).await;
+    }
     for tries in 0.. {
         assert!(tries < 600, "the job did not end");
         let over: bool =
@@ -5326,8 +5677,9 @@ async fn flow_that_cannot_be_run(cancelled: bool) {
         let cancel = format!("/v1/jobs/{job}/cancel");
         let answer = api.post(&token, &cancel, &json!({})).await;
         assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+    } else {
+        claimed_again(&api, &job).await;
     }
-    claimed_again(&api, &job).await;
     let done = api.job_until(&token, &job, ended).await;
     let (state, said, error) = if cancelled {
         ("cancelled", "cancelled", Value::Null)

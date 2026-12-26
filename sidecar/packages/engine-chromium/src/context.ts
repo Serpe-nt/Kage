@@ -223,6 +223,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly readsWaitForCommit = true;
   /** Chrome holds the first paint of a new document, as it does for everybody (ADR 0014, F421). */
   readonly holdsFirstPaint = true;
+  /** Chrome reads an answer with `no-store` only as the page's script does (F543). */
+  readonly unreadUntold = true;
   /** Chrome shows the colours to choose from over the page (F544). */
   readonly pickerTakesKeys = true;
   readonly browserVersion: string;

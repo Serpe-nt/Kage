@@ -90,7 +90,10 @@ pub struct HttpConfig {
     #[serde(default = "default_http_timeout")]
     pub timeout: HumanDuration,
     /// Longest the setup of one connection may take: the tunnel through the
-    /// proxy and the TLS handshake.
+    /// proxy and the TLS handshake. Longer than `forwarder.connect_timeout`,
+    /// or the configuration is refused: the forwarder says that a proxy does
+    /// not answer, and a client that gave up before it would take that for
+    /// the site's failure (F517).
     #[serde(default = "default_http_connect_timeout")]
     pub connect_timeout: HumanDuration,
     /// How long an unused connection is kept open for the next request.
@@ -129,7 +132,7 @@ const fn default_http_timeout() -> HumanDuration {
 }
 
 const fn default_http_connect_timeout() -> HumanDuration {
-    HumanDuration::from_secs(15)
+    HumanDuration::from_secs(25)
 }
 
 const fn default_idle_connection_timeout() -> HumanDuration {
@@ -641,6 +644,7 @@ mod tests {
         let http = HttpConfig::default();
 
         assert_eq!(http.timeout.get(), Duration::from_secs(30));
+        assert_eq!(http.connect_timeout.get(), Duration::from_secs(25));
         assert_eq!(http.max_redirects, 10);
         assert_eq!(http.max_body_bytes, 10_000_000);
         assert_eq!(http.session_cookie_idle.get(), Duration::from_hours(12));

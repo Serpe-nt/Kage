@@ -1764,6 +1764,7 @@ fn refusal_names_are_the_reasons_callers_get() {
             "server_errors",
             "level_unavailable",
             "known_as_plain_exit",
+            "store",
         ],
     );
 }
@@ -3859,6 +3860,187 @@ fn a_persona_whose_proxy_failed_is_taken_when_the_other_cannot_start_for_hours()
 }
 
 #[test]
+fn a_job_waits_for_the_persona_that_is_known_to_be_back_first() {
+    // F537: one persona cools for six hours, the other's proxy is in a
+    // backoff that ends in a minute. The job was told to come back in six
+    // hours, and its site stood still until then.
+    let now = noon();
+    let hours = |count| now + SignedDuration::from_hours(count);
+    let refused = |views: Vec<PersonaView>, own: Option<Timestamp>, order: Work| {
+        let mut sim = Sim::new(views);
+        sim.state(id(0), "example.org").cooldown_until = Some(hours(6));
+        sim.state(id(1), "example.org").cooldown_until = own;
+        sim.submit(order);
+        sim.settle();
+        assert_eq!(sim.log.len(), 0);
+        let told = sim.refused.first().map(|(_, _, reason, at)| {
+            assert_eq!(*reason, Refusal::NoPersona);
+            at.unwrap()
+        });
+        (told, sim.planner.wake_at())
+    };
+    let away = |ready_at| {
+        let mut views = personas(2);
+        views[1].ready = false;
+        views[1].ready_at = ready_at;
+        views
+    };
+    let patient = |wait| Work {
+        give_up_at: Some(now + wait),
+        ..work("example.org")
+    };
+    let soon = now + secs(60);
+    // Within the job's patience it waits, and looks again then.
+    let (told, wake) = refused(away(Some(soon)), None, patient(secs(300)));
+    assert_eq!(told, None);
+    assert!(wake.is_some_and(|wake| wake <= soon), "{wake:?}");
+    // The backoff is over and its probe has not come yet: in a minute.
+    let (told, wake) = refused(away(Some(now - secs(1))), None, patient(secs(300)));
+    assert_eq!(told, None);
+    assert!(wake.is_some_and(|wake| wake <= soon), "{wake:?}");
+    // Nobody knows when it is back: the job is told what is known (F130).
+    let (told, _) = refused(away(None), None, patient(secs(300)));
+    assert_eq!(told, Some(hours(6)));
+    // Past it, the job is told that moment.
+    let told = |views, own, order| refused(views, own, order).0;
+    assert_eq!(told(away(Some(soon)), None, patient(secs(30))), Some(soon));
+    // Not before its own cooling on the site is over.
+    let both = told(away(Some(soon)), Some(hours(2)), patient(secs(300)));
+    assert_eq!(both, Some(hours(2)));
+    // Back later than the first: as before.
+    let first = told(away(Some(hours(7))), None, patient(secs(300)));
+    assert_eq!(first, Some(hours(6)));
+    // A job wakes nobody: one that is asleep then is back in its morning.
+    let mut views = away(Some(soon));
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let up = day::next_up(&views[1].seed, soon, &views[1].timezone, &day_rules());
+    assert!(up > hours(1) && up < hours(6), "{up}");
+    let order = Work {
+        active_hours: ActiveHoursMode::Prefer,
+        ..patient(secs(300))
+    };
+    assert_eq!(told(views, None, order), Some(up));
+    // A job that has the visitors it may have waits for them.
+    let mut sim = Sim::new(away(Some(soon)));
+    let slow = PacingProfile {
+        gap_ms: Distribution::Uniform(Uniform {
+            min: 1_800_000.0,
+            max: 1_800_000.0,
+        }),
+        ..brisk()
+    };
+    let order = |now: Timestamp| Work {
+        pacing: slow,
+        visitors: Some(Visitors {
+            known: vec![id(0)],
+            max: 1,
+        }),
+        give_up_at: Some(now + secs(300)),
+        ..work("example.org")
+    };
+    sim.submit(order(now));
+    sim.run_until(now + secs(10));
+    assert_eq!(sim.log.len(), 1);
+    sim.submit(order(sim.now));
+    sim.settle();
+    let (_, _, _, at) = sim.refused[0];
+    assert!(at.unwrap() > now + secs(1000), "{at:?}");
+}
+
+/// `count` personas, of whom persona 1 is asleep at noon in Berlin, and a
+/// synchronous request that prefers whoever is awake, which failed at its proxy
+/// at the moment returned: the planner and the persona it failed on.
+fn one_failed_beside_a_sleeper(count: u8) -> (Planner, PersonaId, Timestamp) {
+    let mut views = personas(count);
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let mut planner = Planner::new(rules(), Seed::from_u64(5));
+    planner.set_personas(views);
+    let (failed, at) = fails_at_its_proxy(&mut planner, ActiveHoursMode::Prefer, noon());
+    assert_ne!(failed, id(1));
+    (planner, failed, at)
+}
+
+/// A synchronous request of `example.org` that fails at its proxy a second
+/// after it left: on whom, and when.
+fn fails_at_its_proxy(
+    planner: &mut Planner,
+    active_hours: ActiveHoursMode,
+    from: Timestamp,
+) -> (PersonaId, Timestamp) {
+    let order = Work {
+        active_hours,
+        ..sync("example.org")
+    };
+    planner.submit(order, from);
+    let (left, dispatch) = first_dispatch(planner, &facts_for(&["example.org"]), from);
+    let at = left + secs(1);
+    let failure = Completion {
+        courtesy: Courtesy::NotTheSite,
+        blocked: false,
+        proxy_failed: true,
+    };
+    assert!(planner.complete(dispatch.grant, at, failure));
+    (dispatch.persona, at)
+}
+
+#[test]
+fn a_persona_whose_proxy_failed_once_goes_before_one_that_would_be_woken() {
+    // F539: a sleeper is no other that could start (spec §8.2).
+    let prefers = || Work {
+        active_hours: ActiveHoursMode::Prefer,
+        ..sync("example.org")
+    };
+    let facts = facts_for(&["example.org"]);
+
+    // The suspect, which is awake, takes the next page once its gap is over.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(2);
+    let asked = at + secs(10);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &facts, asked);
+    assert_eq!((next.persona, next.woken), (failed, false));
+
+    // A third that is awake and no suspect goes before it.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(3);
+    let asked = at + secs(10);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &facts, asked);
+    let third = if failed == id(0) { id(2) } else { id(0) };
+    assert_eq!((next.persona, next.woken), (third, false));
+
+    // While the suspect cools on the site for hours, the sleeper is woken.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(2);
+    let asked = at + secs(10);
+    let mut cools = facts_for(&["example.org"]);
+    let mut cooling = PersonaDomainState::new(failed, "example.org");
+    cooling.cooldown_until = Some(at + SignedDuration::from_hours(6));
+    let states = &mut cools.get_mut("example.org").unwrap().states;
+    states.insert(failed, cooling);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &cools, asked);
+    assert_eq!((next.persona, next.woken), (id(1), true));
+
+    // Where the hours are kept, one that is up before the suspicion ends is
+    // such an other: the suspect stays aside until then.
+    let mut views = personas(2);
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let up = day::next_up(&views[1].seed, noon(), &views[1].timezone, &day_rules());
+    let mut planner = Planner::new(rules(), Seed::from_u64(5));
+    planner.set_personas(views);
+    let from = up - secs(60);
+    let (failed, at) = fails_at_its_proxy(&mut planner, ActiveHoursMode::Enforce, from);
+    assert_eq!(failed, id(0));
+    let asked = at + secs(10);
+    let kept = Work {
+        active_hours: ActiveHoursMode::Enforce,
+        ..sync("example.org")
+    };
+    planner.submit(kept, asked);
+    let (left, next) = first_dispatch(&mut planner, &facts, asked);
+    assert_eq!((next.persona, next.woken), (id(1), false));
+    assert!(left >= up, "{left} {up}");
+}
+
+#[test]
 fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
     // F108, review: the other persona is reading another site, so the work
     // waits for it, and only an attempt's end would plan again. The
@@ -3888,6 +4070,45 @@ fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
     let (left, taken) = first_dispatch(&mut planner, &facts, cleared);
     assert_eq!(taken.persona, failed);
     assert_eq!(left, cleared);
+}
+
+#[test]
+fn a_visitor_on_the_last_page_of_its_burst_is_waited_for() {
+    // F538: two seats on the domain and every page the end of a burst. One
+    // visitor is on its break, the other is reading its page: a synchronous
+    // request waits for that one. Once both are on a break it goes past them.
+    let one_page = PacingProfile {
+        burst_pages: IntRange { min: 1, max: 1 },
+        burst_break_ms: Distribution::Uniform(Uniform {
+            min: 600_000.0,
+            max: 600_000.0,
+        }),
+        domain_concurrency: 2,
+        ..brisk()
+    };
+    let order = || Work {
+        pacing: one_page,
+        ..sync("example.org")
+    };
+    let mut sim = Sim::new(personas(3));
+    let mut long = false;
+    sim.takes = Box::new(move |_| {
+        let takes = if long { secs(60) } else { secs(1) };
+        long = true;
+        takes
+    });
+    sim.submit(order());
+    sim.submit(order());
+    sim.run_until(noon() + secs(20));
+    assert_eq!((sim.log.len(), sim.ended.len()), (2, 1));
+    sim.submit(order());
+    sim.run_until(noon() + secs(120));
+    assert_eq!(sim.log.len(), 3);
+    let (page_ends, reader, _) = &sim.ended[1];
+    assert_eq!(reader.persona, sim.log[1].1.persona);
+    assert!(sim.log[2].0 >= *page_ends, "{} {page_ends}", sim.log[2].0);
+    let readers: BTreeSet<PersonaId> = sim.log.iter().map(|(_, one)| one.persona).collect();
+    assert_eq!(readers.len(), 3);
 }
 
 #[test]

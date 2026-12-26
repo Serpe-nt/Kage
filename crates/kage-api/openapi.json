@@ -384,7 +384,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Disable an API key. It stops authenticating at once; its row and its\naudit trail stay. Disabling a disabled key changes nothing.",
+        "summary": "Disable an API key. It stops authenticating at once, and its jobs are\nstopped: a running one within `jobs.lease`, as by a cancel, any other at\nonce, and it asks for no page. The key's row and its audit trail\nstay. Disabling a disabled key changes nothing.",
         "operationId": "revoke_key",
         "parameters": [
           {
@@ -5111,7 +5111,7 @@
             "items": {
               "$ref": "#/components/schemas/CaptureNoteView"
             },
-            "description": "The screenshot or PDF that is not what was asked for, and why. The\npage itself is whole. A PDF of a firefox persona always has a note.\nEmpty when there is nothing to say, and for a result stored before\nKage kept these notes."
+            "description": "The screenshot or PDF that is not what was asked for, and why. The\npage itself is whole. A PDF of a firefox persona has one where the\npaper, the orientation or the backgrounds are not those asked for.\nEmpty when there is nothing to say, and for a result stored before\nKage kept these notes."
           },
           "console": {
             "type": [
@@ -5235,7 +5235,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`known_as_plain_exit` (the site knows the address of every persona\nthat could read it as a plain exit of level 0, never asked again:\nadd a proxy with an address of its own),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`redirect_scout` (a redirect led to a site whose scout the persona is,\nor that knows its address as a plain exit: the request was a `POST`, or\nno other persona could make it), `cors_refused` (the site does not let\nthe page's script send its request, or follow its redirect, to another\norigin, or a redirect leads a page on `https` to plain `http`),\n`tab_closed` (a flow whose tab closed before it was done, as a page\ncan in Firefox: not tried again), `browser_ended` (the browser ended\nunder a flow), `flow_acted` (a flow that had clicked, typed, pressed\na key or selected was stopped, by what `outcome` says: it is never\nrun again by itself, so that nothing is sent twice; whether to send\nthe job again is the caller's to say), `flow_not_permitted` (Kage\ncould not write down in time that a flow was about to act: it sent\nnothing), `backup_restored` (the operator ended the open flows of a\nrestored backup: whether this one had acted is not known),\n`answer_too_large` (what the browser captured of the page, or of all\nthe steps of a flow, is more than the 128 MiB Kage reads of it: nothing\nof it is kept, and it is not tried again. The site was asked, and what\na flow had clicked or sent by then is done. Ask for less: fewer steps\nthat capture, a smaller `xhr.max_bytes`), `timeout`, `interrupted` (the\nserver stopped while the page was being read), `worker_lost` (its job\nlost five workers in a row), `hop_exit_unavailable` (a level-0 redirect\nto another site whose own plain exit could not carry traffic now: the\nhop was not asked for, and never from another address) and others."
+            "description": "Why it ended without the site's verdict, as a stable name:\n`no_persona` (no persona can start in time), `level_unavailable`\n(level 1 that only personas of a browser major without a verified\nhttp profile may serve, never asked again; ADR 0017),\n`known_as_plain_exit` (the site knows the address of every persona\nthat could read it as a plain exit of level 0, never asked again:\nadd a proxy with an address of its own),\n`domain_paused`,\n`server_errors` (the site paused itself with its own 5xx and\ntimeouts, at any level: the pause ends after the fetch would have\nwaited; `retry_at` is its end),\n`store` (the database could not be written as the site was to be\nasked, and nothing was asked of it: ask again at `retry_at`),\n`egress_unsafe`,\n`bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the\npersona's proxy refused the tunnel to the target: nothing was\nasked of the site, and the proxy is not set aside for it),\n`forwarder_refused` (Kage's own forwarder refused the credential\nthe persona's client presented), `too_many_redirects` (more\nredirects than `http.max_redirects`, at every level),\n`redirect_denied` (a crawl's page redirected to an address its\n`deny` names, `final_url`: nothing of it is kept),\n`redirect_scout` (a redirect led to a site whose scout the persona is,\nor that knows its address as a plain exit: the request was a `POST`, or\nno other persona could make it), `cors_refused` (the site does not let\nthe page's script send its request, or follow its redirect, to another\norigin, or a redirect leads a page on `https` to plain `http`),\n`tab_closed` (a flow whose tab closed before it was done, as a page\ncan in Firefox: not tried again), `browser_ended` (the browser ended\nunder a flow), `flow_acted` (a flow that had clicked, typed, pressed\na key or selected was stopped, by what `outcome` says: it is never\nrun again by itself, so that nothing is sent twice; whether to send\nthe job again is the caller's to say), `flow_not_permitted` (Kage\ncould not write down in time that a flow was about to act: it sent\nnothing), `backup_restored` (the operator ended the open flows of a\nrestored backup: whether this one had acted is not known),\n`answer_too_large` (what the browser captured of the page, or of all\nthe steps of a flow, is more than the 128 MiB Kage reads of it: nothing\nof it is kept, and it is not tried again. The site was asked, and what\na flow had clicked or sent by then is done. Ask for less: fewer steps\nthat capture, a smaller `xhr.max_bytes`), `timeout`, `interrupted` (the\nserver stopped while the page was being read), `worker_lost` (its job\nlost five workers in a row), `hop_exit_unavailable` (a level-0 redirect\nto another site whose own plain exit could not carry traffic now: the\nhop was not asked for, and never from another address) and others."
           },
           "redirects": {
             "type": "array",
@@ -6226,7 +6226,7 @@
               "string",
               "null"
             ],
-            "description": "What ended the job as a whole, when something did: for example\n`key_disabled`, `worker_lost` for a job that lost five workers in a\nrow with none of its items ended in between, or `expired: waiting`\nfor a crawl whose deadline came with pages left to read."
+            "description": "What ended the job as a whole, when something did: for example\n`key_disabled` (a job that was running when its key was disabled is\nstopped as by a cancel), `worker_lost` for a job that lost five workers in a\nrow with none of its items ended in between, or `expired: waiting`\nfor a crawl whose deadline came with pages left to read."
           },
           "finished_at": {
             "type": [
@@ -6727,7 +6727,7 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "What stands in the way: `domain_paused`, `bandwidth_exhausted`,\n`egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor\nis on a break or asleep, or no persona is ready), `server_errors`\n(the site paused itself with its own 5xx and timeouts in a row, at\nany level; nothing of Kage's is wrong),\n`request_under_way` (a page's request was being run by a worker\nthat lost the job, which ends it within its attempt), `store` (the\ndatabase could not be read or written) or `error` (the job's worker\nfailed inside and the job is tried again in 30 s).",
+            "description": "What stands in the way: `domain_paused`, `bandwidth_exhausted`,\n`egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor\nis on a break or asleep, or no persona is ready),\n`plain_exit_unavailable` (level 0 under the pool: the site's plain\nexit cannot carry traffic now), `server_errors`\n(the site paused itself with its own 5xx and timeouts in a row, at\nany level; nothing of Kage's is wrong),\n`request_under_way` (a page's request was being run by a worker\nthat lost the job, which ends it within its attempt), `store` (the\ndatabase could not be read or written) or `error` (the job's worker\nfailed inside and the job is tried again in 30 s).",
             "example": "domain_paused"
           },
           "until": {
@@ -8326,7 +8326,7 @@
               "boolean",
               "null"
             ],
-            "description": "Until no request ran for half a second."
+            "description": "Until no request of the page ran for half a second, counted from the\nstart of the step: it never takes less. A request runs until it\nfailed or its answer came to its end. One the site leaves unanswered\n(a long poll), or answers without an end (a stream), runs all the\ntime, and the step fails when its time is up: wait for a `selector`\nthere. Not counted are WebSockets, event streams, video and sound,\nand beacons. In Chrome an answer with `Cache-Control: no-store` to a\n`fetch` counts for at most five seconds after it began, as Chrome does\nnot say whether the page reads it: where such an answer takes longer,\nwait for a `selector` too."
           },
           "selector": {
             "type": [
@@ -8360,7 +8360,7 @@
       },
       "WaitUntilField": {
         "type": "string",
-        "description": "The lifecycle point a browser waits for.",
+        "description": "The lifecycle point a browser waits for. `network_idle` is the load\nevent and then no request of the page for half a second, counted as for\nthe flow step `wait_for`: where the site leaves a request unanswered, the\nrender ends with `timeout`, and a `selector` is the better wait.",
         "enum": [
           "commit",
           "dom_content_loaded",

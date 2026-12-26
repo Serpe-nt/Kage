@@ -40,7 +40,7 @@ of the secret and cannot show it again. Send it as `Authorization: Bearer
 |---|---|
 | `kage key create --name N --scope S [--scope S …]` | Make a key. `--requests-per-minute` (60), `--max-concurrent` (4), `--daily-page-budget` (none). `--json` for one document. |
 | `kage key list [--all]` | The keys, without tokens. `--all` includes disabled ones. |
-| `kage key revoke <id>` | Disable a key: it stops authenticating at once. The row and its audit trail stay. |
+| `kage key revoke <id>` | Disable a key: it stops authenticating at once, and its running jobs are stopped as by a cancel within `jobs.lease` (a page under way is finished, a flow stops at its step; `error: key_disabled`). A queued or paused one fails with `key_disabled` at once, and asks for nothing. The row and its audit trail stay. |
 | `kage key rotate <id>` | A new secret for the same key; the old token is dead at once. |
 
 The same four exist as `POST /v1/admin/keys`, `GET /v1/admin/keys`,
@@ -68,7 +68,7 @@ working, `kage key revoke <id>` otherwise, then read what it did:
 |---|---|---|
 | Requests per minute, per key | 60 | `429 rate_limited`, `limit: requests_per_minute` |
 | Requests in flight, per key | 4 | `429 concurrency_limited`; a fetch whose client hangs up gives its slot back and leaves the queue (F128) |
-| Pages a day (UTC), per key | none | `429 budget_exhausted`; `Retry-After` is the time to midnight UTC. Every fetch that went to the scheduler is a page, whatever came of it: a `no_persona` counts, and so does a `409` after a wait. An answer from the cache, and a request refused before (a `409` at once), cost none |
+| Pages a day (UTC), per key | none | `429 budget_exhausted`; `Retry-After` is the time to midnight UTC. Every fetch that went to the scheduler is a page, whatever came of it: a `no_persona` counts, and so does a `409` after a wait. A flow is one page, however many of its steps capture. An answer from the cache, and a request refused before (a `409` at once), cost none |
 | Open jobs (queued, running, paused), per key | `jobs.max_open_per_key` 20 | `429 jobs_limited` with `open_jobs` and `max_open_jobs`; `Retry-After` a minute. The jobs the key asked for: a fetch carried on as a job (`origin: sync_overflow`) is not one of them, nor its item a waiting item |
 | Fetches carried on as jobs open (`origin: sync_overflow`), per key | `jobs.max_open_carried_per_key` 20 (at least 1) | the next `POST /v1/fetch` is `429 jobs_limited` with `open_carried` and `max_open_carried`, counted when it is accepted, before anything is fetched or spent; fetches still within `scheduler.sync_wall_time` are no jobs yet, so up to `max_open_carried_per_key + max_concurrent - 1` (23 by default) may be open; `Retry-After` a minute; wait for one to end or end it with `POST /v1/jobs/{id}/cancel` (one held by a breaker may wait up to `jobs.max_age`) |
 | Items of a key's open jobs waiting, the new job's included | `jobs.max_queued_items_per_key`, unset twice `jobs.max_items` and at least 20 000 | `429 jobs_limited` with `queued_items` and `max_queued_items`; a crawl counts its `max_pages` from its acceptance, less the pages it has begun |
@@ -277,6 +277,10 @@ leaves either out.
   rules, without navigation, side bars, footers and bylines. On a page
   that is a list of the same thing (a thread, search results) every one
   of them is content.
+- Dialogs, menus, search fields and messages with `role="alert"` are left
+  out as well, wherever they stand. A form that answers a flow with such a
+  message has it in the page itself: ask for `dom` or `raw` beside
+  `extract`.
 - A page whose content is a table, a list or short paragraphs gives the
   rules no paragraph to score. When it has a `<main>`, that is its
   content whatever it holds (the owner's decision on F141, an amendment
@@ -460,6 +464,10 @@ nobody may read it within five minutes (every persona cooling or at its
 daily cap on the site, the night), its job is `paused` with the reason
 and the moment (`no_persona` and the end of the cooling, F130), and
 nothing of it waits in the queue of synchronous requests.
+A fetch at level 0 that holds your own `Cookie` or `Authorization` does not
+wait so: Kage keeps no credential, so nobody could make it later. It ends at once
+with `provider_error`, the `reason` it would have waited for and, when Kage knows
+it, `retry_at`: send it again then (F536).
 
 A fetch is not kept waiting for nobody: when every persona that may read
 for it cools on the site or has reached its daily cap there until after
@@ -545,7 +553,8 @@ again.
 
 A caller's `Cookie` and `Authorization` are never logged, and the stored
 request keeps `[redacted]` in their place; a job refuses them
-(`header_denied`). See
+(`header_denied`). A header's name is taken as written: one with a space, a
+tab or a line break around it is refused (`header_invalid`). See
 [levels-and-egress.md](levels-and-egress.md#a-callers-cookie-and-authorization-at-level-0).
 
 The value of every other header, `X-Api-Key` included, is kept readable
@@ -571,7 +580,8 @@ read along its links).
 Every item ends with a level: its own or the batch's `defaults.level`;
 one that has neither refuses the job (`level_required`). Items of one
 batch may differ in level. A job keeps its items until they run, so it
-refuses a caller's `Cookie` or `Authorization` header (`header_denied`).
+refuses a caller's `Cookie` or `Authorization` header (`header_denied`), in
+`defaults` too where every item has headers of its own.
 
 A job is accepted whole or not at all: one item the API would refuse as a
 fetch refuses the job (`item` in the problem says which, `step` for a
@@ -935,6 +945,9 @@ A flow is a script of steps in one browser, by one persona:
   not tried again. All its items end with that reason and a `step.ok` of
   null: the steps up to there were done, the site has what they sent, and
   Kage does not know which was the last (F304).
+- A question of the page's own in a window of the browser's is answered for
+  the flow: `confirm` with no, `prompt` with nothing, and an `alert` is
+  closed. No step answers it otherwise (F548).
 - `human` is for the steps a person does with the mouse and the keys
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,
@@ -947,6 +960,13 @@ A flow is a script of steps in one browser, by one persona:
   `` `Tab` left the page ``, in a `press` and inside the text of a `type`:
   nothing after it is typed. The page may have fewer fields than the text
   has tabs.
+- A `wait_for` of `network_idle` is done once no request of the page ran
+  for half a second, counted from the start of the step. A request the site
+  leaves unanswered (a long poll) or answers without an end (a stream) keeps
+  it waiting until the step's time is up, and the step fails: wait for a
+  `selector` there. In Chrome an answer with `Cache-Control: no-store` to a
+  `fetch` counts for five seconds at most: where such an answer is slow, wait
+  for a `selector` too.
 - A `wait_for` of `ms` is done only when all of it was waited: one longer
   than its step's `timeout_ms`, or than what is left of the flow's
   `timeout_ms`, fails the step at once (jobs-11).

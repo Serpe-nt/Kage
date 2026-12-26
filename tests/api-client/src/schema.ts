@@ -117,8 +117,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disable an API key. It stops authenticating at once; its row and its
-         *     audit trail stay. Disabling a disabled key changes nothing.
+         * Disable an API key. It stops authenticating at once, and its jobs are
+         *     stopped: a running one within `jobs.lease`, as by a cancel, any other at
+         *     once, and it asks for no page. The key's row and its audit trail
+         *     stay. Disabling a disabled key changes nothing.
          */
         delete: operations["revoke_key"];
         options?: never;
@@ -1930,7 +1932,8 @@ export interface components {
             cached_at: string | null;
             /**
              * @description The screenshot or PDF that is not what was asked for, and why. The
-             *     page itself is whole. A PDF of a firefox persona always has a note.
+             *     page itself is whole. A PDF of a firefox persona has one where the
+             *     paper, the orientation or the backgrounds are not those asked for.
              *     Empty when there is nothing to say, and for a result stored before
              *     Kage kept these notes.
              */
@@ -2011,6 +2014,8 @@ export interface components {
              *     `server_errors` (the site paused itself with its own 5xx and
              *     timeouts, at any level: the pause ends after the fetch would have
              *     waited; `retry_at` is its end),
+             *     `store` (the database could not be written as the site was to be
+             *     asked, and nothing was asked of it: ask again at `retry_at`),
              *     `egress_unsafe`,
              *     `bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the
              *     persona's proxy refused the tunnel to the target: nothing was
@@ -2389,7 +2394,8 @@ export interface components {
             deadline: string | null;
             /**
              * @description What ended the job as a whole, when something did: for example
-             *     `key_disabled`, `worker_lost` for a job that lost five workers in a
+             *     `key_disabled` (a job that was running when its key was disabled is
+             *     stopped as by a cancel), `worker_lost` for a job that lost five workers in a
              *     row with none of its items ended in between, or `expired: waiting`
              *     for a crawl whose deadline came with pages left to read.
              */
@@ -2646,7 +2652,9 @@ export interface components {
             /**
              * @description What stands in the way: `domain_paused`, `bandwidth_exhausted`,
              *     `egress_unsafe`, `budget_exhausted`, `no_persona` (its visitor
-             *     is on a break or asleep, or no persona is ready), `server_errors`
+             *     is on a break or asleep, or no persona is ready),
+             *     `plain_exit_unavailable` (level 0 under the pool: the site's plain
+             *     exit cannot carry traffic now), `server_errors`
              *     (the site paused itself with its own 5xx and timeouts in a row, at
              *     any level; nothing of Kage's is wrong),
              *     `request_under_way` (a page's request was being run by a worker
@@ -3575,7 +3583,18 @@ export interface components {
              *     what is left of the flow's `timeout_ms`, fails the step at once.
              */
             ms?: number | null;
-            /** @description Until no request ran for half a second. */
+            /**
+             * @description Until no request of the page ran for half a second, counted from the
+             *     start of the step: it never takes less. A request runs until it
+             *     failed or its answer came to its end. One the site leaves unanswered
+             *     (a long poll), or answers without an end (a stream), runs all the
+             *     time, and the step fails when its time is up: wait for a `selector`
+             *     there. Not counted are WebSockets, event streams, video and sound,
+             *     and beacons. In Chrome an answer with `Cache-Control: no-store` to a
+             *     `fetch` counts for at most five seconds after it began, as Chrome does
+             *     not say whether the page reads it: where such an answer takes longer,
+             *     wait for a `selector` too.
+             */
             network_idle?: boolean | null;
             /** @description Until this CSS selector matches. */
             selector?: string | null;
@@ -3592,7 +3611,10 @@ export interface components {
             url?: string | null;
         };
         /**
-         * @description The lifecycle point a browser waits for.
+         * @description The lifecycle point a browser waits for. `network_idle` is the load
+         *     event and then no request of the page for half a second, counted as for
+         *     the flow step `wait_for`: where the site leaves a request unanswered, the
+         *     render ends with `timeout`, and a `selector` is the better wait.
          * @enum {string}
          */
         WaitUntilField: "commit" | "dom_content_loaded" | "load" | "network_idle";

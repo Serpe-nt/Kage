@@ -13,10 +13,10 @@ before='' changed=() project="parity-${engine}-*"
 case "${group}" in
     fields)
         pattern='\(F528\)|\(F529, F532, F544\)'
-        before=4fa7eaeebfcda64fa0e80892bf928038e9efda97
+        before=5c10a40d00448c508cb0b521124078f398af570a
         changed=(engine-core/src/flow/field.ts engine-core/src/behavior/look.ts engine-firefox/src/context.ts)
         ;;
-    near) pattern='\(([^()]*, )?F(184|270|280|281|282|338|357|372|382|390|413|443|474|506|531|533|553)(, [^()]*)?\)|Tab|[Pp]ress|file window|file to choose|runs the other steps of a flow' ;;
+    near) pattern='\(([^()]*, )?F(184|270|280|281|282|290|338|357|372|382|390|413|443|474|477|506|531|533|553)(, [^()]*)?\)|Tab|[Pp]ress|file window|file to choose|a window (of its own|a page)|a tab the page opened|runs the other steps of a flow' ;;
     prints) pattern='' project=print ;;
     tabs-*) pattern="goes back in front of a tab, ${group#tabs-}" ;;
 esac

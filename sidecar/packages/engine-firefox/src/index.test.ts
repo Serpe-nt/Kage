@@ -897,9 +897,10 @@ describe('launchPlan', () => {
     for (const os of SYSTEMS) {
       const document = generate(os);
       const plan = launchPlan(document, request(document), host, '/p/page.pdf');
-      expect([os, plan.commandKey, plan.preferences['ui.key.accelKey']]).toEqual(
-        os === 'macos' ? [os, true, 224] : [os, false, undefined],
-      );
+      expect([os, plan.preferences['ui.key.accelKey']]).toEqual([
+        os,
+        os === 'macos' ? 224 : undefined,
+      ]);
     }
   });
 

@@ -843,7 +843,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     // lent keys here). The device outlives the request that opens it (the
     // review of #116).
     this.input ??= outsideRequest(() =>
-      X11Input.open(this.parts.display, { deadKeys: true, log: this.parts.log }),
+      X11Input.open(this.parts.display, {
+        deadKeys: true,
+        commandKey: this.shortcutKey === 'Meta',
+        log: this.parts.log,
+      }),
     );
     return this.input;
   }

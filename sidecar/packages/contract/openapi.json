@@ -4533,7 +4533,7 @@
             "items": {
               "$ref": "#/components/schemas/CaptureNote"
             },
-            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333)."
+            "description": "The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox has a note where the paper, the orientation or the backgrounds are not those asked for. A picture in another format than asked for has none: its `content_type` says so (F333)."
           },
           "error": {
             "anyOf": [
@@ -6404,7 +6404,7 @@
             ]
           },
           "network_idle": {
-            "description": "Wait until no request ran for 500 ms.",
+            "description": "Wait until no request of the page ran for 500 ms, counted from the start of the step: it never takes less. A request runs until it failed or its answer came to its end. One the site leaves unanswered, or answers without an end (a stream), runs all the time, and the step fails when its time is up: wait for a `selector` there. Not counted are WebSockets, event streams, video and sound, and beacons. In Chrome an answer with `Cache-Control: no-store` to a `fetch` counts for at most 5 seconds after it began, as Chrome does not say whether the page reads it: where such an answer takes longer, wait for a `selector` too.",
             "type": [
               "boolean",
               "null"
@@ -6448,7 +6448,7 @@
           "load",
           "network_idle"
         ],
-        "description": "When a navigation counts as arrived. `commit`: the response started. `domcontentloaded`: the document is parsed. `load`: the load event fired. `network_idle`: load, then no request for 500 ms."
+        "description": "When a navigation counts as arrived. `commit`: the response started. `domcontentloaded`: the document is parsed. `load`: the load event fired. `network_idle`: load, then no request for 500 ms, counted as for the flow step `wait_for`; the visit times out where a request is never answered."
       },
       "XhrCapture": {
         "type": "object",

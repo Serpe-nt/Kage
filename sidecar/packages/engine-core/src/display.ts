@@ -7,7 +7,6 @@ import type { ClaimedOs } from '@kage/contract';
 import { EngineError } from './engine.js';
 import { X11Connection } from './x11/connection.js';
 import { announceDesktop, type WorkArea } from './x11/desktop.js';
-import { KEYSYM_META } from './x11/keysyms.js';
 
 const run = promisify(execFile);
 
@@ -224,23 +223,6 @@ function stopProcess(child: ChildProcess): Promise<void> {
   });
 }
 
-/** The left Windows key of an X server's keyboard (`<LWIN>`), which a Mac's left Command key is in place of. */
-export const COMMAND_KEYCODE = 133;
-
-/**
- * Makes the left Windows key of a display the Command key. Its modifier stays:
- * applications take it for `Meta` either way.
- */
-async function giveCommandKey(display: string): Promise<void> {
-  const connection = await X11Connection.connect(display);
-  try {
-    connection.changeKeyboardMapping(COMMAND_KEYCODE, [KEYSYM_META]);
-    await connection.sync();
-  } finally {
-    connection.close();
-  }
-}
-
 /** What a display is given besides its size. */
 export interface DisplayOptions {
   /**
@@ -251,11 +233,6 @@ export interface DisplayOptions {
    * on that keyboard. Absent: the server's default, `us`.
    */
   readonly layout?: string;
-  /**
-   * Whether the keyboard is a Mac's (F529): the key beside the space bar
-   * that others have for Windows is Command, `Meta`.
-   */
-  readonly commandKey?: boolean;
   /**
    * The part of the screen a panel or a taskbar leaves free. Published as
    * the desktop's work area, so that the browser's `screen.avail*` values
@@ -550,9 +527,6 @@ export async function startXvfb(
       await run('setxkbmap', ['-display', name, ...setxkbmapArguments(options.layout)], {
         timeout: 10_000,
       });
-    }
-    if (options.commandKey === true) {
-      await giveCommandKey(name);
     }
     desktop = await announceDesktop(name, options.workArea ?? null);
   } catch (error) {

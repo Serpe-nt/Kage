@@ -134,7 +134,16 @@ export const WaitForActionSchema = step(
       .boolean()
       .nullable()
       .optional()
-      .describe('Wait until no request ran for 500 ms.'),
+      .describe(
+        'Wait until no request of the page ran for 500 ms, counted from the start of the ' +
+          'step: it never takes less. A request runs until it failed or its answer came to its ' +
+          'end. One the site leaves unanswered, or answers without an end (a stream), runs all ' +
+          'the time, and the step fails when its time is up: wait for a `selector` there. Not ' +
+          'counted are WebSockets, event streams, video and sound, and beacons. In Chrome an ' +
+          'answer with `Cache-Control: no-store` to a `fetch` counts for at most 5 seconds ' +
+          'after it began, as Chrome does not say whether the page reads it: where such an ' +
+          'answer takes longer, wait for a `selector` too.',
+      ),
     ms: z.number().int().min(0).max(120_000).nullable().optional().describe('Wait this long.'),
   },
 );

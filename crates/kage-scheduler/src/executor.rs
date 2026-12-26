@@ -2205,6 +2205,11 @@ where
 /// nothing (QA round three, lock-01).
 pub const CONTEXT_CONFLICT: &str = "context_conflict";
 
+/// The reason of an attempt that found every place of its sidecar taken. Kage
+/// opens no more browsers than there are places, so others opened them: the
+/// server that ran before this one.
+pub const CONTEXT_LIMIT: &str = "context_limit";
+
 /// The reason of an attempt whose persona's proxy or cookie jar could not be
 /// read because the database could not be reached (a cut, a fenced store):
 /// nothing was asked of the site, and the pipeline counts it against
@@ -2234,7 +2239,7 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Retired(_) | PersonaError::NotFound(_) => ("persona_gone", true),
         PersonaError::Browser(browser) if browser.is_context_conflict() => (CONTEXT_CONFLICT, true),
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
-        PersonaError::Browser(browser) if browser.is_at_capacity() => ("context_limit", true),
+        PersonaError::Browser(browser) if browser.is_at_capacity() => (CONTEXT_LIMIT, true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
         // The other engine's sidecar may be of this release.
         PersonaError::Browser(BrowserError::OtherContract { .. }) => (OTHER_CONTRACT, true),

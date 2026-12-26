@@ -129,7 +129,7 @@ export interface FlowHost {
   keysPlace(selector: string): Promise<KeysPlace>;
   /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
   allSelected(): Promise<boolean>;
-  /** The key that selects all with an `a`: a Mac's is Command. */
+  /** The key the browser's shortcuts are held with, as for all with an `a`: a Mac's is Command. */
   readonly shortcutKey: ShortcutKey;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
   dateTaken(text: string): Promise<boolean>;
@@ -476,6 +476,14 @@ async function typeByHand(
 }
 
 /**
+ * A key or a combination for the persona's system. The driver takes
+ * `ControlOrMeta` for the key of the system it runs on.
+ */
+function forSystem(key: string, shortcutKey: ShortcutKey): string {
+  return shortcutKey === 'Meta' ? key.replace(/(^|\+)ControlOrMeta(?=\+|$)/g, '$1Meta') : key;
+}
+
+/**
  * Selects what is in the field that has the keys, for the next key to take
  * its place.
  *
@@ -675,9 +683,10 @@ async function perform(
         return leaving(host, NAVIGATION_WATCH_MS, () => human.press(action.key));
       }
       await mayAct();
+      const key = forSystem(action.key, host.shortcutKey);
       const press = async () => {
-        await host.driver.press(action.key);
-        if (movesFocus(action.key) && (await host.tabLeft?.()) === true) {
+        await host.driver.press(key);
+        if (movesFocus(key) && (await host.tabLeft?.()) === true) {
           // The driver's keys go to the page alone, which has not the focus: the hand's bring it back.
           await (await host.human()).backByTab(action.key.includes('Shift'));
           throw new FlowStepError(TAB_LEFT);
@@ -717,7 +726,7 @@ async function perform(
         // keys that led nowhere are a step that failed, not one that
         // stayed where it was.
         const human = await host.human();
-        await host.back(timeout, () => human.chord(['Alt'], 'ArrowLeft'));
+        await host.back(timeout, () => human.goBack(host.shortcutKey));
       } else {
         await host.back(timeout);
       }

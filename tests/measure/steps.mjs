@@ -6,7 +6,7 @@ const [, , out, name, expected, group, engine] = process.argv;
 // for itself. The others hold what went well before as well: read, not judged.
 const { count, fail } = {
   fields: {
-    count: engine === 'firefox' ? 14 : 13,
+    count: engine === 'firefox' ? 15 : 12,
     fail: [
       'asks what has the keys',
       ...(engine === 'firefox'

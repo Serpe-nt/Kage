@@ -140,6 +140,25 @@ version's date is the day, in UTC, its tag was made.
   password with a space right before a `#` goes into the YAML form, in quotes;
   any other `#` in a password is read as before. This holds for a list at a URL
   too, which has the line form only.
+- **Disabling an API key stops its jobs (F519).** `kage key revoke` and
+  `DELETE /v1/admin/keys/{id}` only kept the key from authenticating: a job of it
+  that was running read on to its end, for hours, and a paused or queued one
+  stayed open until its turn came. A running job is stopped now as by a cancel,
+  within a third of `jobs.lease`: a page under way is finished, a flow stops at
+  its step, and the job ends `cancelled`. One that is paused or queued ends
+  `failed` at once. Either says `error: key_disabled`. **What you may have to
+  change:** let a key's jobs end before you disable it, or give them to another
+  key, if you want their pages.
+- **Header names are taken as written, and a batch's defaults hold no
+  credential (F513).** A header name with a space, a tab or a line break
+  around it is refused with `header_invalid`, and `Cookie` or
+  `Authorization` in a job's `defaults.headers` with `header_denied`. Both
+  could leave a credential in the database.
+- **`http.connect_timeout` must be longer than `forwarder.connect_timeout`
+  (F517).** Its default is 25 s now, it was 15 s. A configuration that has
+  it otherwise is refused at start and by `kage config check`. One copied
+  from the example file of an earlier release has `connect_timeout: 15s`
+  under `http`: remove the line or set it to `25s`.
 
 ### Added
 
@@ -1172,6 +1191,127 @@ version's date is the day, in UTC, its tag was made.
   A `click`, `hover`, `type`, `select` or `press` now waits for the page's
   first paint, or for 0.65 s after the page loaded where it paints nothing, at
   most 2 s. A page that shows anything takes no longer.
+- **A persona opens its Chrome again after its sidecar's container was
+  replaced (F515).** When the container was stopped, killed or replaced with
+  a browser open, Chrome left a lock in the profile that named the old
+  container. In the new one it never started on that profile again, and
+  every visit of that persona ended with `provider_error`, `sidecar_error`.
+  Such a lock is cleared now before Chrome starts, and never that of a
+  browser that still runs.
+- **A sidecar that is told to stop closes its browsers properly (F515).**
+  They were killed, and what they had not written to their profiles yet was
+  lost. A visit under way is now ended and answered; before, the stop waited
+  for it until Docker killed the sidecar. The sidecars have
+  `stop_grace_period: 45s` in `deploy/compose.yaml`: take it over if you run
+  a compose file of your own.
+- **A page whose connection ends half way is no page (F516).** At levels 2
+  and 3 Firefox gave what had come as `ok`, and Chrome waited out the
+  request's time and said `timeout`. Where the connection ended inside the
+  answer's head, both gave an empty page as `ok`, Chrome over plain `http`
+  only. All of these now end soon with `navigation_failed`, and no part of
+  the page is returned. An empty page over HTTP/1 that gives no length and
+  whose head is written in an unusual way ends as a failed load too.
+- **A proxy that never answers is no longer the site's timeout (F517).** At
+  levels 0 and 1 the client gave up on an `https` page before the forwarder
+  could say that the proxy was silent. The attempt ended `timeout`, counted
+  against the site, and the proxy was probed only when it was due. It ends
+  `proxy_failed` now, and the proxy is probed at the next turn. Under
+  `egress.mode: direct`, a site that takes no connection may end
+  `connection_failed` after 20 s where it was `timeout` after 15 s.
+- **A session's fetch stays the session's when a job carries it on (F514).** A
+  fetch with a `session_id` that outlasted `scheduler.sync_wall_time` lost its
+  session once its job had been put off or the server had restarted: any persona
+  made it, without the session's cookies, also after the session had ended. The
+  job is in the session now (`session_id`), and fails with `session_not_found`
+  once that has ended.
+- **A server that takes over another one's jobs waits for its browsers (F523).**
+  Where a server was killed or stood still, its browsers stayed open for a while,
+  and the next server's pages failed with `context_conflict`: 11 of 12 in one try.
+  A job's page waits until they are closed now, and that costs it no attempt.
+- **A page is not failed for a database that is held up for a moment (F522).**
+  Where the database could not write down that a persona was about to ask for a
+  page, for a lock of 45 seconds for example, the page failed for good, though its
+  site had not been asked. A job's page waits a minute and is tried again. A fetch
+  ends with `provider_error`, the new `reason` `store` and `retry_at`.
+- **A page with an odd status or a zero character is stored (F521).** A
+  status from 600 to 999 (some sites answer `999`) is returned as it came,
+  and a zero character in what a page holds is stored as U+FFFD. Both were a
+  `500`, and the request never ended.
+- **One long link stops no crawl (F520).** A link of some 3000 characters or
+  more made the database refuse everything the crawl had found. Links are
+  read up to the 8 KiB an address may have.
+- **A cancel ends a crawl that cannot be saved (F520).** Where the database
+  refused what a crawl had found, the crawl was tried again every half a minute,
+  and neither a cancel nor its deadline ended it. It ends with the pages that are
+  stored now. And a cancel no longer waits for the end of that half a minute, in a
+  job of any kind.
+- **A flow is one page of its key's day, always (F518).** The pages its steps
+  captured counted towards `daily_page_budget` as well, but only after a restart or
+  two minutes without a page of the key.
+- **A job cancelled while its browser starts no longer leaves a browser Kage
+  does not know (F524).** Each one took a place of its engine. After three,
+  every other persona of that engine was refused `context_limit` for up to
+  six minutes.
+- **Two browsers that start at the same time no longer take each other's
+  place (F525).** With every place of an engine kept by an idle persona, the
+  second of two starts was refused `context_limit`, which cost the request a
+  retry, or failed it where it had none.
+- **A level-0 fetch with your own `Cookie` or `Authorization` says why it ended
+  (F536).** One that a job carried on and that then had to wait, for a paused site
+  for example, waited in vain and ended `interrupted`, since Kage stores no
+  credential. It ends at once now, with the real `reason` and, where Kage knows it,
+  `retry_at`. `GET /v1/results/{id}` shows `retry_at` for every result that has one
+  now; before, only the fetch's own answer did.
+- **A job waits for the persona that is back first (F537).** With one persona kept
+  from a site for hours and another one's proxy about to come back, a job was put
+  off for the hours.
+- **A job waits for a visitor on the last page of its burst (F538),** as for one
+  between two pages. It took another persona to the site instead. It concerns sites
+  with a `domain_concurrency` of 2 or more.
+- **A persona whose proxy failed once goes before one that is asleep (F539).** A
+  single failed connection was enough for a page to wake another persona in its
+  night.
+- **A job's item says what it waited for after a restart, too (F549).** Where a
+  server stopped while the page was about to be asked for again, and the job's
+  deadline came before a server took it up, the item said `expired: waiting`. The
+  API's document names `plain_exit_unavailable` among the reasons of a paused job.
+- **A redirect to an address in Latin-1 is followed to the right page
+  (F535).** Where a site's `Location` was no UTF-8, levels 0 and 1 asked for
+  an address with replacement characters (`%EF%BF%BD`), which the site does
+  not have. They now ask for the bytes the site sent (`%FC`), as the
+  browsers do; so does an asset's redirect.
+- **A cookie ended with an unusual date is gone at level 1 too (F550).**
+  Firefox reads an `Expires` without a time, without seconds or of numbers
+  alone (`01/01/1970 00:00:00`); a Firefox persona's level 1 kept such a
+  cookie. It now reads the date as Firefox does. A year before 1601 ends a
+  cookie at every level.
+- **A failed attempt says how long it took (F552).** `attempts[].total_ms`
+  was 0 for an attempt that ended without an answer. It is now the time
+  until it failed.
+- **A mistake in a declared proxy list is named (F540).** In the YAML form,
+  `static_list_invalid` and the refusal at start described the whole form,
+  whatever was wrong. They now say, for example, `entry 2: port: found a
+  text, expected a whole number from 0 to 65535`, or the line where the text
+  is no YAML. The sources of a list at a URL do the same. A list file that
+  is gone, or that Kage may not read, was said not to parse. The alert now
+  says that it cannot be read, and why.
+- **`kage proxy retire` counts the sites a persona is the scout of (F534).**
+  Level 0 of such a site leaves through the scout's proxy where the site has
+  no plain exit of its own, and the command showed 0 sites for it. It has a
+  second count now, "SCOUT OF (SITES)", in the JSON `scout_of`.
+- **A secret written into a `*_FILE` variable is no longer repeated
+  (F511).** `KAGE__WEBSHARE__API_KEY_FILE` and its like take a file's path.
+  Where the secret itself stood there, the refusal, and so the log, showed
+  it as the path that cannot be read. It now names the variable and the
+  reason only.
+- **The documents say more.** What `extract` leaves out by its role:
+  messages with `role="alert"`, menus and search fields (F547). That a plain
+  `http://` request whose proxy ends the connection without an answer is
+  `connection_failed`, since it cannot be told from a site that did the
+  same. That of two hosts of one domain each hands its cookies to the
+  browser by itself (F551). That a page's `confirm` is answered no and its
+  `prompt` with nothing (F548). And that only a PDF that differs from what
+  was asked for has a note (F554).
 
 ## [2.2.1] - 2026-12-25
 

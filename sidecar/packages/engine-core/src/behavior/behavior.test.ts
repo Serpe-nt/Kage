@@ -2809,6 +2809,20 @@ describe('a persona at its mouse and keyboard', () => {
     await human.chord(['Alt'], 'ArrowLeft');
     expect(log.slice(-4)).toEqual(['key Alt', 'key ArrowLeft', 'keyup ArrowLeft', 'keyup Alt']);
     expect(human.counts.keys).toBe(7 + 2 + 2);
+    // Of a Mac's Command the hand lets go first (F529).
+    await human.chord(['Meta'], 'a');
+    expect(log.slice(-4)).toEqual(['key Meta', 'key a', 'keyup Meta', 'keyup a']);
+  });
+
+  it('goes back with the keys of the persona\u2019s system, where its layout has them (F576)', async () => {
+    const pressed = async (layout: typeof usLayout, shortcutKey: 'Control' | 'Meta') => {
+      const { human, log } = rig({ layout });
+      await human.goBack(shortcutKey);
+      return log.filter((entry) => entry.startsWith('key '));
+    };
+    expect(await pressed(usLayout, 'Meta')).toEqual(['key Meta', 'key [']);
+    expect(await pressed(germanLayout, 'Meta')).toEqual(['key Alt', 'key ArrowLeft']);
+    expect(await pressed(usLayout, 'Control')).toEqual(['key Alt', 'key ArrowLeft']);
   });
 
   it('gives the lent keys back when typing fails, even when the lending itself failed', async () => {

@@ -3,7 +3,7 @@ name: measure
 # Never merged. Fields and lists without the changes and with them (F528, F529),
 # a page that goes back in front of a tab it opened, thirty times in Firefox
 # (F533), the tests about tabs, windows and keys beside them, the prints of
-# Firefox (F564), and the units, types and lint. Against the fixture site only.
+# Firefox (F564, F572), a Mac persona's way back (F576), and the units, types and lint. Against the fixture site only.
 
 on:
   push:

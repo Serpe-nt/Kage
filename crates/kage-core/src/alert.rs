@@ -90,8 +90,8 @@ pub enum AlertKind {
     ProviderAccount,
     /// The provider API could not be reached or refused the request.
     ProviderSyncFailed,
-    /// The declared proxy list's file changed and does not parse: the last
-    /// good list stays in force.
+    /// The declared proxy list's file changed and does not parse, or cannot
+    /// be read: the last good list stays in force.
     StaticListInvalid,
     /// The host's own public address could not be learned, so the leak
     /// check cannot run.

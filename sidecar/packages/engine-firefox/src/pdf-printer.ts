@@ -18,8 +18,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * The keyboard shortcut a person prints a page with, `Control` and `p`, or
  * `Meta`, a Mac's Command (F564), on `device`: the gated device, so that it
  * acts only for a step or request whose input grant is still active (QA round
- * four input-01, the review of #96). That key is let up whatever happened to
- * the `p`.
+ * four input-01, the review of #96). No key is left down, whatever happened.
  *
  * @param held the key held for it.
  * @param sent called right before the `p` goes out, and only where the gate lets it: from then on the browser may print. `false` keeps the `p` back.
@@ -31,17 +30,24 @@ export async function pressPrint(
   held: ShortcutKey = 'Control',
 ): Promise<void> {
   await device.keyDown(held);
+  const down: string[] = [held];
   try {
     await wait(60);
     // Without a grant the gate says so itself.
     if (currentGrant()?.active !== true || sent()) {
       await device.keyDown('p');
+      down.push('p');
       await wait(70);
-      await device.keyUp('p');
+      // Of a Mac's Command the hand lets go before the letter, of Control after it.
+      const first = held === 'Meta' ? held : 'p';
+      await device.keyUp(first);
+      down.splice(down.indexOf(first), 1);
     }
     await wait(40);
   } finally {
-    await device.keyUp(held);
+    for (const key of down.reverse()) {
+      await device.keyUp(key);
+    }
   }
   await device.flush();
 }

@@ -3759,6 +3759,56 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('takes no page whose connection ends half way for one (F516)', async () => {
+      await withContext('half-pages', async (context) => {
+        const body = { ...DOM, raw: true };
+        for (const by of ['length', 'chunks']) {
+          const half = await go(context, named(`/half?by=${by}`), { capture: body });
+          expect(half.error, by).toMatchObject({ code: 'navigation_failed' });
+          // It did answer, and nothing of what came is a page.
+          expect(half, by).toMatchObject({
+            status: 200,
+            final_url: named(`/half?by=${by}`),
+            title: null,
+            dom_html: null,
+            raw_body: null,
+          });
+          // Soon after the connection ended, not once the time is over.
+          expect(half.timing.total_ms, by).toBeLessThan(10_000);
+
+          const whole = await go(context, named(`/half?by=${by}&whole`), { capture: body });
+          expect(whole.error, by).toBeNull();
+          expect(whole.dom_html, by).toContain('<p id="rest">rest</p>');
+
+          // A click that leads there, and a `goto`, end the flow there.
+          const clicked = await flow(context, {
+            timeout_ms: 60_000,
+            capture: body,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(`/half?by=${by}`)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              { action: 'wait_for', selector: '#rest', timeout_ms: 8000 },
+            ],
+          });
+          const typed = await flow(context, {
+            timeout_ms: 60_000,
+            capture: body,
+            actions: [{ action: 'goto', url: named(`/half?by=${by}`) }],
+          });
+          for (const { steps, final } of [clicked, typed]) {
+            expect(steps.at(-1)?.error, by).toContain('navigation_failed');
+            expect(final.ok, by).toBe(false);
+            expect(final.result, by).toMatchObject({
+              final_url: named(`/half?by=${by}`),
+              dom_html: null,
+              raw_body: null,
+              error: { code: 'navigation_failed' },
+            });
+          }
+        }
+      });
+    });
+
     it('reports failures as what they are and keeps what it has', async () => {
       await withContext('failures', async (context) => {
         const slow = await go(context, named('/slow?ms=4000'), { timeout_ms: 1000 });
@@ -6077,15 +6127,79 @@ export function defineParitySuite(subject: ParitySubject): void {
               [kept ? 'the page does not let the text that is in #f already be selected' : null],
               kept ? 'old text|' : 'n@\u00fc|',
             ]);
-            // Each key, its `code` and `keyCode`, and whether Control or Alt was held.
+            // Each key, its `code`, and whether Control or Alt was held; Command comes up first.
             expect([name, heard('held')]).toEqual([
               name,
-              'Meta MetaLeft 224 false false;a KeyA 65 false false;',
+              'Meta MetaLeft false false;a KeyA false false;up Meta;up a;',
             ]);
             expect(heard('downs')?.split(' ')).not.toContain('Control');
           }
         },
         240_000,
+      );
+
+      it.runIf(subject.name === 'firefox')(
+        'has the driver hold Command for `ControlOrMeta` where the persona has a Mac',
+        async () => {
+          const generated = await engine.generatePersona({
+            seed: SEEDS.other,
+            claimed_os: 'macos',
+            languages: LANGUAGES,
+            generator: GENERATOR[subject.name],
+            screen: SCREEN,
+          });
+          const did = await fill(
+            'filled',
+            [
+              { action: 'click', selector: '#f' },
+              { action: 'press', key: 'ControlOrMeta+a', human: false },
+            ],
+            undefined,
+            generated.fingerprint as FingerprintDocument,
+          );
+          const heard = (id: string) =>
+            new RegExp(`<pre id="${id}">([^<]*)<`).exec(did.html)?.[1]?.trim();
+          measured('the driver\u2019s key of the system', { held: heard('held') });
+          expect(did.errors).toEqual([null, null]);
+          expect(heard('downs')).toBe('Meta a');
+          expect(heard('held')).toMatch(/;a KeyA false false;/);
+        },
+        120_000,
+      );
+
+      it.runIf(subject.name === 'firefox')(
+        'goes back with Command and the bracket where the persona has a Mac and the layout has it (F576)',
+        async () => {
+          const generated = await engine.generatePersona({
+            seed: SEEDS.other,
+            claimed_os: 'macos',
+            languages: ['en-US', 'en'],
+            generator: GENERATOR[subject.name],
+            screen: SCREEN,
+          });
+          await withContext(
+            'back-by-command',
+            async (context) => {
+              const first = named('/input/fields?name=filled');
+              const run = await flow(context, {
+                timeout_ms: 60_000,
+                actions: [
+                  { action: 'goto', url: first },
+                  { action: 'goto', url: named('/input/fields?name=mail') },
+                  { action: 'click', selector: '#f' },
+                  { action: 'back', timeout_ms: 20_000 },
+                ],
+              });
+              expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null]);
+              expect(run.final.result.final_url).toBe(first);
+            },
+            {
+              document: generated.fingerprint as FingerprintDocument,
+              change: { locale: 'en-US' },
+            },
+          );
+        },
+        120_000,
       );
 
       it('asks what has the keys as the button goes down, not before the page gave them away', async () => {
@@ -6212,45 +6326,6 @@ export function defineParitySuite(subject: ParitySubject): void {
         ] as const;
         expect(await choose(asked)).toEqual(Object.fromEntries(asked));
       }, 240_000);
-
-      it('notes what lies over the options of an open list', async () => {
-        for (const name of ['multiple', 'sized']) {
-          await withContext(`over-${name}`, async (context) => {
-            const { page: tab } = context as unknown as {
-              page: { evaluate(script: string): Promise<unknown> };
-            };
-            const over = () =>
-              tab.evaluate(`(() => {
-                const list = document.querySelector('#s').getBoundingClientRect();
-                const at = Array.from(document.querySelector('#s').options)
-                  .map((option) => option.getBoundingClientRect())
-                  .find((rect) => rect.top >= list.top && rect.bottom <= list.bottom);
-                const hits = [];
-                for (let x = at.left + 1; x < list.right; x += 2) {
-                  hits.push(Math.round(x) + ' ' + document.elementFromPoint(x, at.top + 8)?.localName);
-                }
-                return hits;
-              })()`);
-            for (const steps of [
-              [],
-              [{ action: 'hover', selector: '#s' }],
-              [{ action: 'select', selector: '#s', value: 'c' }],
-            ] as FlowRequest['actions'][]) {
-              const run = await flow(context, {
-                behavior: { seed: SEEDS.first, typos: false },
-                timeout_ms: 60_000,
-                actions: [{ action: 'goto', url: named(`/input/selects?name=${name}`) }, ...steps],
-              });
-              measured('what lies over an option', {
-                name,
-                after: steps[0]?.action ?? 'nothing',
-                error: run.steps[1]?.error ?? null,
-                over: await over(),
-              });
-            }
-          });
-        }
-      }, 120_000);
 
       it('clicks the option in a list that is open on the page', async () => {
         // Firefox draws the scroll bar over the options: a press on it moves the list.
@@ -9407,6 +9482,91 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(timed.final.ok).toBe(false);
     });
 
+    it('waits for the requests that run now, whatever was quiet before them (F542)', async () => {
+      await withContext('network-late', async (context) => {
+        for (const how of ['late=2500', 'slow=6500']) {
+          const run = await flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named(`/network?${how}`) },
+              { action: 'wait_for', selector: 'body[data-asked]' },
+              { action: 'wait_for', network_idle: true },
+              { action: 'assert', selector: 'body[data-answered]' },
+            ],
+          });
+          expect(
+            run.steps.map((step) => [step.action, step.ok]),
+            how,
+          ).toEqual([
+            ['goto', true],
+            ['wait_for', true],
+            ['wait_for', true],
+            ['assert', true],
+          ]);
+        }
+      });
+    });
+
+    it('counts no request whose end nobody tells, and fails a wait for one that is not answered (F543)', async () => {
+      await withContext('network-idle', async (context) => {
+        const idle = (timeout_ms: number) =>
+          ({ action: 'wait_for', network_idle: true, timeout_ms }) as const;
+        for (const how of ['unread', 'events']) {
+          const visit = await go(context, named(`/network?${how}`), {
+            wait: { until: 'network_idle' },
+            timeout_ms: 15_000,
+          });
+          expect(visit.error, how).toBeNull();
+          const run = await flow(context, {
+            actions: [{ action: 'goto', url: named(`/network?${how}`) }, idle(12_000)],
+          });
+          expect(run.steps[1], how).toMatchObject({ ok: true });
+        }
+        // What a frame that is gone had asked for, and a page the tab left.
+        const gone = await flow(context, {
+          actions: [
+            {
+              action: 'goto',
+              url: named(`/network?frame=${encodeURIComponent(secure('/network?hang'))}`),
+            },
+            { action: 'wait_for', selector: 'body[data-alone]' },
+            idle(8000),
+            { action: 'goto', url: named('/network?hang') },
+            { action: 'back' },
+            idle(8000),
+            { action: 'goto', url: named('/network?hang') },
+            { action: 'goto', url: named('/landing') },
+            idle(8000),
+          ],
+        });
+        expect(gone.steps.map((step) => [step.action, step.ok])).toEqual([
+          ['goto', true],
+          ['wait_for', true],
+          ['wait_for', true],
+          ['goto', true],
+          ['back', true],
+          ['wait_for', true],
+          ['goto', true],
+          ['goto', true],
+          ['wait_for', true],
+        ]);
+        for (const how of ['hang', 'stream']) {
+          const hangs = await flow(context, {
+            actions: [{ action: 'goto', url: named(`/network?${how}`) }, idle(3000)],
+          });
+          expect(hangs.steps[1], how).toMatchObject({
+            ok: false,
+            error: 'the network was not idle within 3000 ms',
+          });
+        }
+        const late = await go(context, named('/network?hang'), {
+          wait: { until: 'network_idle' },
+          timeout_ms: 5000,
+        });
+        expect(late).toMatchObject({ status: 200, title: 'Network', error: { code: 'timeout' } });
+      });
+    });
+
     it('paces a flow when asked: stays on a page before it acts, and never as long between two clicks', async () => {
       const floor = 2200;
       const run = await withContext('flow-paced', (context) =>
@@ -10106,10 +10266,11 @@ export function defineParitySuite(subject: ParitySubject): void {
             // The tab is there until the persona goes back, and gone by the end.
             expect(fronts[0]?.tabs, which).toBe(2);
             expect(await tabsOf(context)).toEqual([page]);
+            // A tab that shows its page is looked at as long as an empty one (F533).
+            expect(away).toBeGreaterThanOrEqual(shortest - 100);
+            expect(away).toBeLessThan(longest + 200);
             if (to === '/held') {
               expect(fronts).toHaveLength(1);
-              expect(away).toBeGreaterThanOrEqual(shortest - 100);
-              expect(away).toBeLessThan(longest + 200);
               // As a flow's page hears of such a tab (F280, F282), but for the
               // button, which had the focus and went with its dialog.
               const shown = 'visibilitychange';
@@ -10118,8 +10279,6 @@ export function defineParitySuite(subject: ParitySubject): void {
                   ? ['focus', 'blur', 'blur', shown, shown, 'focus', 'focus']
                   : ['focus', 'blur'],
               );
-            } else {
-              expect(away).toBeLessThan(shortest);
             }
             // The wheel turns the page, and only once the persona is back at it.
             expect(turned).toHaveLength(1);
