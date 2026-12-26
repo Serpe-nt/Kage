@@ -221,6 +221,12 @@ export function lookExpression(selector: string, at: Point | null): string {
   for (const [nth, clip] of clips.entries()) {
     const way = hides(clip, place);
     if (way === '') continue;
+    // No wheel brings its middle into this box, and a person sees a good part of it there: that is it (F671).
+    const strip = cut(place, clip);
+    if (!clip[way] && strip.right > strip.left && strip.bottom - strip.top >= Math.min(24, (place.bottom - place.top) / 2)) {
+      place = strip;
+      continue;
+    }
     hidden = true;
     const seen = cut(clips.slice(nth + 1).reduce(cut, clip), view);
     const inSight = seen.right - seen.left > 8 && seen.bottom - seen.top >= Math.min(48, (clip.bottom - clip.top) * 0.6) && seen.bottom > seen.top;
