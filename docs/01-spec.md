@@ -5707,7 +5707,8 @@ What is still under way when the wait is over is cut and written down as
 cut: an attempt with the outcome `provider_error` and the reason
 `interrupted`, which cools nobody, counts on no breaker and counts toward
 the request's retries. A job's request stays open and is taken up again
-after the restart, with that attempt in its record; a fetch whose caller
+after the restart, with that attempt in its record, and the persona that
+made it may make the next one (F631); a fetch whose caller
 still waited ends with it. `jobs.wind_down: 0s` waits for nothing. The
 container must be given the time: `stop_grace_period` of the `kage`
 service is 200 s (§22). A process that is killed writes nothing; its

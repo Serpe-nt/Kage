@@ -1493,11 +1493,11 @@ impl Pipeline {
         // spent no retry, and still do not (QA round three, lock-01).
         let progress = RequestProgress::new(order.level, retries).resumed_marked(
             earlier.iter().map(|attempt| {
-                (
-                    attempt.persona_id,
-                    attempt.outcome,
-                    unmade_before(attempt.reason.as_deref()),
-                )
+                let reason = attempt.reason.as_deref();
+                // One that a stop cut spends a retry, and its persona may make
+                // the next: neither it nor the site ended it (F631).
+                let tried = attempt.persona_id.filter(|_| reason != Some(INTERRUPTED));
+                (tried, attempt.outcome, unmade_before(reason))
             }),
         );
         // The networks of the personas that were blocked before the

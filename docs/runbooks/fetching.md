@@ -261,7 +261,7 @@ while one is open and no time when none is.
   reason `interrupted`; it cools no persona and counts on no breaker. The
   request is taken up again after the restart (a job's, a carried
   fetch's) and counts that attempt against its retries, so the site sees
-  that page twice. A flow that had only read is taken up from its first step,
+  that page twice, perhaps from the same persona. A flow that had only read is taken up from its first step,
   and its sites see the earlier pages again as well. One that had clicked,
   typed, pressed a key or selected is not run again: it ends with the reason
   `flow_acted`. A flow in a session has no retries: cut so, it ends with
