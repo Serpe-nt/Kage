@@ -2070,6 +2070,8 @@ export class PageSession {
   private unanswering: Unanswering | null = null;
   /** What took the open tab away, once it closed ({@link PageSession.whatWent}). */
   private gone: Promise<string> | null = null;
+  /** Ends each rest under way on the open tab ({@link PageSession.rest}). */
+  private readonly resting = new Set<() => void>();
   /**
    * The navigation that was answered and whose document the tab neither
    * shows nor has to its end (F261): Firefox names an answer before it has
@@ -3595,6 +3597,9 @@ export class PageSession {
             message: TAB_CLOSED,
           });
           this.gone = this.whatWent();
+          for (const end of [...this.resting]) {
+            end();
+          }
         }
       }),
     );
@@ -3737,6 +3742,28 @@ export class PageSession {
     for (const cut of [...this.reading.keys()]) {
       cut(new PageUnanswering(this.unanswering.message));
     }
+  }
+
+  /**
+   * Waits `ms` on the page, and no longer once its tab closed, by itself or
+   * with its browser: such a wait may take minutes, and a sidecar that is
+   * told to stop has seconds to answer it (F624).
+   *
+   * @returns whether the tab was there to the end.
+   */
+  private async rest(ms: number): Promise<boolean> {
+    if (this.gone === null) {
+      await new Promise<void>((resolve) => {
+        const end = () => {
+          clearTimeout(timer);
+          this.resting.delete(end);
+          resolve();
+        };
+        const timer = setTimeout(end, Math.max(0, ms));
+        this.resting.add(end);
+      });
+    }
+    return this.gone === null;
   }
 
   /**
@@ -7366,7 +7393,7 @@ export class PageSession {
           });
         }
         if ((request.wait.extra_ms ?? 0) > 0) {
-          await sleep(Math.min(request.wait.extra_ms ?? 0, remaining()));
+          await this.rest(Math.min(request.wait.extra_ms ?? 0, remaining()));
         }
       }
     } catch (thrown) {
@@ -7583,7 +7610,7 @@ export class PageSession {
           } else if ((request.dwell_ms ?? 0) > 0) {
             // A bare load and a still visit rest alike: a plain wait, no hand.
             dwelled = Math.min(request.dwell_ms ?? 0, remaining());
-            await sleep(dwelled);
+            await this.rest(dwelled);
           }
         }
       } catch (thrown) {
@@ -7924,6 +7951,10 @@ export class PageSession {
         const deadline = Date.now() + timeout;
         let looked = 0;
         while (!matches(page.url())) {
+          if (this.gone !== null) {
+            // The address of a tab that closed never changes (F624).
+            throw new FlowStepError(TAB_CLOSED);
+          }
           if (Date.now() >= deadline) {
             throw new Error(`the address ${page.url()} does not match ${glob}`);
           }
@@ -7946,6 +7977,11 @@ export class PageSession {
         await this.failIfErrorPage();
       },
       waitForNetworkIdle: (timeout) => this.networkIdle(timeout),
+      waitForTime: async (ms) => {
+        if (!(await this.rest(ms))) {
+          throw new FlowStepError(TAB_CLOSED);
+        }
+      },
       mark: () => this.mark(),
       waitForNavigation: async (since, timeout) => {
         // A click or a key may leave the page: by a request for a new
