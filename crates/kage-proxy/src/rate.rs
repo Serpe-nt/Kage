@@ -16,7 +16,7 @@ use wreq::header::{HeaderMap, RETRY_AFTER};
 /// number of seconds, or the time from which to ask again, which is no wait
 /// once it is past. `None` when it does not say, or not so that it can be
 /// read.
-pub(crate) fn retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration> {
+pub fn retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration> {
     let said = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
     if let Ok(seconds) = said.parse() {
         return Some(Duration::from_secs(seconds));

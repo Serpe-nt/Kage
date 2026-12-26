@@ -1194,8 +1194,8 @@ body exactly as it arrived, before any JSON parser touched it.
 `X-Kage-Delivery` is the event's id and is the same on every attempt:
 drop a repeat. Answer `2xx` within 10 s; anything else is tried again
 after 30 s, 2 min, 8 min, 32 min and 2 h 8 min (each moved by up to a
-fifth), then given up. `Retry-After` is honoured up to an hour; `410`
-ends the retries at once. A redirect is a failure and is never followed.
+fifth), then given up. `Retry-After`, in seconds or as a date, is honoured up
+to an hour; `410` ends the retries at once. A redirect is a failure and is never followed.
 While a receiver fails, its other events wait behind the next probe: a
 receiver that is down gets one request per step, not one per job. The job
 shows one row per event (`webhook.deliveries`): its state, how many

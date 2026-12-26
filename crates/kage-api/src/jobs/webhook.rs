@@ -35,7 +35,7 @@
 //! Anything but a `2xx` is a failure and is tried again, up to
 //! `webhooks.max_retries` times, after 30 s, 2 min, 8 min, 32 min and
 //! 2 h 8 min, each moved by up to a fifth either way by the event's own
-//! seed; a `Retry-After` is honoured up to an hour; `410` ends the
+//! seed; a `Retry-After`, seconds or a date, is honoured up to an hour; `410` ends the
 //! retries. One delivery is in flight per receiver, and while a receiver's
 //! last attempt failed its other events wait behind the next probe without
 //! spending their own attempts: a receiver that is down gets one request
@@ -58,6 +58,7 @@ use kage_core::ids::{JobId, WebhookDeliveryId};
 use kage_core::seed::Seed;
 use kage_core::ssrf::{DeniedRange, classify_ip};
 use kage_http::HopResolver;
+use kage_proxy::rate::retry_after;
 use kage_proxy::{Clock, CredentialCipher};
 use kage_store::Store;
 use kage_store::repo::AttemptEnd;
@@ -253,7 +254,8 @@ pub struct Outgoing {
 pub struct Answer {
     /// The status.
     pub status: u16,
-    /// What its `Retry-After` asked for, in seconds.
+    /// How long its `Retry-After` asked to be left alone, told in seconds
+    /// or as a date.
     pub retry_after: Option<Duration>,
 }
 
@@ -385,15 +387,9 @@ impl Transport for DirectTransport {
                 SendError::Transport
             }
         })?;
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .map(Duration::from_secs);
         Ok(Answer {
             status: response.status().as_u16(),
-            retry_after,
+            retry_after: retry_after(response.headers(), Timestamp::now()),
         })
     }
 }
@@ -737,6 +733,41 @@ mod tests {
             body: "{}".to_owned(),
             timeout: Duration::from_secs(5),
         }
+    }
+
+    /// F601: a receiver may name its wait in seconds or as a date.
+    #[tokio::test]
+    async fn a_receivers_wait_is_read_in_seconds_and_as_a_date() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let receiver = MockServer::start().await;
+        let at = Timestamp::now() + jiff::SignedDuration::from_secs(90);
+        let date = jiff::fmt::rfc2822::DateTimePrinter::new()
+            .timestamp_to_rfc9110_string(&at)
+            .unwrap();
+        for (to, said) in [
+            ("/seconds", "90"),
+            ("/date", date.as_str()),
+            ("/words", "soon"),
+        ] {
+            Mock::given(path(to))
+                .respond_with(ResponseTemplate::new(503).insert_header("retry-after", said))
+                .mount(&receiver)
+                .await;
+        }
+        let transport = DirectTransport::system();
+        let asked = async |to: &str| {
+            let to = outgoing(&format!("{}{to}", receiver.uri()));
+            transport.post(&to).await.unwrap().retry_after
+        };
+
+        assert_eq!(asked("/seconds").await, Some(Duration::from_secs(90)));
+        let wait = asked("/date").await.unwrap();
+        assert!(
+            wait > Duration::from_mins(1) && wait <= Duration::from_secs(90),
+            "{wait:?} for {date}"
+        );
+        assert_eq!(asked("/words").await, None);
     }
 
     /// F208: a receiver whose certificate Kage does not trust refused the

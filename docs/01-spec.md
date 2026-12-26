@@ -5516,8 +5516,8 @@ it checked and to no other, and follows no redirect; all of that again on
 every attempt. Anything but a `2xx` is a failure: one attempt and five
 retries (`webhooks.max_retries`) after 30 s, 2 min, 8 min, 32 min and
 2 h 8 min, each moved by up to a fifth either way by the event's own seed;
-a `Retry-After` is honoured up to an hour; `410` ends the retries; 10 s
-per attempt. One delivery is in flight per receiver, and while a
+a `Retry-After`, in seconds or as a date, is honoured up to an hour (F601);
+`410` ends the retries; 10 s per attempt. One delivery is in flight per receiver, and while a
 receiver's last attempt failed its other events wait behind the next probe
 without spending attempts of their own. A `job.progress` that still waits
 when a newer event of its job is queued is dropped (`superseded`). The
