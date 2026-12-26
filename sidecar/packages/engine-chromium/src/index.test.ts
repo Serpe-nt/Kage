@@ -345,6 +345,8 @@ describe('launchPlan', () => {
         intl: { accept_languages: 'de-DE,de,en-US,en', selected_languages: 'de-DE,de,en-US,en' },
         webrtc: { ip_handling_policy: WEBRTC_POLICY },
         autofill: { profile_enabled: false },
+        credentials_enable_service: false,
+        download_bubble: { partial_view_enabled: false },
         translate: { enabled: false },
         browser: {
           window_placement: {
@@ -552,6 +554,8 @@ describe('profile preferences', () => {
     intl: { accept_languages: 'de-DE,de', selected_languages: 'de-DE,de' },
     webrtc: { ip_handling_policy: WEBRTC_POLICY },
     autofill: { profile_enabled: false },
+    credentials_enable_service: false,
+    download_bubble: { partial_view_enabled: false },
     translate: { enabled: false },
     browser: {
       window_placement: {
@@ -574,6 +578,8 @@ describe('profile preferences', () => {
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: 'not an object',
       autofill: { profile_enabled: true, credit_card_enabled: true },
+      credentials_enable_service: true,
+      download_bubble: { partial_view_enabled: true, partial_view_impressions: 2 },
       translate: { enabled: true, other: 1 },
       // Where Chrome's window was as it ended.
       browser: { has_seen_welcome_page: true, window_placement: { left: 7, top: 99 } },
@@ -587,6 +593,8 @@ describe('profile preferences', () => {
       profile: { name: 'Person 1', content_settings: { exceptions: { cookies: {} } } },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
       autofill: { profile_enabled: false, credit_card_enabled: true },
+      credentials_enable_service: false,
+      download_bubble: { partial_view_enabled: false, partial_view_impressions: 2 },
       translate: { enabled: false, other: 1 },
       browser: { has_seen_welcome_page: true, ...preferences.browser },
     });

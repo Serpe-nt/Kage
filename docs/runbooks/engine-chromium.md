@@ -66,12 +66,16 @@ Left to Chrome since 1.0.2, among others: `ThirdPartyStoragePartitioning`,
 throttling of a tab behind another, `--force-color-profile=srgb` (no
 display profile on Xvfb anyway) and `--disable-sync`.
 
-Two settings a person has as well are off in the profile, since what Chrome
+Four settings a person has as well are off in the profile, since what Chrome
 shows for them lies over the page and takes the hand's clicks and keys while
 the page hears nothing: the list of earlier form entries
-(`autofill.profile_enabled`, F512) and the offer to translate a page in
-another language than the persona's (`translate.enabled`, F585). No page can
-read either. Chrome still tells a page's language, and `Translator` and
+(`autofill.profile_enabled`, F512), the offer to translate a page in
+another language than the persona's (`translate.enabled`, F585), "Save
+password?" after a form with one was sent (`credentials_enable_service`) and
+the bubble of a finished download (`download_bubble.partial_view_enabled`,
+both F635). No page can read any of them. "Save card?" is left to Chrome:
+after a form with a card number was sent, a step at the page's top right can
+lose its click under it and still say `ok`. Chrome still tells a page's language, and `Translator` and
 `LanguageDetector` answer a page as before.
 
 `PaintHolding` keeps the page before on the screen until a new document has
