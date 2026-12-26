@@ -808,6 +808,20 @@ impl Config {
             .with_private_names(self.egress.private_names())
     }
 
+    /// The kinds of persona this installation makes: the entries of
+    /// `personas.mix` that have a weight and, under `egress.mode: direct`,
+    /// one of the engines that `egress.direct.engines` names.
+    pub fn persona_mix(&self) -> Vec<crate::persona::mix::MixEntry> {
+        let named = match self.egress.mode {
+            EgressMode::Direct => self.egress.direct.engines.as_deref(),
+            EgressMode::Proxies => None,
+        };
+        let made = self.personas.mix.iter().filter(|entry| {
+            entry.weight > 0 && named.is_none_or(|engines| engines.contains(&entry.engine))
+        });
+        made.copied().collect()
+    }
+
     /// The proxy provider in force. `auto` resolves to Webshare when its API
     /// key is set, else to the static list when one is set, else to the
     /// lists served at a URL when sources are set, else to none.

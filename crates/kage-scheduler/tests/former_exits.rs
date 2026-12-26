@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use common::{World, blocked, id};
 use kage_browser::contract::FlowAction;
-use kage_core::domain::Level;
+use kage_core::domain::{Engine, Level};
 use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
+use kage_core::schedule::planner::Coming;
 use kage_core::schedule::queue::Priority;
 use kage_scheduler::{Backend, FetchOrder, FlowPlan, SESSION_PERSONA_CONFLICT};
 use url::Url;
@@ -163,6 +164,21 @@ async fn a_site_nobody_else_can_read_is_refused_with_the_reason() {
         assert_eq!(report.retry_at, None);
         assert_eq!(report.attempts, []);
     }
+    // Somebody else is still to be made: worth asking again (F659).
+    world.backend.set_coming(vec![Coming {
+        engine: Engine::Chromium,
+        country: None,
+        level_one: true,
+        not_before: None,
+    }]);
+    let report = world
+        .pipeline
+        .fetch(get(Level::Human, "https://shop.example/a"))
+        .await
+        .unwrap();
+    assert_eq!(report.reason.as_deref(), Some("no_persona"));
+    assert!(report.retry_at.is_some());
+    world.backend.set_coming(Vec::new());
     assert!(world.script.seen().is_empty());
     // Level 0 needs no persona's page; another site is read as ever.
     let elsewhere = get(Level::Human, "https://news.example/a");

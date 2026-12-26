@@ -2233,6 +2233,72 @@ async fn nothing_is_fetched_while_a_leak_is_on_record() {
     lab.shut_down().await;
 }
 
+/// F659: work sent before a persona that may take it was made waits for it:
+/// a job's page is asked again a minute on, a fetch is told that moment. What
+/// no persona made here could take still ends at once.
+#[tokio::test]
+async fn work_waits_for_a_persona_that_is_still_to_be_made() {
+    let mut lab = Lab::start(0, 149, FAST).await;
+    serve(&lab, "/page", page("The shop")).await;
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let job = |engine| FetchOrder {
+        engines: vec![engine],
+        ..FetchOrder::get(Lab::url("/page"), Priority::Job)
+    };
+
+    // A pool of nobody has nobody to wait for.
+    let refused = lab.pipeline.fetch(http("/page")).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("no_persona"));
+    assert_eq!(refused.retry_at, None);
+
+    let proxy = lab.add_proxy().await;
+    let before = lab.now();
+    let refused = lab.pipeline.fetch(http("/page")).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("no_persona"));
+    let told = refused.retry_at.expect("a moment to ask again");
+    let minute = jiff::SignedDuration::from_mins(1);
+    assert!(told >= before + minute && told <= lab.now() + minute);
+    let id = kage_core::ids::RequestId::new();
+    match lab
+        .pipeline
+        .fetch_for_job(id, job(Engine::Chromium), None, stop.clone())
+        .await
+        .unwrap()
+    {
+        JobFetch::Deferred(deferred) => {
+            assert_eq!(deferred.reason, Refusal::NoPersona);
+            assert!(deferred.retry_at.is_some());
+        }
+        other => panic!("deferred, not {other:?}"),
+    }
+    // Nobody here ever gets a firefox.
+    let id = kage_core::ids::RequestId::new();
+    match lab
+        .pipeline
+        .fetch_for_job(id, job(Engine::Firefox), None, stop.clone())
+        .await
+        .unwrap()
+    {
+        JobFetch::Finished(report) => {
+            assert_eq!(report.reason.as_deref(), Some("no_persona"));
+            assert_eq!(report.retry_at, None);
+        }
+        other => panic!("finished, not {other:?}"),
+    }
+    assert_eq!(lab.received("/page").await.len(), 0);
+
+    let persona = lab.make_persona(proxy).await;
+    let served = lab.pipeline.fetch(http("/page")).await.unwrap();
+    assert_eq!(served.outcome, Outcome::Ok, "{:?}", served.reason);
+
+    // Retired, its proxy gets another at the next sweep.
+    lab.manager.retire(persona.id, "operator").await.unwrap();
+    let refused = lab.pipeline.fetch(http("/page")).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("no_persona"));
+    assert!(refused.retry_at.is_some());
+    lab.shut_down().await;
+}
+
 /// QA round three, flows-02 (F156 on the road it was made for): every proxy
 /// of a pool of three is in backoff, and the persona manager cools each
 /// persona for it (`cooling`, `proxy_backoff`). The view the planner reads
