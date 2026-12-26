@@ -3837,6 +3837,157 @@ What the lanes found beside their work (2026-12-23):
   so do the checks after it, which name an entry of a list by its place. And
   a section of the file that is none was dropped without a word where a
   variable sets one of its keys: it is refused.
+- **F513 (medium, seen in the QA round, fixed):** a caller's `Cookie` or
+  `Authorization` was stored readable when its name had white space around
+  it, or when it stood in a batch's `defaults.headers`. Names are now taken
+  as written or refused, and a batch's defaults are checked by themselves.
+- **F514 (medium, measured, fixed):** a fetch of a session that outlasted its wall
+  time was written down as a job of no session. As long as the server that had
+  accepted it held it, the session's persona made it; whoever took the job up
+  after a wait or a restart sent any persona, without the session's cookies, and
+  also once the session had ended. The job's spec names the session now, as a
+  batch's does.
+- **F515 (high, seen in the QA round, fixed):** a persona whose Chromium
+  sidecar's container was replaced with its browser open never opened its
+  browser again: Chrome's lock in the profile named the former container,
+  and Chrome ended with 21. A plain stop left the lock as well, since the
+  driver closed the browser at the signal and killed it at the server's own
+  close. The server alone answers the signals now, and Chrome's wrapper
+  holds a lock of the kernel's beside the profile while the browser runs and
+  clears what one that is gone left. With it: a stop waited for the visits
+  under way, and up to 72 s for the connections they were answered on, until
+  Docker killed the sidecar after 10 s. It ends and answers them now, and
+  has 45 s.
+- **F516 (medium, measured, fixed):** a page whose connection ended half way
+  was `ok` with half its content in Firefox, and in Chrome `timeout` after
+  the request's whole time. Firefox shows what came as if it were whole, and
+  of an answer short of its `Content-Length` its driver even says that it
+  ended well. Chrome fails the request but never fires `load`. Both are
+  `navigation_failed` now, soon after the connection ended. A head that
+  broke off gave an empty page in Firefox, and in Chrome over plain `http`:
+  the bytes that came are held against the head the browser read. Left as it
+  is: Chrome takes a page that an HTTP/2 server ends short of its stated
+  length for whole.
+- **F517 (medium, seen in the QA round, fixed):** a proxy that takes the
+  connection and never answers the `CONNECT` is told by the forwarder after
+  20 s, and the client of levels 0 and 1 gave up after 15 s: the attempt was
+  the site's `timeout`, and the pool was not told, so the proxy was probed
+  only when it was due. `http.connect_timeout` is 25 s by default, and a
+  configuration in which it is not longer than `forwarder.connect_timeout`
+  is refused. An attempt whose whole time is shorter than the forwarder's
+  limit still ends `timeout`, and so does a plain `http://` page (F569,
+  open).
+- **F518 (medium, fixed):** the pages a flow captured counted towards the key's day
+  when the count was read from the database (after a restart or two idle minutes)
+  and not while it was held in memory. A flow is one page of the day, as the runbook
+  said. Beside it, by reading: a server whose job had been taken over stored a
+  flow's captures before the first write that its lease guards. It asks for the
+  lease first now. The store leaves out requests whose spec names a flow and a
+  step.
+- **F519 (medium, fixed):** a disabled key only stopped authenticating. Its running
+  jobs went on, a paused one kept its place until its time came, and a queued one
+  waited behind `jobs.max_running`. The worker looks at the key with each renewal
+  of the lease and stops the job as a cancel does; the claims take a job of a
+  disabled key as they take a cancelled one. One that is paused because its last run
+  failed inside still waits its half a minute.
+- **F520 (medium, seen in the QA round, fixed), the crawl's half:** the
+  unique index of a crawl's frontier held the address itself, and an index
+  entry holds 2704 bytes at most. It is over the SHA-256 of the address now.
+- **F520 (medium, fixed), the cancel's half:** a crawl whose frontier the
+  database refuses was given back for half a minute again and again, and its
+  cancel was never carried out. Once such a try has failed, a crawl that is
+  cancelled or past its deadline ends as it stands in the store. The first cancel of
+  a job also ends the half a minute it waits after such a failure; a second failure
+  brings it back, so that no job is claimed over and over.
+- **F521 (medium, seen in the QA round, fixed):** a status of 600 to 999, or
+  U+0000 in a page's JSON-LD, XHR body or console, failed the write of the
+  record. The status checks go to 999, and the store replaces the character
+  in every document it writes.
+- **F522 (medium, measured, fixed):** the write that counts a page before it leaves
+  (the daily cap, the trial of a breaker) failed the page when the database held it
+  up. Nothing had been asked of the site. A job's page waits a minute as for any
+  other reason to wait; a synchronous fetch is refused with the reason `store`.
+- **F523 (medium, measured, fixed):** a server that took over the job of one that
+  stood still met that one's browsers, which are open under other parameters, and
+  used up its pages' attempts on `context_conflict`: 11 of 12 pages. Such an attempt
+  counts against nothing, and the page waits a minute longer each time, ten at
+  most, until the browser is closed. A synchronous fetch waits as before.
+- **F524 (medium, seen in the QA round, fixed):** a flow's job cancelled
+  while its browser started left a browser in the sidecar that Kage did not
+  know. After three of them every other persona of that engine was refused
+  `context_limit`, until the sidecar's idle limit six minutes later. A
+  context is opened and closed in a task of its own now, which books how it
+  ended. With it: a caller that hung up while its context closed left the
+  place taken until that persona's next use.
+- **F525 (medium, seen in the QA round, fixed):** of two browsers that
+  started at once on an engine whose places were all kept by idle personas,
+  one was refused `context_limit`, 10 of 10. Kage counted a context once it
+  was open, the sidecar from the moment it was asked. A start has its place
+  now as soon as it is found, and the second one makes room of its own.
+- **F534 (low, seen in the QA round, fixed):** `kage proxy retire` counted
+  only the sites whose own plain exit a proxy is, so one that is a site's
+  level 0 exit as its scout's showed 0. The sites whose scout its persona is
+  are counted beside them.
+- **F535 (low, seen in the QA round, fixed):** levels 0 and 1 read a
+  `Location` that is no UTF-8 with replacement characters and asked for an
+  address the site does not have. Each byte past ASCII is now
+  percent-encoded as it came, for a page's redirect and an asset's. Beside
+  it, documented: a plain `http://` request whose proxy ended the connection
+  without an answer is `connection_failed` at levels 0 and 1, and the pool
+  is not told.
+- **F536 (low, fixed):** a carried fetch with a caller's credential was put off like
+  any job's page, and the next claim ended it `interrupted`, though no server had
+  stopped. The credential is stored nowhere (D50), so nobody could go on with it: it
+  ends at once with the reason it would have waited for. `results.visit` keeps
+  `retry_at` for it, and with it for every other result.
+- **F537 (low, fixed):** where a persona that is ready may read a site only hours
+  later, a job was told that moment, though another persona's proxy was to be back
+  in minutes. That one counts now. One of whom nobody knows when it is back (a
+  warm-up, a failed self-test) still does not, so that the job says until when it
+  waits (F130).
+- **F538 (low, fixed):** a visitor on the last page of its burst counted as gone, so
+  a job sent another persona to the site beside it. With one seat on the domain it
+  could not happen.
+- **F539 (low, fixed):** a persona whose proxy failed a moment ago is set aside for
+  another one that can start, and one that is asleep counted as such: a page woke
+  it for a single failed connection.
+- **F540 (low, seen in the QA round, fixed):** a mistake in the YAML form of
+  a declared list, or in the sources of a list at a URL, was answered with
+  the description of the whole form, though the runbook promises the entry;
+  and a list file that cannot be read was said not to parse. The refusal
+  names the entry and the key, or the line, and never a value or an unknown
+  key. The alert says which of the two it was. The runbook says that a file
+  mounted alone is written into and not replaced: after `sed -i` the
+  container goes on reading the old one.
+- **F511, the rest (low, seen in the QA round, fixed):** a secret written
+  into the variable that names its file was repeated as the path that cannot
+  be read. The refusal names the variable and the reason.
+- **F547 (low, seen in the QA round, documented):** the main content leaves
+  out `role="alert"` as Firefox's reader view does. The spec and `api.md`
+  say so.
+- **F548 (seen in the QA round, documented):** a page's `confirm` is
+  answered no and its `prompt` with nothing, and no document said so. A step
+  that answers them otherwise is not part of 3.0.0.
+- **F549 (low, by reading, fixed):** a page whose wait was over lost its reason
+  when it was given to the scheduler again, and a server that stopped then put it
+  back with none: at the job's deadline it said `expired: waiting`. It is put back
+  with the reason now. After a kill it still has none. With it, in the documents:
+  `plain_exit_unavailable` is a reason a job is paused for; a wait that is known
+  to end within five minutes leaves the job `running`; and a crawl that is
+  cancelled has an item for a page it had taken up and not asked for yet.
+- **F550 (low, seen in the QA round, fixed):** level 1 of a Firefox persona
+  read `Expires` by RFC 6265 and kept cookies that Firefox ends. It has a
+  reader of its own for Firefox now; Chrome personas and level 0 keep the
+  RFC's, without its refusal of years before 1601.
+- **F551 (low, seen in the QA round, a limit):** a host's own cookies and
+  its domain's reach the browser in two parts when another host of the
+  domain is opened first. Spec 6.4 says so.
+- **F552 (low, seen in the QA round, fixed):** an attempt without an answer
+  was stored with `total_ms` 0. The pipeline now fills in the time from its
+  start to its end.
+- **F554 (seen in the QA round, documented):** the documents said that a PDF
+  of a Firefox persona always has a note. It has one where paper,
+  orientation or backgrounds are not what was asked for.
 
 ---
 
