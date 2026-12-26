@@ -81,6 +81,8 @@ function rig(
     missing?: string[];
     text?: string;
     select?: Partial<SelectState> | null;
+    /** That the browser ended meanwhile. */
+    ended?: string;
     /** The value a select has after the choice in place of the one asked for. */
     other?: string;
     /** An element that is there and shows nothing. */
@@ -159,6 +161,7 @@ function rig(
           : { is: 'offered', steps: 2, open: false, option: '#s > option', ...options.select },
       ),
     otherChoice: () => Promise.resolve(options.other ?? null),
+    browserEnded: () => Promise.resolve(options.ended ?? null),
     driver: {
       click: note('driver.click'),
       hover: note('driver.hover'),
@@ -1224,6 +1227,17 @@ describe('a flow that asks before it acts (F388)', () => {
     );
     expect([ok, error]).toEqual([false, why]);
     expect(calls.filter((call) => /^(ask|human\.(click|press))/.test(call))).toEqual([]);
+  });
+
+  it('fails keys the browser was not there to hear any more (F541)', async () => {
+    const ended = 'browser_ended: the browser ended before the flow was done';
+    for (const step of [
+      { action: 'type', selector: '#a', text: 'x' },
+      { action: 'press', key: 'Enter' },
+    ] as const) {
+      const { ok, error } = await asked([step], yes, rig({ ended }));
+      expect([step.action, ok, error]).toEqual([step.action, false, ended]);
+    }
   });
 
   it('clicks the option itself in a list that is open on the page (F528)', async () => {
