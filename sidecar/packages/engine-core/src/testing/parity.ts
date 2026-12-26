@@ -5978,14 +5978,12 @@ export function defineParitySuite(subject: ParitySubject): void {
         withContext(`field-${name}`, async (context) => {
           const run = await flow(context, {
             behavior,
+            capture: DOM,
             timeout_ms: 200_000,
-            actions: [
-              { action: 'goto', url: named(`/input/fields?name=${name}`) },
-              ...steps,
-              { action: 'extract', capture: DOM },
-            ],
+            actions: [{ action: 'goto', url: named(`/input/fields?name=${name}`) }, ...steps],
           });
-          const html = run.steps.at(-1)?.capture?.dom_html ?? run.final.result.dom_html ?? '';
+          // The page as it stood at the end, also where a step failed.
+          const html = run.final.result.dom_html ?? '';
           const did = {
             errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
             has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
@@ -6000,11 +5998,11 @@ export function defineParitySuite(subject: ParitySubject): void {
       it('says so where a field takes no text, and types into none beside it', async () => {
         for (const [name, error, has] of [
           ['locked', '#f takes no text: <input#f> has the keys', 'kept|'],
-          ['words', '#f takes no text', '|'],
+          ['words', '#f takes no text', ''],
         ] as const) {
           const did = await fill(name, [type('hello', 4000)]);
           expect([name, did.errors]).toEqual([name, [error]]);
-          expect([name, `${did.has ?? ''}|`.slice(0, has.length)]).toEqual([name, has]);
+          expect([name, did.has]).toEqual([name, has]);
         }
       }, 120_000);
 
@@ -6021,12 +6019,19 @@ export function defineParitySuite(subject: ParitySubject): void {
 
       it('takes no right letter back for a wrong one the field refused', async () => {
         const text = 'abc0def1'.repeat(50);
-        const did = await fill('hex', [type(text, 180_000)], { seed: SEEDS.first, typos: true });
-        expect(did.errors).toEqual([null]);
-        expect(did.has).toBe(`${text}|`);
-        // Without a wrong key that the field refused this would say nothing.
-        expect(Number(/<span id="refused">(\d+)</.exec(did.html)?.[1])).toBeGreaterThan(0);
-      }, 240_000);
+        // Without a wrong key that the field refused this would say nothing: not every hand makes one.
+        let refused = 0;
+        for (const seed of [SEEDS.first, SEEDS.other, 'c'.repeat(64), 'd'.repeat(64)]) {
+          const did = await fill('hex', [type(text, 180_000)], { seed, typos: true });
+          expect(did.errors).toEqual([null]);
+          expect(did.has).toBe(`${text}|`);
+          refused = Number(/<span id="refused">(\d+)</.exec(did.html)?.[1]);
+          if (refused > 0) {
+            break;
+          }
+        }
+        expect(refused).toBeGreaterThan(0);
+      }, 400_000);
 
       it('types a date and a time from their first part on', async () => {
         // The same day whichever comes first, day or month.
