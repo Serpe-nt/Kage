@@ -1139,6 +1139,35 @@ async fn with_a_resolver_every_hop_is_checked_by_address_too() {
     assert_eq!(resolver.asked().len(), asked);
 }
 
+/// A `Location` in Latin-1 is asked for by its own bytes, as the browsers do;
+/// one in UTF-8 as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_location_that_is_no_utf8_is_asked_for_by_its_bytes() {
+    let world = World::start().await;
+    let moved = |to: &[u8]| {
+        let to = http::HeaderValue::from_bytes(to).unwrap();
+        ResponseTemplate::new(302).insert_header("location", to)
+    };
+    page(&world.site, "/latin", moved(b"/f\xFCr?q=\xE9")).await;
+    page(&world.site, "/utf8", moved("/f\u{fc}r?q=\u{e9}".as_bytes())).await;
+    let client = world.chrome();
+    for (from, to) in [
+        ("latin", "http://site.kage.test/f%FCr?q=%E9"),
+        ("utf8", "http://site.kage.test/f%C3%BCr?q=%C3%A9"),
+    ] {
+        let spec = get(&format!("http://site.kage.test/{from}"));
+        let fetched = client.fetch(&spec).await.unwrap();
+        assert_eq!(fetched.final_url.as_str(), to, "{from}");
+        let asked = received(&world.site).await;
+        let asked = asked.last().unwrap();
+        assert!(
+            to.ends_with(&asked.url[url::Position::BeforePath..]),
+            "{}",
+            asked.url
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_redirect_limit_cuts_a_loop() {
     let world = World::start().await;

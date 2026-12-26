@@ -1513,7 +1513,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   QA round three's level0-05). One more ends the attempt `provider_error`, reason
   `too_many_redirects`, not retried, at every level: a browser's chain
   that the check after the navigation finds too long ends the same way,
-  nothing of it kept (F181). 301, 302 and 303 turn a `POST` into a `GET`
+  nothing of it kept (F181). A `Location` that is no UTF-8 (an old site's
+  Latin-1) is asked for by its own bytes (`%FC`), as both browsers do. 301,
+  302 and 303 turn a `POST` into a `GET`
   without its body and the headers that describe one (`Content-Type`,
   `Content-Encoding`, `Content-Language`, `Content-Location`); any other
   request, and every one at 307 and 308, goes on as it was, at level 0 as
