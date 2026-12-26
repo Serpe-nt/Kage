@@ -815,7 +815,10 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     expect([told.length, told.includes('next')]).toEqual([before, false]);
     // What a page opens is counted as it comes (F357); the fresh tab was none of it.
     expect([context.comings(), context.cameAt(0)]).toEqual([0, undefined]);
+    // One a page opened may be in front again with nobody told of it (F531).
+    expect(context.mayBeBehind()).toBe(false);
     opens('later');
+    expect(context.mayBeBehind()).toBe(true);
     expect([context.comings(), context.cameAt(1)]).toEqual([1, undefined]);
     expect(Number(context.cameAt(0))).toBeLessThanOrEqual(performance.now());
   }, 30_000);
