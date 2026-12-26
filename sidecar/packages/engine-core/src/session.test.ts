@@ -6421,6 +6421,46 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  it('ends the driver’s click once its link went to a mail address, and not before it clicked (F573)', async () => {
+    for (const clicks of [true, false]) {
+      const { session: on, tabs, driver } = session(5000);
+      tabs.readsWait = false;
+      let given = 0;
+      tabs.seen = () => given as never;
+      // Firefox's never sees the navigation settled. Where the link does not
+      // show, a script sends the tab there while the driver waits for it.
+      driver.page.click = async (_selector, { timeout }) => {
+        given += clicks ? 1 : 0;
+        tabs.bounces(site('/r'), 'mailto:a@shop.example', null, null);
+        await new Promise((resolve) => setTimeout(resolve, timeout));
+        throw Object.assign(new Error(`Timeout ${timeout}ms exceeded`), { name: 'TimeoutError' });
+      };
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: FF_PAGE },
+            { action: 'click', selector: 'a', human: false, timeout_ms: 2000 },
+          ],
+          capture,
+          timeout_ms: 20_000,
+        },
+        env,
+        (event) => {
+          events.push(event);
+        },
+      );
+      const step = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+      expect([clicks, step?.error]).toEqual([
+        clicks,
+        clicks ? null : 'click did not finish within 2000 ms',
+      ]);
+      if (clicks) {
+        expect(step?.duration_ms ?? Infinity).toBeLessThan(1500);
+      }
+    }
+  });
+
   it.each([
     ['a refused connection', 'NS_ERROR_CONNECTION_REFUSED', 110],
     ['a name no one knows', 'NS_ERROR_UNKNOWN_HOST', 110],

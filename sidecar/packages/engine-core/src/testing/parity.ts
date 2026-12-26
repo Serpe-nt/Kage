@@ -6503,6 +6503,54 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result.dom_html).toContain('id="onward"');
     });
 
+    it.runIf(subject.name === 'firefox')(
+      'ends the driver’s click on a link the site redirects to a mail address, as on a plain one (F573)',
+      async () => {
+        const mail = 'mailto:someone@shop.example';
+        const redirected = `/guard/redirect?to=${encodeURIComponent(mail)}`;
+        for (const to of [mail, redirected]) {
+          const page = named(`/onward?to=${encodeURIComponent(to)}`);
+          const run = await withContext('flow-mail-click', (context) =>
+            flow(context, {
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: page },
+                { action: 'click', selector: '#onward', human: false, timeout_ms: 15_000 },
+                { action: 'click', selector: '#onward', human: false, timeout_ms: 15_000 },
+              ],
+            }),
+          );
+          measured('a mail address clicked by the driver', { to, steps: run.steps });
+          // Firefox's choice of an app may come only as the step is over: the next one meets it.
+          const step = run.steps.find((done) => !done.ok);
+          expect([to, step?.error]).toEqual([
+            to,
+            "a window of the browser's stays in front of the flow's page",
+          ]);
+          expect(step?.duration_ms ?? Infinity, to).toBeLessThan(8000);
+          expect(run.final.result.final_url).toBe(page);
+        }
+      },
+    );
+
+    it.runIf(subject.name === 'firefox')(
+      'goes on waiting for an element to click where the page itself went to a mail address (F573)',
+      async () => {
+        const mail = `/guard/redirect?to=${encodeURIComponent('mailto:someone@shop.example')}`;
+        const run = await withContext('flow-mail-unclicked', (context) =>
+          flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named(`/leaves?ms=1500&to=${encodeURIComponent(mail)}`) },
+              // It is there and never shows.
+              { action: 'click', selector: 'title', human: false, timeout_ms: 6000 },
+            ],
+          }),
+        );
+        expect(run.steps.at(-1)?.error).toBe('click did not finish within 6000 ms');
+      },
+    );
+
     it('lets no wait find the page a click left for an address that refuses the connection (F300)', async () => {
       const gone = 'https://gone.kage.test/away';
       const page = named(`/onward?to=${encodeURIComponent(gone)}`);
