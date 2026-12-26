@@ -211,7 +211,7 @@ export interface FlowHost {
    */
   unansweredNavigation?(stepBegan: number): string | null;
   /**
-   * Why the flow's tab is there no more, once a step failed: `tab_closed: …`
+   * Why the flow's tab is there no more, once a step is over: `tab_closed: …`
    * where only the tab went (Firefox lets a page close it), or
    * `browser_ended: …` where the browser went with it (F336). `null` while
    * the tab is open. A host that cannot tell leaves it out.
@@ -999,11 +999,25 @@ export async function runFlow(
         // persona dwells there (F184). A look at an empty one is waited for
         // in what is left of the step's time, and else before the next step
         // that acts: this one did its work.
-        await host.keepFront(
-          READING.has(action.action) ? 0 : Math.max(0, timeout - (Date.now() - stepBegan)),
-        );
-        if (pacer !== null) {
-          paced += await pacer.after(performed);
+        const settle = async () => {
+          await host.keepFront(
+            READING.has(action.action) ? 0 : Math.max(0, timeout - (Date.now() - stepBegan)),
+          );
+          if (pacer !== null) {
+            paced += await pacer.after(performed);
+          }
+        };
+        // Nor does one fail that did it as its tab went, by a click that
+        // closes it say: there is no page to go back to (F632). A text typed
+        // by hand is no such step, for nobody knows how much of it was heard.
+        const byHand = action.action === 'type' && (action.human ?? true);
+        const went = async () => !byHand && ((await host.tabGone?.()) ?? null) !== null;
+        if (!(await went())) {
+          await settle().catch(async (thrown: unknown) => {
+            if (!(await went())) {
+              throw thrown;
+            }
+          });
         }
       } catch (thrown) {
         error = wordsOf(thrown);
