@@ -640,17 +640,15 @@ impl StaticProxy {
     }
 
     fn parse_yaml(text: &str) -> Result<Vec<Self>, StaticListError> {
-        // The parser's message can quote the document, which holds
-        // passwords, so it is not passed on.
-        let document: StaticListDocument = crate::yaml::from_str(text).map_err(|_| {
-            StaticListError(
-                "the YAML form must be `proxies:` with a list of entries that have url, or host \
-                 and port with username and password (neither for a proxy that knows this host \
-                 by its address), and optionally id, country, locale, timezone, city and asn; a \
-                 password or a name that YAML reads as a number (`0123`, `12345`) is written in \
-                 quotes"
-                    .to_owned(),
-            )
+        let read = crate::yaml::entries_from_str(text, "proxies");
+        let document: StaticListDocument = read.map_err(|why| {
+            StaticListError(format!(
+                "{why}; the YAML form must be `proxies:` with a list of entries that have url, \
+                 or host and port with username and password (neither for a proxy that knows \
+                 this host by its address), and optionally id, country, locale, timezone, city \
+                 and asn; a password or a name that YAML reads as a number (`0123`, `12345`) is \
+                 written in quotes"
+            ))
         })?;
         document
             .proxies
@@ -1593,9 +1591,33 @@ mod tests {
             ),
             (
                 "proxies:\n  - host: a.example\n    port: 1\n    username: u\n    password: hunter2\n    extra: 1\n",
-                "YAML form",
+                "entry 1: unknown key, expected one of `id`, `url`",
             ),
-            ("proxies: hunter2\n", "YAML form"),
+            (
+                "proxies: hunter2\n",
+                "proxies: found a text, expected a list; the YAML form",
+            ),
+            // A key left out, so that the password stands as one.
+            (
+                "proxies:\n  - {host: a.example, port: 1, username: u, hunter2: }\n",
+                "entry 1: unknown key",
+            ),
+            (
+                "proxies:\n  - {host: a.example, port: 1}\n  - {host: b.example, port: hunter2}\n",
+                "entry 2: port: found a text, expected a whole number from 0 to 65535",
+            ),
+            (
+                "proxies:\n  - host: a.example\n    port: 1\n    username: u\n    password: 0123\n",
+                "entry 1: password: found a number, expected a text",
+            ),
+            (
+                "proxies:\n  - a.example:1:u:hunter2\n",
+                "entry 1: found a text",
+            ),
+            (
+                "proxies:\n  - host: a.example\n   port: hunter2\n",
+                "line 3",
+            ),
             (
                 "proxies:\n  - id: \" \"\n    host: a.example\n    port: 1\n    username: u\n    password: hunter2\n",
                 "entry 1: the id",
