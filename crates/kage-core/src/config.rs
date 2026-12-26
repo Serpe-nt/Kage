@@ -613,7 +613,7 @@ impl Config {
 
         let mut config: Self = figment.extract().map_err(|error| {
             ConfigError::Invalid(crate::yaml::explain_from(error, |path| {
-                value_origin(path, &from_env, file)
+                value_origin(path, &from_env, &in_file, file)
             }))
         })?;
         config.proxies.static_list_file = static_list_file;
@@ -988,7 +988,7 @@ fn sections_are_sections(
                     error.path = path;
                     return Err(ConfigError::Invalid(crate::yaml::explain_from(
                         error,
-                        |path| value_origin(path, from_env, file),
+                        |path| value_origin(path, from_env, in_file, file),
                     )));
                 }
             }
@@ -999,23 +999,33 @@ fn sections_are_sections(
 
 /// Where the value at `path` came from, for a refusal's message: the
 /// environment variable that set it or a key above it (the environment
-/// wins over the file), else the configuration file when one was read.
-/// The defaults are never refused, so nothing else is left.
+/// wins over the file); else, unless the file holds it, a variable that set a
+/// key below it, which made a section there that Kage does not have (F677);
+/// else the configuration file when one was read. The defaults are never
+/// refused, so nothing else is left.
 fn value_origin(
     path: &[String],
     from_env: &[(String, String)],
+    in_file: &Figment,
     file: Option<&Path>,
 ) -> Option<String> {
     let dotted = path.join(".");
+    let is_below = |key: &str, section: &str| {
+        key.strip_prefix(section)
+            .is_some_and(|rest| rest.starts_with('.'))
+    };
     from_env
         .iter()
-        .filter(|(key, _)| {
-            dotted == *key
-                || dotted
-                    .strip_prefix(key.as_str())
-                    .is_some_and(|rest| rest.starts_with('.'))
-        })
+        .filter(|(key, _)| dotted == *key || is_below(&dotted, key))
         .max_by_key(|(key, _)| key.len())
+        .or_else(|| {
+            // The first by name of several: the next is named once it is gone.
+            from_env
+                .iter()
+                .filter(|(key, _)| is_below(key, &dotted))
+                .min()
+                .filter(|_| in_file.find_value(&dotted).is_err())
+        })
         .map(|(_, name)| format!("the environment variable {name}"))
         .or_else(|| file.map(|file| file.display().to_string()))
 }
@@ -1747,6 +1757,28 @@ reputation:
                 assert!(!said.contains("hunter2"), "{said}");
             }
         }
+    }
+
+    #[test]
+    fn a_variable_below_a_section_that_is_gone_is_named() {
+        // F677: the refusal named no variable, and the file where there was
+        // one, though the file had no such section.
+        let gone = [("KAGE__ROBOTS__TTL", "1d"), ("KAGE__ROBOTS__AGENTS", "a")];
+        let dir = TempDir::new().unwrap();
+        let file = write(&dir, "kage.yaml", "server:\n  bind: 127.0.0.1:9100\n");
+        for file in [None, Some(file.as_path())] {
+            let said = invalid(Config::load(file, with(&gone[..1])));
+            assert!(said.starts_with("robots: unknown key"), "{said}");
+            let from = " (from the environment variable KAGE__ROBOTS__TTL)";
+            assert!(said.ends_with(from), "{said}");
+            let said = invalid(Config::load(file, with(&gone)));
+            assert!(said.ends_with("KAGE__ROBOTS__AGENTS)"), "{said}");
+        }
+        // What the file holds too is the file's.
+        let file = write(&dir, "old.yaml", "robots:\n  ttl: 1d\n");
+        let said = invalid(Config::load(Some(&file), with(&gone)));
+        let from = format!(" (from {})", file.display());
+        assert!(said.ends_with(&from), "{said}");
     }
 
     #[test]
