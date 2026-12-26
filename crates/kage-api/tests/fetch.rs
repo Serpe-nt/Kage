@@ -811,6 +811,18 @@ async fn a_request_that_cannot_be_made_as_asked_is_refused_and_nothing_is_fetche
             StatusCode::UNPROCESSABLE_ENTITY,
             "header_denied",
         ),
+        // A name is taken as written: with a space around it, it was sent as
+        // the credential it is and kept as another header (F513).
+        (
+            json!({ "url": page, "level": 0, "headers": { " Authorization": "t0k3n" } }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "header_invalid",
+        ),
+        (
+            json!({ "url": page, "level": 0, "headers": { "Cookie\t": "sid=1" } }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "header_invalid",
+        ),
         (
             json!({ "url": page, "level": 1, "headers": { "bad name": "x" } }),
             StatusCode::UNPROCESSABLE_ENTITY,
