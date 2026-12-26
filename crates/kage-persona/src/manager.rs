@@ -730,7 +730,17 @@ impl PersonaManager {
                 state: proxy.state,
             });
         }
-        let (mut persona, place, generator) = self.draft(proxy).await?;
+        let drafted = self.draft(proxy, None).await?;
+        self.admit(proxy, drafted).await
+    }
+
+    /// Stores a drafted persona as its proxy's and announces it. When the
+    /// proxy got one meanwhile, that one is returned.
+    async fn admit(
+        &self,
+        proxy: &Proxy,
+        (mut persona, place, generator): (Persona, Place, String),
+    ) -> Result<Persona, PersonaError> {
         // A persona that has nothing to warm up with is ready at once.
         let planned = self.warmup_plan(&persona).len();
         if planned == 0 {
@@ -758,15 +768,21 @@ impl PersonaManager {
     /// ([`FirefoxGenerator::for_os`]), but for a persona that is made again
     /// because its declared country or locale was corrected. That one is
     /// the same household to the operator and keeps its own generator,
-    /// whatever the setting says by now.
+    /// whatever the setting says by now. One that `replaces` a live persona
+    /// is a new one like any: the operator asked for it.
     async fn generator_for(
         &self,
         proxy: &Proxy,
         engine: Engine,
         os: ClaimedOs,
+        replaces: Option<PersonaId>,
     ) -> Result<FirefoxGenerator, PersonaError> {
         if engine != Engine::Firefox {
             return Ok(FirefoxGenerator::default());
+        }
+        let set = self.config.engines.firefox.generator.for_os(os);
+        if replaces.is_some() {
+            return Ok(set);
         }
         let retired = self
             .store
@@ -785,12 +801,17 @@ impl PersonaManager {
                 *own == FirefoxGenerator::CamoufoxJs
                     || !screen::classes(engine, os, *own).is_empty()
             });
-        Ok(own.unwrap_or(self.config.engines.firefox.generator.for_os(os)))
+        Ok(own.unwrap_or(set))
     }
 
     /// Draws a new persona for a proxy and has its fingerprint generated.
-    /// Nothing is stored.
-    async fn draft(&self, proxy: &Proxy) -> Result<(Persona, Place, String), PersonaError> {
+    /// Nothing is stored. The live persona it `replaces` counts as gone: the
+    /// new one may take its place in the mix.
+    async fn draft(
+        &self,
+        proxy: &Proxy,
+        replaces: Option<PersonaId>,
+    ) -> Result<(Persona, Place, String), PersonaError> {
         let now = self.now();
         let id = PersonaId::new();
         let seed = persona::seed_for(id);
@@ -823,6 +844,7 @@ impl PersonaManager {
         let (counts, totals) = MixCounts::of(
             entries,
             live.iter()
+                .filter(|other| Some(other.id) != replaces)
                 .map(|other| (other.engine, other.claimed_os, other.country == country)),
         );
         let entry = mix::draw(entries, &counts, totals, &seed)
@@ -831,7 +853,7 @@ impl PersonaManager {
         let (engine, os) = (entry.engine, entry.os);
 
         let place = Self::place_for(proxy, engine, &seed);
-        let generator = self.generator_for(proxy, engine, os).await?;
+        let generator = self.generator_for(proxy, engine, os, replaces).await?;
         let class = screen::draw(engine, os, generator, &seed);
         let configured_major = match engine {
             Engine::Chromium => self.config.engines.chromium.browser_major,
@@ -1129,16 +1151,19 @@ impl PersonaManager {
     }
 
     /// Replaces the persona behind a proxy with a new one: the old one is
-    /// retired and the proxy gets a persona that inherits nothing.
+    /// retired and the proxy gets a persona that inherits nothing. The old
+    /// one goes only once the new one was generated (F563).
     ///
     /// # Errors
     ///
     /// [`PersonaError::NotFound`] and [`PersonaError::Retired`] for a
     /// persona that cannot be replaced, [`PersonaError::ProxyNotUsable`]
-    /// while its proxy cannot carry traffic (nothing is retired then), and
-    /// whatever generation fails with (the old persona is retired then, and
-    /// the sweep generates the new one).
+    /// while its proxy cannot carry traffic, and whatever generation fails
+    /// with: the old persona stays in each of these cases. When the store
+    /// fails after that, the old one may be retired already, and the sweep
+    /// generates the new one.
     pub async fn regenerate(&self, id: PersonaId) -> Result<Persona, PersonaError> {
+        let _one_at_a_time = self.generation.lock().await;
         let old = self.get(id).await?;
         if !old.is_live() {
             return Err(PersonaError::Retired(id));
@@ -1154,8 +1179,9 @@ impl PersonaManager {
                 state: proxy.state,
             });
         }
+        let drafted = self.draft(&proxy, Some(id)).await?;
         self.retire(id, REASON_REGENERATED).await?;
-        self.generate(&proxy).await
+        self.admit(&proxy, drafted).await
     }
 
     /// Brings the personas in step with the pool as the store has it: a

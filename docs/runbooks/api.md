@@ -1325,7 +1325,7 @@ the count when a sweep removed any.
 | `GET /v1/admin/personas[?state=…&all=true]` | The personas; live ones unless asked. |
 | `GET /v1/admin/personas/{id}[?fingerprint=true]` | One persona, with its stored fingerprint when asked. `cooldowns` lists the hosts it stays away from after a refusal (`domain`: the host that showed it, which a redirect may have led to), each with `cooling_until`; the list of personas does not have it. |
 | `POST /v1/admin/personas/{id}/retire` | Retire it: its sessions end, its cookies and its browser profile go the way of `docs/runbooks/personas.md`. |
-| `POST /v1/admin/personas/{id}/regenerate` | Retire it and generate a new one behind the same proxy. |
+| `POST /v1/admin/personas/{id}/regenerate` | Generate a new one behind the same proxy and retire it. When none can be generated, it stays. |
 | `POST /v1/admin/personas/{id}/selftest` | The self-tests, in the server (below). |
 | `GET /v1/admin/proxies[?all=true]` | The proxies, never with their user names or passwords. |
 | `POST /v1/admin/proxies/{id}/health` | Probe one now. |

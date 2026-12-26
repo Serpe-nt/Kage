@@ -333,7 +333,8 @@ enum PersonaCommand {
         json: bool,
     },
     /// Replace a persona with a new one behind the same proxy. The new
-    /// persona inherits nothing.
+    /// persona inherits nothing. The old one stays when the new one cannot
+    /// be generated.
     Regenerate {
         /// The persona.
         #[arg(value_name = "PERSONA_ID")]

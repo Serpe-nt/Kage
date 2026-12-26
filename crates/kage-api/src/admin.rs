@@ -501,7 +501,8 @@ pub(crate) async fn retire_persona(
 }
 
 /// Replace a persona with a new one behind the same proxy. The new
-/// persona inherits nothing.
+/// persona inherits nothing. The old one stays when the new one cannot be
+/// generated.
 #[utoipa::path(
     post,
     path = "/v1/admin/personas/{id}/regenerate",
