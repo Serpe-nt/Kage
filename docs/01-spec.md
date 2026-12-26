@@ -5300,8 +5300,11 @@ twice. A cancel is read with every renewal of the lease and at once on the
 server that works the job: what waits is cancelled, an item that waits for its
 persona is taken out of the scheduler's queue, and an attempt that is under way
 is finished, never cut, but a flow's, which stops at the step under way (F175).
-A job that nobody works when it is cancelled, or when its deadline comes
-(F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
+A key that is disabled stops its running jobs the same way at the next renewal
+(a third of `jobs.lease` at most): they end as cancelled ones do, with the
+`error` `key_disabled` (F519).
+A job that nobody works when it is cancelled, when its key is disabled (it fails
+with `key_disabled`), or when its deadline comes (F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
 is fetched any more. It may be queued behind that limit, paused, or its worker
 gone. One whose last run failed inside Kage waits for its next try first, half
 a minute, as any job does (F362). An item that ends without its page

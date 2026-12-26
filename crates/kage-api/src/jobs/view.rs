@@ -220,7 +220,8 @@ pub(crate) struct JobView {
     /// What a paused job waits for.
     pub(crate) paused: Option<PausedView>,
     /// What ended the job as a whole, when something did: for example
-    /// `key_disabled`, `worker_lost` for a job that lost five workers in a
+    /// `key_disabled` (a job that was running when its key was disabled is
+    /// stopped as by a cancel), `worker_lost` for a job that lost five workers in a
     /// row with none of its items ended in between, or `expired: waiting`
     /// for a crawl whose deadline came with pages left to read.
     pub(crate) error: Option<String>,
