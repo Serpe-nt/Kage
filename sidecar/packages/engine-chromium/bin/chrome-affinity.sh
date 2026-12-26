@@ -7,8 +7,20 @@
 #   KAGE_CHROME    the Chrome binary
 #   KAGE_CPU_LIST  the CPUs of this persona, as `taskset --cpu-list` reads
 #                  them (for example 0-3 or 2,3,6,7); empty for no mask
+#
+# It also gives the browser the locale that LANG names, `de_DE.UTF-8` for one,
+# which a person's machine has and the image does not. The C library falls
+# back to plain ASCII without it, and Chrome then calls a file whose name has
+# any other letter `download` (F546). The locale is the image's `C.utf8` under
+# that name, in the persona's own home.
 set -eu
 : "${KAGE_CHROME:?KAGE_CHROME names the Chrome binary}"
+if [ -n "${LANG:-}" ] && [ -n "${HOME:-}" ]; then
+    LOCPATH="${HOME}/.locale"
+    mkdir -p "${LOCPATH}"
+    ln -sfn /usr/lib/locale/C.utf8 "${LOCPATH}/${LANG}"
+    export LOCPATH
+fi
 if [ -n "${KAGE_CPU_LIST:-}" ]; then
     exec taskset --cpu-list "${KAGE_CPU_LIST}" "${KAGE_CHROME}" "$@"
 fi
