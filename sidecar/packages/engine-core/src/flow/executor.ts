@@ -102,6 +102,12 @@ export interface FlowHost {
    */
   waitForUrl(glob: string, timeoutMs: number): Promise<void>;
   waitForNetworkIdle(timeoutMs: number): Promise<void>;
+  /**
+   * Waits `ms`.
+   *
+   * @throws at once when the flow's tab closes meanwhile, by itself or with its browser (F624).
+   */
+  waitForTime(ms: number): Promise<void>;
   /** Notes which document the page shows, for {@link FlowHost.waitForNavigation}. */
   mark(): PageMark;
   /**
@@ -765,7 +771,7 @@ async function perform(
             `a wait of ${wanted} ms does not fit in the ${timeout} ms the step has`,
           );
         }
-        await sleep(wanted);
+        await host.waitForTime(wanted);
       }
       return stayed;
     }

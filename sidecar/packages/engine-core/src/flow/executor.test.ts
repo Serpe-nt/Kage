@@ -171,6 +171,7 @@ function rig(
     waitForUrl: (glob) =>
       glob === '**/never' ? Promise.reject(new Error('Timeout')) : note('waitForUrl')(glob),
     waitForNetworkIdle: note('waitForNetworkIdle'),
+    waitForTime: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     mark: () => ({ response: null, address: 'https://example.org/' }),
     waitForNavigation: async (since, timeout) => {
       await note('waitForNavigation')(since, timeout);

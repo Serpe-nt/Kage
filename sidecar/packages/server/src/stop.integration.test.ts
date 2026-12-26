@@ -241,6 +241,50 @@ describe.each(ENGINES)(
       },
     );
 
+    it.each([
+      ['a time', { action: 'wait_for', ms: 60_000, timeout_ms: 60_000 }],
+      ['an address', { action: 'wait_for', url: '**/never', timeout_ms: 60_000 }],
+    ])('told to stop while a flow waits for %s, answers it and ends (F624)', async (what, wait) => {
+      const child = await start();
+      const id = await open(what.replace(' ', '-'));
+      // Its answer begins with its first step's line: the page has loaded
+      // then, and the flow waits on it.
+      const answer = await fetch(`${origin}/v1/contexts/${id}/flow`, {
+        method: 'POST',
+        headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          actions: [
+            { action: 'goto', url: `http://fixture.localhost:${String(site.port)}/` },
+            wait,
+          ],
+          capture: {
+            dom: false,
+            raw: false,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+        }),
+      });
+      expect(answer.status, said).toBe(200);
+      const began = Date.now();
+      const exited = once(child, 'close');
+      child.kill('SIGTERM');
+      expect(await exited, said).toEqual([0, null]);
+      expect(Date.now() - began).toBeLessThan(STOPS_WITHIN_MS);
+      const text = await answer.text();
+      const lines = text
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as unknown);
+      expect(lines, text).toMatchObject([
+        { type: 'step', ok: true },
+        { type: 'step', ok: false, error: expect.stringMatching(/^browser_ended: /) as string },
+        { type: 'final', ok: false },
+      ]);
+    });
+
     it('opens a persona whose container was replaced while its browser was open', async () => {
       await start();
       await read(await open('replaced'));

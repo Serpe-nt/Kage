@@ -3452,9 +3452,11 @@ moment later; a sidecar held up just then takes it for the next case.)
 `browser_ended`: the browser ended and the tab with it; it is tried again
 unless the flow had acted or is one of a session. The step that was cut short
 says in its error what went (`tab_closed: …`, `browser_ended: …`), not the time
-it had. The end of a `type` and of a `press` asks for that too: their keys go
-to the display, which takes them whether or not a browser hears them (F541). A
-step that was done as its tab went (a click that closes it) stays `ok`.
+it had; one that only waits is cut short as the tab goes, not once its time is
+over, so that a sidecar told to stop can answer the flow (§20, F624). The end
+of a `type` and of a `press` asks for that too: their keys go to the display,
+which takes them whether or not a browser hears them (F541). A step that was
+done as its tab went (a click that closes it) stays `ok`.
 
 **A flow that has acted is never run again by itself** (D63, ADR 0026),
 whatever ended it. `click`, `type`, `press` and `select` act, by the

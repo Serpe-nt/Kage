@@ -5668,6 +5668,56 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  // A sidecar that is told to stop closes its browsers, and Docker kills it
+  // while anything still waits.
+  it.each([
+    ['for a time', { action: 'wait_for', ms: 4000 }],
+    ['for an address', { action: 'wait_for', url: '**/never', timeout_ms: 4000 }],
+  ] as const)(
+    'ends a flow that waits %s as soon as its browser ended (F624)',
+    async (_what, wait) => {
+      const { session: on, tabs } = session(1000);
+      tabs.bare = true;
+      const events: FlowEvent[] = [];
+      const actions = [{ action: 'goto', url: site('/a') }, wait] as const;
+      let ended = Number.POSITIVE_INFINITY;
+      await on.flow({ actions: [...actions], capture }, env, (event) => {
+        events.push(event);
+        if (event.type === 'step' && event.index === 0) {
+          setTimeout(() => {
+            ended = Date.now();
+            tabs.ended = true;
+            tabs.reports('close', undefined);
+          }, 100);
+        }
+      });
+      expect(Date.now() - ended).toBeLessThan(2000);
+      const error = expect.stringMatching(/^browser_ended: /) as string;
+      expect(events).toMatchObject([
+        { ok: true },
+        { ok: false, error },
+        { type: 'final', ok: false, result: { error: { code: 'aborted', message: error } } },
+      ]);
+    },
+  );
+
+  it.each([
+    ['its extra wait', { wait: { until: 'load' as const, extra_ms: 4000 } }],
+    ['its dwell', { dwell_ms: 4000, behavior: { seed: REQUEST_SEED, mode: 'still' as const } }],
+  ])('ends a visit in %s as soon as its browser ended (F624)', async (_what, asked) => {
+    const { session: on, tabs } = session(1000);
+    tabs.bare = true;
+    let ended = Number.POSITIVE_INFINITY;
+    setTimeout(() => {
+      ended = Date.now();
+      tabs.ended = true;
+      tabs.reports('close', undefined);
+    }, 500);
+    const { error } = await navigate(on, site('/a'), asked);
+    expect(Date.now() - ended).toBeLessThan(2000);
+    expect(error).toMatchObject({ code: 'aborted' });
+  });
+
   it('knows a browser that ended though nobody heard its tab close (F336)', async () => {
     // As its tab opened, before the session listened to it.
     const { session: on, tabs } = session(1000);
