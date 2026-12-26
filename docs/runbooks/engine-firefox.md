@@ -695,6 +695,8 @@ What a PDF goes through:
 | before the keys | the print before has its file, within the print's 18 s | no PDF: "the print before it is still running" |
 | before the keys | the page takes the engine's listeners to the key and to `beforeprint` (asked twice) | no PDF: "the page went as it was to be printed" |
 | before the keys | the page's window has them | no PDF: "a window in front of the page has the keys that print it" |
+| before the `p` | no window and no tab came since the page's window had the keys (F572) | `Control` is let up, the page is put in front and the keys are pressed anew, once; then no PDF: "a window that came as the page was to be printed took the keys that print it" |
+| after the `p` | the page was given it, where a window or a tab came meanwhile (F572) | 1.5 s later, with no `beforeprint` and no file being written, the same; where that made the PDF it is given, and the browser prints nothing more: "the key of a print went out twice" |
 | after the `p` | the page did not keep them (`preventDefault`) | the page without a PDF: "the page kept the keys that print it from the browser" |
 | after the `p` | the key was down for less than 500 ms | the PDF is given, and the browser prints nothing more: a key held for 660 ms is given to Firefox again, whose second print would come later |
 | after the `p` | `keys-<tab>.pdf` is there, within the print's 18 s | no PDF: "Firefox wrote no PDF within 18000 ms", or, where the page began to be printed, "... made no file within ... ms: an image of its print may not have come" (F345) |
