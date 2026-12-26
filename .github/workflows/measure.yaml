@@ -1,0 +1,116 @@
+name: measure
+
+# Never merged. A page whose connection ends half way (F516), in both engines, without the fix and with it.
+
+on:
+  push:
+    branches: [claude/measure-cut-pages]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-cut-pages
+  cancel-in-progress: true
+
+jobs:
+  cuts:
+    name: cuts (${{ matrix.engine }}, ${{ matrix.fix }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+        fix: [without, with]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.fix == 'without'
+        run: >-
+          git checkout a9de849685c0acd6860cbe3d9a0663811d880ca1 --
+          sidecar/packages/engine-core/src/session.ts
+          sidecar/packages/engine-firefox/src/bounded-body.ts
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: A throwaway authority and a certificate
+        run: |
+          work="${RUNNER_TEMP}/cut"; mkdir -p "${work}"; cd "${work}"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
+            -subj "/CN=kage cut authority" -keyout ca.key -out ca.pem
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+            -subj "/CN=cut.kage.test" -keyout leaf.key -out leaf.csr
+          printf 'subjectAltName=DNS:cut.kage.test,DNS:h2.kage.test\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > ext.cnf
+          openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext.cnf -out leaf.pem
+          echo "KAGE_CUT_CERTS=${work}" >> "${GITHUB_ENV}"
+      - name: What each engine makes of it
+        if: always()
+        working-directory: sidecar
+        run: pnpm exec vitest run --project rest packages/engine-${{ matrix.engine }}/src/cut-measure.integration.test.ts --silent=false
+      - name: The new parity test
+        if: always()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run
+          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+          -t F516
+
+  neighbours:
+    name: neighbours (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: What a failed, empty, redirected or saved page came to before
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run
+          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+          -t 'F516|F389|F390|F189|F200|F102|F120|F192|F201|F225|F261|F273|F276|F290|F300|F338|F351|reports failures|flow-01|crawl-02|b85-01|class-02|no content|service worker'
+      - name: The bodies of a real Camoufox's answers
+        if: matrix.engine == 'firefox' && !cancelled()
+        working-directory: sidecar
+        run: pnpm exec vitest run --project rest packages/engine-firefox/src/bounded-body.integration.test.ts packages/engine-firefox/src/cut-answers.integration.test.ts
+
+  words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Without the measuring files
+        run: rm sidecar/packages/engine-*/src/cut-measure.integration.test.ts sidecar/packages/engine-core/src/testing/cut-measure.ts
+      - name: Format, and what it would change
+        working-directory: sidecar
+        run: pnpm run format > /dev/null; git diff --exit-code -- packages
+      - name: Types and lint
+        if: always()
+        working-directory: sidecar
+        run: pnpm run build && pnpm run typecheck && pnpm run lint
+      - name: Unit tests
+        if: always()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-core/src/session.test.ts
+          packages/engine-firefox/src/cut-answers.test.ts
+          packages/engine-firefox/src/bounded-body.test.ts
+          packages/engine-firefox/src/answer-log.test.ts
