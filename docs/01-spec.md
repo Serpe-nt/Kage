@@ -2036,7 +2036,9 @@ PDF the browser could not print, or a page's whose print waited for an
 image that did not come, F345, that kept the keys of the print, or that went
 as it was printed, F445), `timeout` (the request's time was over before the
 body was read) and `download_held` (a file, above).
-A navigation that failed lists none: its error says why. A picture that
+A navigation that failed lists none: its error says why. An empty `4xx`
+over `https` that the browser replaced with its own page (below) is the
+site's answer, so all that was asked for is `no_document` there (F615). A picture that
 was cut and a PDF made without an option are there, so `missing` names
 neither; `capture_notes` does (below).
 
