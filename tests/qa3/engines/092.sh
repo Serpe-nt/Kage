@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # try: wait_for network_idle on pages that differ in one thing (an answer not read, a beacon, an icon, a slow or late request), both engines, and level-3 fetches
-# limit: 35m
+# limit: 40m
 set -uo pipefail
 source "${QA3}/lib.sh"
 
@@ -25,6 +25,9 @@ const CASES = {
   control: '',
   read: three,
   unread: read('a') + read('b') + left('c'),
+  // As `unread`, but its answer may be stored (no cache-control: no-store), and as a GET.
+  stored: read('a') + read('b') + `send('c', '/answer', ${post}, false, '&store=1');`,
+  unreadget: read('a') + read('b') + "send('c', '/answer', {}, false);",
   empty: read('a') + read('b') + `send('c', '/answer', ${post}, false, '&status=204');`,
   beacon: three + "rec('beacon queued ' + navigator.sendBeacon('/answer?c=beacon&n=beacon', 'x=1'));",
   noicon: three,
@@ -76,7 +79,7 @@ http
     response.on('finish', () => { entry.out = Date.now() - t0; });
     response.on('close', () => { if (entry.out === null) entry.gone = true; });
     const answer = (status, type, body) => {
-      const headers = { 'cache-control': 'no-store' };
+      const headers = url.searchParams.has('store') ? {} : { 'cache-control': 'no-store' };
       if (status !== 204) {
         headers['content-type'] = type;
         headers['content-length'] = Buffer.byteLength(body);
@@ -218,7 +221,7 @@ plain() {
 }
 
 for engine in chromium firefox; do
-    for name in control noicon read unread empty beacon slow5 late; do
+    for name in control noicon read unread stored unreadget empty beacon slow5 late; do
         flow "${engine}" "${name}" 15000
     done
     # The page as it was seen: unread posts, no icon, data after 20 s.
