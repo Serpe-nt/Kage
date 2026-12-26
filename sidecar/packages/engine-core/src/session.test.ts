@@ -4882,17 +4882,18 @@ describe('a still visit', () => {
     expect(driven.opened).toBe(0);
   });
 
-  it('spends no more of the dwell than the budget has left', async () => {
+  it('dwells in full past the time there was to reach the page (F626)', async () => {
     const { session: on } = session();
     const { result, took } = await navigate(on, {
       timeout_ms: 1000,
-      dwell_ms: 5000,
+      dwell_ms: 2000,
       behavior: { seed: REQUEST_SEED, mode: 'still' },
     });
     expect(result.error).toBeNull();
-    expect(result.behavior?.dwell_ms).toBeLessThanOrEqual(1000);
-    expect(result.behavior?.dwell_ms).toBeGreaterThan(800);
-    expect(took).toBeLessThan(2500);
+    expect(result.behavior?.dwell_ms).toBe(2000);
+    // A timer may fire a moment early.
+    expect(took).toBeGreaterThan(1950);
+    expect(took).toBeLessThan(4000);
   });
 
   it('reports a still visit that did not arrive, with nothing dwelled and nothing sent', async () => {
