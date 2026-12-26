@@ -1646,7 +1646,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   headers. The limit counts the bytes undone. A body with a coding Kage does
   not know (or with more than five) stays as it came, with its headers. A
   body that ends before the length its answer gave failed, on HTTP/2 too,
-  where a stream may be reset without an error (F642);
+  where a stream may be reset without an error (F642). A known limit: an
+  answer of HTTP/2 that gave no length and is reset so is taken for whole;
   every hop, and timing per phase: `connect_ms` (TCP to the
   proxy plus the CONNECT tunnel), `tls_ms`, `ttfb_ms`, `total_ms`. `dns_ms`
   is always null because the proxy resolves, and a request on a reused
