@@ -432,9 +432,9 @@ export interface SessionDriver {
    * Calls `listener` whenever the browser reports a tab a page opened
    * (F184); never for the tab {@link SessionDriver.freshPage} opens. An
    * engine that knows of a tab before it can report it calls it then too,
-   * with `pending` (F280).
+   * with `pending` (F280). A tab it reports may be closed already.
    */
-  onOpenedTab(listener: (pending?: boolean) => void): void;
+  onOpenedTab(listener: (pending?: boolean, tab?: DriverTab) => void): void;
   /** Turns what the driver threw for a navigation into the contract's error. */
   classifyError(thrown: unknown): NavigationError;
   /** Waits until the browser has settled after a failed navigation. */
@@ -818,6 +818,9 @@ const RESPONSE_GRACE_MS = 200;
  * either.
  */
 const BROWSER_END_MS = 20;
+/** How many opened tabs a step names, as the contract bounds them. */
+const OPENED_TABS_LIMIT = 100;
+
 /** How the page of a tab that closed is reported, by itself or with its browser. */
 const TAB_CLOSED = 'the tab closed: the page could not be read';
 /** Why a flow stopped whose browser ended, for Kage to read. */
@@ -1883,6 +1886,10 @@ interface FlowTabs {
   readonly fronted: Set<DriverTab>;
   /** Those a step has reported. */
   readonly reported: Set<DriverTab>;
+  /** Those the browser told of, the ones that closed again included (F553). */
+  readonly told: Set<DriverTab>;
+  /** How many the browser began to open for the flow. */
+  begun: number;
   /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
   /** How many windows the browser had begun to open when the page was last seen to have the keys (F282). */
@@ -2168,8 +2175,8 @@ export class PageSession {
     this.use = { page: parts.driver.page, document: newDocument() };
     this.listen(parts.driver.page);
     parts.driver.onOpenedTab(
-      heard((pending?: boolean) => {
-        this.tabOpened(pending === true);
+      heard((pending?: boolean, tab?: DriverTab) => {
+        this.tabOpened(pending === true, tab);
       }),
     );
   }
@@ -2184,18 +2191,27 @@ export class PageSession {
    *
    * @param pending whether its site has not answered yet (F280): a flow
    *   looks at it for a moment and goes back to its page.
+   * @param tab the tab, once the browser reports it.
    */
-  private tabOpened(pending: boolean): void {
+  private tabOpened(pending: boolean, tab?: DriverTab): void {
     if (this.replacing) {
       // The fresh tab's own report, or one that comes while it opens: the
       // request it is for closes what is not its tab once it has one.
       return;
     }
-    if (this.flowTabs === null) {
+    const tabs = this.flowTabs;
+    if (tabs === null) {
       void this.closeOtherTabs();
     } else if (pending) {
-      this.lookAtEmptyTab(this.flowTabs);
+      tabs.begun += 1;
+      this.lookAtEmptyTab(tabs);
     } else {
+      // One that is reported as it closes may be the request's before, whose
+      // end closed it: the flow's own began to open in it.
+      const open = tab !== undefined && this.parts.driver.otherTabs().includes(tab);
+      if (tab !== undefined && (open || tabs.told.size < tabs.begun)) {
+        tabs.told.add(tab);
+      }
       this.keepFront().catch(() => undefined);
     }
   }
@@ -2224,6 +2240,8 @@ export class PageSession {
     const tabs: FlowTabs = {
       fronted: new Set(),
       reported: new Set(),
+      told: new Set(),
+      begun: 0,
       covered: false,
       comings: this.parts.driver.comings?.() ?? 0,
       look: null,
@@ -3061,18 +3079,21 @@ export class PageSession {
   /**
    * The addresses of the tabs the flow's page opened that no step has
    * reported yet (F184). One too long to name is told of in words: the tab
-   * was opened all the same (F293).
+   * was opened all the same (F293), and so was one that closed itself since (F553).
    */
   private openedTabs(): string[] {
     const tabs = this.flowTabs;
     if (tabs === null) {
       return [];
     }
-    const fresh = this.parts.driver.otherTabs().filter((tab) => !tabs.reported.has(tab));
+    // One that closed before its first document came has no address to name.
+    const fresh = [...new Set([...tabs.told, ...this.parts.driver.otherTabs()])].filter(
+      (tab) => !tabs.reported.has(tab) && tab.url() !== '',
+    );
     for (const tab of fresh) {
       tabs.reported.add(tab);
     }
-    return fresh.map((tab) => nameable(tab.url()));
+    return fresh.slice(0, OPENED_TABS_LIMIT).map((tab) => nameable(tab.url()));
   }
 
   /**

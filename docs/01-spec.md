@@ -3012,7 +3012,8 @@ focus while no tab is reported yet is given 1.5 s for the report, since a
 driver reports a tab once its first document has come. The step during
 which the browser reported the tab names it in its result (`opened_tabs`,
 the address the tab was loading, in the sidecar's step event and the
-public job item's `step`). One longer than 8192 characters without its
+public job item's `step`), also where the tab has closed itself by then
+(F553). One longer than 8192 characters without its
 fragment is told of in words that are no address and end on its origin
 (F293, F414):
 `an address of more than 8192 characters at https://ads.example`. The words

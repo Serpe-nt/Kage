@@ -39,6 +39,7 @@ import {
   type DriverDownload,
   type DriverPage,
   type DriverResponse,
+  type DriverTab,
   type EngineContext,
   type EngineLog,
   type GivenUp,
@@ -486,10 +487,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return this.came[nth];
   }
 
-  onOpenedTab(listener: (pending: boolean) => void): void {
+  onOpenedTab(listener: (pending: boolean, tab?: DriverTab) => void): void {
     this.parts.context.on('page', (page) => {
       if (!this.opening && page !== this.tab.page) {
-        listener(false);
+        listener(false, page);
       }
     });
     this.parts.targets.onOpened(() => {
