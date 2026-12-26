@@ -3594,7 +3594,8 @@ What the lanes found beside their work (2026-12-23):
   flow's clicks. It ends after one attempt as `answer_too_large` now.
 - **F444 (tests only, fixed after 2.2.0):** the `node` job of the pull requests
   reached its limit on a slow runner. The print suite, half of it, is a part of
-  its own.
+  its own. It reached it again on 2026-12-26, every test passed; the sessions'
+  suite is a part of its own since.
 - **F445 (medium, fixed for 3.0.0):** the PDF of a page could be that of a
   frame that wrote itself anew and printed itself, where the page's own print
   waited for an image and the frame's file landed first. In 2.2.0 and earlier

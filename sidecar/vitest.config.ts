@@ -22,6 +22,9 @@ const PARITY_PARTS = 3;
 /** Whose print a PDF is, on the real Camoufox: longer than all the other files of `rest` together. */
 const PRINT = 'packages/engine-firefox/src/print.integration.test.ts';
 
+/** The sessions on a fake engine, whose waits are real: almost half of what else is in `rest`. */
+const SESSION = 'packages/engine-core/src/session.test.ts';
+
 /** Whether this run is one part of the suite (`just test-node-part`), whose coverage is merged later. */
 const isPart = process.env['KAGE_TEST_PART'] !== undefined;
 
@@ -47,13 +50,14 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          // Every test file but the three below: a new one is here by itself.
+          // Every test file but the four below: a new one is here by itself.
           name: 'rest',
           include: ['packages/*/src/**/*.test.ts'],
-          exclude: ['**/node_modules/**', PARITY('chromium'), PARITY('firefox'), PRINT],
+          exclude: ['**/node_modules/**', PARITY('chromium'), PARITY('firefox'), PRINT, SESSION],
         },
       },
       { extends: true, test: { name: 'print', include: [PRINT] } },
+      { extends: true, test: { name: 'session', include: [SESSION] } },
       ...['firefox', 'chromium'].flatMap((engine) =>
         Array.from({ length: PARITY_PARTS }, (_, index) => ({
           extends: true as const,
