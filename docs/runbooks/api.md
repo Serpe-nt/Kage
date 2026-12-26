@@ -545,7 +545,8 @@ again.
 
 A caller's `Cookie` and `Authorization` are never logged, and the stored
 request keeps `[redacted]` in their place; a job refuses them
-(`header_denied`). See
+(`header_denied`). A header's name is taken as written: one with a space, a
+tab or a line break around it is refused (`header_invalid`). See
 [levels-and-egress.md](levels-and-egress.md#a-callers-cookie-and-authorization-at-level-0).
 
 The value of every other header, `X-Api-Key` included, is kept readable
@@ -571,7 +572,8 @@ read along its links).
 Every item ends with a level: its own or the batch's `defaults.level`;
 one that has neither refuses the job (`level_required`). Items of one
 batch may differ in level. A job keeps its items until they run, so it
-refuses a caller's `Cookie` or `Authorization` header (`header_denied`).
+refuses a caller's `Cookie` or `Authorization` header (`header_denied`), in
+`defaults` too where every item has headers of its own.
 
 A job is accepted whole or not at all: one item the API would refuse as a
 fetch refuses the job (`item` in the problem says which, `step` for a
