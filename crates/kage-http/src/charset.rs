@@ -7,9 +7,11 @@
 //!
 //! 1. a byte order mark (UTF-8, UTF-16LE, UTF-16BE), which wins over any
 //!    declaration;
-//! 2. the `charset` parameter of `Content-Type`, read as an Encoding
-//!    Standard label (`latin1`, `iso-8859-1` and `us-ascii` are all
-//!    windows-1252, `shift_jis` and `sjis` are `Shift_JIS`);
+//! 2. the first `charset` parameter of `Content-Type` (of several lines the
+//!    last, [`crate::content_type`]), read as an Encoding Standard label
+//!    (`latin1`, `iso-8859-1` and `us-ascii` are all windows-1252,
+//!    `shift_jis` and `sjis` are `Shift_JIS`); a label nobody knows
+//!    declares nothing (F567);
 //! 3. for an HTML document (or a body that does not say what it is), the
 //!    `<meta charset>` or `<meta http-equiv="content-type">` that Chrome's
 //!    scan for it finds ([`prescan`]): the markup is read as its tokenizer
@@ -19,7 +21,8 @@
 //!    a browser honours a late `<meta>` there (F160); a `<meta>` inside
 //!    `<noscript>` counts, as in Chrome (Firefox's scan runs with scripting
 //!    on and skips it); for an XML document, the `encoding` of its XML
-//!    declaration;
+//!    declaration, and for an HTML document whose `<meta>` declares nothing
+//!    too, as both browsers honour one there (F567);
 //! 4. what a browser's detector guesses for the bytes ([`detect`]), never
 //!    UTF-8: neither Chrome nor Firefox takes an undeclared page from the
 //!    web for UTF-8, so that no author comes to rely on it, and both read
@@ -37,6 +40,8 @@ use std::borrow::Cow;
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252, X_USER_DEFINED};
 use url::Url;
+
+use crate::content_type;
 
 /// How many bytes of a document the `<meta>` scan always reads, as the HTML
 /// standard's prescan and Chrome's scan have it. Past them the scan goes on
@@ -94,8 +99,11 @@ enum Kind {
 /// The essence of a `Content-Type` (`text/html`), lower case, without its
 /// parameters; empty when there is none.
 fn essence(content_type: Option<&str>) -> String {
+    let content_type = content_type.unwrap_or_default();
+    if let Some(media) = content_type::merged(content_type) {
+        return media.essence;
+    }
     content_type
-        .unwrap_or_default()
         .split(';')
         .next()
         .unwrap_or_default()
@@ -135,20 +143,14 @@ pub fn is_text(content_type: Option<&str>) -> bool {
 }
 
 /// The encoding a `charset` parameter of a `Content-Type` names, when it
-/// names one the Encoding Standard knows.
+/// names one the Encoding Standard knows. Of several the first is the one,
+/// known or not, as in both browsers (F567).
 pub fn charset_of(content_type: &str) -> Option<&'static Encoding> {
-    content_type.split(';').skip(1).find_map(|parameter| {
-        let (name, value) = parameter.split_once('=')?;
-        if !name.trim().eq_ignore_ascii_case("charset") {
-            return None;
-        }
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or(value);
-        Encoding::for_label(value.as_bytes())
-    })
+    let label = match content_type::merged(content_type) {
+        Some(media) => media.charset,
+        None => content_type::charset_in(content_type.split_once(';')?.1),
+    };
+    Encoding::for_label(label?.as_bytes())
 }
 
 /// Reads a body as text by the encoding a browser would take for it (see
@@ -203,7 +205,11 @@ pub fn decode_cut_from<'a>(
         return read(body, encoding, DecidedBy::Header);
     }
     let declared = match kind {
-        Kind::Html => prescan(body).map(|encoding| (encoding, DecidedBy::Meta)),
+        Kind::Html => prescan(body)
+            .map(|encoding| (encoding, DecidedBy::Meta))
+            .or_else(|| {
+                xml_declaration_of_html(body).map(|encoding| (encoding, DecidedBy::XmlDeclaration))
+            }),
         Kind::Xml => xml_declaration(body).map(|encoding| (encoding, DecidedBy::XmlDeclaration)),
         Kind::Json | Kind::Other => None,
     };
@@ -986,7 +992,27 @@ fn xml_declaration(body: &[u8]) -> Option<&'static Encoding> {
         return None;
     }
     let end = find(body, 0, b"?>").filter(|&end| end < PRESCAN_BYTES)?;
-    let declaration = &body[..end];
+    encoding_named(&body[..end])
+}
+
+/// What an XML declaration at the start of an HTML document declares, which
+/// both browsers honour where no `<meta>` does (F567). To them it ends at the
+/// first `>`; one written in UTF-16 says so by its first bytes.
+fn xml_declaration_of_html(body: &[u8]) -> Option<&'static Encoding> {
+    if body.starts_with(b"<\0?\0x\0") {
+        return Some(UTF_16LE);
+    }
+    if body.starts_with(b"\0<\0?\0x") {
+        return Some(UTF_16BE);
+    }
+    if !body.starts_with(b"<?xml") {
+        return None;
+    }
+    encoding_named(&body[..find(body, 0, b">")?])
+}
+
+/// The encoding an XML declaration names.
+fn encoding_named(declaration: &[u8]) -> Option<&'static Encoding> {
     let at = find(declaration, 0, b"encoding")? + 8;
     let rest = declaration[at..].trim_ascii_start().strip_prefix(b"=")?;
     let rest = rest.trim_ascii_start();
@@ -1002,7 +1028,7 @@ mod tests {
     use std::cell::Cell;
 
     use encoding_rs::{
-        EUC_JP, EUC_KR, Encoding, GBK, KOI8_R, SHIFT_JIS, UTF_8, UTF_16LE, WINDOWS_1251,
+        EUC_JP, EUC_KR, Encoding, GBK, KOI8_R, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1251,
         WINDOWS_1252,
     };
     use url::Url;
@@ -1438,6 +1464,82 @@ mod tests {
             (read.encoding, read.text.as_ref()),
             (UTF_8, "{\"a\":\"é\"}")
         );
+    }
+
+    /// F567, http 067.4: both browsers read an HTML page by its XML
+    /// declaration when nothing else declares its encoding.
+    #[test]
+    fn an_xml_declaration_counts_in_an_html_page_without_a_meta() {
+        let read = |head: &str, header: &str| {
+            let mut body = head.as_bytes().to_vec();
+            body.extend_from_slice(b"<html><title>\xf0\xd2\xc9\xd7\xc5\xd4</title>");
+            let read = decode(Some(header), &body);
+            (read.encoding, read.by, read.text.contains("Привет"))
+        };
+        let declared = "<?xml version=\"1.0\" encoding=\"koi8-r\"?>";
+        assert_eq!(
+            read(declared, "text/html"),
+            (KOI8_R, DecidedBy::XmlDeclaration, true)
+        );
+        // To a browser it ends at the first `>`, however it is written.
+        assert_eq!(
+            read("<?xml encoding = 'koi8-r'>", "text/html"),
+            (KOI8_R, DecidedBy::XmlDeclaration, true)
+        );
+        // The header and a `<meta>` go first; one that names nothing known
+        // does not.
+        let (encoding, by, _) = read(declared, "text/html; charset=utf-8");
+        assert_eq!((encoding, by), (UTF_8, DecidedBy::Header));
+        let with_meta = format!("{declared}<meta charset=windows-1252>");
+        let (encoding, by, _) = read(&with_meta, "text/html");
+        assert_eq!((encoding, by), (WINDOWS_1252, DecidedBy::Meta));
+        let unknown = format!("{declared}<meta charset=x-nothing>");
+        assert_eq!(
+            read(&unknown, "text/html; charset=x-nothing"),
+            (KOI8_R, DecidedBy::XmlDeclaration, true)
+        );
+        // Not at the start, or naming nothing, it is none.
+        for head in [
+            " <?xml version=\"1.0\" encoding=\"koi8-r\"?>",
+            "<?xml version=\"1.0\"?><!-- encoding=\"koi8-r\" -->",
+            "<?xml encoding=koi8-r?>",
+        ] {
+            assert_eq!(read(head, "text/html").1, DecidedBy::Detected, "{head}");
+        }
+        // One in UTF-16 says so by its first bytes; one that only claims it
+        // is UTF-8, as a `<meta>` that claims it is.
+        let text = "<?xml version=\"1.0\"?><p>é</p>";
+        let little: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for (body, encoding) in [(little, UTF_16LE), (big, UTF_16BE)] {
+            let read = decode(Some("text/html"), &body);
+            assert_eq!((read.encoding, read.text.as_ref()), (encoding, text));
+        }
+        let (encoding, _, _) = read("<?xml encoding=\"utf-16\"?>", "text/html");
+        assert_eq!(encoding, UTF_8);
+    }
+
+    /// F567, http 067.2 and 067.3: the last line, and in it the first
+    /// `charset`; one that names no encoding leaves it to the `<meta>`.
+    #[test]
+    fn the_charset_of_a_content_type_is_the_one_the_browsers_take() {
+        let mut body = b"<meta charset=\"windows-1251\"><p>".to_vec();
+        body.extend_from_slice(b"\xcf\xf0\xe8");
+        let read = |header| {
+            let read = decode(Some(header), &body);
+            (read.encoding, read.by)
+        };
+        assert_eq!(
+            read("text/html; charset=x-nothing; charset=koi8-r"),
+            (WINDOWS_1251, DecidedBy::Meta)
+        );
+        assert_eq!(
+            read("text/html; charset=utf-8, text/html; charset=koi8-r"),
+            (KOI8_R, DecidedBy::Header)
+        );
+        assert_eq!(charset_of("html; charset=koi8-r"), Some(KOI8_R));
+        assert!(is_text(Some("application/pdf, text/html")));
+        assert!(!is_text(Some("text/html, application/pdf")));
     }
 
     #[test]

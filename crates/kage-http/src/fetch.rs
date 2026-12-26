@@ -306,6 +306,12 @@ impl Fetched {
             .map(|header| header.value.as_str())
     }
 
+    /// The `Content-Type` a browser reads the response by, of several lines
+    /// too ([`crate::content_type::content_type_of`]).
+    pub fn content_type(&self) -> Option<std::borrow::Cow<'_, str>> {
+        crate::content_type::content_type_of(&self.headers)
+    }
+
     /// The redirects that led to the final response.
     pub fn redirects(&self) -> &[Hop] {
         &self.hops[..self.hops.len().saturating_sub(1)]
@@ -345,7 +351,7 @@ impl Fetched {
         // (QA round three's extract-08).
         let decoded = crate::charset::decode_cut_from(
             Some(&self.final_url),
-            self.header("content-type"),
+            self.content_type().as_deref(),
             &self.body,
             self.truncated,
         );
@@ -1509,6 +1515,23 @@ mod tests {
             subresources: None,
             text_cache: TextCache::default(),
         }
+    }
+
+    /// F567: a second `Content-Type` line is the one that counts, for the
+    /// text of a page as for whether it is one.
+    #[test]
+    fn a_page_is_read_by_its_last_content_type() {
+        let mut fetched = page(b"<p>\xf0\xd2\xc9</p>");
+        fetched.headers[0].value = "text/html; charset=windows-1251".to_owned();
+        fetched.headers.push(Header {
+            name: "content-type".to_owned(),
+            value: "text/html; charset=koi8-r".to_owned(),
+        });
+        assert_eq!(fetched.text(), "<p>При</p>");
+        assert_eq!(
+            fetched.content_type().as_deref(),
+            Some("text/html; charset=koi8-r")
+        );
     }
 
     /// F213: the subresource emulation, the classifier and the reader of a
