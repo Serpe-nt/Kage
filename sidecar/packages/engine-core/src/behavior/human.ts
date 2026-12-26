@@ -1731,6 +1731,21 @@ export class Human {
     }
   }
 
+  /**
+   * Presses the browser's own keys for the page before: `Alt` and the left
+   * arrow, or `Command` and `[` on a Mac, where the first would move a caret
+   * by a word (F576). Where the layout has the bracket only with another key
+   * held, as the German one, a Mac's hand presses the first all the same.
+   */
+  async goBack(shortcutKey: 'Control' | 'Meta'): Promise<void> {
+    const { shift, altGr, onLayout } = this.parts.device.levelsOf('[');
+    if (shortcutKey === 'Meta' && onLayout && !shift && !altGr) {
+      await this.chord(['Meta'], '[');
+    } else {
+      await this.chord(['Alt'], 'ArrowLeft');
+    }
+  }
+
   private async pressChord(
     modifiers: readonly string[],
     key: string,
