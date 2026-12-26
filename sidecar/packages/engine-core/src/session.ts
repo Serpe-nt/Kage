@@ -7642,12 +7642,20 @@ export class PageSession {
                 await answering(() => consent.between());
               }
             }
-            // The dwell follows in full where the scrolling had a time of its own.
-            dwelled = patience === null ? Math.min(wanted, budget()) : wanted;
+            // The dwell follows in full, past the request's time too: that
+            // is the time to reach the page (F626). Only one the persona
+            // draws itself keeps to what the budget has.
+            dwelled =
+              patience === null && behavior.dwell === 'human' ? Math.min(wanted, budget()) : wanted;
+            ownEnd = Math.max(ownEnd, Date.now() + dwelled);
+            this.boundReads(ownEnd);
             await acting.human.dwell(dwelled, { wander: behavior.wander ?? true });
           } else if ((request.dwell_ms ?? 0) > 0) {
             // A bare load and a still visit rest alike: a plain wait, no hand.
-            dwelled = Math.min(request.dwell_ms ?? 0, remaining());
+            // In full, however long the page took to come (F626).
+            dwelled = request.dwell_ms ?? 0;
+            ownEnd = Math.max(ownEnd, Date.now() + dwelled);
+            this.boundReads(ownEnd);
             await this.rest(dwelled);
           }
         }
