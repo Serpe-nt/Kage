@@ -1300,6 +1300,54 @@ async fn a_request_the_provider_refuses_puts_the_proxy_back_and_frees_its_slot()
     assert_eq!(harness.alerts_of(AlertKind::ReplacementBudgetExhausted), 1);
 }
 
+/// F657: a provider that refuses is asked again after a pause that grows, not
+/// at every pass, and the operator hears of it once.
+#[tokio::test]
+async fn a_refused_replacement_is_asked_for_again_after_a_growing_pause() {
+    let harness = harness(6).await;
+    let proxies = harness.healthy_pool().await;
+    harness.mock.inject(
+        Some("POST"),
+        "/api/v3/proxy/replace/",
+        400,
+        json!({ "non_field_errors": [{
+            "message": "You are already replacing a proxy. Please wait a moment and try again.",
+            "code": "active_replacement",
+        }] }),
+        1000,
+    );
+    let asked = || {
+        harness
+            .mock
+            .with(|state| state.count(Some("POST"), "/api/v3/proxy/replace/"))
+    };
+    let eight_hours = jiff::SignedDuration::from_hours(8);
+    harness
+        .make_due(&proxies[0], harness.now() - eight_hours)
+        .await;
+
+    // Ten minutes of passes, one every ten seconds: at once, then after up to
+    // 1, 2, 4 and 8 minutes, each no less than half of that.
+    for _ in 0..60 {
+        harness.pool.tick().await.unwrap();
+        harness.advance(jiff::SignedDuration::from_secs(10));
+    }
+    assert!((4..=5).contains(&asked()), "{}", asked());
+    assert_eq!(harness.alerts_of(AlertKind::ReplacementFailed), 1);
+
+    // It answers again: that is over. The next time is a case of its own.
+    let back = harness.pass(&harness.proxy(proxies[0].id).await).await;
+    assert!(back.state.is_usable());
+    harness.pool.tick().await.unwrap();
+    let before = asked();
+    harness
+        .make_due(&proxies[0], harness.now() - eight_hours)
+        .await;
+    harness.pool.tick().await.unwrap();
+    assert_eq!(asked(), before + 1);
+    assert_eq!(harness.alerts_of(AlertKind::ReplacementFailed), 2);
+}
+
 #[tokio::test]
 async fn a_replacement_the_provider_fails_frees_its_slot() {
     let harness = harness(5).await;

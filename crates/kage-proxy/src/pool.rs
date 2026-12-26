@@ -340,6 +340,9 @@ struct Memory {
     /// Proxies due for a replacement the provider cannot make, whose
     /// `replacement_unsupported` event is written for this episode.
     unreplaceable: HashSet<ProxyId>,
+    /// Proxies whose replacement did not happen, until they need none: how
+    /// often it was tried, and when it may be tried again (F657).
+    refused: HashMap<ProxyId, (u32, Timestamp)>,
 }
 
 /// The proxy pool. See the module documentation.
@@ -1959,7 +1962,10 @@ impl Pool {
         );
     }
 
-    /// A replacement did not happen: back to `backoff`, slot freed, alert.
+    /// A replacement did not happen: back to `backoff`, slot freed, alert. The
+    /// alert comes once for as long as the proxy needs a replacement, and the
+    /// pool asks for the next one after a pause, which grows as the backoff's
+    /// does (F657).
     async fn give_up(&self, proxy: &Proxy, why: &str, now: Timestamp) -> Result<(), PoolError> {
         let jitter = self.backoff_jitter(proxy.id, now);
         let rules = self.rules;
@@ -1969,23 +1975,59 @@ impl Pool {
                 machine::fail_replacement(proxy, now, jitter, &rules)
             })
             .await?;
-        self.memory().polled.remove(&proxy.id);
-        self.alerts.raise(
-            self.alert(
-                AlertKind::ReplacementFailed,
-                AlertSeverity::Warning,
-                "a proxy replacement did not happen; the proxy is back in backoff and its place \
-                 in the budget is free again",
-                json!({ "error": why, "host": proxy.host }),
-            )
-            .about(proxy.id),
-        );
+        let tries = {
+            let mut memory = self.memory();
+            memory.polled.remove(&proxy.id);
+            let (tries, again_at) = memory.refused.entry(proxy.id).or_insert((0, now));
+            *again_at = now + machine::backoff_delay(*tries, &rules, jitter);
+            *tries = tries.saturating_add(1);
+            *tries
+        };
+        if tries == 1 {
+            self.alerts.raise(
+                self.alert(
+                    AlertKind::ReplacementFailed,
+                    AlertSeverity::Warning,
+                    "a proxy replacement did not happen; the proxy is back in backoff and its \
+                     place in the budget is free again",
+                    json!({ "error": why, "host": proxy.host }),
+                )
+                .about(proxy.id),
+            );
+        } else {
+            tracing::warn!(proxy = %proxy.id, tries, why, "a proxy replacement did not happen again");
+        }
         self.publish(PoolEvent::StateChanged {
             proxy: proxy.id,
             from: ProxyState::Replacing,
             to: ProxyState::Backoff,
         });
         Ok(())
+    }
+
+    /// Forgets the refused replacements of proxies that need none any more: a
+    /// probe passed, the bad reputation is gone, or the proxy is. A backoff
+    /// that ran out is no end: the proxy has still to answer.
+    fn forget_refusals(&self, live: &[Proxy]) {
+        self.memory().refused.retain(|id, _| {
+            live.iter().any(|proxy| {
+                proxy.id == *id
+                    && (proxy.state == ProxyState::Replacing
+                        || proxy.failing_since.is_some()
+                        || proxy.last_health.as_ref().is_some_and(|health| {
+                            health.reputation_bad_lookups >= self.rules.bad_lookups
+                        }))
+            })
+        });
+    }
+
+    /// Whether the pool may ask for a proxy's replacement at `now`: none was
+    /// refused, or the pause after the last refusal is over.
+    fn may_ask_again(&self, proxy: ProxyId, now: Timestamp) -> bool {
+        self.memory()
+            .refused
+            .get(&proxy)
+            .is_none_or(|(_, again_at)| *again_at <= now)
     }
 
     /// Finds out what became of a replacement in flight.
@@ -2180,6 +2222,8 @@ impl Pool {
                 .into_iter()
                 .partition(|(proxy, _)| offered && !self.is_former(proxy));
             self.note_unreplaceable(&unreplaceable).await;
+            self.forget_refusals(&live);
+            due.retain(|(proxy, _)| self.may_ask_again(proxy.id, now));
             // Unreachable before bad reputation; the longest failing first;
             // the worst score first.
             due.sort_by_key(|(proxy, reason)| {
