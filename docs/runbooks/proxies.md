@@ -529,9 +529,18 @@ backoff ──3 cycles and 6 h of failing, or bad reputation──▶ replacing 
 - An attempt through a proxy that cannot be reached fails within seconds
   (F159): the forwarder looks up a proxy's name within five seconds, connects
   within five seconds too (a proxy that drops the SYN, F197; the proxy's
-  answer to a tunnel may take `forwarder.connect_timeout`), and refuses a proxy it could not reach
-  at once for fifteen seconds, so that a browser's second try of the tunnel
-  costs nothing. The pool's probes are not held by it.
+  answer to a tunnel may take `forwarder.connect_timeout`), and refuses a
+  proxy it could not reach at once for fifteen seconds, so that a browser's
+  second try of the tunnel costs nothing. The pool's probes are not held by
+  it.
+- An attempt whose proxy takes the connection and never answers the tunnel
+  (an `https` page) fails after `forwarder.connect_timeout` (20 s) as
+  `proxy_failed`, and the proxy is probed at the health checker's next turn.
+  Kage does not start when `http.connect_timeout` (25 s) is not longer than
+  that: levels 0 and 1 would give up first and count the silence as the site's
+  `timeout` (F517). Raise or lower both together. `http.timeout` (30 s), the
+  limit of the whole attempt, is not checked: below `forwarder.connect_timeout`
+  it has the same effect.
 
 ## Replacing a proxy
 
