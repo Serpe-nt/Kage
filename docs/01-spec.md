@@ -929,7 +929,11 @@ operator alike, enforced
 atomically in Postgres; Kage never requests when the plan's own quota shows
 0 available; the longest-failing proxy goes first; one replacement at a time
 (the provider allows one); same country as the proxy replaced, else no
-request and an alert. When the budget is exhausted the proxy stays in
+request and an alert. After a replacement that was refused or failed the pool
+asks for that proxy's again only after a pause, `backoff_base` at first and
+doubled at each failure up to `backoff_cap`, and `replacement_failed` fires
+once until the proxy needs none any more (F657): before, both came with every
+pass, ten seconds apart. An operator's own request never waits. When the budget is exhausted the proxy stays in
 `backoff`, keeps probing at the cap, recovers by itself if the IP returns,
 and `replacement_budget_exhausted` fires once. Bad reputation with no
 budget leaves the proxy usable as `degraded` with an alert.
