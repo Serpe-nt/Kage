@@ -1947,7 +1947,10 @@ if it were whole and gave it as `ok`, and Chrome never ends the load and
 gave `timeout` once the request's time was over). One case is left in
 Firefox, which looks for the last chunk of a `2xx` only: an answer in chunks
 of any other status that ends without it is the page as far as it came
-(F621). An answer that says
+(F621). And of a `2xx` with a length of which not one byte came Firefox drops
+the head as well: such a load is `navigation_failed` too, and never the
+proxy's failure, but with `status: null` and no headers, where Chrome's names
+both (F646). An answer that says
 neither how long it is nor comes in chunks ends with its connection: what
 came is the page. Two answers are not told apart from whole ones: over HTTP/2
 Chrome gives a page short of its length as `ok`, and in either engine so is a

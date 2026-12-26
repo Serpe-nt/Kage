@@ -718,6 +718,19 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           stuck = url.includes('stuck');
           return Promise.reject(new Error('net::ERR_ABORTED'));
         }
+        if (url.includes('asked-again')) {
+          // Firefox over plain http: its proxy wants the credentials, and
+          // the request sent with them ends by the name in `ends`.
+          const challenge = answer(url, 407);
+          emit('request', challenge.request());
+          emit('response', challenge);
+          emit('requestfinished', challenge.request());
+          const again = answer(url).request();
+          emit('request', again);
+          tabs.failure = new URL(url).searchParams.get('ends');
+          emit('requestfailed', again);
+          return Promise.reject(new Error(`page.goto: ${String(tabs.failure)}`));
+        }
         if (url.includes('unanswered')) {
           // The site never answers: the load runs out of its time, and the
           // tab goes on waiting (F261).
@@ -5409,6 +5422,20 @@ describe('a page that stops answering (F103)', () => {
   };
   const navigate = (on: PageSession, url: string, change: Partial<NavigateRequest> = {}) =>
     on.navigate({ url, wait: { until: 'load' }, capture, ...change }, env);
+
+  // Over plain http a reset may be the proxy's word on the credentials; an
+  // answer that broke off is not.
+  it.each([
+    ['NS_ERROR_NET_PARTIAL_TRANSFER', 'navigation_failed'],
+    ['NS_ERROR_NET_RESET', 'proxy_failed'],
+  ])(
+    'calls a load that ended with %s after the proxy’s challenge %s (F646)',
+    async (name, code) => {
+      const { session: on } = session(300);
+      const { error, status } = await navigate(on, site(`/asked-again?ends=${name}`));
+      expect({ code: error?.code, status }).toEqual({ code, status: null });
+    },
+  );
 
   it('ends a navigation whose page never answers a read with a typed error within the bound, and serves the next in a fresh tab', async () => {
     const { session: on, tabs } = session(300);

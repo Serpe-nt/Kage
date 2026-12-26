@@ -884,6 +884,11 @@ const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
  */
 const CUT_SHORT = /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_\w+)/;
 /**
+ * How Firefox names an answer whose head came and that ended too soon. Where
+ * not one byte came behind the head, its driver hears of no answer (F646).
+ */
+const HEAD_CAME = 'NS_ERROR_NET_PARTIAL_TRANSFER';
+/**
  * How Firefox names a redirect it does not follow while it keeps the page
  * the redirect was asked from: to an app (`whatsapp:`, `tel:`), to `file:`
  * or `about:`, to a port it blocks. The name alone settles nothing: for an
@@ -7484,10 +7489,12 @@ export class PageSession {
       if (
         this.document.response === null &&
         this.document.proxyChallenged &&
-        error.code === 'navigation_failed'
+        error.code === 'navigation_failed' &&
+        !error.message.includes(HEAD_CAME)
       ) {
         // The proxy asked for credentials and no document followed: it
-        // refused the persona's, whatever name the browser gives the failure.
+        // refused the persona's, whatever name the browser gives the failure,
+        // but one that says that an answer came (F646).
         error = { ...error, code: 'proxy_failed' };
       }
       this.loadEnded(error, this.document);
