@@ -123,7 +123,7 @@ const DASHBOARDS = [
   {
     uid: 'kage-bandwidth',
     title: 'Kage · bandwidth',
-    description: "The bytes through the forwarder against the proxy plan's monthly cap (bandwidth.cap, 250 GB by default).",
+    description: "The bytes through the forwarder against the proxy plan's monthly cap (bandwidth.monthly_cap_gb, 250 by default).",
     panels: [
       gauge("Share of the plan's cap used", 'percentunit', 'max(kage_bandwidth_budget_ratio)', 1, [[0.8, 'orange'], [1, 'red']]),
       series("Share of the plan's cap used", 'percentunit', ['max(kage_bandwidth_budget_ratio)', 'used']),

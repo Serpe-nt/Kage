@@ -1,7 +1,7 @@
 {
   "uid": "kage-bandwidth",
   "title": "Kage · bandwidth",
-  "description": "The bytes through the forwarder against the proxy plan's monthly cap (bandwidth.cap, 250 GB by default).",
+  "description": "The bytes through the forwarder against the proxy plan's monthly cap (bandwidth.monthly_cap_gb, 250 by default).",
   "tags": [
     "kage"
   ],

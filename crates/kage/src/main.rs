@@ -133,7 +133,9 @@ enum Command {
         #[command(subcommand)]
         command: KeyCommand,
     },
-    /// Look at the jobs of every API key. May run next to the server.
+    /// Look at the jobs of every API key, which may run next to the server,
+    /// and end the open flows of a restored backup, which refuses while one
+    /// runs.
     Job {
         #[command(subcommand)]
         command: JobCommand,

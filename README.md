@@ -299,7 +299,7 @@ without them.
 
 ```bash
 kage config check   # validate, then print the effective configuration, secrets redacted
-kage proxy list     # the pool; also `health`, `replace` and `egress`
+kage proxy list     # the pool; also `health`, `replace`, `retire` and `egress`
 kage persona list   # the personas; also `show`, `selftest`, `regenerate` and `retire`
 kage fetch <url> --level <0-3>   # one request through the whole pipeline
 kage key create     # an API key; also `list`, `revoke` and `rotate`
@@ -311,12 +311,14 @@ kage serve          # the API, the pool, the personas and the scheduler
 Per-site behaviour is data in [policies/](policies/) (`domains.yaml`,
 `pacing-profiles.yaml`, `block-signatures.yaml`, `consent-dialogs.yaml`),
 reloaded on change. An invalid file keeps the last good policy and raises an
-alert.
+alert. The image has its own copy of them: to change them in the compose stack,
+mount a directory over `/etc/kage/policies`
+([first start](docs/runbooks/first-start.md#every-day-after)).
 
 ## Docs
 
 - [Spec](docs/01-spec.md), the contract, and [decisions](docs/00-decisions.md)
-  D1–D56, with the reasons in [ADRs](docs/adr/)
+  D1–D65, with the reasons in [ADRs](docs/adr/)
 - [Plan](docs/02-plan.md), [pinned versions](docs/versions.md) and the
   [changelog](CHANGELOG.md)
 - [Runbooks](docs/runbooks/) for operators: first start, proxies, personas,

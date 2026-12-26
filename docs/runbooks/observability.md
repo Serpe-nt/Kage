@@ -36,6 +36,10 @@ through from the shell or `deploy/.env` (F144):
 RUST_LOG=kage_scheduler=debug LOG_LEVEL=debug docker compose --file deploy/compose.yaml up --detach
 ```
 
+With the observability profile running, name its file and `--profile
+observability` in that command too (below), or Kage is recreated without its
+traces and metrics.
+
 A proxy is named by its id in a line at `info` and above, never by its
 host or port, and an alert's details in the log have its addresses
 replaced by `[redacted]` (F153): a log may be public (the nightly's is on
@@ -226,7 +230,7 @@ At 45 to 50 s the server stops writing to the database and stops by
 itself with exit code 75, before Postgres could give the lock to another
 server; then `KageDown` takes over. The metrics listener this profile
 scrapes serves the lock's series all the while; the API's own `/metrics`
-cannot look up its key during a cut and answers `500` (QA round four
+cannot look up its key during a cut and answers `503` (QA round four
 lock-03). A cut that heals before that keeps the server: its next look
 takes the lock again on a new connection.
 

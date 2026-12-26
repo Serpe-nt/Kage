@@ -655,9 +655,9 @@ impl HttpClient {
     /// Saves the cookies and what the client remembers of its assets, each
     /// when it changed and the client keeps any.
     ///
-    /// A failure, or a save that takes longer than 10 s, is logged and what
-    /// changed stays marked, so the next fetch tries again: losing a save
-    /// must not fail a fetch that worked.
+    /// A failure, or a save that takes too long (10 s for the cookies, 2 s for
+    /// the assets), is logged and what changed stays marked, so the next fetch
+    /// tries again: losing a save must not fail a fetch that worked.
     pub async fn persist(&self) {
         // At the same time: without a database a fetch waits for the cookies,
         // and no longer for the assets.

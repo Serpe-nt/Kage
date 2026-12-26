@@ -496,7 +496,7 @@ const PLAIN_EXIT_WAIT: Duration = Duration::from_mins(5);
 
 /// How long a job's page waits for browsers a server before this one left
 /// open, for each attempt that met one so far. A sidecar closes a browser that
-/// nobody uses after two minutes.
+/// nobody uses after its `SIDECAR_CONTEXT_IDLE_MS`.
 const LEFT_OPEN_WAIT: Duration = Duration::from_mins(1);
 
 /// For how many of those attempts it grows.

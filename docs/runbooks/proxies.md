@@ -239,7 +239,11 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   and at once by `kage proxy list --sync`. A new entry is adopted (`new`,
   probed, a persona); an entry taken out is retired after
   `proxies.missing_syncs` (3) syncs; changed credentials are sealed again;
-  an `id` at another address is a new proxy.
+  an `id` at another address is a new proxy. In compose, write into the file
+  and do not replace it: the container keeps the file it was started with,
+  and does not see one that `mv`, `sed -i` or an editor put in its place
+  until `docker compose --file deploy/compose.yaml up --detach
+  --force-recreate --no-deps kage`.
 - **An edit that does not parse changes nothing**: the last good list stays
   in force and `static_list_invalid` (warning) names the entry and the rule,
   or the line where the text is no YAML. Mend the file; the next sync takes

@@ -2535,8 +2535,8 @@ impl Forwarder {
     /// A `CONNECT`: asks the proxy for the tunnel and relays both ways.
     /// `Refused::Upstream` only when the proxy itself failed: it could not
     /// be written to, did not answer, or refused the credential (`407`).
-    /// A tunnel the proxy opened is noted for `caller` and its target
-    /// (`Meter::note_relayed`).
+    /// A tunnel the proxy opened counts as open for `caller` and its target
+    /// (`Meter::open_tunnel`).
     async fn tunnel(
         &self,
         client: &mut TcpStream,

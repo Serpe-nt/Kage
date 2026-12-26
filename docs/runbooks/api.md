@@ -40,7 +40,7 @@ of the secret and cannot show it again. Send it as `Authorization: Bearer
 |---|---|
 | `kage key create --name N --scope S [--scope S …]` | Make a key. `--requests-per-minute` (60), `--max-concurrent` (4), `--daily-page-budget` (none). `--json` for one document. |
 | `kage key list [--all]` | The keys, without tokens. `--all` includes disabled ones. |
-| `kage key revoke <id>` | Disable a key: it stops authenticating at once, and its running jobs are stopped as by a cancel within `jobs.lease` (a page under way is finished, a flow stops at its step; `error: key_disabled`). A queued or paused one fails with `key_disabled` at once, and asks for nothing. The row and its audit trail stay. |
+| `kage key revoke <id>` | Disable a key: it stops authenticating at once, and its running jobs are stopped as by a cancel within `jobs.lease` (a page under way is finished, a flow stops at its step; `error: key_disabled`). A queued or paused one ends at once with `key_disabled`, `failed` or, where it had read a page, `partial`, and asks for nothing. The row and its audit trail stay. |
 | `kage key rotate <id>` | A new secret for the same key; the old token is dead at once. |
 
 The same four exist as `POST /v1/admin/keys`, `GET /v1/admin/keys`,
@@ -438,15 +438,17 @@ address per site is marked so, and it is no reader's.
   redirects by itself: a persona it took to a page of a site whose scout
   it was is that site's scout no more.
 - While a scout is not ready (its proxy is down, it is cooling), nobody
-  asks for the site's sitemaps, and its level 0 requests wait or are
-  refused (`plain_exit_unavailable`) where they leave by its proxy. To give
+  asks for the site's sitemaps. Its level 0 requests need only its proxy,
+  cooling or not: while that is down they wait or are refused
+  (`plain_exit_unavailable`) where they leave by it. To give
   the site another scout, `POST /v1/admin/sites/{site}/scout` (any host of
   the site will do). The answer names the new scout and the one before,
   which from then on reads the site like any persona that asked it. One
   address more is then marked: do it for a scout that will not be back
   soon. `409 no_matching_persona` says nobody else may ask, and the site
   keeps its scout; retiring the scout also frees the site, and the next
-  request that needs one chooses a new one.
+  request that needs one chooses a new one. For up to 30 s after that a
+  request at level 0 may still end `plain_exit_unavailable`.
 
 ### When a fetch takes longer than the server waits
 
@@ -484,8 +486,9 @@ told the same way.
 A client that hangs up before the answer (its own timeout, a killed
 `curl`) takes its fetch out of the queue: nothing is asked of the site
 for it, the key's slot is free, and its request ends `provider_error`
-with the reason `cancelled`. A page that was being fetched when the
-client left is finished and kept (F128). A client that wants the page
+with the reason `cancelled`; one that had made an attempt and waited for
+the next keeps what that attempt ended with. A page that was being fetched
+when the client left is finished and kept (F128). A client that wants the page
 whatever happens waits for the answer, or for the `202`. If the server is stopped while it runs, the job worker of
 the next start takes it up again under the same request id.
 
@@ -551,7 +554,13 @@ operator's `egress.plain_user_agent`). **Ask for the final address**:
 where `http://example.org/` leads to `https://www.example.org/`, name the
 latter, or the page is asked for without your key. The result's `final_url`
 names it. A redirect back to the origin you asked has all of your headers
-again.
+again. Where your own `Cookie` is sent, it is the whole header: cookies the
+redirects set are not added to it.
+
+A header that belongs to the connection is refused at levels 0 and 1 (`Host`,
+`Connection`, `Keep-Alive`, `Content-Length`, `Transfer-Encoding`, `TE`,
+`Trailer`, `Upgrade`, `Expect`, `Via`), and at level 1 so are `Date`,
+`Accept-Charset`, `Set-Cookie` and `Cookie2`.
 
 A caller's `Cookie` and `Authorization` are never logged, and the stored
 request keeps `[redacted]` in their place; a job refuses them
@@ -1013,7 +1022,7 @@ A flow is a script of steps in one browser, by one persona:
   `artifacts` of that result have no `pdf`, `missing` lists it and
   `capture_notes` says why. A `pdf` step that could not print fails.
 - A tab the flow's page opens (a link with `target=_blank`) is the flow's
-  (F184): the step during which it opened names its address in
+  (F184): the step during which the browser reported it names its address in
   `opened_tabs`, no later step acts on it (the persona's hand and keys stay
   on the flow's page, and a step whose input could not reach it fails),
   nothing of it is captured, and it is closed when the flow ends. The flow
@@ -1092,8 +1101,10 @@ ports are different origins. Name the final address as the seed: where
 from there are of another origin than the seed. Where several origins may
 have the headers, name a seed on each. A redirect to another origin takes
 along only the headers above too, even where it leads to another seed's
-origin. What a crawl asks for by itself, a sitemap, has
-none of the headers. A batch is different: you name each of its addresses,
+origin. A `Referer` among them is sent at level 1 in place of the page that
+holds the link, and `reached` says `typed` then. What a crawl asks for by
+itself, a sitemap, has none of the headers. A batch is different: you name
+each of its addresses,
 and each item has `defaults.headers` unless it has `headers` of its own,
 which take their place whole.
 
@@ -1103,7 +1114,8 @@ to at most `max_pages`. The job's `crawl` counts what it discovered,
 fetched, failed and skipped by reason (`off_site`, `too_deep`, `denied`,
 `not_allowed`, `not_a_page`, `hidden`, `already_read`, `ssrf_denied`,
 and `invalid_url` for an address longer than a request
-may name, which costs no page of `max_pages`, F139),
+may name, which costs no page of `max_pages`, F139; at levels 2 and 3 such a
+link is left out before it is counted),
 its duplicates, how its pages were reached, and `ended`: `completed`
 (nothing inside its scope is left), `max_pages`, `cancelled`, `expired` or
 `failed` (it could not go on, and the job's `error` says why, F502), and null
@@ -1338,7 +1350,11 @@ persona's, so a fetch at level 0 cannot name one
   session you are done with rather than let it idle out.
 - A session's persona that is blocked is not replaced: the result is the
   block.
-- Sessions are a key's own; another key's id is not found.
+- Sessions are a key's own; another key's id is not found. The cookies are
+  not: they are the persona's, stay with it when the session ends, and go
+  along when it reads the site for another key.
+- The fetches of one session run one after another, however many you send at
+  once. The cookies of an answer that `timeout_ms` cut off are kept.
 
 ## What a consumer sees, and what it does not
 
@@ -1418,9 +1434,10 @@ and of the last `personas.upgrade_backup_days` (F595). The log says
 
 `POST /v1/admin/personas/{id}/selftest` tests the http path when the
 persona has one and `selftest.http.echo_url` is set, and the browser path
-against `selftest.browser.pages`. `{"third_party": true}` uses the echo
-and the detection pages that others run instead; they see the address of
-the persona's proxy, so that is never done on a timer.
+against `selftest.browser.pages`. `{"third_party": true}` uses the echo that
+others run in place of yours, and loads their detection pages besides
+yours; they see the address of the persona's proxy, so that is never done on
+a timer.
 
 It runs in the server: through the scheduler's gate, through the
 forwarder, and in the browser context the persona has open when real work
@@ -1484,7 +1501,7 @@ The server's lock on its database (one server per database, ADR 0005):
 found it holding the lock, and `kage_server_lock_confirmed_timestamp_seconds`
 is when it last did. Scrape them from the metrics listener
 (`server.metrics_bind`): during a cut the API's own `/metrics` cannot look
-up the key and answers `500`, while the listener serves the series the
+up the key and answers `503 unavailable`, while the listener serves the series the
 server keeps itself whatever the database does. The age at a scrape,
 `timestamp(m) - m` for `m` = `kage_server_lock_confirmed_timestamp_seconds`
 (`time() - m` is taken at the rule's evaluation, up to an interval later),
@@ -1639,6 +1656,11 @@ behind a residential provider.
 | `webhook_origin_not_allowed` | `422`: the webhook's receiver is not in `webhooks.allowed_origins`. |
 | `driver_input_denied` | `422`: a flow step with `human: false` on a site whose policy does not have `driver_input: true`. |
 | `session_not_found`, `session_persona_conflict`, `no_matching_persona`, `sessions_limited` | Sessions (above). |
+| `invalid_session_id` | `422`: a session's id is 1 to 64 letters, digits, `.`, `_` and `-`. |
+| `result_not_found`, `artifact_not_found` | `404`: no such result or stored file, or none this key may read. |
+| `persona_not_found`, `proxy_not_found`, `key_not_found` | `404`, of the admin endpoints. |
+| `conflict` | `409`, of the admin endpoints: what was asked does not fit the state the persona, the proxy or the key is in; `reason` says why. |
+| `not_found`, `method_not_allowed` | `404`, `405`: nothing is served under this path, or not for this method. |
 | `unavailable` | `503`: no proxy pool is configured, the server is stopping (a fetch or a job sent once the stop began; send it to another server or again after the restart), or the database could not be reached before the site was asked (a site's scout or cached result, a session, the key's carried fetches, the pages it spent today, a job's `Idempotency-Key` or the key's open jobs looked up, a session's persona checked; send it again later), or before the API key itself or a new session's site's scout could be looked up (F267; nothing was done, no session was opened). Nothing was asked of the site, and no job and no result was stored. A cancel of a job, or any `GET` under `/v1`, that the database cannot answer now, an admin's also when its event cannot be written to the audit trail: send it again later (F406, F420); one that the database has not answered by `server.request_timeout` is `408 request_timeout`. A database lost while a job itself is written is `500 internal`: it may have been stored, and sending it again with its `Idempotency-Key` says so. A database lost while a page is fetched is `500 internal`: the site may have been asked already. |
 | `internal` | `500`. The cause is in the log under `request_id`, never in the answer. |
 

@@ -288,6 +288,10 @@ kage cookies clear --domain example.org     # the site in every jar
 kage cookies clear --proxy <id> --domain example.org
 ```
 
+`clear` needs the server stopped, and a stopped container takes no `exec`:
+run it as `docker compose --file deploy/compose.yaml run --rm --no-deps kage
+cookies clear ...`.
+
 - **Values.** `list` never prints a cookie's value: the table shows its
   length, the JSON `value_bytes`. `--show-values` prints them. They are
   what the sites gave the personas (sessions, consent, bot-management

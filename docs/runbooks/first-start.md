@@ -72,7 +72,7 @@ Kage takes Webshare when its key is set, else the declared list, else the
 lists at a URL (`proxies.provider: auto`). `kage config check` says which,
 and what it cannot do (a list replaces nothing). With none of them, and the
 mode left at `proxies`, the stack starts, the pool stays empty, and every
-fetch is answered without an attempt.
+fetch is refused with `503 unavailable`.
 
 A new persona warms up for a few hours before it does real work (step 3).
 For a try-out, add `KAGE_PERSONAS_WARMUP=false` to `deploy/.env`: the
@@ -195,14 +195,24 @@ traces of every request ([observability.md](observability.md)).
 | A new Chrome or Camoufox | [upgrading-an-engine.md](upgrading-an-engine.md) |
 | Stopping and upgrading Kage | [fetching.md](fetching.md#stopping-the-server), [fetching.md](fetching.md#upgrading-kage), the release notes in `CHANGELOG.md` |
 
-The database is the volume `pgdata`: back it up with `docker compose --file
-deploy/compose.yaml exec postgres pg_dump --username kage kage`, from
-the repository's root as every command here.
+The database is the volume `pgdata`. Back it up from the repository's root,
+as every command here:
+
+```bash
+docker compose --file deploy/compose.yaml exec -T postgres pg_dump --username kage --format custom kage > kage.dump
+```
+
+[fetching.md](fetching.md#upgrading-kage) has the way back ("Going back"):
+`pg_restore`, then `kage job end-flows` before the server starts, or a flow
+that clicked after the backup was taken clicks again.
 
 A policy directory of your own (`policies.dir`) takes the place of the
 shipped one as a whole: start from a copy of `policies/`, all four files.
 Without `consent-dialogs.yaml` no consent dialog is answered, and nothing
-is raised.
+is raised. The files under `policies/` of the checkout are only what the
+image is built with: a change there does nothing to a running Kage. Copy
+them, change the copy, and mount it over `/etc/kage/policies` in the
+override below.
 
 Settings of your own beside the shipped files go into
 `deploy/compose.override.yaml` (`deploy/.env` holds the variables the
