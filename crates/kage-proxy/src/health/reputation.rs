@@ -17,10 +17,13 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use kage_core::config::ReputationConfig;
 use serde::Deserialize;
 use url::Url;
-use wreq::header::{ACCEPT, HeaderValue, RETRY_AFTER};
+use wreq::header::{ACCEPT, HeaderValue};
+
+use crate::rate::retry_after;
 
 /// What the lookup client calls itself.
 const USER_AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
@@ -173,13 +176,9 @@ impl ReputationProvider for AbuseIpDb {
             200..=299 => {}
             401 | 403 => return Err(ReputationError::Unauthorized(status.as_u16())),
             429 => {
-                let retry_after = response
-                    .headers()
-                    .get(RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|text| text.trim().parse().ok())
-                    .map(Duration::from_secs);
-                return Err(ReputationError::RateLimited { retry_after });
+                return Err(ReputationError::RateLimited {
+                    retry_after: retry_after(response.headers(), Timestamp::now()),
+                });
             }
             other => return Err(ReputationError::Status(other)),
         }

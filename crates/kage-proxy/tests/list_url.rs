@@ -275,6 +275,27 @@ async fn failures_that_pass_are_waited_out_and_long_limits_are_kept() {
     assert_eq!(limited.count(), 1);
 }
 
+/// A 429 may name its wait as a date as well as in seconds: one a few
+/// seconds ahead is waited out, and the sync has its list.
+#[tokio::test]
+async fn a_wait_told_as_a_date_is_waited_out() {
+    let server = MockServer::start().await;
+    let at = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(4);
+    let date = jiff::fmt::rfc2822::DateTimePrinter::new()
+        .timestamp_to_rfc9110_string(&at)
+        .unwrap();
+    Mock::given(path("/dated"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", date.as_str()))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    serve(&server, "dated", text(&lines(1..3))).await;
+    let dated = provider(vec![source("dated", &server, Some("AT"))]);
+    let started = Instant::now();
+    assert_eq!(dated.list().await.unwrap().len(), 2);
+    assert!(started.elapsed() >= Duration::from_secs(1));
+}
+
 /// The configured sources are asked over https with the operator's own
 /// authorities besides the public ones, and never over anything else.
 #[tokio::test]

@@ -21,13 +21,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use http_body_util::BodyExt as _;
+use jiff::Timestamp;
 use kage_core::config::{ListSource, ListUrlConfig, StaticProxy};
 use kage_core::domain::ProxyProviderKind;
-use wreq::header::{ACCEPT, CONTENT_LENGTH, RETRY_AFTER, TRANSFER_ENCODING};
+use wreq::header::{ACCEPT, CONTENT_LENGTH, TRANSFER_ENCODING};
 use wreq::{StatusCode, Version};
 
 use super::{Capabilities, ProviderError, ProviderProxy, ProxyProvider, Result};
-use crate::rate::TokenBucket;
+use crate::rate::{TokenBucket, retry_after};
 
 /// What the client calls itself: a vendor is not a target.
 const USER_AGENT: &str = concat!("kage/", env!("CARGO_PKG_VERSION"));
@@ -199,11 +200,8 @@ impl ListUrlProvider {
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(ProviderError::RateLimited {
-                retry_after: response
-                    .headers()
-                    .get(RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok()?.trim().parse().ok())
-                    .map_or(RATE_LIMIT_BACKOFF, Duration::from_secs)
+                retry_after: retry_after(response.headers(), Timestamp::now())
+                    .unwrap_or(RATE_LIMIT_BACKOFF)
                     .min(MAX_RETRY_AFTER),
                 list: Some(name.clone()),
             });

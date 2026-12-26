@@ -37,14 +37,14 @@ use kage_core::secret::Secret;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
-use wreq::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
+use wreq::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use wreq::{Method, StatusCode};
 
 use super::{
     AccountInfo, AutoReplace, Capabilities, ProviderError, ProviderProxy, ProxyActivity,
     ProxyProvider, ReplaceSpec, ReplaceState, ReplaceTicket, ReplacedProxy, Result,
 };
-use crate::rate::TokenBucket;
+use crate::rate::{TokenBucket, retry_after};
 
 /// Webshare's own address echo: what the health probes read through its
 /// proxies unless `proxies.health.echo_url` names another. Webshare sees
@@ -312,7 +312,7 @@ impl WebshareProvider {
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(ProviderError::RateLimited {
-                retry_after: retry_after(response.headers())
+                retry_after: retry_after(response.headers(), Timestamp::now())
                     .unwrap_or(self.rate_limit_backoff)
                     .min(MAX_RETRY_AFTER),
                 list: None,
@@ -610,18 +610,6 @@ fn error_details(value: &serde_json::Value) -> (Option<String>, Option<String>) 
 
 fn truncate(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
-}
-
-/// `Retry-After` in seconds. The HTTP-date form is not used by Webshare.
-fn retry_after(headers: &wreq::header::HeaderMap) -> Option<Duration> {
-    let seconds: u64 = headers
-        .get(RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(seconds))
 }
 
 /// A transport error as text. The request's URL never holds a secret: the
@@ -928,12 +916,8 @@ impl From<HourlyStats> for ProxyActivity {
 mod tests {
     use serde_json::json;
     use wreq::StatusCode;
-    use wreq::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 
-    use super::{
-        HourlyStats, Id, ListedProxy, ProxyConfig, Replacement, classify, error_details,
-        retry_after,
-    };
+    use super::{HourlyStats, Id, ListedProxy, ProxyConfig, Replacement, classify, error_details};
     use crate::provider::{ProviderError, ProviderProxy, ProxyActivity, ReplaceState};
 
     #[test]
@@ -1017,21 +1001,6 @@ mod tests {
                 message: "Bad Gateway".to_owned(),
             }
         );
-    }
-
-    #[test]
-    fn retry_after_is_read_in_seconds() {
-        let with = |value: &'static str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(RETRY_AFTER, HeaderValue::from_static(value));
-            retry_after(&headers)
-        };
-
-        assert_eq!(with("60"), Some(std::time::Duration::from_mins(1)));
-        assert_eq!(with(" 5 "), Some(std::time::Duration::from_secs(5)));
-        assert_eq!(with("Wed, 21 Oct 2026 07:28:00 GMT"), None);
-        assert_eq!(with("-1"), None);
-        assert_eq!(retry_after(&HeaderMap::new()), None);
     }
 
     #[test]
