@@ -1,8 +1,8 @@
 name: measure
 
-# Never merged. F565 and F566 on the runner: the tests with and without the
-# change, the generated documents, and what a page and the site notice before
-# and after it. Kage's own fixture pages, no site.
+# Never merged. What run 51945670540 left open for F565: the checks of the
+# sources, and large documents, before and after the change. Kage's own fixture
+# pages, no site.
 
 on:
   push:
@@ -39,75 +39,8 @@ jobs:
         run: just fmt-check-node
       - if: ${{ !cancelled() }}
         run: just lint-docs contract-check
-
-  documents:
-    name: the generated documents
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-rust
-      - run: just patched-crates
-      - run: just openapi
-      - run: git diff --exit-code
-
-  with:
-    name: with the change (${{ matrix.engine }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [chromium, firefox]
-    env:
-      KAGE_PARITY_NOTES: ${{ github.workspace }}/notes.jsonl
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-browsers
-      - run: cd sidecar && pnpm run build
-      - name: The parity tests of bodies, files, tabs and the self-test
-        run: cd sidecar && pnpm exec vitest run --project 'parity-${{ matrix.engine }}-*' --reporter=verbose -t 'F565|F178|browser-03|browser-05|F225|F464|F266|F334|F146|F96|F261|F192|captures a page|large|XHR|coherence|self-test'
-      - name: The unit tests and the engine's own suite
-        if: ${{ !cancelled() }}
-        run: cd sidecar && pnpm exec vitest run --project rest --reporter=verbose packages/engine-${{ matrix.engine }}/src packages/engine-core/src
-      - name: The bodies
-        if: ${{ !cancelled() }}
-        run: grep 'raw bodies' notes.jsonl
-
-  without:
-    name: without the change (${{ matrix.engine }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [chromium, firefox]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-browsers
-      - run: |
-          git fetch --quiet --depth 1 origin "${BEFORE}"
-          # shellcheck disable=SC2086
-          git checkout --quiet "${BEFORE}" -- ${CHANGED}
-          cd sidecar && pnpm run build
-      - name: The unit tests of the mark fail
-        run: |
-          cd sidecar
-          if pnpm exec vitest run --project rest --reporter=verbose packages/engine-core/src/index.test.ts -t 'byte order mark'; then exit 1; fi
-      - name: The test in the browser fails
-        if: ${{ !cancelled() }}
-        run: |
-          cd sidecar
-          if pnpm exec vitest run --project 'parity-${{ matrix.engine }}-*' --reporter=verbose -t 'F565'; then exit 1; fi
+      - if: ${{ !cancelled() }}
+        run: cd sidecar && pnpm run build && pnpm exec vitest run --project rest packages/engine-chromium/src/sent-bodies.test.ts
 
   seen:
     name: what a page and the site notice
@@ -134,7 +67,7 @@ jobs:
                 git show "${BEFORE}:${file}" > "${file}"
               fi
             done
-            (cd sidecar && pnpm run build && KAGE_BODIES_OUT="${GITHUB_WORKSPACE}/out/${arm}.json" pnpm exec vitest run --project parity-chromium-1 -t 'zz-bodies')
+            (cd sidecar && pnpm run build && KAGE_BODIES_OUT="${GITHUB_WORKSPACE}/out/${arm}.json" pnpm exec vitest run --project parity-chromium-1 --disable-console-intercept -t 'zz-bodies')
           done
       - name: What differs
         if: ${{ !cancelled() }}

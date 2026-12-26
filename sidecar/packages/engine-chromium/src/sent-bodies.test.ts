@@ -66,7 +66,7 @@ const response = (documentId: string | undefined, text: Buffer) => {
   return {
     body,
     _connection: { toImpl: () => ({ request: () => ({ _documentId: documentId }) }) },
-  } as unknown as DriverResponse & { body: typeof body };
+  } as unknown as Omit<DriverResponse, 'body'> & { body: typeof body };
 };
 
 const load = (bodies: SentBodies, id: string, size: number) => {

@@ -25,7 +25,10 @@ once('tests/fixtures/site/server.mjs', "  // One a browser keeps and asks for ag
     setTimeout(() => res.end('</body></html>'), 4000);
   },
   '/zz/blob': (_req, res) => send(res, 200, 'image/png', Buffer.alloc(4_000_000, 7), { 'cache-control': 'no-store' }),
-  '/zz/large': (_req, res) => send(res, 200, 'text/html; charset=koi8-r', Buffer.concat([inBytes(PRIVET_KOI8), Buffer.alloc(9_000_000, 0xc1)])),
+  // Of ordinary size, just asked for as sent, and too large for that: what fills them is no text a page shows.
+  '/zz/of/4': (_req, res) => send(res, 200, 'text/html; charset=koi8-r', Buffer.concat([inBytes(PRIVET_KOI8), Buffer.from(('<!--' + 'x'.repeat(93) + '-->').repeat(40_000))])),
+  '/zz/of/7': (_req, res) => send(res, 200, 'text/html; charset=koi8-r', Buffer.concat([inBytes(PRIVET_KOI8), Buffer.from(('<!--' + 'x'.repeat(93) + '-->').repeat(78_000))])),
+  '/zz/of/9': (_req, res) => send(res, 200, 'text/html; charset=koi8-r', Buffer.concat([inBytes(PRIVET_KOI8), Buffer.from(('<!--' + 'x'.repeat(93) + '-->').repeat(90_000))])),
   '/zz/script': (_req, res) => send(res, 200, 'text/html; charset=utf-8', '<!doctype html><title>s</title><body><script>fetch("/zz/latin1").then((r) => r.text()).then(() => { document.body.dataset.done = "1"; });</script>'),
   '/zz/latin1': (_req, res) => send(res, 200, 'application/json; charset=iso-8859-1', Buffer.from('{"a":"ä"}', 'latin1')),
   '/zz/sw/start': (_req, res) => html(res, '<!doctype html><title>start</title><body><script>navigator.serviceWorker.register("/zz/sw/worker.js").then(() => navigator.serviceWorker.ready).then(() => { document.body.dataset.done = "1"; });</script>'),
@@ -48,7 +51,20 @@ once('sidecar/packages/engine-core/src/testing/parity.ts', "    it('gives the ra
         await keep('plain', named('/zz/plain'), { wait });
         await keep('again from the cache', named('/zz/plain'), { wait });
         await keep('heavy', named('/zz/heavy'), { wait });
-        await keep('large', named('/zz/large'));
+        for (const size of ['plain', 'of/4', 'of/7', 'of/9']) {
+          const direct = Buffer.from(await (await fetch('http://127.0.0.1:' + String(site.port) + '/zz/' + size)).arrayBuffer());
+          const took: number[] = [];
+          let last: PageResult | null = null;
+          for (let round = 0; round < 7; round += 1) {
+            const began = Date.now();
+            last = await go(context, named('/zz/' + size), { capture: { ...NO_CAPTURE, raw: true } });
+            took.push(Date.now() - began);
+          }
+          const body = last?.raw_body ?? null;
+          const bytes = body === null ? null : Buffer.from(body.data, body.encoding === 'base64' ? 'base64' : 'utf8');
+          out['size ' + size] = { error: last?.error ?? null, missing: last?.missing, sent: direct.byteLength, bytes: bytes?.byteLength, as_sent: bytes?.equals(direct), starts: bytes?.subarray(0, 3).toString('hex') };
+          console.log('took', size, JSON.stringify(took));
+        }
         await keep('a script', named('/zz/script'), { wait: { until: 'load', selector: 'body[data-done]' } });
         await keep('worker start', secure('/zz/sw/start'), { wait: { until: 'load', selector: 'body[data-done]' } });
         await keep('from a worker', secure('/zz/sw/page'));
