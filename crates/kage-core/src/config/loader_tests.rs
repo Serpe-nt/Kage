@@ -297,6 +297,11 @@ fn values_the_program_cannot_count_with_are_refused() {
     ] {
         assert!(Config::load(None, with(&[(name, value)])).is_ok(), "{name}");
     }
+    // F607: a job says that it uses its session as it renews its lease (1m).
+    let idle = |ttl| Config::load(None, with(&[("KAGE__SESSIONS__IDLE_TTL", ttl)]));
+    let message = refused(idle("59s"));
+    assert!(message.starts_with("sessions.idle_ttl (59s)"), "{message}");
+    assert!(idle("1m").is_ok());
     let most = MAX_DATABASE_CONNECTIONS.to_string();
     let at_most = Config::load(None, with(&[("KAGE__DATABASE__MAX_CONNECTIONS", &most)]));
     assert!(at_most.is_ok());

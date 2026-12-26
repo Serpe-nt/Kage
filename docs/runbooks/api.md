@@ -754,7 +754,8 @@ one persona's cap.
 
 A session ends `sessions.max_lifetime` (six hours) after it was opened,
 or `sessions.idle_ttl` (ten minutes) after it was last used, and the
-job's items left then fail `session_not_found`. A persona at its cap
+job's items left then fail `session_not_found`. A session opened again under
+the same id is another one: the job does not go on in it. A persona at its cap
 waits for its own midnight, `paused`, so a session batch past its
 persona's day waits longer than `idle_ttl` and its session ends
 meanwhile. When the

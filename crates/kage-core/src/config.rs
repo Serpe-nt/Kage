@@ -695,6 +695,7 @@ impl Config {
         .map_err(ConfigError::Invalid)?;
         self.the_forwarder_gives_up_first()?;
         jobs::validate(&self.jobs, &self.webhooks).map_err(ConfigError::Invalid)?;
+        self.a_job_keeps_its_session()?;
         crawl::validate(&self.crawl).map_err(ConfigError::Invalid)?;
         telemetry::validate(&self.telemetry).map_err(ConfigError::Invalid)?;
         egress::validate(&self.egress).map_err(ConfigError::Invalid)?;
@@ -716,6 +717,21 @@ impl Config {
         Err(ConfigError::Invalid(format!(
             "http.connect_timeout ({client}) must be longer than forwarder.connect_timeout \
              ({forwarder}): otherwise a proxy that does not answer counts as the site's failure"
+        )))
+    }
+
+    /// A job that is worked counts as use of its session, and says so as it
+    /// renews its lease, every third of it: a session that lives as long as
+    /// the lease outlives a renewal that is late, and one that ends sooner
+    /// ends under its own job (F607).
+    fn a_job_keeps_its_session(&self) -> Result<(), ConfigError> {
+        let (idle, lease) = (self.sessions.idle_ttl, self.jobs.lease);
+        if idle >= lease {
+            return Ok(());
+        }
+        Err(ConfigError::Invalid(format!(
+            "sessions.idle_ttl ({idle}) must not be shorter than jobs.lease ({lease}): \
+             otherwise a session ends while its own job is worked"
         )))
     }
 
