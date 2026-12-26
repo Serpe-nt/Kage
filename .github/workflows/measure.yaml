@@ -1,0 +1,72 @@
+name: measure
+
+# F590, F588 and F595: their tests with the changes and without. This branch only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-state-lows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-state-lows
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # As the justfile exports it.
+      SQLX_OFFLINE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      # Nothing compiles without it: what follows runs only after it.
+      - id: ready
+        run: just patched-crates
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: just fmt-check-rust
+      # They start Postgres containers. To the end whatever fails.
+      - name: The store
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage-store --all-features --locked --no-fail-fast
+      - name: Personas and their exits
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage-persona --all-features --locked --no-fail-fast --test lifecycle
+      - name: The API's sweeps
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage-api --all-features --locked --no-fail-fast --lib --test admin --test openapi
+      - name: The command line
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage --all-features --locked --no-fail-fast --bins --test cli --test key_cli
+      - name: Each test fails without its part of the change
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash measure/red.sh
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo clippy -p kage-core -p kage-store -p kage-scheduler -p kage-api -p kage --all-targets --all-features --locked -- -D warnings
+      # The prepared queries were written by hand.
+      - name: The migrations apply and .sqlx matches the queries
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          just setup-sqlx
+          just sqlx-check
