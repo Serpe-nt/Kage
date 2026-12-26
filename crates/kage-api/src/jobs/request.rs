@@ -591,7 +591,8 @@ pub(crate) struct FlowJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) persona: Option<PersonaHints>,
     /// An open session of this key: its persona runs the flow, and no
-    /// other; a flow in a session is never run again after a block.
+    /// other; a flow in a session is not run again by itself, whatever ended
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 64, pattern = "^[A-Za-z0-9_.-]{1,64}$")]
     pub(crate) session_id: Option<String>,
@@ -607,8 +608,9 @@ pub(crate) struct FlowJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 15_000, maximum = 300_000)]
     pub(crate) timeout_ms: Option<u64>,
-    /// How often the flow is run again by another persona after a block.
-    /// Default: the policy's (2).
+    /// How often the flow is run again by another persona after a block or
+    /// another failure that may be tried again. Default: the policy's (2).
+    /// In a session it is not, whatever is said here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(maximum = 10)]
     pub(crate) max_retries: Option<u32>,
@@ -1560,6 +1562,7 @@ pub(crate) async fn plan_flow(flow: &FlowJob, checks: Checks<'_>) -> ApiResult<P
     )?;
     // A flow in a session is its persona's alone: nobody else may run it
     // again, and the same persona does not walk into the same wall twice.
+    // Nor after any other end: that is the caller's to say (D42, F584).
     if flow.session_id.is_some() {
         planned.order.max_retries = Some(0);
     }

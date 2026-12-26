@@ -262,7 +262,9 @@ while one is open and no time when none is.
   that page twice. A flow that had only read is taken up from its first step,
   and its sites see the earlier pages again as well. One that had clicked,
   typed, pressed a key or selected is not run again: it ends with the reason
-  `flow_acted`. A fetch whose caller still waited ends with it.
+  `flow_acted`. A flow in a session has no retries: cut so, it ends with
+  `interrupted`, whether it had acted or not. A fetch whose caller still
+  waited ends with it.
 - `jobs.wind_down: 0s` is a stop that waits for nothing: every page under
   way is cut and written down.
 - Docker kills a container that has not stopped after

@@ -1037,7 +1037,8 @@ does not cool), and the next one starts the browser again on the same profile.
 A page request with a retry left is tried again by another persona, as after
 any such end. A flow ends as any whose browser ended (`browser_ended`): it is
 tried again only where it had not yet clicked, typed or done anything else on
-a page, and else its result says `flow_acted` (F388). The next persona on the site
+a page, and else its result says `flow_acted` (F388); in a session it is not
+tried again at all. The next persona on the site
 keeps its browser: for a day, or until the sidecar starts again, no size told
 on a page of that site is believed, by the host the request named or a flow's
 `goto` steps do, and by the one the tab showed. A body that needs such a size

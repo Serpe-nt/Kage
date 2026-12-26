@@ -3360,10 +3360,10 @@ the site whose page it acts on, the site of the last `goto` before it, has
 `driver_input: true`. A wall met inside a flow is judged as a wall and booked
 to the site that showed it: the persona cools down there, that site's breaker
 counts it, its window is closed, and another persona runs the script again from
-its first step inside the retry budget; the flow's first site is booked the
-page it served. So is what a flow's end says of a site's health: a `goto` to a
-later site that timed out or found no server answering is that site's, and its
-own pause after server errors holds the next flow that goes there (F162). So is
+its first step inside the retry budget (never in a session, below); the flow's
+first site is booked the page it served. So is what a flow's end says of a
+site's health: a `goto` to a later site that timed out or found no server
+answering is that site's, and its own pause after server errors holds the next flow that goes there (F162). So is
 a click, a key, a `back` or a script that sent the tab to another site that
 never answered while the tab still showed the page before it: the sidecar names
 that address (`unanswered_url` of the page result), and the
@@ -3428,7 +3428,19 @@ was asked for; one that ended otherwise gives the trial back, so that the next
 request is the trial at once rather than after the trial's timeout. A step that
 failed on a page that is no wall is the script's failure (`flow_step_failed`)
 and is not tried again, unless the page did not arrive at all (a timeout, a
-failed connection). A flow in a session is never moved to another persona.
+failed connection).
+
+**A flow in a session is not tried again** (D42), whatever ended it and
+whatever `max_retries` says: no other persona may run it, and whether it is
+sent again is for the caller to say, whose session it is. Where the texts
+here say that a flow is tried again, a flow in a session ends with that
+attempt, its outcome and its reason (`timeout`, `browser_ended`,
+`flow_not_permitted`; `interrupted` after a stop of the server that cut it).
+The reason is not `flow_acted` then, also where it had acted, since the mark
+is not what forbids another attempt. An attempt that spends no retry, because
+the persona's context was busy, is followed by another here too, and a flow
+whose server was killed, which leaves no attempt behind, is run from its first
+step unless it had acted (`flow_acted`).
 
 A flow whose tab is gone before it is done ends `provider_error` with the
 reason of that, and nothing is booked to the site, whether a step was cut
@@ -3438,11 +3450,11 @@ as in Firefox a page may close the tab whose first page it is. It is not
 tried again: the page would do the same. (Firefox quits with its last tab, a
 moment later; a sidecar held up just then takes it for the next case.)
 `browser_ended`: the browser ended and the tab with it; it is tried again
-unless the flow had acted. The step that was cut short says in its error what
-went (`tab_closed: …`, `browser_ended: …`), not the time it had. The end
-of a `type` and of a `press` asks for that too: their keys go to the display,
-which takes them whether or not a browser hears them (F541). A step that
-was done as its tab went (a click that closes it) stays `ok`.
+unless the flow had acted or is one of a session. The step that was cut short
+says in its error what went (`tab_closed: …`, `browser_ended: …`), not the time
+it had. The end of a `type` and of a `press` asks for that too: their keys go
+to the display, which takes them whether or not a browser hears them (F541). A
+step that was done as its tab went (a click that closes it) stays `ok`.
 
 **A flow that has acted is never run again by itself** (D63, ADR 0026),
 whatever ended it. `click`, `type`, `press` and `select` act, by the
@@ -3456,9 +3468,9 @@ for this run of this flow alone; the flow asks no more after that. The
 answer to one permit is the same each time, also once the flow is over. The
 sidecar waits 10 s, or what the step has left where that is less. Then the
 step fails with `flow_not_permitted` and the flow has not acted: nothing is
-booked to the site, and it may be run again. A permit that comes later
-changes nothing (`taken: false`), and Kage takes back the mark this run set,
-under the same lease. After any other answer, `permit_unknown` and
+booked to the site, and it may be run again (outside a session). A permit that
+comes later changes nothing (`taken: false`), and Kage takes back the mark this
+run set, under the same lease. After any other answer, `permit_unknown` and
 `context_not_found` among them, or none, the mark stays: a sidecar may have
 forgotten what it let act. An answer that is lost is asked for again, twice at
 most, and the mark is taken back also where its own write may have been lost.
