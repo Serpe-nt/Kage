@@ -64,6 +64,7 @@ use kage_core::persona::place;
 use kage_core::schedule::planner::{Refusal, Visitors};
 use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
+use kage_persona::sessions::Pinned;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
     Arrival, CANCELLED, Capture, Deferred, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED,
@@ -857,6 +858,8 @@ struct Work {
     token: Uuid,
     key: Arc<ApiKey>,
     session: Option<SessionId>,
+    /// When the job was made.
+    made: Timestamp,
     /// How many times each request was found under way elsewhere by this
     /// claim ([`Work::taken_up_elsewhere`]).
     under_way: Arc<Mutex<HashMap<RequestId, u32>>>,
@@ -902,6 +905,22 @@ impl Work {
             self.key_off.store(true, Ordering::SeqCst);
         }
         off
+    }
+
+    /// The session the job was made in, with a use recorded; `None` when it
+    /// has ended. One that was opened under the same id since is another: the
+    /// job neither reads in it nor keeps it in use (F607).
+    async fn own_session(&self) -> Result<Option<Pinned>, StoreError> {
+        let Some(id) = &self.session else {
+            return Ok(None);
+        };
+        let open = self.state.store().sessions().get(self.key.id, id).await?;
+        if open.is_none_or(|session| session.created_at > self.made) {
+            return Ok(None);
+        }
+        let sessions = self.engine.personas.sessions();
+        let found = sessions.resolve(self.key.id, id).await?;
+        Ok(found.filter(|found| found.session.created_at <= self.made))
     }
 
     /// How long a page of the job waits in the scheduler for its persona.
@@ -958,26 +977,20 @@ impl Work {
     /// that cannot be read now is the database's failure, not the item's:
     /// the item waits (QA round four lock-01).
     async fn pin(&self, planned: &mut Planned) -> Result<(), ItemEnd> {
-        let Some(session) = &self.session else {
+        if self.session.is_none() {
             return Ok(());
-        };
+        }
         let failed = |code: ErrorCode| ItemEnd::Failed {
             error: code.as_str().to_owned(),
             outcome: None,
         };
-        let found = self
-            .engine
-            .personas
-            .sessions()
-            .resolve(self.key.id, session)
-            .await
-            .map_err(|error| {
-                if error.is_connection() {
-                    store_failed()
-                } else {
-                    internal()
-                }
-            })?;
+        let found = self.own_session().await.map_err(|error| {
+            if error.is_connection() {
+                store_failed()
+            } else {
+                internal()
+            }
+        })?;
         let Some(found) = found else {
             return Err(failed(ErrorCode::SessionNotFound));
         };
@@ -1660,15 +1673,8 @@ async fn keep_lease(
                 tracing::warn!(job = %work.job, %error, "a job's lease could not be renewed");
             }
         }
-        if let Some(session) = &work.session {
-            // The job counts as use of its session while it is worked.
-            let _ = work
-                .engine
-                .personas
-                .sessions()
-                .resolve(work.key.id, session)
-                .await;
-        }
+        // The job counts as use of its session while it is worked.
+        let _ = work.own_session().await;
     }
 }
 
@@ -3233,6 +3239,7 @@ async fn run_job(
         token,
         key: Arc::clone(&key),
         session,
+        made: job.created_at,
         under_way: Arc::default(),
         fallen: Arc::new(AtomicBool::new(job.lost_leases > 0)),
         key_off: Arc::default(),
@@ -3628,6 +3635,7 @@ async fn carried(
         token,
         key,
         session: session_of(&job.spec),
+        made: job.created_at,
         under_way: Arc::default(),
         fallen: Arc::default(),
         key_off: Arc::default(),
