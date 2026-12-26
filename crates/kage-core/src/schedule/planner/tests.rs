@@ -4110,6 +4110,53 @@ fn a_visitor_on_the_last_page_of_its_burst_is_waited_for() {
 }
 
 #[test]
+fn a_visitor_that_reads_another_site_in_its_break_is_on_its_break() {
+    // F618: the domain's one visitor is on its break there and reads another
+    // site meanwhile. A synchronous request goes past it at once, as past any
+    // break; so does a flow that comes to the domain later.
+    let one_page = PacingProfile {
+        burst_pages: IntRange { min: 1, max: 1 },
+        burst_break_ms: Distribution::Uniform(Uniform {
+            min: 600_000.0,
+            max: 600_000.0,
+        }),
+        domain_concurrency: 1,
+        ..brisk()
+    };
+    let page = Work {
+        pacing: one_page,
+        ..sync("example.org")
+    };
+    let flow = Work {
+        legs: vec![Leg {
+            pacing: one_page,
+            ..leg("example.org")
+        }],
+        ..sync("shop.example")
+    };
+    for next in [page.clone(), flow] {
+        let mut sim = Sim::new(personas(3));
+        sim.takes = Box::new(|dispatch| match dispatch.domain.as_str() {
+            "other.example" => secs(120),
+            _ => secs(1),
+        });
+        sim.submit(page.clone());
+        sim.run_until(noon() + secs(10));
+        let visitor = sim.log[0].1.persona;
+        sim.submit(Work {
+            pin: Some(visitor),
+            ..sync("other.example")
+        });
+        sim.run_until(noon() + secs(30));
+        assert_eq!((sim.log.len(), sim.ended.len()), (2, 1));
+        sim.submit(next);
+        sim.run_until(noon() + secs(60));
+        assert_eq!(sim.log.len(), 3);
+        assert_ne!(sim.log[2].1.persona, visitor);
+    }
+}
+
+#[test]
 fn a_synchronous_request_no_visitor_could_take_starts_a_visit_of_its_own() {
     // F106, review: with one seat on the domain and its visitor in a gap,
     // a synchronous request that excludes the visitor has nobody to wait
