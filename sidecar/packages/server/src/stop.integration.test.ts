@@ -246,7 +246,7 @@ describe.each(ENGINES)(
       await read(await open('again'));
       const exited = once(child, 'close');
       const again = new Promise<void>((resolve) => {
-        child.stdout?.on('data', () => {
+        child.stdout.on('data', () => {
           if (said.includes('shutting down')) {
             resolve();
           }
