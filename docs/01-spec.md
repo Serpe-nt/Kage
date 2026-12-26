@@ -750,9 +750,11 @@ redirect followed (a token never goes to another address), at most
 `list_url.max_bytes` (1 MiB) read, no compression asked for,
 `list_url.timeout` (30 s), and at most `list_url.requests_per_minute` (6,
 at least 2) requests a source. A 429 that asks for 30 s or less, in seconds
-or as a date, is waited out and a longer one ends the sync. A connection that
+or as a date, is waited out, for no less than the source's own rate allows
+(F639), and a longer one ends the sync. A connection that
 failed and a `5xx` are tried twice more, any other answer is not. An
-answer whose end only the closed connection tells must end with a whole
+answer whose end only the closed connection tells (no length, or a transfer
+coding that is not `chunked`) must end with a whole
 line: a cut one would hold half a password. The answer
 is the declared list's line form, `host:port:username:password` or
 `host:port`, without a country of its own; an answer in any other form, or

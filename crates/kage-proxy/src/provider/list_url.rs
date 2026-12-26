@@ -24,7 +24,7 @@ use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use kage_core::config::{ListSource, ListUrlConfig, StaticProxy};
 use kage_core::domain::ProxyProviderKind;
-use wreq::header::{ACCEPT, CONTENT_LENGTH, TRANSFER_ENCODING};
+use wreq::header::{ACCEPT, CONTENT_LENGTH, HeaderMap, TRANSFER_ENCODING};
 use wreq::{StatusCode, Version};
 
 use super::{Capabilities, ProviderError, ProviderProxy, ProxyProvider, Result};
@@ -226,14 +226,7 @@ impl ListUrlProvider {
                 message: format!("the list {name}: {what}"),
             });
         }
-        // Over HTTP/1 an answer may end where the connection does: then one
-        // that broke off looks like a whole one.
-        let end_is_told = !matches!(
-            response.version(),
-            Version::HTTP_09 | Version::HTTP_10 | Version::HTTP_11
-        ) || [CONTENT_LENGTH, TRANSFER_ENCODING]
-            .iter()
-            .any(|header| response.headers().contains_key(header));
+        let end_is_told = end_is_told(response.version(), response.headers());
         let mut body = Vec::new();
         while let Some(frame) = response.frame().await {
             let frame = frame.map_err(|error| failed(&error))?;
@@ -262,6 +255,26 @@ impl ListUrlProvider {
                 "the list {name} is not plain text (UTF-8, not compressed)"
             ))
         })
+    }
+}
+
+/// Whether an answer says where it ends. Over HTTP/1 it may end where the
+/// connection does, and then one that broke off looks like a whole one: so does
+/// one whose last transfer coding is not `chunked`, whatever length it names
+/// (RFC 9112, 6.3; F639).
+fn end_is_told(version: Version, headers: &HeaderMap) -> bool {
+    if !matches!(
+        version,
+        Version::HTTP_09 | Version::HTTP_10 | Version::HTTP_11
+    ) {
+        return true;
+    }
+    match headers.get_all(TRANSFER_ENCODING).iter().next_back() {
+        Some(codings) => codings.to_str().is_ok_and(|codings| {
+            let last = codings.rsplit(',').next().unwrap_or_default();
+            last.trim().eq_ignore_ascii_case("chunked")
+        }),
+        None => headers.contains_key(CONTENT_LENGTH),
     }
 }
 

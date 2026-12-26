@@ -100,8 +100,9 @@ struct SourcesDocument {
 struct SourceEntry {
     name: String,
     url: String,
+    /// Read as text, so that a wrong one is named by its entry and field.
     #[serde(default)]
-    country: Option<CountryCode>,
+    country: Option<String>,
     #[serde(default)]
     locale: Option<String>,
     #[serde(default)]
@@ -189,20 +190,21 @@ impl ListSource {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(problem("the url must not hold a user name or a password"));
         }
+        let country = entry.country.as_deref().map(CountryCode::new).transpose();
+        let country = country.map_err(|_| {
+            problem("the country must be a two-letter code (ISO 3166-1), for example AT")
+        })?;
         let filled = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
         let locale = filled(entry.locale).map(|tag| super::proxies::normalize_locale(&tag));
         let timezone = filled(entry.timezone);
-        declared::check(
-            entry.country,
-            locale.as_deref(),
-            timezone.as_deref(),
-            &|field| format!("list_url.sources: entry {position}: {field}"),
-        )
+        declared::check(country, locale.as_deref(), timezone.as_deref(), &|field| {
+            format!("list_url.sources: entry {position}: {field}")
+        })
         .map_err(ListSourceError)?;
         Ok(Self {
             name: entry.name,
             url: Secret::new(url.as_str()),
-            country: entry.country,
+            country,
             locale,
             timezone,
             city: filled(entry.city),
@@ -346,6 +348,10 @@ mod tests {
             (
                 entry("{name: a, url: 'https://v.example/hidden', country: DE, timezone: Mars/X}"),
                 "entry 1: timezone",
+            ),
+            (
+                entry("{name: a, url: 'https://v.example/hidden', country: Austria}"),
+                "entry 1: the country must be",
             ),
             (two("a", "a"), "entry 2 repeats the name"),
             (two("a", "b"), "entry 2 repeats the url"),
