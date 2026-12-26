@@ -12,13 +12,13 @@ mod common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Echo, GeoFixture, MASTER_KEY_BYTES, TestDb, TestProxy, loopback};
+use common::{Echo, GeoFixture, MASTER_KEY, MASTER_KEY_BYTES, TestDb, TestProxy, loopback};
 use jiff::Timestamp;
 use kage_core::alert::{AlertKind, MemoryAlertSink};
-use kage_core::config::{EgressMode, ProxyHealthConfig, ResolvedProvider, StaticProxy};
+use kage_core::config::{Config, EgressMode, ProxyHealthConfig, ResolvedProvider, StaticProxy};
 use kage_core::domain::{
     Declaration, HealthFailure, Proxy, ProxyProviderKind, ProxyState, ReplaceReason,
 };
@@ -1082,4 +1082,85 @@ async fn a_proxy_without_a_login_is_probed_without_one() {
     let results = checker.check_now(None).await.unwrap();
     assert_eq!(results[0].proxy.state, ProxyState::Healthy);
     assert_eq!(proxy.refused(), 0);
+}
+
+/// Log lines written to memory.
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Lines {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// F640: the address of a lookup is the operator's, and may hold a token. The
+/// log names its host, and an error not even that.
+#[tokio::test]
+async fn no_line_and_no_error_tells_the_address_of_a_lookup() {
+    let db = TestDb::migrated().await;
+    let config = Config::load(
+        None,
+        [
+            ("KAGE__DATABASE__URL", db.url.as_str()),
+            ("KAGE__SIDECAR__TOKEN", "token"),
+            ("KAGE__SECRETS__MASTER_KEY", MASTER_KEY),
+            (
+                "KAGE__PROXIES__HEALTH__ECHO_URL",
+                "https://echo.example/opener",
+            ),
+            (
+                "KAGE__PROXIES__HEALTH__GEO_URL",
+                "https://geo.example/json?token=opener",
+            ),
+            (
+                "KAGE__PROXIES__HEALTH__HOST_IP_URL",
+                "https://host.example/ip?token=opener",
+            ),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned())),
+    )
+    .unwrap();
+    let alerts = Arc::new(MemoryAlertSink::new());
+    let pool = Arc::new(Pool::from_config(&config, db.store.clone(), alerts).unwrap());
+    // Two dispatchers alive: a line first met on another test's thread is
+    // still asked of this one (F215).
+    let _all_are_asked = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
+    let lines = Lines::default();
+    let log = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .finish();
+    tracing::subscriber::with_default(log, || {
+        HealthChecker::from_config(&config, pool).unwrap();
+    });
+    let said = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    for host in ["echo.example", "geo.example", "host.example"] {
+        assert!(said.contains(host), "{said}");
+    }
+    assert!(!said.contains("opener"), "{said}");
+
+    // Nothing answers on port 9 of loopback.
+    let host = HostIp::new("http://127.0.0.1:9/ip?token=opener", Duration::from_secs(3)).unwrap();
+    assert!(!format!("{host:?}").contains("opener"));
+    for error in [
+        host.refresh(start()).await.unwrap_err(),
+        host.lookup("http://127.0.0.1:9/json?token=opener")
+            .await
+            .unwrap_err(),
+    ] {
+        assert!(!error.to_string().contains("opener"), "{error}");
+    }
 }

@@ -170,7 +170,8 @@ impl ReputationProvider for AbuseIpDb {
             .header(ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| ReputationError::Transport(error.to_string()))?;
+            // Its own text names the URL, and that the address asked about.
+            .map_err(|error| ReputationError::Transport(error.without_uri().to_string()))?;
         let status = response.status();
         match status.as_u16() {
             200..=299 => {}
@@ -185,7 +186,8 @@ impl ReputationProvider for AbuseIpDb {
         let body = response
             .bytes()
             .await
-            .map_err(|error| ReputationError::Transport(error.to_string()))?;
+            // Its own text names the URL, and that the address asked about.
+            .map_err(|error| ReputationError::Transport(error.without_uri().to_string()))?;
         let parsed: CheckResponse = serde_json::from_slice(&body)
             .map_err(|error| ReputationError::Decode(error.to_string()))?;
         let score = u8::try_from(parsed.data.abuse_confidence_score.clamp(0, 100))

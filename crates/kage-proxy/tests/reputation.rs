@@ -257,10 +257,10 @@ async fn failures_are_told_apart() {
     })
     .unwrap()
     .unwrap();
-    assert!(matches!(
-        unreachable.lookup(ip("203.0.113.20")).await.unwrap_err(),
-        ReputationError::Transport(_)
-    ));
+    let error = unreachable.lookup(ip("203.0.113.20")).await.unwrap_err();
+    assert!(matches!(error, ReputationError::Transport(_)), "{error}");
+    // The address asked about is in the URL, and in no error (F640).
+    assert!(!error.to_string().contains("203.0.113.20"), "{error}");
 }
 
 /// A prober that never touches the network: every proxy answers, and its
