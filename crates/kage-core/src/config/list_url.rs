@@ -130,13 +130,12 @@ impl ListSource {
     /// is not `https`, holds a login or is named twice, and a declaration
     /// no persona can be made from.
     pub fn parse_all(text: &str) -> Result<Vec<Self>, ListSourceError> {
-        // The parser's message can quote the document, which holds tokens.
-        let document: SourcesDocument = crate::yaml::from_str(text).map_err(|_| {
-            ListSourceError(
-                "list_url.sources must be `sources:` with a list of entries that have name and \
-                 url, and optionally country, locale, timezone and city"
-                    .to_owned(),
-            )
+        let read = crate::yaml::entries_from_str(text, "sources");
+        let document: SourcesDocument = read.map_err(|why| {
+            ListSourceError(format!(
+                "list_url.sources: {why}; it must be `sources:` with a list of entries that \
+                 have name and url, and optionally country, locale, timezone and city"
+            ))
         })?;
         if document.sources.is_empty() {
             return Err(ListSourceError(
@@ -314,10 +313,14 @@ mod tests {
         for (text, said) in [
             ("https://v.example/hidden".to_owned(), "must be `sources:`"),
             ("sources: []".to_owned(), "names no source"),
-            (entry("{name: a}"), "must be `sources:`"),
+            (entry("{name: a}"), "entry 1: missing field `url`"),
             (
                 entry("{name: a, url: 'https://v.example/hidden', key: x}"),
-                "must be `sources:`",
+                "entry 1: unknown key",
+            ),
+            (
+                entry("{name: a, 'https://v.example/hidden': }"),
+                "entry 1: unknown key",
             ),
             (
                 entry("{name: 'https://v.example/hidden', url: 'https://v.example/hidden'}"),
