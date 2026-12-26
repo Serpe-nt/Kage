@@ -142,6 +142,7 @@ import {
   keptText,
 } from './page-text.js';
 import { letGoOfBody } from './driver-body.js';
+import { RunningRequests } from './running-requests.js';
 import { SeededRandom } from './seeded-random.js';
 import { SEEN } from './seen.js';
 import {
@@ -194,7 +195,7 @@ export interface DriverFrame {
   url(): string;
 }
 
-type LoadState = 'commit' | 'domcontentloaded' | 'load' | 'networkidle';
+type LoadState = 'commit' | 'domcontentloaded' | 'load';
 
 /**
  * A page as the driver exposes it.
@@ -240,10 +241,7 @@ export interface DriverPage {
     selector: string,
     options: { state: 'attached'; timeout: number },
   ): Promise<unknown>;
-  waitForLoadState(
-    state: 'domcontentloaded' | 'load' | 'networkidle',
-    options: { timeout: number },
-  ): Promise<void>;
+  waitForLoadState(state: 'domcontentloaded' | 'load', options: { timeout: number }): Promise<void>;
   /** Runs an expression where the page cannot observe it: an isolated world, no user gesture. */
   evaluate<T>(expression: string): Promise<T>;
   click(selector: string, options: { timeout: number }): Promise<void>;
@@ -323,6 +321,12 @@ export interface SessionDriver {
    * its page is `complete` at once.
    */
   readonly appLinksUntold?: boolean;
+  /**
+   * Whether the browser tells no end of an answer that no cache may keep and
+   * the page's script does not read (Chrome), so that a wait for an idle
+   * network must not wait for it (F543).
+   */
+  readonly unreadUntold?: boolean;
   /**
    * Whether the browser keeps the page before on the screen until a new
    * document paints, and drops the input that comes meanwhile (Chrome's
@@ -908,11 +912,12 @@ const TAB_ADDRESS_LIMIT = 128 * 1024;
 /** Most characters of all links of a page result together. */
 const LINKS_LIMIT = 8_000_000;
 
+/** What the driver is asked to wait for; the quiet network after the load is Kage's own count (F542). */
 const WAIT_UNTIL: Readonly<Record<WaitUntil, LoadState>> = {
   commit: 'commit',
   domcontentloaded: 'domcontentloaded',
   load: 'load',
-  network_idle: 'networkidle',
+  network_idle: 'load',
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -2084,6 +2089,8 @@ export class PageSession {
   private left: DocumentState | null = null;
   /** The requests of the page the tab shows that are neither answered to the end nor failed (F290). */
   private readonly onTheWay = new Set<DriverRequest>();
+  /** The requests of the tab that is open, for a wait until its network is idle (F542). */
+  private running: RunningRequests;
   /** The page a load came to that sent the tab to a file and stayed, if any since the load began. */
   private stayed: DocumentState | null = null;
   /** The address of a file the browser began to save before the driver named its answer. */
@@ -2138,6 +2145,7 @@ export class PageSession {
 
   constructor(private readonly parts: SessionParts) {
     this.use = { page: parts.driver.page, document: newDocument() };
+    this.running = new RunningRequests(parts.driver.page, parts.driver.unreadUntold);
     this.listen(parts.driver.page);
     parts.driver.onOpenedTab(
       heard((pending?: boolean) => {
@@ -4082,6 +4090,7 @@ export class PageSession {
       this.failure = null;
       this.silent = null;
       this.tabSpent = false;
+      this.running = new RunningRequests(this.page, this.parts.driver.unreadUntold);
       this.listen(this.page);
       this.shown.clear();
       this.documentsAsked = 0;
@@ -4667,10 +4676,7 @@ export class PageSession {
     const said = async (): Promise<void> => {
       while (!ended()) {
         const state = await this.read<string>('document.readyState').catch(() => null);
-        if (
-          asked !== 'networkidle' &&
-          (state === 'complete' || (state === 'interactive' && asked === 'domcontentloaded'))
-        ) {
+        if (state === 'complete' || (state === 'interactive' && asked === 'domcontentloaded')) {
           return;
         }
         await sleep(ERROR_PAGE_LOOK_MS);
@@ -4683,6 +4689,11 @@ export class PageSession {
       over = true;
       driven.catch(() => undefined);
     }
+  }
+
+  /** Waits until the open tab's network is idle, or until the work that waits is over. */
+  private networkIdle(timeout: number): Promise<void> {
+    return this.running.idle(timeout, () => this.stale() !== null);
   }
 
   /**
@@ -5147,6 +5158,8 @@ export class PageSession {
         ? null
         : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
+    const { running } = this;
+    const waitedFor = running.now();
     this.mine();
     // Whatever failed before is left by it, with no request to say so.
     this.loadFailed = false;
@@ -5212,6 +5225,15 @@ export class PageSession {
     this.leftForGood(asked);
     if (how === 'unanswered') {
       await this.adoptShown({ asked });
+      if (before !== null && waitedFor.length > 0) {
+        // A page the browser had kept is there without a request that says
+        // so: what the page that was left waited for is none of its (F543).
+        // An entry of the same document (`pushState`) leaves it running.
+        const after = await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
+        if (after !== null && after.born !== before.born) {
+          running.forget(waitedFor);
+        }
+      }
     }
     return (await this.loaded(deadline)) ? 'arrived' : 'unfinished';
   }
@@ -6889,6 +6911,9 @@ export class PageSession {
         }
       }
       if (error === null) {
+        if (request.wait.until === 'network_idle') {
+          await this.networkIdle(remaining());
+        }
         if (request.wait.selector != null) {
           await page.waitForSelector(request.wait.selector, {
             state: 'attached',
@@ -7472,7 +7497,7 @@ export class PageSession {
         // What loaded may be the browser's page for it (F300).
         await this.failIfErrorPage();
       },
-      waitForNetworkIdle: (timeout) => page.waitForLoadState('networkidle', { timeout }),
+      waitForNetworkIdle: (timeout) => this.networkIdle(timeout),
       mark: () => this.mark(),
       waitForNavigation: async (since, timeout) => {
         // A click or a key may leave the page: by a request for a new
