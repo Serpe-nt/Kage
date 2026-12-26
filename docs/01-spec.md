@@ -607,7 +607,13 @@ between which no request goes out, so that it is a new one there too. Chrome
 has no such step: there such a cookie keeps its place where its value is the
 one the browser holds, and level 1 takes that place over (a limit that
 stays). Firefox's requests do not tell a host's own cookie from its domain's of
-the same name and path: those two may change places.
+the same name and path: those two may change places. The cookies of one host go
+in before a page of that host. Where level 1 read a page that set a cookie of
+its own and one for the whole domain, and the browser then opens another host
+of that domain first, the domain's goes in with that page and the host's own
+only before a page of the host: of one path length, the domain's then stands
+before it in the browser, and in the jar once that page was read (F551, a
+limit).
 
 A site's header can also write bytes that are no UTF-8, a word in Latin-1 say.
 Chrome keeps and sends them as they are; Firefox does so in a name, and in a
