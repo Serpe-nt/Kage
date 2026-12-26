@@ -598,10 +598,13 @@ Kage syncs the pool with one provider, the configured one. After you change
 kage proxy retire
 ```
 
-shows the live proxies that no list in force names, with their personas and
-the number of sites whose plain exit each is: those of a former provider, and
-those the configured provider's list no longer holds. It changes nothing. Its
-last line is the command that retires what it showed:
+shows the live proxies that no list in force names: those of a former
+provider, and those the configured provider's list no longer holds. With each
+it shows the persona, the number of sites whose plain exit the proxy is
+(`plain_exit_of` in `--json`), and the number of sites whose scout the persona
+is (`scout_of`): level 0 of such a site leaves through the scout's proxy,
+unless the site has a plain exit of its own. It changes nothing. Its last line
+is the command that retires what it showed:
 
 ```bash
 kage proxy retire --confirm 11
@@ -614,9 +617,9 @@ nothing is changed. It is a count and no more: name the ids to retire exactly
 those (`kage proxy retire <proxy-id> --confirm 1`), and the output says which
 went.
 A running server ends the personas at its next sweep
-(`personas.sweep_interval`), and sites whose plain exit went choose another
-one. A server that was down ends them when it starts, also where no provider
-is left, and deletes their profiles after `personas.retention_days`.
+(`personas.sweep_interval`), and sites whose plain exit or scout went choose
+another one. A server that was down ends them when it starts, also where no
+provider is left, and deletes their profiles after `personas.retention_days`.
 
 - **A plan or list cut by more than half**: no sync believes such a list
   (`provider_list_suspect`), and dead proxies in it can hold
