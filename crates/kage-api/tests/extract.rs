@@ -326,6 +326,68 @@ async fn a_fetch_returns_what_the_page_says_and_the_cache_answers_the_second_tim
     api.shut_down().await;
 }
 
+/// F562: a site's cache may serve every key, and what a script of the page
+/// was answered is then named by an artifact of whoever asked.
+#[tokio::test]
+async fn an_answer_from_the_cache_names_what_scripts_were_answered_by_its_own() {
+    let host = Api::url("/");
+    let host = host.trim_start_matches("http://").trim_end_matches('/');
+    let shared = BROWSER_FAST.replace(
+        "domains: {}",
+        &format!("domains:\n  {host}:\n    cache: {{ shared: true }}"),
+    );
+    let mut api = Api::start(2, 155, &shared).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let other = api.key(&[Scope::Fetch]).await;
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/map"),
+            json!({
+                "title": "The map",
+                "dom_html": article("The map", &[]),
+                "xhr": [{
+                    "url": Api::url("/tile"), "method": "GET", "kind": "fetch", "status": 200,
+                    "content_type": "application/octet-stream",
+                    // No text, so it is an artifact whatever its size.
+                    "body": { "bytes": 4, "truncated": false, "encoding": "base64", "data": "AAH/ww==" },
+                }],
+                "xhr_dropped": 1,
+            }),
+        );
+    });
+    let asking = json!({
+        "url": Api::url("/map"), "level": 3, "include": ["dom", "xhr"], "cache_ttl_s": 600,
+    });
+    let body_of = |result: &Value| {
+        let xhr = &result["xhr"];
+        assert_eq!(xhr["dropped"], 1, "{result}");
+        let body = xhr["responses"][0]["body_artifact"].as_str();
+        format!("/v1/artifacts/{}", body.expect("a body of its own"))
+    };
+
+    let first = api.post(&token, "/v1/fetch", &asking).await.json();
+    assert_eq!(first["cached"], false, "{first}");
+    let hit = api.post(&other, "/v1/fetch", &asking).await.json();
+    assert_eq!(hit["cached"], true, "{hit}");
+    assert_eq!(paths(&api), ["/map"]);
+
+    let (visit, own) = (body_of(&first), body_of(&hit));
+    assert_ne!(own, visit);
+    let read = api.get(&other, &own).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(&read.body[..], [0, 1, 0xff, 0xc3]);
+    // Read again, the result says the same; the visit's stays its key's.
+    let id = hit["id"].as_str().unwrap();
+    let again = api.get(&other, &format!("/v1/results/{id}")).await.json();
+    assert_eq!(body_of(&again), own);
+    api.get(&other, &visit)
+        .await
+        .problem(StatusCode::NOT_FOUND, "artifact_not_found");
+    // One row for each body of each result: the document and the answer.
+    assert_eq!(count(&api, "artifacts").await, 4);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn the_operator_gives_a_site_another_scout_and_the_trail_says_so() {
     let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;

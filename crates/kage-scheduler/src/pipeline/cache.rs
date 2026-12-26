@@ -8,10 +8,11 @@
 //! not answered from the cache fills it, when its result is one worth
 //! keeping.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use kage_core::domain::{ArtifactKind, ArtifactRef, FetchRecord};
+use kage_core::domain::{ArtifactRef, FetchRecord};
 use kage_core::ids::{ApiKeyId, ArtifactId, ResultId};
 use kage_store::repo::ResponseCacheEntry;
 use serde_json::Value;
@@ -79,6 +80,22 @@ pub(super) fn plan_of(order: &FetchOrder) -> Option<&CachePlan> {
         .filter(|_| order.session.is_none() && order.flow.is_none() && !order.scout)
 }
 
+/// The captured XHR responses of a stored result, each naming its body by
+/// this request's own row in place of the one of the visit that filled the
+/// entry (F562): `own` has the new row of every body the result kept.
+/// `None` when a response names a body the result did not keep.
+fn with_own_bodies(mut xhr: Value, own: &HashMap<ArtifactId, ArtifactId>) -> Option<Value> {
+    let responses = xhr.get_mut("responses").and_then(Value::as_array_mut);
+    for response in responses.into_iter().flatten() {
+        let Some(body) = response.get_mut("body_artifact") else {
+            continue;
+        };
+        let id = serde_json::from_value::<ArtifactId>(body.clone()).ok()?;
+        *body = serde_json::json!(own.get(&id)?);
+    }
+    Some(xhr)
+}
+
 impl Pipeline {
     /// The entry an order may be answered with, when the cache has one.
     async fn hit(&self, order: &FetchOrder) -> Result<Option<CacheHit>, SchedulerError> {
@@ -111,31 +128,6 @@ impl Pipeline {
         archive.link(course.request.id, artifact, self.now()).await
     }
 
-    /// The captured XHR responses of a stored result with their bodies
-    /// pointed at for this request. `None` when a body is gone.
-    async fn link_xhr(&self, course: &Course, xhr: Option<&Value>) -> Option<Option<Value>> {
-        let Some(xhr) = xhr else {
-            return Some(None);
-        };
-        let mut linked = xhr.clone();
-        if let Some(responses) = linked.as_array_mut() {
-            for response in responses {
-                let Some(id) = response
-                    .get("body_artifact")
-                    .and_then(|id| serde_json::from_value::<ArtifactId>(id.clone()).ok())
-                else {
-                    continue;
-                };
-                let body = ArtifactRef {
-                    kind: ArtifactKind::XhrBody,
-                    id,
-                };
-                response["body_artifact"] = serde_json::json!(self.link(course, body).await?.id);
-            }
-        }
-        Some(Some(linked))
-    }
-
     /// Answers a request from the cache when it may be and the cache has
     /// its page: stores the result under the request and reports it. A
     /// miss is counted by whoever then fetches the page
@@ -155,14 +147,20 @@ impl Pipeline {
         // so that neither a purge nor retention of the one that filled the
         // entry takes anything from this one.
         let mut artifacts = Vec::with_capacity(hit.record.artifacts.len());
+        let mut own = HashMap::with_capacity(hit.record.artifacts.len());
         for artifact in &hit.record.artifacts {
             let Some(linked) = self.link(course, *artifact).await else {
                 return Ok(None);
             };
+            own.insert(artifact.id, linked.id);
             artifacts.push(linked);
         }
-        let Some(xhr) = self.link_xhr(course, hit.record.xhr.as_ref()).await else {
-            return Ok(None);
+        let xhr = match hit.record.xhr.clone() {
+            None => None,
+            Some(stored) => match with_own_bodies(stored, &own) {
+                None => return Ok(None),
+                linked => linked,
+            },
         };
         let now = self.now();
         let stored = hit.record;
@@ -261,14 +259,16 @@ impl Pipeline {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::time::Duration;
 
     use jiff::Timestamp;
     use kage_core::domain::{CaptureNote, FetchRecord, Visit};
-    use kage_core::ids::{RequestId, ResultId};
+    use kage_core::ids::{ArtifactId, RequestId, ResultId};
     use kage_core::outcome::Outcome;
+    use serde_json::json;
 
-    use super::{worth_keeping, young_enough};
+    use super::{with_own_bodies, worth_keeping, young_enough};
 
     fn at() -> Timestamp {
         "2026-10-13T09:00:00Z".parse::<Timestamp>().unwrap()
@@ -285,6 +285,29 @@ mod tests {
         // A clock that went back never makes an entry younger than new.
         assert!(!young_enough(at(), ttl, later(-1)));
         assert!(!young_enough(at(), Duration::ZERO, later(1)));
+    }
+
+    /// F562.
+    #[test]
+    fn a_response_from_the_cache_names_a_body_of_the_request_that_asked() {
+        let (visit, own) = (ArtifactId::new(), ArtifactId::new());
+        let stored = |body| {
+            json!({
+                "responses": [
+                    { "url": "https://example.org/a", "body": "inline" },
+                    { "url": "https://example.org/b", "body_artifact": body },
+                    { "url": "https://example.org/c", "bytes": null },
+                ],
+                "dropped": 3,
+            })
+        };
+        let rows = HashMap::from([(visit, own)]);
+        assert_eq!(
+            with_own_bodies(stored(json!(visit)), &rows),
+            Some(stored(json!(own)))
+        );
+        // A body the result did not keep: no answer from the cache.
+        assert_eq!(with_own_bodies(stored(json!(visit)), &HashMap::new()), None);
     }
 
     #[test]
