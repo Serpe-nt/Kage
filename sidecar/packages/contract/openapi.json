@@ -2137,7 +2137,7 @@
                 "type": "null"
               }
             ],
-            "description": "The name the browser would save the file under: the site's words (its `Content-Disposition`, a link's `download` or the address), without control characters and cut at 255 characters. Never a path: no part of it names a place on a disk, and whoever writes the file picks a name of its own. Null when the browser named none."
+            "description": "The name the browser would save the file under: the one the site gives it (its `Content-Disposition` or a link's `download`), else the last part of its address, else one of the browser's own. Without control characters and cut at 255 characters. Never a path: no part of it names a place on a disk, and whoever writes the file picks a name of its own. Null when the browser named none."
           }
         },
         "required": [

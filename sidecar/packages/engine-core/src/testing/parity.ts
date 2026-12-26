@@ -3705,6 +3705,31 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('names a file as the site does, in any letters, and one without a name by its address (F546)', async () => {
+      await withContext('named-files', async (context) => {
+        const FILE: CaptureOptions = { ...NO_CAPTURE, raw: true };
+        const names: Record<string, string | null | undefined> = {};
+        for (const at of [
+          '/named-files/header',
+          '/named-files/%C3%9Cbersicht.bin',
+          '/named-files/',
+        ]) {
+          const typed = await go(context, named(at), { capture: FILE });
+          expect(typed.raw_body?.data, at).toBe('file body');
+          names[at] = typed.download?.file_name;
+        }
+        measured('the names of files', names);
+        const { '/named-files/': own, ...given } = names;
+        expect(given).toEqual({
+          '/named-files/header': 'résumé.bin',
+          '/named-files/%C3%9Cbersicht.bin': 'Übersicht.bin',
+        });
+        // Neither the site nor the address names it: Chrome does, by a word
+        // of its own, and Firefox does not.
+        expect(own ?? 'none').toMatch(/^[^/]+$/);
+      });
+    });
+
     it('comes by a click to a `304` it kept no page for as by its address, straight and behind a redirect (F260)', async () => {
       await withContext('clicked-304', async (context) => {
         for (const how of ['straight', 'redirect']) {
