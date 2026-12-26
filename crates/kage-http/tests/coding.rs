@@ -1,14 +1,17 @@
 //! The bodies of both clients of the http path (levels 0 and 1) as a
-//! browser takes them from the wire: their content codings undone (F643).
+//! browser takes them from the wire: their content codings undone (F643),
+//! and whole or not at all (F642).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
 use std::io::Write;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 use async_compression::tokio::write::{BrotliEncoder, ZstdEncoder};
-use common::{TestProxy, spec};
+use common::{TestCertificates, TestProxy, spec};
 use flate2::Compression;
 use flate2::write::{DeflateEncoder, GzEncoder, ZlibEncoder};
 use http::Method;
@@ -18,7 +21,12 @@ use kage_http::{
     ClientFactory, FetchSpec, Fetched, Guard, HttpClient, HttpError, HttpSettings, PlainClient,
     PlainSpec,
 };
-use tokio::io::AsyncWriteExt;
+use rustls::ServerConfig;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
 use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -195,4 +203,123 @@ async fn a_body_of_an_unknown_coding_is_left_as_it_came() {
     let accepts = |at: usize| asked[at].headers["accept-encoding"].to_str().unwrap();
     assert_eq!(accepts(0), kage_http::PLAIN_ACCEPT_ENCODING);
     assert_eq!(accepts(2), "identity");
+}
+
+/// A frame of HTTP/2 (RFC 9113, 4.1).
+fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(payload.len()).unwrap().to_be_bytes();
+    let mut frame = length[1..].to_vec();
+    frame.extend([kind, flags]);
+    frame.extend(stream.to_be_bytes());
+    frame.extend(payload);
+    frame
+}
+
+/// A site of HTTP/2 that answers every request with `body` of the length
+/// it has. `whole` or not: all of it, or all but the last four bytes and then
+/// a reset of the stream with no error, all in one write.
+async fn answers(certificates: &TestCertificates, body: Vec<u8>, whole: bool) -> SocketAddr {
+    let chain = CertificateDer::pem_slice_iter(certificates.cert_pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(certificates.key_pem.as_bytes()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .unwrap();
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let tls = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // `:status: 200` of the static table, `content-length` by its name
+    // there, and `content-encoding` the same way (RFC 7541, 6.1, 6.2.2).
+    let length = body.len().to_string();
+    let mut head = vec![0x88, 0x0f, 0x0d, u8::try_from(length.len()).unwrap()];
+    head.extend(length.as_bytes());
+    if body.starts_with(&[0x1f, 0x8b]) {
+        head.extend([0x0f, 0x0b, 4]);
+        head.extend(b"gzip");
+    }
+    let answer = move |stream: u32| {
+        let mut answer = frame(1, 4, stream, &head);
+        if whole {
+            answer.extend(frame(0, 1, stream, &body));
+        } else {
+            answer.extend(frame(0, 0, stream, &body[..body.len() - 4]));
+            answer.extend(frame(3, 0, stream, &[0; 4]));
+        }
+        answer
+    };
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(serve(tls.clone(), stream, answer.clone()));
+        }
+    });
+    address
+}
+
+/// Answers each request of a connection until the client leaves.
+async fn serve(
+    tls: TlsAcceptor,
+    stream: TcpStream,
+    answer: impl Fn(u32) -> Vec<u8>,
+) -> std::io::Result<()> {
+    let mut stream = tls.accept(stream).await?;
+    let mut preface = [0; 24];
+    stream.read_exact(&mut preface).await?;
+    stream.write_all(&frame(4, 0, 0, &[])).await?;
+    loop {
+        let mut head = [0; 9];
+        stream.read_exact(&mut head).await?;
+        let [a, b, c, kind, flags, id @ ..] = head;
+        let mut payload = vec![0; u32::from_be_bytes([0, a, b, c]) as usize];
+        stream.read_exact(&mut payload).await?;
+        match kind {
+            1 => stream.write_all(&answer(u32::from_be_bytes(id))).await?,
+            4 if flags & 1 == 0 => stream.write_all(&frame(4, 1, 0, &[])).await?,
+            _ => {}
+        }
+        stream.flush().await?;
+    }
+}
+
+/// F642: a stream of HTTP/2 that is reset before the length its answer gave
+/// is a transfer that broke off, whatever the reset's reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_reset_before_its_length_is_not_whole() {
+    let names = ["whole", "packed", "half"].map(|name| format!("{name}.kage.test"));
+    let certificates = TestCertificates::for_names(&names);
+    let proxy = TestProxy::start().await;
+    for (name, body, whole) in [
+        (&names[0], TEXT.to_vec(), true),
+        // The length is the one of the coded body.
+        (&names[1], gzip(TEXT), true),
+        (&names[2], TEXT.to_vec(), false),
+    ] {
+        let site = answers(&certificates, body, whole).await;
+        proxy.route(&format!("{name}:443"), site);
+    }
+    let factory = ClientFactory::in_memory(HttpSettings::default())
+        .with_trust_anchor(certificates.ca_pem.clone());
+    let clients = Clients::new(&factory, &proxy);
+
+    for name in &names {
+        let url = format!("https://{name}/");
+        for (level, fetched) in clients.fetch(&url, 1000).await {
+            if *name != names[2] {
+                let fetched = fetched.unwrap();
+                assert_eq!(fetched.http_version, "h2", "{name} at level {level}");
+                assert_eq!(fetched.body, TEXT, "{name} at level {level}");
+                continue;
+            }
+            let failed = fetched.map(|fetched| fetched.body).unwrap_err();
+            assert!(
+                matches!(failed, HttpError::Body(_)),
+                "{name} at level {level}: {failed}"
+            );
+        }
+    }
 }
