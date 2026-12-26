@@ -454,9 +454,12 @@ impl<'a> SiteFiles<'a> {
         self.known.insert(one.url.clone());
     }
 
-    /// Lists a file of the site in a state, unless the list has it. One
+    /// Lists a file of the site in a state, unless the list has it: by the
+    /// address its site is asked for, which has no fragment (F661). One
     /// whose address no request can be made for is not read and not listed.
     fn add(&mut self, url: &Url, state: &str) -> bool {
+        let mut url = url.clone();
+        url.set_fragment(None);
         if url.as_str().len() > MAX_URL_BYTES {
             self.not_read += 1;
             return false;
@@ -787,17 +790,9 @@ impl Crawl {
             if self.denies(&file) {
                 continue;
             }
-            let sitemaps = &mut self.kept.progress.sitemaps;
-            let known = sitemaps.iter().any(|one| one.url == file.as_str());
-            let of_site = sitemaps.iter().filter(|one| one.site == site).count();
-            if !known && of_site < most {
-                sitemaps.push(SitemapView {
-                    site,
-                    url: file.to_string(),
-                    state: WAITING.to_owned(),
-                    urls: 0,
-                });
-            }
+            let mut files = SiteFiles::open(&mut self.kept.progress.sitemaps, &site);
+            let state = if files.all < most { WAITING } else { NOT_READ };
+            files.add(&file, state);
         }
         self.kept.seeded = true;
         self.persist(runner).await
@@ -2551,6 +2546,26 @@ mod tests {
                 listed("example.org", "https://example.org/a.xml", WAITING),
                 listed("example.org", "https://maps.example.org/a.xml", WAITING),
                 listed("example.org", "https://example.org/c.xml", NOT_READ),
+            ]
+        );
+    }
+
+    /// F661: a fragment is never sent, so the two would be one request.
+    #[test]
+    fn a_file_named_with_a_fragment_is_the_file_without() {
+        let mut sitemaps = Vec::new();
+        let urls = addresses(&[
+            "https://example.org/a.xml#one",
+            "https://example.org/a.xml",
+            "https://example.org/a.xml?part=2#",
+        ]);
+        let taken = SiteFiles::open(&mut sitemaps, "example.org").add_index(&urls, 10);
+        assert_eq!(taken, 2);
+        assert_eq!(
+            sitemaps,
+            [
+                listed("example.org", "https://example.org/a.xml", WAITING),
+                listed("example.org", "https://example.org/a.xml?part=2", WAITING),
             ]
         );
     }

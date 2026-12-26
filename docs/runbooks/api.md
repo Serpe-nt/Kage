@@ -1202,7 +1202,9 @@ linked from nowhere, not as a habit.
 - What a sitemap names are places to start from, inside `allow`, `deny`,
   `same_site_only` and `max_pages`; `lastmod` is shown and orders nothing.
   At most `crawl.max_sitemaps` (10) files per site; up to 1000 further
-  ones are listed as `not_read`. One whose address is longer than 8192
+  ones are listed as `not_read`, `/sitemap.xml` too when the files named in
+  `sitemaps` take every place. A file is listed and asked for without the
+  `#fragment` it was named with, and once. One whose address is longer than 8192
   bytes is not listed.
 - `deny` holds for sitemaps as for pages: neither `/sitemap.xml` nor a file
   an index names is asked for or listed where a pattern matches it, and one
