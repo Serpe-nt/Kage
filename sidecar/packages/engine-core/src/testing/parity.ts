@@ -14,6 +14,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { networkInterfaces, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 import {
   ExportStateRequestSchema,
@@ -189,6 +190,12 @@ function heightOf(image: Buffer): number {
   if (image.subarray(1, 4).toString('latin1') === 'PNG') {
     return image.readUInt32BE(20);
   }
+  if (image.subarray(8, 12).toString('latin1') === 'WEBP') {
+    // The canvas of the long form, or the frame of the short one.
+    return image.subarray(12, 16).toString('latin1') === 'VP8X'
+      ? image.readUIntLE(27, 3) + 1
+      : image.readUInt16LE(28) & 0x3fff;
+  }
   // The segments of a JPEG, up to the one that begins its frame.
   for (let at = 2; at < image.length; at += 2 + image.readUInt16BE(at + 2)) {
     if ([0xc0, 0xc1, 0xc2].includes(image.readUInt8(at + 1))) {
@@ -196,6 +203,31 @@ function heightOf(image: Buffer): number {
     }
   }
   throw new Error('no size in the picture');
+}
+
+/**
+ * The first pixel of each row of a PNG of eight bits a colour. Nothing is
+ * left of it, so that every filter but none and `Sub` adds the pixel above,
+ * `Average` half of it.
+ */
+function firstPixels(png: Buffer): number[][] {
+  const parts: Buffer[] = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    if (png.subarray(at + 4, at + 8).toString('latin1') === 'IDAT') {
+      parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+    }
+  }
+  const data = inflateSync(Buffer.concat(parts));
+  const row = 1 + png.readUInt32BE(16) * (png.readUInt8(25) === 6 ? 4 : 3);
+  let above = [0, 0, 0];
+  return Array.from({ length: heightOf(png) }, (_, y) => {
+    const filter = data.readUInt8(y * row);
+    above = above.map((value, colour) => {
+      const added = filter < 2 ? 0 : filter === 3 ? value >> 1 : value;
+      return (data.readUInt8(y * row + 1 + colour) + added) & 0xff;
+    });
+    return above;
+  });
 }
 
 /**
@@ -675,23 +707,16 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(result.dom_html).toContain('A tall page');
           const image = await readFile(path.join(root, 'artifacts', result.screenshot?.path ?? ''));
           const height = heightOf(image);
-          if (subject.name === 'chromium') {
-            expect(height).toBeGreaterThanOrEqual(40_000);
-          } else {
-            expect(height).toBeLessThan(40_000);
-            expect(result.capture_notes[0]?.message).toContain(` by ${height}`);
-          }
-          expect(result.capture_notes).toEqual(
-            subject.name === 'chromium'
-              ? []
-              : [
-                  {
-                    capture: 'screenshot',
-                    kind: 'cut',
-                    message: expect.stringContaining('it holds its first') as string,
-                  },
-                ],
-          );
+          expect(height).toBeLessThan(40_000);
+          expect(result.capture_notes).toEqual([
+            {
+              capture: 'screenshot',
+              kind: 'cut',
+              message: expect.stringMatching(
+                new RegExp(`it holds its first \\d+ by ${height}$`),
+              ) as string,
+            },
+          ]);
         }
         // The same context goes on, and a page that fits is taken as ever.
         const next = await go(context, named('/'), {
@@ -702,6 +727,55 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(next.capture_notes).toEqual([]);
       });
     });
+
+    it('shows in every row of a full-page picture the row of the page, and says where it is cut (F578)', async () => {
+      const read = async (capture: Pick<PageResult, 'screenshot' | 'capture_notes'>) => ({
+        image: await readFile(path.join(root, 'artifacts', capture.screenshot?.path ?? '')),
+        notes: capture.capture_notes.map(({ kind }) => kind),
+      });
+      const band = (y: number) =>
+        [1, 6, 36].map((part) => 40 * (Math.floor(Math.floor(y / 200) / part) % 6));
+      const wrong = (image: Buffer) =>
+        firstPixels(image).findIndex((pixel, y) => String(pixel) !== String(band(y)));
+      const at = (height: number) => named(`/tall/bands?height=${height}`);
+      const png = { full_page: true, format: 'png' } as const;
+      // As tall as Chrome draws, a row more, and taller than Firefox draws.
+      const drawn = (height: number) =>
+        subject.name === 'chromium' ? Math.min(height, 16_384) : height;
+      await withContext('bands', async (context) => {
+        for (const height of [16_384, 16_385]) {
+          const { image, notes } = await read(
+            await go(context, at(height), { capture: { ...NO_CAPTURE, screenshot: png } }),
+          );
+          expect(heightOf(image), String(height)).toBe(drawn(height));
+          expect(wrong(image), String(height)).toBe(-1);
+          expect(notes, String(height)).toEqual(drawn(height) === height ? [] : ['cut']);
+        }
+        const run = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: at(40_000) },
+            { action: 'screenshot', options: png },
+          ],
+        });
+        const capture = run.steps[1]?.capture;
+        if (capture == null) {
+          throw new Error(JSON.stringify(run));
+        }
+        const step = await read(capture);
+        expect(heightOf(step.image)).toBeLessThan(40_000);
+        expect(wrong(step.image)).toBe(-1);
+        expect(step.notes).toEqual(['cut']);
+        // A side of a WebP is a pixel shorter; Firefox gives a PNG for it.
+        const webp = await read(
+          await go(context, at(16_384), {
+            capture: { ...NO_CAPTURE, screenshot: { full_page: true, format: 'webp' } },
+          }),
+        );
+        expect(heightOf(webp.image)).toBe(subject.name === 'chromium' ? 16_383 : 16_384);
+        expect(webp.notes).toEqual(subject.name === 'chromium' ? ['cut'] : []);
+      });
+    }, 150_000);
 
     it('reads a document of more than 8,000,000 characters whole', async () => {
       await withContext('long-document', async (context) => {

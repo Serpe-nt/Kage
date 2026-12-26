@@ -667,7 +667,7 @@ named in the result's `side_effects`:
 | headers, redirects, XHR and fetch bodies | network events; never request interception | nothing |
 | console | the browser's log domain: network and security messages | nothing; `console.*` calls and uncaught errors are not captured on chromium |
 | screenshot of the viewport | the compositor | nothing |
-| screenshot `full_page: true` | the page is laid out at its full height once | a `resize` |
+| screenshot `full_page: true` | the page is laid out at its full height once; of a page over 16,384 pixels a side (16,383 for WebP) or 48,000,000 in all, its first part, and `capture_notes` says `cut` (`src/picture-size.ts`, F578) | a `resize` |
 | PDF | the print pipeline | `beforeprint`, `afterprint` |
 
 An error answer with an empty body (an empty `403`, as a provider's proxy

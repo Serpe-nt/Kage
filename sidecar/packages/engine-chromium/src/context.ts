@@ -54,6 +54,7 @@ import { DocumentRequests } from './document-requests.js';
 import { judgeOf, TOLD_WITHIN_MS } from './key-ear.js';
 import { addressesOf, listedCookie, withWholePaths } from './listed-cookie.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
+import { pictureOf } from './picture-size.js';
 import { SentBodies } from './sent-bodies.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
 
@@ -605,9 +606,12 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     }
   }
 
-  async screenshot(
-    options: ScreenshotOptions,
-  ): Promise<{ data: Buffer; sideEffects: SideEffect[]; format: ScreenshotFormat }> {
+  async screenshot(options: ScreenshotOptions): Promise<{
+    data: Buffer;
+    sideEffects: SideEffect[];
+    format: ScreenshotFormat;
+    cut?: string;
+  }> {
     const image =
       options.format === 'png'
         ? { format: options.format }
@@ -622,18 +626,18 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       return { data: Buffer.from(shot.data, 'base64'), sideEffects: [], format: options.format };
     }
     const metrics = await session.send('Page.getLayoutMetrics');
-    const size = metrics.cssContentSize;
+    const size = {
+      width: Math.ceil(metrics.cssContentSize.width),
+      height: Math.ceil(metrics.cssContentSize.height),
+    };
+    // Past its limits Chrome draws something else than the page, and says nothing (F578).
+    const kept = pictureOf(size, options.format, this.applied.screen.dpr);
+    const whole = kept.width === size.width && kept.height === size.height;
     const shot = await captureWhenDrawn(() =>
       session.send('Page.captureScreenshot', {
         ...image,
         captureBeyondViewport: true,
-        clip: {
-          x: 0,
-          y: 0,
-          width: Math.ceil(size.width),
-          height: Math.ceil(size.height),
-          scale: 1,
-        },
+        clip: { x: 0, y: 0, ...kept, scale: 1 },
       }),
     );
     // Capturing beyond the viewport fires resize in the page, once or twice.
@@ -641,6 +645,11 @@ export class ChromiumContext implements EngineContext, SessionDriver {
       data: Buffer.from(shot.data, 'base64'),
       sideEffects: ['resize'],
       format: options.format,
+      ...(whole
+        ? {}
+        : {
+            cut: `the page is ${size.width} by ${size.height} pixels, more than Chrome draws in one picture: it holds its first ${kept.width} by ${kept.height}`,
+          }),
     };
   }
 

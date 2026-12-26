@@ -147,9 +147,10 @@ stored as artifacts for `artifacts.retention_days` (14) and named in
 unless `screenshot.format` says otherwise, except from a firefox persona,
 whose browser encodes PNG and JPEG only: read the artifact's
 `Content-Type`. `capture_notes` names a screenshot or PDF that is not what
-was asked for: Firefox draws no picture of more than 32,767 pixels a side,
-so a full-page screenshot of a larger page holds its first part (`cut`; at
-1920 pixels wide, 25,000 of its height). A PDF from Firefox is on the paper
+was asked for: Chrome draws no picture of more than 16,384 pixels a side
+(16,383 as WebP) and Firefox none of more than 32,767, so a full-page
+screenshot of a larger page holds its first part (`cut`; at 1920 pixels
+wide, 25,000 of its height in Firefox). A PDF has all of such a page. A PDF from Firefox is on the paper
 of the persona's own browser, upright: US Letter where it claims Windows or
 macOS, by the country of its locale where it claims Linux. Where
 `pdf.format` (`a4` by default) or `pdf.landscape` asked for something else

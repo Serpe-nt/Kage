@@ -1195,6 +1195,15 @@ ${
   // Taller than any picture Firefox draws (F333).
   '/tall': (_req, res) =>
     html(res, page('Tall', '<div style="height: 40000px">A tall page</div>')),
+  // As tall as asked, each 200 pixels of a colour of their own (F578).
+  '/tall/bands': (_req, res, url) => {
+    const height = Number(url.searchParams.get('height'));
+    const bands = Array.from({ length: Math.ceil(height / 200) }, (_, at) => {
+      const colour = [at, at / 6, at / 36].map((part) => 40 * (Math.floor(part) % 6));
+      return `<div style="height: ${Math.min(200, height - at * 200)}px; background: rgb(${colour.join()})"></div>`;
+    });
+    html(res, page('Bands', `<style>body { margin: 0 }</style>${bands.join('')}`));
+  },
   // A document of more characters than one read brings back.
   '/long-document': (_req, res) =>
     html(

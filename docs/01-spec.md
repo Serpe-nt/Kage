@@ -2055,16 +2055,19 @@ and a PDF (`beforeprint`, `afterprint`). A page is drawn as it is: nothing
 is written into it to hide a text cursor, and one that blinks may be in a
 screenshot (F354).
 
-A picture the browser cannot draw is no failure of the page (F333). Firefox
-draws at most 32,767 pixels a side and 472,907,776 in all: of a larger
-page a full-page screenshot holds the first part, from the top left corner,
-of at most 32,767 pixels a side and 48,000,000 in all.
+A picture the browser cannot draw is no failure of the page (F333). Of a
+page larger than the browser draws, a full-page screenshot holds the first
+part, from the top left corner. Firefox draws at most 32,767 pixels a side
+and 472,907,776 in all; the first part has at most 32,767 a side and
+48,000,000 in all. Chrome draws at most 16,384 pixels a side, and past them
+something else than the page, without a word (F578): Kage asks it for no more
+than that, 16,383 for a WebP, and 48,000,000 in all. A picture or a PDF
+that comes as an empty file is one not taken.
 `capture_notes` of the page result names the capture, what came of
 it (`cut`, `not_taken` where there is no file, which `missing` lists too,
 `options_ignored` where the browser cannot follow an option) and why;
 `error` stays null. (A navigation that failed and still has a picture to
-speak of says so here alone.) Chrome takes such a page whole. A flow step's capture
-carries its own notes.
+speak of says so here alone.) A flow step's capture carries its own notes.
 
 Reading a page grants it nothing. Both drivers mark an evaluation as a
 user gesture (patchright sends `userGesture: true`; the Juggler of the
@@ -2269,9 +2272,8 @@ credentials goes through the driver's option; loopback is sent through it
 that would leave around it (`media.peerconnection.ice.proxy_only_if_behind_proxy`).
 The same captures as chromium, with three differences that the contract
 names or the runbook explains: the console holds the page's own calls, a
-full-page screenshot has no side effect and holds only the first part of a
-very large page, and a PDF is printed with the
-keyboard shortcut into a file. Its page is the paper a new Firefox prints
+full-page screenshot has no side effect and may be larger (§10.2), and a PDF
+is printed with the keyboard shortcut into a file. Its page is the paper a new Firefox prints
 on with "Save to PDF" (F340): US Letter where the persona claims Windows or
 macOS, whatever its country, and on Linux US Letter or A4 by the country of
 its locale. It is upright, with backgrounds, and carries Firefox's own

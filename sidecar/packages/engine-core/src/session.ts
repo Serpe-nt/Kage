@@ -6444,17 +6444,25 @@ export class PageSession {
     if (loaded && this.unreadable(hold) === null && shooting !== null) {
       // The driver's picture is of the open tab, whoever asks (F252).
       this.mine();
-      const shot = await this.answer(() => driver.screenshot(shooting), ARTIFACT_READS, hold).catch(
-        (thrown: unknown) => {
-          // The page loaded and was read: only its picture is missing (F333).
-          if (thrown instanceof ScreenshotUnavailable) {
-            this.parts.log.warn({ url, err: thrown }, 'a page is kept without its screenshot');
-            notes.push({ capture: 'screenshot', kind: 'not_taken', message: thrown.message });
-            return null;
-          }
-          return unlessUnanswering(thrown);
-        },
-      );
+      const drawn = async () => {
+        const shot = await driver.screenshot(shooting);
+        if (shot.data.byteLength === 0) {
+          // Chrome gives an empty file where the format cannot hold the
+          // picture (F578); the page has seen it taken.
+          sideEffects.push(...shot.sideEffects);
+          throw new ScreenshotUnavailable('the browser gave an empty picture of the page');
+        }
+        return shot;
+      };
+      const shot = await this.answer(drawn, ARTIFACT_READS, hold).catch((thrown: unknown) => {
+        // The page loaded and was read: only its picture is missing (F333).
+        if (thrown instanceof ScreenshotUnavailable) {
+          this.parts.log.warn({ url, err: thrown }, 'a page is kept without its screenshot');
+          notes.push({ capture: 'screenshot', kind: 'not_taken', message: thrown.message });
+          return null;
+        }
+        return unlessUnanswering(thrown);
+      });
       if (shot !== null) {
         sideEffects.push(...shot.sideEffects);
         if (shot.cut !== undefined) {
@@ -6473,17 +6481,18 @@ export class PageSession {
     if (loaded && this.unreadable(hold) === null && printing !== null) {
       this.mine();
       await this.keysToPrint();
-      const printed = await this.answer(
-        () =>
-          driver.pdf(
-            printing,
-            extra.imagesUntil === undefined
-              ? undefined
-              : Math.max(0, extra.imagesUntil - Date.now()),
-          ),
-        ARTIFACT_READS,
-        hold,
-      ).catch((thrown: unknown) => {
+      const print = async () => {
+        const file = await driver.pdf(
+          printing,
+          extra.imagesUntil === undefined ? undefined : Math.max(0, extra.imagesUntil - Date.now()),
+        );
+        if (file.data.byteLength === 0) {
+          // No file without content is one (F578).
+          throw new PrintUnavailable('the browser gave an empty PDF of the page', true, true);
+        }
+        return file;
+      };
+      const printed = await this.answer(print, ARTIFACT_READS, hold).catch((thrown: unknown) => {
         if (thrown instanceof PrintUnavailable && (extra.spareThePdf ?? thrown.began)) {
           printRefused = true;
           this.parts.log.warn(

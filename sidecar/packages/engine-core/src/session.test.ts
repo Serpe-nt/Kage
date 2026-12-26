@@ -5361,6 +5361,30 @@ describe('a page that stops answering (F103)', () => {
     // The list of what is not there names it as well (F266), and no part that is cut.
     expect(missing.missing).toEqual([{ what: 'screenshot', reason: 'unreadable' }]);
 
+    // An empty file is none, whatever the browser says of it (F578).
+    const empty = await shoots(() =>
+      Promise.resolve({ data: Buffer.alloc(0), sideEffects: ['resize'], format: 'webp' }),
+    );
+    expect(empty).toMatchObject({ error: null, screenshot: null, side_effects: ['resize'] });
+    expect(empty.capture_notes).toEqual([
+      {
+        capture: 'screenshot',
+        kind: 'not_taken',
+        message: 'the browser gave an empty picture of the page',
+      },
+    ]);
+    expect(empty.missing).toEqual([{ what: 'screenshot', reason: 'unreadable' }]);
+    Object.assign(driver, {
+      pdf: () => Promise.resolve({ data: Buffer.alloc(0), sideEffects: [] }),
+    });
+    const blank = await on.navigate(
+      { url: site('/blank'), wait: { until: 'load' }, capture: { ...capture, pdf: {} } },
+      artifacts,
+    );
+    expect(blank).toMatchObject({ error: null, pdf: null });
+    expect(blank.capture_notes).toMatchObject([{ capture: 'pdf', kind: 'not_taken' }]);
+    expect(blank.missing).toMatchObject([{ what: 'pdf' }]);
+
     const cut = await shoots(() =>
       Promise.resolve({ data: Buffer.from('png'), sideEffects: [], format: 'png', cut: 'the top' }),
     );

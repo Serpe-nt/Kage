@@ -362,9 +362,10 @@ pub(crate) enum ScreenshotFormatField {
 pub(crate) struct ScreenshotField {
     /// False, the default: the visible viewport, which no page can
     /// observe. True: the whole document, which fires `resize` in the page
-    /// on chromium; the result names that side effect. Firefox draws at
-    /// most 32767 pixels a side: of a larger page the picture holds the
-    /// first part, and `capture_notes` of the result says so.
+    /// on chromium; the result names that side effect. Chrome draws at most
+    /// 16384 pixels a side (16383 as WebP), Firefox 32767: of a larger page
+    /// the picture holds the first part, and `capture_notes` of the result
+    /// says so.
     #[serde(default)]
     pub(crate) full_page: bool,
     /// The image format; WebP unless said. A firefox persona's browser

@@ -7609,7 +7609,7 @@
           },
           "full_page": {
             "type": "boolean",
-            "description": "False, the default: the visible viewport, which no page can\nobserve. True: the whole document, which fires `resize` in the page\non chromium; the result names that side effect. Firefox draws at\nmost 32767 pixels a side: of a larger page the picture holds the\nfirst part, and `capture_notes` of the result says so."
+            "description": "False, the default: the visible viewport, which no page can\nobserve. True: the whole document, which fires `resize` in the page\non chromium; the result names that side effect. Chrome draws at most\n16384 pixels a side (16383 as WebP), Firefox 32767: of a larger page\nthe picture holds the first part, and `capture_notes` of the result\nsays so."
           },
           "quality": {
             "type": [
