@@ -8141,11 +8141,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('goes back at once where the tab is answered meanwhile, and reports it (F280)', async () => {
-      await withContext('empty-answers', async (context) => {
-        const run = await typesOn(context, opens('noopener', '/held?ms=300'));
-        expect(run).toMatchObject({ ...all, tabs: [named('/held?ms=300')] });
-        expect(run.away).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[0]);
+    it('stays as long at a tab that shows its page, and reports it (F533)', async () => {
+      await withContext('tab-answers', async (context) => {
+        const empty = await typesOn(context, opens('noopener', '/held'));
+        expect(empty).toMatchObject(all);
+        for (const [how, to] of [
+          ['noopener', '/held?ms=300'],
+          ['noopener', '/held?ms=0'],
+          ['window', '/held?ms=0'],
+          ['sized', '/held?ms=0'],
+        ] as const) {
+          const run = await typesOn(context, opens(how, to));
+          measured('a look at a tab that shows its page', { how, to, away: run.away });
+          // A window's own page may take the focus once more as the persona is back (F282).
+          const fronts: unknown = how === 'sized' ? expect.any(Number) : once;
+          expect([how, to, run]).toEqual([
+            how,
+            to,
+            expect.objectContaining({ ...all, fronts, tabs: [named(to)] }),
+          ]);
+          // The same seed gives the same moment, whatever the tab shows.
+          expect(Math.abs(run.away - empty.away)).toBeLessThan(150);
+        }
       });
     });
 

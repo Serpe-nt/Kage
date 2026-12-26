@@ -97,13 +97,13 @@ export function drawThinking(own: Tempo, random: SeededRandom): number {
   return drawWithin(median, sigma, HUMAN_BOUNDS.thinkingMs, random);
 }
 
-/** Label of the stream the looks at empty tabs of one flow are drawn from. */
+/** Label of the stream the looks at the tabs one flow's page opens are drawn from. */
 export const EMPTY_TAB_LABEL = 'empty-tab';
 
 /**
- * How long a persona looks at a tab its page opened and whose site has not
- * answered, before it goes back to its page (F280): a log-normal around its
- * own thinking time, inside the bounds of {@link HUMAN_BOUNDS}.
+ * How long a persona looks at a tab its page opened, empty (F280) or not
+ * (F533), before it goes back to its page: a log-normal around its own
+ * thinking time, inside the bounds of {@link HUMAN_BOUNDS}.
  */
 export function drawEmptyTabLook(own: Tempo, random: SeededRandom): number {
   const { emptyTabFactor, emptyTabSigma, emptyTabMs } = HUMAN_BOUNDS;

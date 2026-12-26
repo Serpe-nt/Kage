@@ -25,6 +25,7 @@ import { z } from 'zod';
 import { ArtifactWriter } from './artifacts.js';
 import {
   EMPTY_TAB_LABEL,
+  HUMAN_BOUNDS,
   drawEmptyTabLook,
   drawHandTravel,
   motorProfile,
@@ -3677,6 +3678,8 @@ describe('the tab a request runs in (F96)', () => {
 });
 
 describe('a tab a flow’s page opens (F184)', () => {
+  /** Time for a step in which the persona looks at a tab and goes back to its page once (F533). */
+  const LOOKED = HUMAN_BOUNDS.emptyTabMs[1] + 1000;
   const env: OperationEnv = {
     artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-opened-unused')),
     defaultArtifactPrefix: 'sidecar/test',
@@ -3939,8 +3942,8 @@ describe('a tab a flow’s page opens (F184)', () => {
       ['wait_for', true, []],
       ['click', true, []],
     ]);
-    // The flow's page was put in front again as soon as the browser
-    // reported the tab, and had the focus for the next step.
+    // The flow's page was put in front again once the persona had looked
+    // at the tab, and had the focus for the next step.
     expect(tabs.fronts).toBeGreaterThanOrEqual(1);
     // The tab ended with the flow, before the flow said it was done.
     expect(tabs.opened).toEqual([expect.objectContaining({ url: site('/terms'), closed: true })]);
@@ -4323,7 +4326,7 @@ describe('a tab a flow’s page opens (F184)', () => {
   it('fails a step whose time the closing does not hold, and presses nothing once the flow is over (F292)', async () => {
     const made = chooser();
     expect((await actBehind(made, 100))[1]).toContain(
-      "or a window or a message of the browser's was still",
+      "a tab or a window the page opened, or a message of the browser's, was still",
     );
     await sleep(3000);
     expect(made.done.filter((what) => what.startsWith('Escape'))).toEqual([]);
@@ -4422,7 +4425,7 @@ describe('a tab a flow’s page opens (F184)', () => {
 
   it('fails a step whose time the closing of a message does not hold, and presses nothing once the flow is over (F390)', async () => {
     const made = messageAlone();
-    expect((await actBehind(made, 100))[1]).toContain("a message of the browser's was still");
+    expect((await actBehind(made, 100))[1]).toContain("a message of the browser's, was still");
     await sleep(3000);
     expect(made.done).toEqual([]);
   }, 20_000);
@@ -4660,11 +4663,11 @@ describe('a tab a flow’s page opens (F184)', () => {
       const began = Date.now();
       const run = await flow(on, [
         { action: 'goto', url: site('/a') },
-        { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
+        { action: 'click', selector: '#blank-ad', human: false, timeout_ms: LOOKED },
       ]);
       return { fronts: tabs.fronts, step: run.steps[1], took: Date.now() - began };
     };
-    // Back at the first go: the page is not put in front a second time.
+    // Back once it has looked: the page is not put in front a second time.
     expect(await click(1)).toMatchObject({ fronts: 1, step: { ok: true } });
     const stays = `a tab the page opened (${site('/ad')}) stays in front of the flow's page`;
     const [second, fourth, ...nevers] = await Promise.all([
@@ -4678,12 +4681,12 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(fourth).toMatchObject({ step: { ok: true } });
     for (const never of nevers) {
       expect(never.step?.error).toBe(stays);
-      // Two goes, as the browser reports the tab and as the step ends: each
-      // puts it in front once and three times more, its looks take 1 s and
-      // each time more 1 s at most.
+      // Two goes, as the persona has looked at the tab and as the step ends:
+      // each puts it in front once and three times more, its looks take 1 s
+      // and each time more 1 s at most.
       expect(never.fronts).toBeGreaterThanOrEqual(4);
       expect(never.fronts).toBeLessThanOrEqual(8);
-      expect(never.took).toBeLessThan(9000);
+      expect(never.took).toBeLessThan(9000 + LOOKED);
     }
   }, 20_000);
 
@@ -4702,12 +4705,35 @@ describe('a tab a flow’s page opens (F184)', () => {
       await click(...asked);
       await new Promise(() => undefined);
     };
-    const run = await flow(on, [
-      { action: 'goto', url: site('/a') },
-      // Given up on long before the go that the tab's report began is over.
-      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 100 },
-    ]);
-    expect(run.steps).toHaveLength(2);
+    const seed = 'b'.repeat(64);
+    const look = drawEmptyTabLook(
+      tempo(PERSONA_SEED),
+      new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`),
+    );
+    const steps: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          // Given up on once the persona goes back, long before that go is over.
+          {
+            action: 'click',
+            selector: '#blank-ad',
+            human: false,
+            timeout_ms: Math.ceil(look) + 200,
+          },
+        ],
+        capture,
+        behavior: { seed },
+      },
+      env,
+      (event) => {
+        if (event.type === 'step') {
+          steps.push(event);
+        }
+      },
+    );
+    expect(steps).toHaveLength(2);
     // The next request's page, which has no focus for reasons of its own.
     tabs.focused = false;
     const fronts = tabs.fronts;
@@ -4726,12 +4752,12 @@ describe('a tab a flow’s page opens (F184)', () => {
     const began = Date.now();
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: LOOKED },
     ]);
     expect(run.steps[1]?.error).toBe(
       `a tab the page opened (${site('/ad')}) stays in front of the flow's page`,
     );
-    expect(Date.now() - began).toBeLessThan(7000);
+    expect(Date.now() - began).toBeLessThan(7000 + LOOKED);
   }, 20_000);
 
   it('fails the step whose input could not reach the flow’s page, and is closed all the same', async () => {
@@ -4740,7 +4766,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     tabs.frontable = false;
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: LOOKED },
       { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
     ]);
     expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
@@ -4753,7 +4779,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(run.steps[1]?.opened_tabs).toEqual([site('/ad')]);
     expect(run.final.ok).toBe(false);
     expect(tabs.opened.every((tab) => tab.closed)).toBe(true);
-  });
+  }, 20_000);
 
   it('is closed at once when no flow runs, and before the next request when the browser reported it late', async () => {
     const { session: on, tabs } = session();
@@ -5877,12 +5903,12 @@ describe('a page that stops answering (F103)', () => {
     const run = await flowOn(on, [
       { action: 'goto', url: site('/a') },
       { action: 'click', selector: 'a', human: false },
-      { action: 'wait_for', ms: 2000 },
+      { action: 'wait_for', ms: 4000 },
     ]);
     expect(run.final?.ok).toBe(true);
     expect(openedAt).toBeGreaterThan(0);
-    // At once, not when the wait is over.
-    expect(frontedAt - openedAt).toBeLessThan(1000);
+    // Once the persona has looked at it, not when the wait is over.
+    expect(frontedAt - openedAt).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[1] + 500);
   }, 15_000);
 
   it('takes no answer of no page for a goto given up on while it waited for that answer (the second review of #116)', async () => {
@@ -8243,7 +8269,11 @@ describe('a visit whose page does more than close its consent dialog on the answ
     expect(after('close', 'wheel down').length).toBeGreaterThan(0);
   }, 20_000);
 
-  it('puts one that is answered meanwhile behind the page at once, and closes it', async () => {
+  it('looks as long at one that is answered meanwhile, and closes it (F533)', async () => {
+    const look = drawEmptyTabLook(
+      tempo(PERSONA_SEED),
+      new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`),
+    );
     const { tabs, visit, opens, after, pressedAt } = rig(() => {
       opens();
       setTimeout(() => {
@@ -8251,7 +8281,10 @@ describe('a visit whose page does more than close its consent dialog on the answ
       }, 100);
     });
     expect(await visit()).toMatchObject(answered);
-    expect((after('press', 'front')[0]?.at ?? 0) - pressedAt()).toBeLessThan(500);
+    const away = (after('press', 'front')[0]?.at ?? 0) - pressedAt();
+    expect(away).toBeGreaterThanOrEqual(look - 5);
+    expect(away).toBeLessThan(look + 150);
+    expect(after('press', 'front')).toHaveLength(1);
     expect(tabs.opened.map((entry) => entry.closed)).toEqual([true]);
   }, 20_000);
 
@@ -8836,7 +8869,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(at.fronts[0]).toBeGreaterThanOrEqual(look - 5);
     expect(at.fronts[0]).toBeLessThan(look + 150);
     expect(steps[0]?.duration_ms).toBeGreaterThanOrEqual(look - 20);
-    // The tab its own click opened was answered, and put behind at once.
+    // The tab its own click opened was answered.
     expect(tabs.opened.map((tab) => tab.url)).toEqual([site('/next')]);
     // The seed the moment was drawn from is reported, though no hand acted.
     expect(final).toMatchObject({ behavior: { seed, moves: 0, keys: 0 } });
@@ -8957,18 +8990,34 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(tabs.opened).toEqual([]);
   });
 
-  it('puts the page in front at once where the tab is answered meanwhile', async () => {
-    const { tabs, at, opens, run } = rig();
-    const { steps } = await run([next], () => {
-      opens();
-      setTimeout(() => {
-        tabs.open(site('/answered'));
-      }, 100);
-    });
-    expect(steps).toMatchObject([{ ok: true }]);
-    expect(at.fronts[0]).toBeLessThan(400);
-    // The look is over with it: the step waits no longer.
-    expect(steps[0]?.duration_ms).toBeLessThan(600);
+  it('looks as long where the tab is answered meanwhile, or as it opens (F533)', async () => {
+    const [look = 0] = looksOf(1);
+    const onward = {
+      action: 'click',
+      selector: 'a[href="https://www.example.org/b"]',
+      human: false,
+    } as const;
+    for (const pending of [true, false]) {
+      const { tabs, at, opens, run } = rig();
+      const { steps } = await run([onward], () => {
+        if (pending) {
+          opens();
+          setTimeout(() => {
+            tabs.open(site('/answered'));
+          }, 100);
+        } else {
+          at.opened = Date.now();
+          tabs.open(site('/answered'));
+          // Another beside it is part of the look.
+          tabs.open(site('/beside'));
+        }
+      });
+      expect(steps).toMatchObject([{ ok: true, error: null }]);
+      expect(at.fronts[0]).toBeGreaterThanOrEqual(look - 5);
+      expect(at.fronts[0]).toBeLessThan(look + 150);
+      expect(at.fronts).toHaveLength(1);
+      expect(steps[0]?.duration_ms).toBeGreaterThanOrEqual(look - 20);
+    }
   });
 
   it('sends nothing while the browser has not said that the page is back, and fails where it does not say so', async () => {
