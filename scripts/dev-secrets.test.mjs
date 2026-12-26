@@ -1,5 +1,6 @@
 // Tests of scripts/dev-secrets.sh: what an operator wrote is kept, whatever
-// the file's last byte, and a second run changes nothing (F137, cli-05).
+// the file's last byte, a key without a value gets one, and a second run
+// changes nothing (F137, cli-05, F679).
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -61,4 +62,37 @@ test('a complete file is left as it is and a missing file is made', () => {
   assert.equal(first, made);
   // An empty file gets no blank line in front.
   assert.ok(!run('').first.startsWith('\n'));
+});
+
+test('a key without a value gets one where it stands, and a value beside it is kept', () => {
+  const written = [
+    'KAGE_POSTGRES_PASSWORD=mine',
+    'KAGE_SIDECAR_TOKEN=',
+    '# a line of the operator, kept',
+    'KAGE_MASTER_KEY= ',
+  ];
+  const { first, second } = run(`${written.join('\n')}\n`);
+  const lines = first.split('\n');
+  assert.equal(lines[0], written[0]);
+  assert.match(lines[1], /^KAGE_SIDECAR_TOKEN=[0-9a-f]{64}$/);
+  assert.equal(lines[2], written[2]);
+  assert.match(lines[3], /^KAGE_MASTER_KEY=[0-9a-f]{64}$/);
+  assert.match(lines[4], /^KAGE_GRAFANA_ADMIN_PASSWORD=[0-9a-f]{32}$/);
+  assert.equal(lines.length, 6);
+  assert.equal(second, first);
+});
+
+test('a copy of the example file is filled, and keeps its other lines', () => {
+  const example = readFileSync(join(dirname(script), '..', 'deploy', '.env.example'), 'utf8');
+  const { first } = run(example);
+  const secret = /^(KAGE_[A-Z_]+)=[0-9a-f]+$/;
+  const kept = (text) => text.split('\n').filter((line) => line.startsWith('#'));
+  assert.deepEqual(kept(first), kept(example));
+  const drawn = first.split('\n').filter((line) => secret.test(line));
+  assert.deepEqual(keys(drawn.join('\n')).sort(), [
+    'KAGE_GRAFANA_ADMIN_PASSWORD',
+    'KAGE_MASTER_KEY',
+    'KAGE_POSTGRES_PASSWORD',
+    'KAGE_SIDECAR_TOKEN',
+  ]);
 });
