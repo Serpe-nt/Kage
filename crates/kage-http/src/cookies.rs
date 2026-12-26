@@ -59,6 +59,7 @@ use kage_store::{Store, StoreError};
 use url::Url;
 use wreq::cookie::{CookieStore, Cookies};
 
+use crate::firefox_date;
 use crate::profile::Family;
 use crate::site;
 
@@ -450,6 +451,10 @@ fn parse_set_cookie(
         let value = value.as_ref();
         // The last occurrence of an attribute wins.
         match key.to_ascii_lowercase().as_str() {
+            // Firefox reads the last one, and that alone.
+            "expires" if family == Some(Family::Firefox) => {
+                parsed.expires = firefox_date::read(value);
+            }
             "expires" => parsed.expires = parse_http_date(value).or(parsed.expires),
             "max-age" => {
                 let digits = value.strip_prefix('-').unwrap_or(value);
@@ -496,7 +501,9 @@ fn parse_set_cookie(
 /// Reads a date from a header the lenient way browsers read a cookie date
 /// (RFC 6265 §5.1.1): the tokens may come in any order, and only a time, a
 /// day, a month name and a year need to be found. Every HTTP date format is
-/// read by this.
+/// read by this. A year before 1601, which the RFC refuses, is long ago, as
+/// in both browsers. For Firefox's own reader of a cookie's date see
+/// [`firefox_date`].
 pub(crate) fn parse_http_date(text: &str) -> Option<Timestamp> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -546,7 +553,7 @@ pub(crate) fn parse_http_date(text: &str) -> Option<Timestamp> {
         year @ 0..=69 => year + 2000,
         year => year,
     };
-    if year < 1601 || hour > 23 || minute > 59 || second > 59 {
+    if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     // The last days of the year 9999, which a site writes for "never", are
@@ -1670,6 +1677,10 @@ mod tests {
             parse_http_date("Tue, 19 Jan 38 03:14:07 GMT"),
             Some("2038-01-19T03:14:07Z".parse::<Timestamp>().unwrap())
         );
+        assert_eq!(
+            parse_http_date("Thu, 01 Jan 1600 00:00:00 GMT"),
+            Some("1600-01-01T00:00:00Z".parse::<Timestamp>().unwrap())
+        );
         // "Never": past the last moment a timestamp has, and still a date.
         for never in [
             "Fri, 31 Dec 9999 23:59:59 GMT",
@@ -1684,7 +1695,6 @@ mod tests {
             "Wed, 32 Oct 2026 07:28:00 GMT",
             "Wed, 21 Foo 2026 07:28:00 GMT",
             "Wed, 21 Oct 2026 25:28:00 GMT",
-            "Wed, 21 Oct 1500 07:28:00 GMT",
             "30 Feb 2026 07:28:00",
         ] {
             assert_eq!(parse_http_date(text), None, "{text}");
@@ -2821,6 +2831,31 @@ mod tests {
         for header in ["x", "=x", "=x=y"] {
             let sent = sent_after(None, &[header]);
             assert_eq!(sent, header.trim_start_matches('='));
+        }
+    }
+
+    /// F550: a site that ends a cookie with a date only Firefox can read ends
+    /// it at a Firefox persona's level 1, and at no other client.
+    #[test]
+    fn a_date_ends_a_cookie_where_the_personas_browser_reads_it() {
+        for (expires, chrome, firefox) in [
+            ("Thu, 01 Jan 1970 00:00:00 GMT", "", ""),
+            ("Thu, 01 Jan 1600 00:00:00 GMT", "", ""),
+            // No time, no seconds, numbers alone.
+            ("Thu, 01 Jan 1970", "t=2", ""),
+            ("Thu, 01 Jan 1970 00:00 GMT", "t=2", ""),
+            ("01/01/1970 00:00:00", "t=2", ""),
+            // Of two the last counts in Firefox, whether it is a date or not.
+            ("Thu, 01 Jan 1970 00:00:00 GMT; Expires=never", "", "t=2"),
+            // No date for either.
+            ("Thu, 32 Jan 1970 00:00:00 GMT", "t=2", "t=2"),
+            ("1970-01-01T00:00:00Z", "t=2", "t=2"),
+        ] {
+            let ending = format!("t=2; Expires={expires}");
+            let sent = |family| sent_after(family, &["t=1", &ending]);
+            assert_eq!(sent(Some(Family::Chrome)), chrome, "Chrome: {expires}");
+            assert_eq!(sent(None), chrome, "level 0: {expires}");
+            assert_eq!(sent(Some(Family::Firefox)), firefox, "Firefox: {expires}");
         }
     }
 

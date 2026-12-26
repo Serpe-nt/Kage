@@ -1569,6 +1569,12 @@ one job's, begun once and ended once (QA round three's flows-03).
   Chrome refuses the whole header, for a tab inside an attribute as well, and
   an older cookie of that name stays (F430). A client without a persona takes
   a text without `=` as a value and keeps a tab in a name or a value.
+  Firefox reads more dates in `Expires` than RFC 6265 names, which Chrome
+  and a client without a persona keep to: one without a time or without its
+  seconds, one of numbers alone (`01/31/2026`), and a time zone counts. Of
+  two such attributes it takes the last, whether that is a date or not. So a
+  cookie ended with such a date is gone in a Firefox persona's jar and stays
+  in another. A year before 1601 is long ago for all of them (F550).
 
   Cookies go out with the longest path first, then in the order they came in.
   One that was gone, deleted or run out, and is set again is a new one. One
