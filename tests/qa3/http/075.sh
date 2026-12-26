@@ -195,7 +195,19 @@ read_at() {
     page "$(jq -cn --arg p "$1" --arg b "${HTML}" --argjson h "${headers}" '{host: "page-a.test", path: $p, headers: $h, body: $b}')"
     CALL_LIMIT=90 fetch "http://page-a.test:8091$1" 1 '"persona":{"countries":["AT"]}'
 }
-read_ok() { check "$1" ".outcome == \"ok\" and .status == 200 and .persona.id == \"${DP}\""; }
+# The public API names a persona by a handle of its own, never by the admin
+# API's id: H is the handle of the persona now on the added entry, taken from a
+# fetch that the vendor's proxy saw.
+H=''
+answer_of() { value '"\(.outcome) \(.status) \(.persona.id) \(.persona.country)"'; }
+read_ok() { equal "$1" "$(answer_of)" "ok 200 ${H} AT"; }
+# read_new <what>: the last fetch was answered by a persona of Austria that no
+# read before it was.
+read_new() {
+    local before="${H}"
+    H="$(value '.persona.id // ""')"
+    equal "$1" "$(value '"\(.outcome) \(.status) \(.persona.country)"') $([ -n "${H}" ] && [ "${H}" != "${before}" ] && echo new || echo not-new)" "ok 200 AT new"
+}
 # sent <path> <cookie>: did the site get that cookie with that request?
 sent() {
     jq -r --arg p "$1" --arg c "sid=$2" '[.[] | select(.url == $p)] | if length == 0 then "not asked"
@@ -218,6 +230,11 @@ snapshot
 must equal "control: three proxies of the file, each with a persona" \
     "$(who | jq -r '[.[] | select(.persona != "") | .host] | join(" ")')" "proxy-a proxy-b proxy-c"
 FIRST="$(who)"
+# A request's countries are only a preference (openapi.json, PersonaHints); a
+# site's are a condition (spec 8.2). With it, page-a.test is for the added
+# entry alone, and nobody else ever reads it.
+must equal "control: page-a.test is for personas of Austria only" \
+    "$(add_rules <<< '  page-a.test: { countries: [AT] }')" "HTTP 200"
 
 # --- 1. an entry added ------------------------------------------------------
 
@@ -230,7 +247,7 @@ DX="$(d_proxy)" DP="$(d_persona)"
 equal "added: the other three kept proxy and persona" "$(others)" "${FIRST}"
 C1="$(word c1)"
 read_at /s1 "${C1}"
-read_ok "added: a fetch is read by the new persona"
+read_new "added: a fetch is read by the new persona"
 equal "added: the new proxy saw that request, with its password" "$([ "$(by_vendor /s1 p1)" -ge 1 ] && echo yes)" yes
 read_at /s1b
 must equal "control: the persona keeps the site's cookie and sends it back" "$(sent /s1b "${C1}")" yes
@@ -305,7 +322,8 @@ equal "locale: the old persona is retired as declaration_changed" \
     "$(persona "${OLD_DP}" '.state + " " + .retire_reason')" "retired declaration_changed"
 equal "locale: the new one speaks it" "$(persona "${DP}" '.locale + " " + .languages[0][0:2]')" "en-AT en"
 read_at /s5
-read_ok "locale: a fetch is read by the new persona"
+read_new "locale: a fetch is read by the new persona"
+equal "locale: through the entry's proxy" "$([ "$(by_vendor /s5 p2)" -ge 1 ] && echo yes)" yes
 equal "locale: without the old persona's cookie" "$(sent /s5 "${C1}")" no
 C2="$(word c2)"
 read_at /s5b "${C2}"
@@ -437,6 +455,7 @@ if [ "$(gone_count)" -ge $((mark + 3)) ]; then
     not_met "the fetch outlasted the two syncs that only wait"
 else
     read_ok "waiting: a fetch is still read through the entry that is waited for"
+    equal "waiting: and its proxy saw it" "$([ "$(by_vendor /waiting p2)" -ge 1 ] && echo yes)" yes
 fi
 must until_true 90 "a third sync missed it" _ge gone_count $((mark + 3))
 equal "taken out: retired by the third sync in a row, the count having started over" \
@@ -451,9 +470,14 @@ equal "taken out: its persona is retired as proxy_retired" \
     "$(persona "${DP}" '.state + " " + .retire_reason')" "retired proxy_retired"
 seen="$(vendor 'page-a.test:8091/after ')"
 read_at /after
-check "taken out: a fetch only it could read is no_persona" '.reason == "no_persona" or .code == "no_persona"'
+note "taken out: the fetch was answered: $(answer_of)"
+equal "taken out: a fetch only it could read is no_persona" "$(value '.reason // .code')" no_persona
 equal "taken out: nothing was asked of the site" "$(asked /after)" 0
 equal "taken out: and nothing of the proxy that left the list" "$(vendor 'page-a.test:8091/after ')" "${seen}"
+page "$(jq -cn --arg b "${HTML}" '{host: "page-b.test", path: "/preference", headers: {"content-type": "text/html; charset=utf-8"}, body: $b}')"
+CALL_LIMIT=90 fetch http://page-b.test:8091/preference 1 '"persona":{"countries":["AT"]}'
+equal "taken out: on a site without that rule, the request's countries are a preference" \
+    "$(value '"\(.outcome) \(.status) \(.persona.country)"')" "ok 200 DE"
 
 # --- 10. the entry put back -------------------------------------------------
 
@@ -465,7 +489,8 @@ DX="$(d_proxy)" DP="$(d_persona)"
 equal "back: a new proxy and a new persona" "$([ "${DX}" != "${OLD_DX}" ] && [ "${DP}" != "${OLD_DP}" ] && echo yes)" yes
 equal "back: the other three kept proxy and persona" "$(others)" "${FIRST}"
 read_at /back
-read_ok "back: a fetch is read by it"
+read_new "back: a fetch is read by it"
+equal "back: through the entry's proxy" "$([ "$(by_vendor /back p2)" -ge 1 ] && echo yes)" yes
 equal "back: it inherits no cookie" "$(sent /back "${C2}")" no
 snapshot
 FOUR="$(who)"

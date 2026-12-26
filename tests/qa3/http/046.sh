@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # try: level 0, a caller's secrets over a chain of hosts (hops, answer, database, log, carried fetch)
-# limit: 20m
+# limit: 30m
 set -uo pipefail
 source "${QA3}/lib.sh"
 
@@ -223,7 +223,12 @@ equal "Referer and the unknown header, hop by hop: only at the origin" \
 echo "==> 5. a fetch with a credential, carried on as a job"
 # The log of this container goes with it: keep it first.
 klog kage > "${WORK}/kage.log"
-setting KAGE__SCHEDULER__SYNC_WALL_TIME=5s
+# Two shipped values are changed from here on. scheduler.sync_wall_time (180s) is
+# shortened to 5s, so that a page of 9 s outlasts it. scheduler.server_errors.pause
+# (30s) is raised to 7m for part 6: a carried fetch waits up to five minutes in the
+# queue by itself and is put off only by a longer wait. The finding would be the
+# same as shipped: the pause doubles with every further error, up to 10m (spec 8.3).
+setting KAGE__SCHEDULER__SYNC_WALL_TIME=5s KAGE__SCHEDULER__SERVER_ERRORS__PAUSE=7m
 recreate kage > /dev/null 2>&1
 must ready 180
 FROM="$(hop_count)"
@@ -243,12 +248,18 @@ equal "the hop after the 202 has the caller's Authorization and Cookie again" \
     "$(is "${H}" 2 authorization "Bearer ${S[auth]}")$(is "${H}" 2 cookie "s=${S[cookie]}")" truetrue
 equal "the other site had neither" "$(has "${H}" 1 "${S[auth]}")$(has "${H}" 1 "${S[cookie]}")" falsefalse
 
-echo "==> 6. a carried fetch that has to wait for its site, on a server that keeps running"
-# to_the_pause <host> <headers or empty>: two 503s of the site, then a fetch
-# whose first answer is the third, after the wall time: the site pauses, the
-# fetch waits for it (spec 8.3, 8.4). Then its end and what the site saw.
-waited_fetch() {
-    local host="$1" headers="$2" id rid n
+echo "==> 6. a carried fetch that has to wait longer than five minutes for its site, on a server that keeps running"
+declare -A JOB_OF RID_OF
+# seen <host>: what that site was asked for /wait.
+seen() { pages_seen | jq --compact-output --arg h "$1" '[.[] | select(.host == $h and .url == "/wait")]'; }
+put_off_or_over() { call GET "/v1/jobs/$1"; [ "$(value '.state | IN("paused", "succeeded", "partial", "failed", "cancelled")')" = true ]; }
+# put_off <host> <headers or empty>: two 503s of the site, then a fetch whose
+# first answer is the third, after the wall time: the site pauses for 7 minutes
+# and the fetch, carried on, is put off (spec 8.3, 8.4).
+put_off() {
+    local host="$1" headers="$2" n
+    JOB_OF[${host}]=""
+    RID_OF[${host}]=""
     page "{\"host\":\"${host}\",\"path\":\"/boom\",\"status\":503,\"body\":\"Service unavailable\"}"
     page "{\"host\":\"${host}\",\"path\":\"/wait\",\"times\":[{\"status\":503,\"body\":\"Service unavailable\",\"delay_ms\":9000},{\"status\":200,\"body\":\"<h1>Back</h1><p>The site is there again, with words to read.</p>\"}]}"
     for n in 1 2; do
@@ -256,23 +267,40 @@ waited_fetch() {
         equal "${host}: 503 number ${n}" "$(value .status)" 503
     done
     fetch "http://${host}:8091/wait" 0 "${headers:+\"headers\":${headers}}"
-    WAITED="not carried on" SEEN="[]"
     expect 202 "${host}: the fetch is carried on"
     [ "${HELD}" = true ] || return 0
-    id="$(value .job_id)"
-    rid="$(value .id)"
-    paused_or_over() { call GET "/v1/jobs/${id}"; [ "$(value 'if .paused then true else (.state | IN("succeeded", "partial", "failed", "cancelled")) end')" = true ]; }
-    until_true 60 "${host}: the job waits or ends" paused_or_over
-    equal "${host}: control: the job waits for the site's pause" "$(value '.paused.reason // .state')" server_errors
-    job_end "${id}" 150
-    call GET "/v1/results/${rid}"
-    WAITED="$(value '"\(.outcome) \(.status) \(.reason)"')"
-    SEEN="$(pages_seen | jq --compact-output --arg h "${host}" '[.[] | select(.host == $h and .url == "/wait")]')"
+    JOB_OF[${host}]="$(value .job_id)"
+    RID_OF[${host}]="$(value .id)"
+    until_true 90 "${host}: the job is put off or over" put_off_or_over "${JOB_OF[${host}]}"
+    call GET "/v1/jobs/${JOB_OF[${host}]}"
+    equal "${host}: control: the job is put off for the site's pause" "$(value '"\(.state) \(.paused.reason)"')" "paused server_errors"
+    equal "${host}: control: the pause ends more than five minutes from now" \
+        "$(value '(.paused.until | sub("\\.[0-9]+"; "") | fromdateiso8601) - now > 300')" true
+    equal "${host}: control: its item is queued in the database" \
+        "$(sql "SELECT state FROM job_items WHERE job_id = '${JOB_OF[${host}]}'")" queued
+    equal "${host}: control: the site was asked once so far" "$(seen "${host}" | jq length)" 1
 }
-waited_fetch page-d.test ""
+# after_the_pause <host>: the end of its job; leaves WAITED and SEEN.
+after_the_pause() {
+    local host="$1"
+    WAITED="not carried on" SEEN="$(seen "${host}")"
+    [ -n "${JOB_OF[${host}]}" ] || return 0
+    job_end "${JOB_OF[${host}]}" 600
+    call GET "/v1/results/${RID_OF[${host}]}"
+    WAITED="$(value '"\(.outcome) \(.status) \(.reason)"')"
+    SEEN="$(seen "${host}")"
+}
+# Both are put off first, so that their pauses run side by side.
+put_off page-d.test ""
+put_off page-c.test "{\"Authorization\":\"Bearer ${S[auth]}\"}"
+after_the_pause page-d.test
 equal "control, no credential: the fetch is made after the pause" "${WAITED}" "ok 200 null"
 equal "control, no credential: the site was asked twice" "$(jq length <<< "${SEEN}")" 2
-waited_fetch page-c.test "{\"Authorization\":\"Bearer ${S[auth]}\"}"
+equal "control, no credential: the second request came more than five minutes after the first" \
+    "$(jq '[.[].at | sub("\\.[0-9]+"; "") | fromdateiso8601] | .[1] - .[0] > 300' <<< "${SEEN}")" true
+# A fail of the next two is known: known.md, "a carried level 0 fetch with a
+# credential that waits longer than five minutes". The documents say it is made.
+after_the_pause page-c.test
 equal "with a credential, same server: the fetch is made after the pause" "${WAITED}" "ok 200 null"
 equal "with a credential: the site was asked twice" "$(jq length <<< "${SEEN}")" 2
 equal "with a credential: every request the site had carried it, none a placeholder" \
