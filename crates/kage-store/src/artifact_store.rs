@@ -582,42 +582,87 @@ fn list_blobs(root: &Path, cutoff: std::time::SystemTime) -> Result<Vec<BlobFile
 /// Removes the plain files below the sidecars' part of the artifacts
 /// directory that were last modified before `cutoff`. The directories stay:
 /// a sidecar may be about to write into one. A link is neither followed nor
-/// removed, so that nothing outside that part is touched.
+/// removed: the sweep goes only by real directories below its root.
 fn sweep_sidecar_area(
     root: &Path,
     cutoff: std::time::SystemTime,
 ) -> Result<SweepReport, ArtifactError> {
     let mut report = SweepReport::default();
-    let area = root.join(SIDECAR_AREA);
-    let mut left = match std::fs::symlink_metadata(&area) {
-        Ok(metadata) if metadata.is_dir() => vec![area],
-        // No sidecar has written anything.
-        _ => Vec::new(),
+    let mut left = match root.canonicalize() {
+        Ok(root) => vec![root.join(SIDECAR_AREA)],
+        // Nothing has been stored yet.
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(source) => return Err(io_error(root)(source)),
     };
     while let Some(directory) = left.pop() {
-        for entry in std::fs::read_dir(&directory).map_err(io_error(&directory))? {
-            let entry = entry.map_err(io_error(&directory))?;
-            let path = entry.path();
-            // Of the entry itself, not of what a link leads to. One that is
-            // gone by now was taken into the store, or renamed when it was
-            // whole.
-            let metadata = match entry.metadata() {
-                Ok(metadata) => metadata,
-                Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(source) => return Err(io_error(&path)(source)),
-            };
-            if metadata.is_dir() {
-                left.push(path);
-            } else if metadata.is_file()
-                && metadata.modified().map_err(io_error(&path))? < cutoff
-                && let Some(freed) = remove_file(&path)?
-            {
+        let Some(entries) = read_real_directory(&directory)? else {
+            continue;
+        };
+        left.extend(sweep_sidecar_directory(
+            &directory,
+            entries,
+            cutoff,
+            &mut report,
+        )?);
+    }
+    Ok(report)
+}
+
+/// Removes the old plain files among the `entries` of one directory of the
+/// sidecars, and returns the directories among them. It ends early when
+/// `directory` is no longer the real directory that was read.
+fn sweep_sidecar_directory(
+    directory: &Path,
+    entries: std::fs::ReadDir,
+    cutoff: std::time::SystemTime,
+    report: &mut SweepReport,
+) -> Result<Vec<PathBuf>, ArtifactError> {
+    let mut directories = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io_error(directory))?;
+        let path = entry.path();
+        // Of the entry itself, not of what a link leads to. One that is
+        // gone by now was taken into the store, or renamed when it was
+        // whole.
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(io_error(&path)(source)),
+        };
+        if metadata.is_dir() {
+            directories.push(path);
+        } else if metadata.is_file() && metadata.modified().map_err(io_error(&path))? < cutoff {
+            // Again before each file: it is removed by its path.
+            if !is_real_directory(directory)? {
+                break;
+            }
+            if let Some(freed) = remove_file(&path)? {
                 report.blobs_deleted += 1;
                 report.bytes_freed += freed;
             }
         }
     }
-    Ok(report)
+    Ok(directories)
+}
+
+/// The entries of `directory`, or `None` when it is not a real one
+/// ([`is_real_directory`]), which is looked at right before it is read.
+fn read_real_directory(directory: &Path) -> Result<Option<std::fs::ReadDir>, ArtifactError> {
+    if !is_real_directory(directory)? {
+        return Ok(None);
+    }
+    let entries = std::fs::read_dir(directory).map_err(io_error(directory))?;
+    Ok(Some(entries))
+}
+
+/// Whether `path`, given below a real path, is a directory that no link
+/// leads to, at its last step or before it. One that is gone is not.
+fn is_real_directory(path: &Path) -> Result<bool, ArtifactError> {
+    match path.canonicalize() {
+        Ok(real) => Ok(real == path && real.is_dir()),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(io_error(path)(source)),
+    }
 }
 
 fn subdirectories(directory: &Path) -> Result<Vec<PathBuf>, ArtifactError> {
@@ -647,6 +692,10 @@ mod tests {
     use super::{
         ArtifactError, blob_path, hash_of, is_text, prepare_blob, publish_blob, read_blob,
         remove_file, run_blocking,
+    };
+    #[cfg(unix)]
+    use super::{
+        SIDECAR_AREA, SweepReport, read_real_directory, sweep_sidecar_area, sweep_sidecar_directory,
     };
 
     #[tokio::test]
@@ -763,6 +812,68 @@ mod tests {
 
         assert_eq!(remove_file(&path).unwrap(), Some(5));
         assert_eq!(remove_file(&path).unwrap(), None);
+    }
+
+    /// F571: the sweep goes only by real directories below its root.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_is_a_link_by_now_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::create_dir(elsewhere.path().join("deeper")).unwrap();
+        let area = dir.path().canonicalize().unwrap().join(SIDECAR_AREA);
+        let context = area.join("ctx");
+        std::fs::create_dir_all(context.join("deeper")).unwrap();
+        assert!(read_real_directory(&context).unwrap().is_some());
+        assert!(
+            read_real_directory(&context.join("deeper"))
+                .unwrap()
+                .is_some()
+        );
+
+        std::fs::rename(&context, area.join("aside")).unwrap();
+        // Gone, which is no error.
+        assert!(read_real_directory(&context).unwrap().is_none());
+        std::os::unix::fs::symlink(elsewhere.path(), &context).unwrap();
+
+        assert!(read_real_directory(&context).unwrap().is_none());
+        // Nor what lies below the link, a real directory where it is.
+        assert!(
+            read_real_directory(&context.join("deeper"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// F571: a directory that was real when it was read, and is a link when
+    /// its files are to go.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_became_a_link_after_it_was_read_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let kept = elsewhere.path().join("shot.webp");
+        std::fs::write(&kept, [7; 20]).unwrap();
+        let cutoff = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let area = dir.path().canonicalize().unwrap().join(SIDECAR_AREA);
+        let context = area.join("ctx");
+        std::fs::create_dir_all(&context).unwrap();
+        std::fs::write(context.join("shot.webp"), [7; 20]).unwrap();
+
+        let entries = read_real_directory(&context).unwrap().unwrap();
+        let aside = area.join("aside");
+        std::fs::rename(&context, &aside).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), &context).unwrap();
+        let mut report = SweepReport::default();
+        sweep_sidecar_directory(&context, entries, cutoff, &mut report).unwrap();
+
+        assert_eq!(report, SweepReport::default());
+        assert!(kept.exists() && aside.join("shot.webp").exists());
+
+        // The next sweep finds the file where it is now, and only that one.
+        let report = sweep_sidecar_area(dir.path(), cutoff).unwrap();
+        assert_eq!((report.blobs_deleted, report.bytes_freed), (1, 20));
+        assert!(kept.exists() && !aside.join("shot.webp").exists());
     }
 
     #[test]
