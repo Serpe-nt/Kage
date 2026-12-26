@@ -1481,7 +1481,9 @@ one job's, begun once and ended once (QA round three's flows-03).
 - **One connection.** A request that follows a preflight or a redirect of
   its own origin waits for the HTTP/1.1 connection the one before it left,
   up to a second or half of `http.connect_timeout`, instead of opening
-  another at once.
+  another at once. The body of that answer, which nobody wants, is read as
+  long at most, at level 0 too: a browser goes on once it has the headers,
+  and a body that never ends must not take the request's time (F567).
 - **Redirects** are followed by kage-http, at most `http.max_redirects`
   (default 10), every hop through the redirect chain of the SSRF guard
   (§19), which names the hop it refuses and records an `https` to `http`

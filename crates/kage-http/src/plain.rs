@@ -57,6 +57,7 @@ use crate::fetch::{
     version_name, without_body_headers,
 };
 use crate::headers::CallerHeaders;
+use crate::reuse;
 use crate::site;
 use crate::timing::{self, ConnectTimingLayer, Phases};
 
@@ -416,8 +417,10 @@ impl PlainClient {
                 break (incoming.response, first_byte);
             };
             // The body of a redirect is read only so far that the
-            // connection is free for the next hop.
-            let _ = read_body(incoming.response, REDIRECT_BODY_BYTES, started, deadline).await;
+            // connection is free for the next hop, and no longer than that is
+            // worth (F567).
+            let until = reuse::worth_reading_until(deadline, self.settings.connect_timeout);
+            let _ = read_body(incoming.response, REDIRECT_BODY_BYTES, started, until).await;
             trail.follow(&location)?;
             if continues_as_get(status, &method) {
                 method = Method::GET;

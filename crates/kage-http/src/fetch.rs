@@ -860,7 +860,8 @@ fn refusal(url: &Url, response: &wreq::Response) -> Refusal {
     }
 }
 
-/// Reads what is left of a short response nobody wants. Whether that leaves
+/// Reads what is left of a short response nobody wants, until `deadline`
+/// ([`reuse::worth_reading_until`]) and no longer. Whether that leaves
 /// an HTTP/1.1 connection for the next request to the same origin; one of
 /// HTTP/2 is shared and needs no waiting for.
 async fn drained(response: wreq::Response, started: Instant, deadline: Instant) -> bool {
@@ -1141,7 +1142,8 @@ impl HttpClient {
             };
             // A browser does not read the body of a redirect. A short one
             // is read so that the connection is free for the next hop.
-            let freed = drained(incoming.response, started, deadline).await;
+            let until = reuse::worth_reading_until(deadline, self.settings.connect_timeout);
+            let freed = drained(incoming.response, started, until).await;
             let previous = trail.current().clone();
             let next = trail.follow(&location)?;
             if let Some((page, answer)) = page.zip(answer)
@@ -1259,8 +1261,10 @@ impl HttpClient {
         self.preflights
             .remember(page, url, permission, Instant::now());
         // Read to its end, so that the request goes out on the same
-        // connection, as the browser's does.
-        outgoing.follows = drained(incoming.response, started, deadline).await;
+        // connection, as the browser's does. One that does not end soon is
+        // left, and the request goes out on another.
+        let until = reuse::worth_reading_until(deadline, self.settings.connect_timeout);
+        outgoing.follows = drained(incoming.response, started, until).await;
         Ok(Some(incoming.setup))
     }
 

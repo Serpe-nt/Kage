@@ -21,6 +21,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 use tower::layer::util::Stack;
 use tower::{Layer, Service};
 
@@ -30,6 +31,21 @@ use crate::timing::ConnectTimingLayer;
 /// has it as soon as its task runs, well within a millisecond on an idle
 /// machine.
 const PATIENCE: Duration = Duration::from_secs(1);
+
+/// How long anything waits for a connection that is about to be free, for a
+/// client that gives a new one `connect_timeout`: at least half of that is
+/// left to connect.
+fn patience(connect_timeout: Duration) -> Duration {
+    PATIENCE.min(connect_timeout / 2)
+}
+
+/// Until when the rest of an answer nobody wants (a preflight's, a
+/// redirect's) is read for the sake of its connection. A browser sends the
+/// next request once it has the headers; a body that never ends must not
+/// take the request's time (F567).
+pub(crate) fn worth_reading_until(deadline: Instant, connect_timeout: Duration) -> Instant {
+    deadline.min(Instant::now() + patience(connect_timeout))
+}
 
 tokio::task_local! {
     /// The request this task sends on a connection that was just freed.
@@ -115,7 +131,7 @@ impl ReuseLayer {
     /// which the wait is part of: at least half of it is left to connect.
     pub(crate) fn within(connect_timeout: Duration) -> Self {
         Self {
-            patience: PATIENCE.min(connect_timeout / 2),
+            patience: patience(connect_timeout),
         }
     }
 }
