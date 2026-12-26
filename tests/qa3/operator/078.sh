@@ -572,7 +572,10 @@ services:
     init: true
     mem_limit: 256m
     healthcheck:
-      disable: true
+      test: [CMD, node, -e, "require('node:net').connect({port: 9480, host: '127.0.0.1'}).on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     volumes:
       - /scripts/qa/infra/level0:/level0:ro
       - ${work}:/vendor:ro

@@ -10,8 +10,8 @@
 #   e  a lock of a former container lies in the profile while ANOTHER browser
 #      really runs on it: that one is not disturbed
 #
-# How a case is told apart from Docker's own 10 s limit (the sidecars have no
-# stop_grace_period, so a `docker stop` of one is a kill after 10 s):
+# How a case is told apart from Docker's own 10 s limit (the sidecars had no
+# stop_grace_period when this was written; since F515 it is 45 s):
 #   a, c, e  no container is stopped with `docker stop` or by compose at all;
 #   b        the browser is already dead by SIGKILL, and its lock files are
 #            read, BEFORE the container is stopped. The stop's duration and

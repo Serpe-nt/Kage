@@ -159,7 +159,7 @@ FD="${JOB}"
 # A crawl, a batch that posts forms, a batch that reads, a fetch carried on.
 start '{"type":"crawl","seeds":["http://page-f.test:8091/c/0"],"max_depth":12,"max_pages":20,"defaults":{"level":0}}'
 CR="${JOB}"
-start '{"type":"batch","items":[{"url":"http://other.qa.test:8091/bp-first","method":"POST","body":"order=1"},{"url":"http://other.qa.test:8091/bp-gate"},{"url":"http://other.qa.test:8091/bp-later","method":"POST","body":"order=2"}],"defaults":{"level":0}}'
+start '{"type":"batch","items":[{"url":"http://other.qa.test:8091/bp-first","method":"POST","headers":{"Content-Type":"application/x-www-form-urlencoded"},"body":"order=1"},{"url":"http://other.qa.test:8091/bp-gate"},{"url":"http://other.qa.test:8091/bp-later","method":"POST","headers":{"Content-Type":"application/x-www-form-urlencoded"},"body":"order=2"}],"defaults":{"level":0}}'
 BP="${JOB}"
 start "$(jq --null-input --compact-output --arg base "${PAGES}" '{type: "batch", urls: [range(1; 8) | "\($base)/bg-\(.)"], defaults: {level: 0}}')"
 BG="${JOB}"

@@ -162,6 +162,8 @@ start_server() {
 
 up 'KAGE__PERSONAS__MIX=[{engine="firefox",os="windows",weight=100}]' KAGE__HTTP__FETCH_SUBRESOURCES=true \
     KAGE__SESSIONS__IDLE_TTL=1h || exit 3
+# An admin's key that may also fetch: its answers name personas by their id.
+client_key 'admin,fetch,jobs,sessions' || exit 3
 page '{"path":"/style.css","headers":{"content-type":"text/css","cache-control":"no-cache","etag":"\"css-1\""},"body":"h1 { color: #123456 }"}' || exit 3
 route /look ''
 for i in 1 2 3; do

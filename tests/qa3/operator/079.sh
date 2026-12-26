@@ -124,7 +124,19 @@ ended() { [ -z "$(persona_of "$1")" ] && [ "$(sql "SELECT retire_reason FROM per
 
 echo "==> the pool at Webshare (a stand-in): three proxies"
 skip "0 the real Webshare API: the world has no way out; the stand-in of tests/qa/infra/pool answers for it"
-up --overlay=/scripts/qa/infra/pool/five-proxies.yaml --overlay=/scripts/qa/infra/pool/webshare.yaml || exit 3
+# `up --wait` refuses a container whose check is switched off, as the stand-in's is.
+cat > "${W}/check.yaml" <<'Y'
+services:
+  webshare:
+    healthcheck:
+      disable: false
+      test: [CMD, node, -e, "require('node:net').connect({port: 9480, host: '127.0.0.1'}).on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+Y
+up --overlay=/scripts/qa/infra/pool/five-proxies.yaml --overlay=/scripts/qa/infra/pool/webshare.yaml \
+    "--overlay=${W}/check.yaml" || exit 3
 must ready 240 3
 
 kage_beside proxy list --reveal-username --json > "${W}/list.json" 2> "${W}/se"

@@ -254,7 +254,7 @@ skip "1.6 KageBlockRateAboveThreshold ending by itself: the blocks have to be an
 # --- 5. dead proxies -------------------------------------------------------
 
 events_before="$(sql 'SELECT count(*) FROM health_events')"
-svc stop proxy-a proxy-b > /dev/null 2>&1
+svc pause proxy-a proxy-b > /dev/null 2>&1
 wait_for 480 ev_min pool_capacity_low 1
 said="$(ev_last pool_capacity_low)"
 t 5.1 "two of five proxies dead raise pool_capacity_low, and neither outage alert" "warning, no pool_outage_suspected, KagePoolUnavailable inactive" \
@@ -268,7 +268,7 @@ expired="$(klog kage | grep -c '"cause":"backoff_expired"')"
 t 5.2 "the two still dead, their backoffs run out and they go back: pool_capacity_low is not raised again" "1 event (raised once per episode, not once per check)" \
     "${raised} at first, ${now_raised} after 200 s more, ${expired} backoff_expired lines" "$(yes_if [ "${now_raised}" = 1 ])"
 capacity="$(ev pool_capacity_low)"
-svc stop proxy-c proxy-d proxy-e > /dev/null 2>&1
+svc pause proxy-c proxy-d proxy-e > /dev/null 2>&1
 wait_for 180 ev_min pool_outage_suspected 1
 said="$(ev_last pool_outage_suspected)"
 t 5.3 "all dead raise pool_outage_suspected" "critical" "after ${WAITED} s: ${said:0:200}" "$(yes_if eval '[[ "${said}" == critical* ]]')"
@@ -290,7 +290,7 @@ t 5.8 "both are logged, naming no proxy's address" "lines, none with a host" "$(
     "$(yes_if eval '[ -s "${scratch}/lines" ] && [ "${named}" = 0 ]')"
 note "with every proxy dead: $(readyz); alerts $(alerts_now); kinds since: $(sql 'SELECT string_agg(DISTINCT kind, $$,$$) FROM health_events WHERE at > now() - interval $$20 minutes$$')"
 
-svc start proxy-a proxy-b proxy-c proxy-d proxy-e > /dev/null 2>&1
+svc unpause proxy-a proxy-b proxy-c proxy-d proxy-e > /dev/null 2>&1
 wait_for 480 is_state KagePoolUnavailable inactive
 t 5.9 "it ends when the proxies are back" "inactive" "$(state_of KagePoolUnavailable) after ${WAITED} s" \
     "$(yes_if is_state KagePoolUnavailable inactive)"

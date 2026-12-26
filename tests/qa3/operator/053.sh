@@ -145,12 +145,15 @@ x-helper: &helper
   restart: "no"
   init: true
   mem_limit: 256m
-  healthcheck:
-    disable: true
 services:
   webshare:
     <<: *helper
     network_mode: "service:kage"
+    healthcheck:
+      test: [CMD, node, -e, "require('node:net').connect({port: 9480, host: '127.0.0.1'}).on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     environment:
       WS_KEY: ${RIGHT}
     volumes:
@@ -158,6 +161,11 @@ services:
     command: [/pool/webshare.mjs, --port, "9480", --active, "proxy-a:3128:provider-a:e2e-only-a:AT,proxy-b:3128:provider-b:e2e-only-b,proxy-c:3128:provider-c:e2e-only-c", --reserve, "proxy-d:3128:provider-d:e2e-only-d"]
   proxy-d:
     <<: *helper
+    healthcheck:
+      test: [CMD, node, -e, "require('node:net').connect({port: 3128, host: '127.0.0.1'}).on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     volumes:
       - ${QA_REPO}/tests/e2e:/e2e:ro
     command: [/e2e/world.mjs, proxy, --port, "3128", --user, provider-d, --pass, e2e-only-d, --allow, "fixture.kage.test:8088,world.kage.test:8089,qa.kage.test:8091"]

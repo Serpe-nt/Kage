@@ -146,6 +146,10 @@ rc=$?
 chk "docker compose --profile echo up --detach echo" "exit 0" "exit ${rc}: $(tail -n 3 "${TMPD}/up.log")" "$([ "${rc}" -eq 0 ] && echo yes)"
 echo_answers() { ask /ready > /dev/null; }
 must until_true 60 "the echo answers on its published port" echo_answers
+# The documents end every change with `up --detach --wait`; with the profile on, the echo is part of it.
+echo_dc up --detach --wait > "${TMPD}/wait.log" 2>&1
+rc=$?
+chk "up --detach --wait with the echo profile on" "exit 0" "exit ${rc}: $(tail -n 3 "${TMPD}/wait.log")" "$([ "${rc}" -eq 0 ] && echo yes)"
 two="$(ask /some/path)"
 one="$(ask --http1.1 --data 'a=1' /posted)"
 chk "a GET over HTTP/2 is echoed" "kage-echo, version, peer, method, path, http_version, tls.ja4, http2" \

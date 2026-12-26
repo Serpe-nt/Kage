@@ -329,6 +329,12 @@ WORLD=ws
 cat > "${W}/reserve.yaml" <<'Y'
 services:
   webshare:
+    healthcheck:
+      disable: false
+      test: [CMD, node, -e, "require('node:net').connect({port: 9480, host: '127.0.0.1'}).on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     command: [/pool/webshare.mjs, --port, "9480",
       --active, "proxy-a:3128:provider-a:e2e-only-a,proxy-b:3128:provider-b:e2e-only-b,proxy-c:3128:provider-c:e2e-only-c",
       --reserve, "proxy-d:3128:provider-d:e2e-only-d,proxy-e:3128:provider-e:e2e-only-e,proxy-a:3128:provider-a:e2e-only-a"]

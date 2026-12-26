@@ -13,7 +13,7 @@
 #   - `<id>` is filled in; `[--third-party]` is run without and with it;
 #   - `retire` and `regenerate` are typed only during a page, further down;
 #   - the echo and the pages of others are addresses of the world (no real
-#     site): the echo has no listener, the page is the fixture's probe;
+#     site): the echo has no listener, and so has the page (its address has to be https);
 #   - the browsers' patience is raised, so that a held page is not left.
 # Shown by tests already against a stand-in sidecar, with no server beside, and
 # not asserted field by field here: crates/kage/tests/persona_cli.rs,
@@ -23,7 +23,7 @@ source "${QA3}/lib.sh"
 
 up KAGE_E2E_PATIENCE_MIN=90s KAGE_E2E_PATIENCE_MEDIAN=100s KAGE_E2E_PATIENCE_P95=150s \
     'KAGE__SELFTEST__HTTP__THIRD_PARTY_URL=https://echo.kage.test:8443/' \
-    'KAGE__SELFTEST__BROWSER__THIRD_PARTY_PAGES=[{id="third",kind="probe",url="http://fixture.kage.test:8088/probe/"}]' || exit 3
+    'KAGE__SELFTEST__BROWSER__THIRD_PARTY_PAGES=[{id="third",kind="probe",url="https://echo.kage.test:8443/probe/"}]' || exit 3
 # An admin's key that may also fetch: its answers name personas by their id.
 client_key 'admin,fetch,jobs,sessions' || exit 3
 
@@ -188,8 +188,8 @@ for pair in "chromium:${C0}" "firefox:${F0}"; do
             holds M5 "idle ${engine}: \`${line}\` with no echo tested nothing and says why" "non-zero, the reason named" \
                 "exit ${RC}; ${verdict_line} $(said)" test "${RC}" != 0 -a -n "${verdict_line}$(said)"
             ;;
-        firefox:*'selftest <id> --third-party')
-            holds M5 "idle ${engine}: \`${line}\` with an echo that is not there is inconclusive" "non-zero, INCONCLUSIVE" \
+        *'--third-party')
+            holds M5 "idle ${engine}: \`${line}\` with an echo and a page that are not there is inconclusive" "non-zero, INCONCLUSIVE" \
                 "exit ${RC}; ${verdict_line} $(said)" test "${RC}" != 0 -a "$(grep -c '^INCONCLUSIVE' "${W}/out")" -ge 1
             ;;
         *)
