@@ -8,6 +8,7 @@
  */
 
 import type { InTheWay } from './close-by-hand.js';
+import type { ElementLook } from './look.js';
 
 /** A point in pixels. */
 export interface Point {
@@ -186,8 +187,19 @@ export interface PageSurface {
   metrics(): Promise<SurfaceMetrics>;
   /** Words of text inside the viewport right now. */
   visibleWords(): Promise<number>;
-  /** The box of the first element a CSS selector matches, in viewport pixels; `null` without one. */
+  /**
+   * The box of what a visit looks for by a name of its own (the link it
+   * clicks, a control of a consent dialog), in viewport pixels; `null`
+   * where a reader sees none. Such a caller looks at what lies there itself.
+   */
   boxOf(selector: string): Promise<Box | null>;
+  /**
+   * The first element a CSS selector matches, as a person sees it; `null`
+   * where none does, or where the page is about to be another.
+   *
+   * @param at a point of the window to say of whether a press there is for the element.
+   */
+  look(selector: string, at: Point | null): Promise<ElementLook | null>;
   /**
    * Waits until the page has drawn two frames, at most `limitMs`. A
    * browser hands a page its pointer moves and its wheel with the frames
