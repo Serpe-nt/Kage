@@ -193,7 +193,8 @@ export interface paths {
         put?: never;
         /**
          * Replace a persona with a new one behind the same proxy. The new
-         *     persona inherits nothing.
+         *     persona inherits nothing. The old one stays when the new one cannot be
+         *     generated.
          */
         post: operations["regenerate_persona"];
         delete?: never;
