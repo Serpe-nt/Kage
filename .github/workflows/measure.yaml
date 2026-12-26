@@ -42,7 +42,7 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
         with:
           save-if: 'false'
-      - run: just boringssl
+      - run: just patched-crates
       - if: ${{ !cancelled() }}
         run: just fmt-check-rust
       # Starts Postgres containers. To the end whatever fails.
