@@ -538,6 +538,10 @@ pub struct Visit {
     /// The screenshot or PDF that is not what was asked for, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capture_notes: Vec<CaptureNote>,
+    /// When asking again is worth it, of a request that ended for want of
+    /// something Kage knows the return of (F536).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Timestamp>,
 }
 
 impl Visit {
@@ -550,6 +554,7 @@ impl Visit {
             && self.download.is_none()
             && self.missing.is_empty()
             && self.capture_notes.is_empty()
+            && self.retry_at.is_none()
     }
 
     /// The log entries a result keeps of what a browser logged: the first
@@ -849,6 +854,7 @@ mod tests {
                 kind: "cut".to_owned(),
                 message: "the page is too tall".to_owned(),
             }],
+            retry_at: Some(Timestamp::UNIX_EPOCH),
         };
         assert!(!visit.is_empty());
         let stored = serde_json::to_value(&visit).unwrap();
@@ -865,16 +871,6 @@ mod tests {
             json!([{ "what": "pdf", "reason": "print_unavailable" }])
         );
         assert_eq!(serde_json::from_value::<Visit>(stored).unwrap(), visit);
-        // A site's name for a file is text: nothing that ends or turns a
-        // line, and no more than a name's length.
-        let named = |name: &str| SavedFile::named(Some(name)).file_name;
-        assert_eq!(
-            named("a\r\n\u{1b}[2Jb\u{202e}gpj.exe").as_deref(),
-            Some("a[2Jbgpj.exe")
-        );
-        assert_eq!(named(&"é".repeat(300)), Some("é".repeat(255)));
-        assert_eq!(named("\n\u{200f}"), None);
-        assert_eq!(SavedFile::named(None).file_name, None);
         // Each part alone makes a visit one that is kept.
         for part in [
             "pacing",
@@ -884,6 +880,7 @@ mod tests {
             "download",
             "missing",
             "capture_notes",
+            "retry_at",
         ] {
             let mut one = Visit::default();
             match part {
@@ -893,7 +890,8 @@ mod tests {
                 "side_effects" => one.side_effects.clone_from(&visit.side_effects),
                 "download" => one.download = Some(SavedFile::default()),
                 "missing" => one.missing.clone_from(&visit.missing),
-                _ => one.capture_notes.clone_from(&visit.capture_notes),
+                "capture_notes" => one.capture_notes.clone_from(&visit.capture_notes),
+                _ => one.retry_at = visit.retry_at,
             }
             assert!(!one.is_empty(), "{part}");
         }
@@ -907,6 +905,20 @@ mod tests {
         let behavior = sparse.behavior.unwrap();
         assert_eq!((behavior.dwell_ms, behavior.moves), (None, None));
         assert!(!behavior.from_request);
+    }
+
+    /// A site's name for a file is text: nothing that ends or turns a line, and
+    /// no more than a name's length.
+    #[test]
+    fn a_file_keeps_the_name_the_site_gave_it_as_text() {
+        let named = |name: &str| SavedFile::named(Some(name)).file_name;
+        assert_eq!(
+            named("a\r\n\u{1b}[2Jb\u{202e}gpj.exe").as_deref(),
+            Some("a[2Jbgpj.exe")
+        );
+        assert_eq!(named(&"é".repeat(300)), Some("é".repeat(255)));
+        assert_eq!(named("\n\u{200f}"), None);
+        assert_eq!(SavedFile::named(None).file_name, None);
     }
 
     #[test]

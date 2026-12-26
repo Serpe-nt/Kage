@@ -66,8 +66,8 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, CANCELLED, Capture, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED, JobFetch,
-    Running, SchedulerError, Stop, at_the_proxy, caught,
+    Arrival, CANCELLED, Capture, Deferred, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED,
+    JobFetch, Running, SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -1448,11 +1448,24 @@ impl Work {
         reason: &str,
         next: Next,
     ) -> Result<Option<ItemEnd>, SchedulerError> {
-        let mut over = self.request_ends(input, request, reason).await;
+        self.abandon_until(request, input, (reason, None), next)
+            .await
+    }
+
+    /// The same, with the moment from when asking again is worth it, where
+    /// that is known (F536).
+    async fn abandon_until(
+        &self,
+        request: RequestId,
+        input: &Value,
+        why: (&str, Option<Timestamp>),
+        next: Next,
+    ) -> Result<Option<ItemEnd>, SchedulerError> {
+        let mut over = self.request_ends(input, request, why).await;
         if matches!(&over, Err(error) if error.is_record_conflict()) {
             // A worker that lost the job wrote the result meanwhile: what it
             // says is the item's too.
-            over = self.request_ends(input, request, reason).await;
+            over = self.request_ends(input, request, why).await;
         }
         match over {
             Ok(came_to) => Ok(came_to),
@@ -1465,7 +1478,7 @@ impl Work {
         &self,
         input: &Value,
         request: RequestId,
-        reason: &str,
+        (reason, retry_at): (&str, Option<Timestamp>),
     ) -> Result<Option<ItemEnd>, SchedulerError> {
         let store = self.state.store();
         let Some(record) = store.requests().get(request).await? else {
@@ -1499,8 +1512,9 @@ impl Work {
             scout: input.get("sitemap").and_then(Value::as_bool) == Some(true),
             ..order
         };
+        let why = (reason, retry_at);
         let pipeline = &self.engine.pipeline;
-        caught(pipeline.abandon(request, order, earlier, reason, self.lease())).await??;
+        caught(pipeline.abandon_until(request, order, earlier, why, self.lease())).await??;
         Ok(None)
     }
 
@@ -3608,6 +3622,15 @@ async fn carried(
             tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
             runner.unread(item, JobItemState::Failed, "internal").await
         }
+        // Its caller's credential is kept nowhere (level 0): nobody could make
+        // the request again, so it ends with what it would wait for (F536).
+        Ok(JobFetch::Deferred(deferred))
+            if deferred.reason != Refusal::ShuttingDown
+                && serde_json::from_value::<FetchRequest>(item.input.clone())
+                    .is_ok_and(|request| lost_credential(&request)) =>
+        {
+            runner.not_waited_for(item, &deferred).await
+        }
         // It waits, its job's deadline came, or the server stops: the job
         // worker takes it up again under its request.
         Ok(JobFetch::Deferred(deferred)) => {
@@ -3652,6 +3675,31 @@ impl Runner {
     ) -> Result<(), WorkError> {
         self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
             .await?;
+        Ok(self.finalize(None).await?)
+    }
+
+    /// The same for one that would have to wait and cannot: with what it would
+    /// wait for, and until when, in its result (F536).
+    async fn not_waited_for(&self, item: JobItem, deferred: &Deferred) -> Result<(), WorkError> {
+        let reason = deferred.reason.as_str();
+        let why = (reason, deferred.retry_at);
+        let stored = match item.request_id {
+            Some(request) => {
+                self.work
+                    .abandon_until(request, &item.input, why, Next::Ends)
+                    .await?
+            }
+            None => None,
+        };
+        if let Some(ItemEnd::Stored {
+            outcome, reason, ..
+        }) = stored
+        {
+            self.finish_stored(item, outcome, reason.as_deref()).await?;
+        } else {
+            self.finish_item(item, JobItemState::Failed, None, Some(reason.to_owned()))
+                .await?;
+        }
         Ok(self.finalize(None).await?)
     }
 }

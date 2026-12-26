@@ -460,6 +460,10 @@ nobody may read it within five minutes (every persona cooling or at its
 daily cap on the site, the night), its job is `paused` with the reason
 and the moment (`no_persona` and the end of the cooling, F130), and
 nothing of it waits in the queue of synchronous requests.
+A fetch at level 0 that holds your own `Cookie` or `Authorization` does not
+wait so: Kage keeps no credential, so nobody could make it later. It ends at once
+with `provider_error`, the `reason` it would have waited for and, when Kage knows
+it, `retry_at`: send it again then (F536).
 
 A fetch is not kept waiting for nobody: when every persona that may read
 for it cools on the site or has reached its daily cap there until after

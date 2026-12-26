@@ -1654,13 +1654,31 @@ impl Pipeline {
         reason: &str,
         lease: Lease,
     ) -> Result<FetchReport, SchedulerError> {
+        self.abandon_until(id, order, earlier, (reason, None), lease)
+            .await
+    }
+
+    /// The same, and the result says from when asking again is worth it, where
+    /// that is known (F536).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::abandon`].
+    pub async fn abandon_until(
+        &self,
+        id: RequestId,
+        order: FetchOrder,
+        earlier: Vec<Attempt>,
+        (reason, retry_at): (&str, Option<Timestamp>),
+        lease: Lease,
+    ) -> Result<FetchReport, SchedulerError> {
         let mut course = self.begin(id, order, None, Some(earlier)).await?;
         course.fence = Some(lease);
         self.conclude(
             course,
             Outcome::ProviderError,
             Some(reason.to_owned()),
-            None,
+            retry_at,
         )
         .await
     }
@@ -3073,7 +3091,10 @@ impl Pipeline {
             waited: course.waited,
         };
         let asked = course.order.capture.console;
-        let kept = visit::of(visit::pacing(&pacing), outcome, last.as_ref(), asked);
+        let kept = Visit {
+            retry_at,
+            ..visit::of(visit::pacing(&pacing), outcome, last.as_ref(), asked)
+        };
         let record = FetchRecord {
             id: ResultId::new(),
             request_id: course.request.id,
