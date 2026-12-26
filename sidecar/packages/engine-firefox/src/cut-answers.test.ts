@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CutAnswers } from './cut-answers.js';
 
 interface Case {
+  readonly url?: string;
   readonly cause?: string;
   readonly status?: number;
   readonly statusText?: string;
@@ -15,11 +16,17 @@ interface Case {
   readonly protocolVersion?: string;
 }
 
+const EMPTY = { encodedBodySize: 0 } as const;
+
 /** What the driver is told at the end of an answer of which 1000 bytes came. */
 function endOf(made: Case, answers = new CutAnswers(), requestId = '7'): DriverMessage {
   answers.heard({
     method: 'Network.requestWillBeSent',
-    params: { requestId, cause: made.cause ?? 'TYPE_DOCUMENT' },
+    params: {
+      requestId,
+      url: made.url ?? 'https://site.test/',
+      cause: made.cause ?? 'TYPE_DOCUMENT',
+    },
   });
   answers.heard({
     method: 'Network.responseReceived',
@@ -68,12 +75,8 @@ describe('a page whose answer ended before it was whole (F516)', () => {
         { statusText: 'O', headers: {}, encodedBodySize: 0, transferSize: 14 + opened },
       ],
       [
-        `with a head that broke off in a name, after ${opened} bytes`,
-        {
-          headers: { Date: 'Sat, 26 Dec 2026 00:00:00 GMT' },
-          encodedBodySize: 0,
-          transferSize: 64 + opened,
-        },
+        `with a head that broke off in a value after two cookies, after ${opened} bytes`,
+        { headers: { 'Set-Cookie': 'a=1\nb=2', Vary: 'Acc' }, ...EMPTY, transferSize: 60 + opened },
       ],
       [
         `with a head that broke off in a value, after ${opened} bytes`,
@@ -88,6 +91,15 @@ describe('a page whose answer ended before it was whole (F516)', () => {
         { headers: { 'Content-Type': 'text/html' }, encodedBodySize: 0, transferSize: 42 + opened },
       ],
     ]),
+    [
+      'over plain http, with a head that broke off after a line',
+      {
+        url: 'http://site.test/',
+        headers: { 'Content-Type': 'text/html' },
+        ...EMPTY,
+        transferSize: 42,
+      },
+    ],
   ])('is told as failed: %s', (_what, made) => {
     expect(endOf(made)).toEqual(FAILED);
   });
@@ -103,6 +115,32 @@ describe('a page whose answer ended before it was whole (F516)', () => {
         encodedBodySize: 0,
         transferSize,
       },
+    ]),
+    // Whole heads that are not as long as the one Firefox makes of them (F612).
+    ...[0, 39].flatMap((opened): [string, Case][] =>
+      (
+        [
+          ['with two cookies', { 'Set-Cookie': 'a=1\nb=2', Connection: 'close' }, 72],
+          ['with two lines Firefox joins with a comma', { Vary: 'Accept, Cookie' }, 47],
+          ['with a line without the space after its colon', { A: 'b', Connection: 'close' }, 43],
+          ['with no such space at all', { A: 'b', Connection: 'close' }, 42],
+          ['whose lines end with a bare line feed', { A: 'b', Connection: 'close' }, 40],
+          ['with a line that Firefox left out', { 'Content-Type': 'text/html' }, 69],
+          // Nobody can tell it from a line left out.
+          ['or a head that broke off in a name', { Date: 'Sat, 26 Dec 2026 00:00:00 GMT' }, 64],
+          // Nor these from lines written without the space, or ended with a line feed.
+          ['or a head of two lines that broke off after them', { A: 'b', C: 'd' }, 29],
+          ['or one that broke off in its fourth value', { A: 'b', C: 'd', E: 'f', G: 'h' }, 39],
+        ] as const
+      ).map(([what, headers, bytes]) => [
+        `an empty one ${what}, after ${opened} bytes`,
+        { headers, ...EMPTY, transferSize: bytes + opened },
+      ]),
+    ),
+    // As many more as a tunnel's word less a break: over plain `http` there is none.
+    ...[73, 75].map((transferSize): [string, Case] => [
+      `an empty one over http with lines Firefox left out, ${transferSize} bytes`,
+      { url: 'http://site.test/', headers: { Connection: 'close' }, ...EMPTY, transferSize },
     ]),
     ['an empty one of HTTP/2', { headers: {}, encodedBodySize: 0, protocolVersion: 'h2' }],
     ['an empty error answer', { status: 403, headers: {}, encodedBodySize: 0 }],
