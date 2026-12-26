@@ -1,0 +1,79 @@
+name: measure
+
+# Compiles and tests claude/fix-jobs before its pull request, never merged. The
+# jobs run beside each other; within a job every step runs whatever the one
+# before it said.
+
+on:
+  push:
+    branches: [claude/measure-jobs-4]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-jobs-4
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt, clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: just fmt-check-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: just lint-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  with:
+    name: with the fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: cargo test --package kage-api --lib --test carried --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  without:
+    name: the new tests without their fix (each must fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - name: F536
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet dd48f29061d67207b2035a2a2b3b8ee66ac5428d -- crates .sqlx
+          git checkout --quiet dd48f29061d67207b2035a2a2b3b8ee66ac5428d^ -- crates/kage-api/src crates/kage-core/src crates/kage-scheduler/src .sqlx
+          cargo test --package kage-api --test carried --all-features --locked --no-fail-fast 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
