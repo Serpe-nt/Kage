@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::{Timestamp, civil};
-use kage_core::config::EnginesConfig;
+use kage_core::config::{EgressMode, EnginesConfig};
 use kage_core::domain::{
     Attempt, CoolingReason, DomainBreaker, Exit, FetchRecord, Persona, PersonaDomainState,
     PersonaState, Proxy, ProxyProviderKind, ProxyState, RequestRecord,
@@ -353,10 +353,9 @@ pub struct StoreBackend {
     pool: Arc<Pool>,
     /// The browsers that run: who has level 1 goes by them (ADR 0024).
     engines: EnginesConfig,
-    /// Whether this installation leaves from the host's own connection
-    /// (`egress.mode: direct`): then only the host's personas are
-    /// scheduled, and a leak of the pool stops nothing.
-    direct: bool,
+    /// Whose personas are scheduled ([`EgressMode::serves`]). Under `direct`
+    /// a leak of the pool stops nothing.
+    mode: EgressMode,
 }
 
 impl StoreBackend {
@@ -381,7 +380,7 @@ impl StoreBackend {
     /// whose latest probe failed then waits, as a persona does (F193).
     async fn with_outage(&self, id: ProxyId) -> Result<(Option<Proxy>, bool), SchedulerError> {
         let live = self.pool.live().await?;
-        let outage = !self.direct && kage_proxy::outage_suspected(&live);
+        let outage = self.mode == EgressMode::Proxies && kage_proxy::outage_suspected(&live);
         let found = match live.into_iter().find(|proxy| proxy.id == id) {
             Some(proxy) => Some(proxy),
             // Not live: retired, whatever it was.
@@ -396,7 +395,7 @@ impl StoreBackend {
             store,
             pool,
             engines,
-            direct: false,
+            mode: EgressMode::Proxies,
         }
     }
 
@@ -405,7 +404,7 @@ impl StoreBackend {
     /// own rows are scheduled, and the pool's leak flag stops nothing.
     #[must_use]
     pub const fn direct(mut self) -> Self {
-        self.direct = true;
+        self.mode = EgressMode::Direct;
         self
     }
 }
@@ -416,7 +415,7 @@ impl Backend for StoreBackend {
         let live = self.pool.live().await?;
         // The pool's own proxies under `proxies`; the host's rows, which are
         // never probed, are left out of the guard's count by it.
-        let outage = !self.direct && kage_proxy::outage_suspected(&live);
+        let outage = self.mode == EgressMode::Proxies && kage_proxy::outage_suspected(&live);
         let proxies: HashMap<_, _> = live.into_iter().map(|proxy| (proxy.id, proxy)).collect();
         // Never both: the host's personas under `direct`, the pool's under
         // `proxies` (spec §25).
@@ -429,7 +428,7 @@ impl Backend for StoreBackend {
             .filter(|persona| {
                 proxies
                     .get(&persona.proxy_id)
-                    .is_none_or(|proxy| (proxy.provider == ProxyProviderKind::Host) == self.direct)
+                    .is_none_or(|proxy| self.mode.serves(proxy))
             })
             .map(|persona| {
                 view_of(
@@ -460,7 +459,7 @@ impl Backend for StoreBackend {
     }
 
     async fn egress_unsafe(&self) -> Result<bool, SchedulerError> {
-        if self.direct {
+        if self.mode == EgressMode::Direct {
             return Ok(false);
         }
         Ok(self.pool.egress_unsafe().await?)
@@ -791,8 +790,8 @@ pub struct PoolRoutes {
     store: Store,
     pool: Arc<Pool>,
     plain_exit: Exit,
-    /// Whether personas leave from the host's own connection only.
-    direct: bool,
+    /// Whose personas are routed ([`EgressMode::serves`]).
+    mode: EgressMode,
     known: Mutex<HashMap<PersonaId, KnownRoute>>,
 }
 
@@ -804,7 +803,7 @@ impl PoolRoutes {
             store,
             pool,
             plain_exit: Exit::Pool,
-            direct: false,
+            mode: EgressMode::Proxies,
             known: Mutex::new(HashMap::new()),
         }
     }
@@ -814,7 +813,7 @@ impl PoolRoutes {
     /// persona is under `proxies`. Never both (spec §25).
     #[must_use]
     pub const fn direct(mut self) -> Self {
-        self.direct = true;
+        self.mode = EgressMode::Direct;
         self
     }
 
@@ -864,10 +863,7 @@ impl PoolRoutes {
             .get(persona.proxy_id)
             .await
             .map_err(|error| unavailable(&error))?
-            .filter(|proxy| {
-                proxy.state.is_usable()
-                    && (proxy.provider == ProxyProviderKind::Host) == self.direct
-            })
+            .filter(|proxy| proxy.state.is_usable() && self.mode.serves(proxy))
             .ok_or(RouteRefusal::ProxyNotUsable)?;
         self.upstream_of(&proxy, &id)
     }
@@ -888,7 +884,7 @@ impl Routes for PoolRoutes {
         })?;
         // Under a suspected outage of the pool an exit whose latest probe
         // failed carries nothing, as a persona's proxy does (F193).
-        let outage = !self.direct && kage_proxy::outage_suspected(&live);
+        let outage = self.mode == EgressMode::Proxies && kage_proxy::outage_suspected(&live);
         let proxy = live
             .into_iter()
             .find(|proxy| proxy.id == id)

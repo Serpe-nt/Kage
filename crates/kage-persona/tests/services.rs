@@ -12,11 +12,11 @@ use common::{Harness, Log, selftest_answer};
 use jiff::{SignedDuration, Timestamp};
 use kage_core::alert::AlertKind;
 use kage_core::config::{
-    DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
+    DelayRange, EgressMode, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
 };
 use kage_core::domain::{
-    ClaimedOs, CookieSameSite, CoolingReason, Engine, HttpCookie, Persona, PersonaState, Render,
-    SessionId,
+    ClaimedOs, CookieSameSite, CoolingReason, Declaration, Engine, HttpCookie, Persona,
+    PersonaState, Render, SessionId,
 };
 use kage_core::duration::HumanDuration;
 use kage_core::outcome::Outcome;
@@ -27,7 +27,10 @@ use kage_http::cookies::CookieContext;
 use kage_persona::handoff::Handoff;
 use kage_persona::identity::{HttpPathOff, http_spec, profile_for};
 use kage_persona::selftest::{Verdict, pages};
-use kage_persona::{Eligibility, Held, Opening, PersonaError, PersonaEvent, SessionError, Via};
+use kage_persona::{
+    Eligibility, Held, Opening, PersonaError, PersonaEvent, PersonaManager, PersonaParts,
+    SessionError, Sidecars, Via,
+};
 use kage_proxy::Clock;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -281,6 +284,112 @@ async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
         .unwrap();
     assert_eq!(sessions.resolve(alice, &id("pinned")).await.unwrap(), None);
     assert_eq!(sessions.limits(), harness.config.sessions.limits());
+}
+
+/// The manager of a server that starts over the same store and pool after
+/// `egress.mode` was changed to `mode`.
+fn restarted_under(harness: &Harness, mode: EgressMode) -> PersonaManager {
+    let mut config = harness.config.clone();
+    config.egress.mode = mode;
+    PersonaManager::new(PersonaParts {
+        store: harness.store().clone(),
+        pool: harness.pool.clone(),
+        sidecars: Sidecars::from_config(&config).unwrap(),
+        http: harness.http.clone(),
+        alerts: harness.alerts.clone(),
+        config,
+        echo_trust_anchor: None,
+    })
+    .unwrap()
+}
+
+/// The host's place as an operator declares it.
+fn austria() -> Declaration {
+    Declaration {
+        country: "AT".parse().unwrap(),
+        locale: None,
+        timezone: None,
+    }
+}
+
+/// F648: after a change to `direct` the pool's personas stay stored and
+/// ready. New sessions went to them, and nothing was fetched in one.
+#[tokio::test]
+async fn under_direct_after_proxies_a_session_is_a_host_personas() {
+    let harness = Harness::start().await;
+    harness.persona("DE").await;
+    harness.persona("FR").await;
+    let everyone = |_: &Persona| true;
+    let alice = harness.api_key("alice").await;
+    let before = harness.manager.sessions();
+    for name in ["looked-up", "opened-again"] {
+        before.open(alice, Some(id(name)), everyone).await.unwrap();
+    }
+
+    let direct = restarted_under(&harness, EgressMode::Direct);
+    let sessions = direct.sessions();
+    // While the host has no persona nobody can be chosen.
+    let nobody = sessions.open(alice, None, everyone).await;
+    assert!(matches!(nobody, Err(SessionError::NoPersona)), "{nobody:?}");
+    let place = austria();
+    harness.pool.keep_host_rows(1, Some(&place)).await.unwrap();
+    let made = direct.reconcile().await.unwrap().generated;
+    assert_eq!(made.len(), 1);
+    for _ in 0..4 {
+        let new = sessions.open(alice, None, everyone).await.unwrap();
+        assert_eq!(new.persona.id, made[0]);
+    }
+
+    // One that was open has ended, and its id is free.
+    let found = sessions.resolve(alice, &id("looked-up")).await.unwrap();
+    assert_eq!(found, None);
+    for name in ["looked-up", "opened-again"] {
+        let again = sessions
+            .open(alice, Some(id(name)), everyone)
+            .await
+            .unwrap();
+        assert!(again.created, "{name}");
+        assert_eq!(again.persona.id, made[0], "{name}");
+    }
+}
+
+/// F648, the way back: a start under `proxies` retires the host's rows, and
+/// their personas follow a moment later.
+#[tokio::test]
+async fn under_proxies_after_direct_a_session_is_a_pool_personas() {
+    let harness = Harness::start_with(|config| config.egress.mode = EgressMode::Direct).await;
+    let place = austria();
+    harness.pool.keep_host_rows(1, Some(&place)).await.unwrap();
+    let hosts = harness.manager.reconcile().await.unwrap().generated;
+    assert_eq!(hosts.len(), 1);
+    let everyone = |_: &Persona| true;
+    let alice = harness.api_key("alice").await;
+    let before = harness.manager.sessions();
+    let kept = before
+        .open(alice, Some(id("kept")), everyone)
+        .await
+        .unwrap();
+    assert_eq!(kept.persona.id, hosts[0]);
+
+    let pooled = restarted_under(&harness, EgressMode::Proxies);
+    let sessions = pooled.sessions();
+    harness.pool.keep_host_rows(0, None).await.unwrap();
+    assert!(harness.reload(&kept.persona).await.is_ready());
+    let nobody = sessions.open(alice, None, everyone).await;
+    assert!(matches!(nobody, Err(SessionError::NoPersona)), "{nobody:?}");
+    let proxy = harness.healthy_proxy("DE").await;
+    let persona = pooled.ensure(proxy.id).await.unwrap().unwrap();
+    assert!(harness.reload(&kept.persona).await.is_ready());
+    for _ in 0..4 {
+        let new = sessions.open(alice, None, everyone).await.unwrap();
+        assert_eq!(new.persona.id, persona.id);
+    }
+    let again = sessions
+        .open(alice, Some(id("kept")), everyone)
+        .await
+        .unwrap();
+    assert!(again.created);
+    assert_eq!(again.persona.id, persona.id);
 }
 
 #[tokio::test]

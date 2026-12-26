@@ -1338,8 +1338,9 @@ persona's, so a fetch at level 0 cannot name one
 
 - Only `POST /v1/sessions` opens a session. A fetch that names one that is
   not open is `404 session_not_found`: it ended (ten idle minutes, six
-  hours in all, or its persona was retired), and the persona behind a new
-  one would be another visitor. Open it again and decide whether the visit
+  hours in all, its persona was retired, or `egress.mode` was changed and
+  its persona is of the other mode), and the persona behind a new one would
+  be another visitor. Open it again and decide whether the visit
   can go on.
 - A session never moves. A fetch whose `persona` hints, or whose domain's
   policy, exclude the session's persona is `409 session_persona_conflict`
@@ -1472,8 +1473,8 @@ and says why.
 ## Readiness and metrics
 
 `/healthz` answers while the process runs. `/readyz` is `200` when the
-database answers, at least one persona is ready behind a usable proxy and
-at least one sidecar answers; otherwise `503` with the three checks (after
+database answers, at least one persona of the `egress.mode` in force is
+ready behind a usable proxy and at least one sidecar answers; otherwise `503` with the three checks (after
 three seconds at most: what has not answered by then has failed), and
 `503` with `status: "stopping"` from the moment the server is told to
 stop, while the pages that are being read are waited for

@@ -7144,7 +7144,7 @@
           },
           "personas": {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "The personas: how many per state and per engine, how many are\nready, and how many browsers are open."
+            "description": "The personas: how many per state and per engine, how many are\nready, and how many browsers are open. After a change of `egress.mode`\n`ready` counts the personas of both modes, while `/readyz` counts only\nthose of the mode in force."
           },
           "provider": {
             "oneOf": [

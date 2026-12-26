@@ -300,6 +300,7 @@ impl PersonaManager {
             self.store.clone(),
             Arc::clone(&self.clock),
             self.config.sessions.limits(),
+            self.config.egress.mode,
         )
     }
 
@@ -440,13 +441,9 @@ impl PersonaManager {
     }
 
     /// Whether this installation keeps personas for a row and leaves
-    /// through it (spec §25): under `egress.mode: direct` the host's own
-    /// rows only, under `proxies` the pool's only. Never both: a site that
-    /// sees a visitor move from a residential address to the host's has
-    /// seen a bot.
+    /// through it: [`EgressMode::serves`] of `egress.mode`.
     pub fn serves(&self, proxy: &Proxy) -> bool {
-        (proxy.provider == ProxyProviderKind::Host)
-            == (self.config.egress.mode == EgressMode::Direct)
+        self.config.egress.mode.serves(proxy)
     }
 
     /// Whether a leak of the pool stops everything: not when nothing

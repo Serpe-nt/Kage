@@ -5,7 +5,8 @@
 //! `201` when the session is new and `200` when the id names one that is
 //! open, so a caller always knows when the persona behind an id is a new
 //! one: a session that ended (ten idle minutes, six hours in all, or its
-//! persona retired) is not reopened by a fetch that still names it.
+//! persona retired or of the other `egress.mode`) is not reopened by a fetch
+//! that still names it.
 //!
 //! A session never moves. Hints (`persona.countries`, `persona.engines`)
 //! and a `domain` whose policy must allow the persona decide which persona
@@ -416,6 +417,15 @@ pub(crate) async fn show(
         .await
         .map_err(|error| ApiError::store_ask_again(&error))?
         .filter(Persona::is_live)
+        .ok_or_else(not_found)?;
+    // One of the other `egress.mode` has ended, as its next use finds (F648).
+    state
+        .store()
+        .proxies()
+        .get(persona.proxy_id)
+        .await
+        .map_err(|error| ApiError::store_ask_again(&error))?
+        .filter(|proxy| state.config().egress.mode.serves(proxy))
         .ok_or_else(not_found)?;
     Ok(Json(view(&session, &persona, &viewer(&state, &caller))))
 }

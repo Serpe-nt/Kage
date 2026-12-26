@@ -5,10 +5,15 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::{Method, StatusCode};
 use common::Api;
 use common::sched::lab::{FAST, article};
-use kage_core::domain::Scope;
+use kage_core::config::EgressMode;
+use kage_core::domain::{Declaration, Persona, Scope};
+use kage_persona::{PersonaManager, PersonaParts};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -40,6 +45,126 @@ async fn scout_of_site(api: &Api) -> Option<uuid::Uuid> {
         .fetch_optional(api.lab.store().pool())
         .await
         .unwrap()
+}
+
+/// The manager of a server that starts over the same store and pool after
+/// `egress.mode` was changed to `direct`.
+fn direct_manager(api: &Api) -> Arc<PersonaManager> {
+    let mut config = api.lab.config.clone();
+    config.egress.mode = EgressMode::Direct;
+    let parts = PersonaParts {
+        store: api.lab.store().clone(),
+        pool: Arc::clone(&api.lab.pool),
+        sidecars: api.lab.manager.sidecars().clone(),
+        http: Arc::clone(api.lab.manager.http()),
+        alerts: api.lab.alerts.clone(),
+        config,
+        echo_trust_anchor: None,
+    };
+    Arc::new(PersonaManager::new(parts).unwrap())
+}
+
+/// That server's API, with nothing in memory.
+fn direct_api(api: &Api, manager: &Arc<PersonaManager>) -> Router {
+    api.with_parts(|parts| {
+        let mut config = (*parts.config).clone();
+        config.egress.mode = EgressMode::Direct;
+        parts.config = Arc::new(config);
+        if let Some(engine) = &mut parts.engine {
+            engine.personas = Arc::clone(manager);
+        }
+    })
+}
+
+/// A row of the host's own, and the persona that stands for it.
+async fn host_persona(api: &Api, manager: &PersonaManager) -> Persona {
+    let declared = Declaration {
+        country: "DE".parse().unwrap(),
+        locale: None,
+        timezone: None,
+    };
+    let rows = api
+        .lab
+        .pool
+        .keep_host_rows(1, Some(&declared))
+        .await
+        .unwrap();
+    manager.ensure(rows[0].id).await.unwrap().unwrap()
+}
+
+/// Whether `/readyz` counts a persona.
+async fn persona_ready(server: &Router) -> Value {
+    let sent = common::request(Method::GET, "/readyz", None, None);
+    common::ask(server, sent).await.json()["checks"]["persona"].clone()
+}
+
+/// Asks a server for a session.
+async fn open_at(server: &Router, token: &str, body: &Value) -> common::Reply {
+    let sent = common::request(Method::POST, "/v1/sessions", Some(token), Some(body));
+    common::ask(server, sent).await
+}
+
+/// F648: after a change to `direct` the pool's personas made Kage ready and
+/// got sessions in which nothing could be fetched. They count for nothing, and
+/// a session one of them had has ended.
+#[tokio::test]
+async fn under_direct_the_pools_personas_get_no_session_and_make_nothing_ready() {
+    let mut api = Api::start(1, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    let early = json!({ "id": "early" });
+    let opened = open_at(&api.router, &token, &early).await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    assert_eq!(persona_ready(&api.router).await, json!(true));
+
+    let manager = direct_manager(&api);
+    let direct = direct_api(&api, &manager);
+    assert_eq!(persona_ready(&direct).await, json!(false));
+    open_at(&direct, &token, &json!({}))
+        .await
+        .problem(StatusCode::CONFLICT, "no_matching_persona");
+    // Looked at, and named by a fetch.
+    let look = common::request(Method::GET, "/v1/sessions/early", Some(&token), None);
+    common::ask(&direct, look)
+        .await
+        .problem(StatusCode::NOT_FOUND, "session_not_found");
+    let fetch = json!({ "url": Api::url("/a"), "level": 1, "session_id": "early" });
+    let fetch = common::request(Method::POST, "/v1/fetch", Some(&token), Some(&fetch));
+    common::ask(&direct, fetch)
+        .await
+        .problem(StatusCode::NOT_FOUND, "session_not_found");
+
+    let host = host_persona(&api, &manager).await;
+    // A server of its own: an answer about readiness is reused for a while.
+    let direct = direct_api(&api, &manager);
+    assert_eq!(persona_ready(&direct).await, json!(true));
+    let again = open_at(&direct, &token, &early).await;
+    assert_eq!(again.status, StatusCode::CREATED, "{:?}", again.json());
+    assert_eq!(persona_of(&api, "early").await, host.id.as_uuid());
+    api.shut_down().await;
+}
+
+/// F648, the way back: a host persona makes nothing ready under `proxies`,
+/// and gets no session there.
+#[tokio::test]
+async fn under_proxies_a_host_persona_gets_no_session_and_makes_nothing_ready() {
+    let mut api = Api::start(0, 149, FAST).await;
+    let token = api.key(&[Scope::Sessions]).await;
+    let manager = direct_manager(&api);
+    host_persona(&api, &manager).await;
+    let direct = direct_api(&api, &manager);
+    assert_eq!(persona_ready(&direct).await, json!(true));
+    let early = open_at(&direct, &token, &json!({ "id": "early" })).await;
+    assert_eq!(early.status, StatusCode::CREATED, "{:?}", early.json());
+
+    assert_eq!(persona_ready(&api.router).await, json!(false));
+    open_at(&api.router, &token, &json!({}))
+        .await
+        .problem(StatusCode::CONFLICT, "no_matching_persona");
+    let look = common::request(Method::GET, "/v1/sessions/early", Some(&token), None);
+    common::ask(&api.router, look)
+        .await
+        .problem(StatusCode::NOT_FOUND, "session_not_found");
+    api.shut_down().await;
 }
 
 /// QA round four's pool0-04: a session for a site was pinned to the
