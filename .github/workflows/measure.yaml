@@ -42,15 +42,17 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
         with:
           save-if: 'false'
-      - run: just patched-crates
-      - if: ${{ !cancelled() }}
+      # Nothing compiles without it: what follows runs only after it.
+      - id: ready
+        run: just patched-crates
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: just fmt-check-rust
       # Starts Postgres containers. To the end whatever fails.
       - name: The tests of the API's requests, fetches and jobs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo test -p kage-api --all-features --locked --no-fail-fast --lib --test fetch --test jobs --test crawl
       - name: Each test fails without its part of the change
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash measure/red.sh
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo clippy -p kage-api --all-targets --all-features --locked -- -D warnings

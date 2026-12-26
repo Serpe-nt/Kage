@@ -22,8 +22,11 @@ red() {
     for name in "$@"; do
         if grep -q "^test ${name} \.\.\. FAILED" "${out}"; then
             echo "red, as it should be: ${name}"
+        elif grep -q "^test ${name} \.\.\. ok" "${out}"; then
+            echo "::error::passes without the change: ${name}"
+            bad=1
         else
-            echo "::error::not red: ${name}"
+            echo "::error::did not compile or did not start: ${name}"
             bad=1
         fi
     done
