@@ -15,6 +15,7 @@ import {
   type Point,
   type SurfaceMetrics,
 } from './device.js';
+import { PARTS_FROM_MIDDLE, boxOfPart, partOf, type ElementLook, type Turn } from './look.js';
 import { planClickPoint, planMove, planWander, type PointerPath } from './mouse.js';
 import {
   DEFAULT_TEMPO,
@@ -60,8 +61,10 @@ export class BehaviorError extends Error {
 
   constructor(
     readonly reason:
+      | 'element_covered'
       | 'element_not_found'
       | 'element_not_reachable'
+      | 'element_not_shown'
       | 'stopped'
       | 'tab_left'
       | 'unheard'
@@ -215,6 +218,16 @@ const PAINT_WAIT_MS = 2000;
  */
 const REST_LOOKS = 30;
 const REST_LOOK_MS = 60;
+/** The rest between two looks at an element that is waited for: one that does not show yet, or that something covers. */
+const LOOK_AGAIN_MS = 120;
+/** How often an element is brought out from under a bar that stays in the window before the bar is waited for. */
+const BAR_TURNS = 3;
+/** How often a point is drawn for an element that shows in part, before the hand takes the part nearest its middle. */
+const AIMS = 8;
+/** Most turns of the wheel one element may take: a bound, not a behavior. */
+const REVEAL_FLICKS = 60;
+/** No time to wait: what cannot be done at once fails. */
+const AT_ONCE = Number.NEGATIVE_INFINITY;
 /** How far inside the window the middle of an element has to be for the hand to go to it at once. */
 export const VIEW_MARGIN = 12;
 
@@ -550,15 +563,21 @@ export class Human {
    * was typed). After each time the page has drawn it is asked where it
    * is, until two looks in a row find it in the same place, at most
    * {@link REST_LOOKS} times.
+   *
+   * @param inside an element in a box of the page that the wheel turned: where it is, not the page.
    */
-  private async resting(): Promise<void> {
+  private async resting(inside?: string): Promise<void> {
     const { surface } = this.parts;
-    let last = await surface.metrics().catch(() => null);
+    const read = async (): Promise<number | null> =>
+      inside === undefined
+        ? (await surface.metrics()).scrollY
+        : ((await surface.look(inside, null))?.y ?? null);
+    let last = await read().catch(() => null);
     for (let look = 0; last !== null && look < REST_LOOKS; look += 1) {
       await this.clock.sleep(REST_LOOK_MS);
       await this.seeing();
-      const next = await surface.metrics().catch(() => null);
-      if (next === null || next.scrollY === last.scrollY) {
+      const next = await read().catch(() => null);
+      if (next === null || next === last) {
         break;
       }
       last = next;
@@ -582,26 +601,55 @@ export class Human {
    * the link to click 5 pixels from the top, three flicks moved nothing, and
    * the crawl typed the address instead (`element_not_reachable`).
    *
+   * An element in a box of the page that scrolls by itself is brought into
+   * that box too, with the wheel over it, once the box shows (F526).
+   *
+   * @param until as {@link Human.click} has it; without it the caller looks at the element itself,
+   *   and it is taken to be all of its box.
    * @throws {BehaviorError} when no element matches, or it cannot be brought into view.
    */
-  private async reveal(selector: string): Promise<{ box: Box; metrics: SurfaceMetrics }> {
+  private async reveal(
+    selector: string,
+    until?: number,
+  ): Promise<{ box: Box; metrics: SurfaceMetrics; look: ElementLook | null }> {
     const { surface } = this.parts;
     const random = this.stream;
     await this.seeing();
     // A page that shows nothing yet draws its frames all the same (F421).
     await surface.heeded?.();
     const seen: RevealStep[] = [];
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    // How often the wheel was turned over the page, and over a box of it that did not move.
+    let [paged, stuck] = [0, 0];
+    let inside = false;
+    for (let flicks = 0; flicks < REVEAL_FLICKS;) {
       if (this.mayGlide) {
-        await this.resting();
+        await this.resting(inside ? selector : undefined);
       }
-      const [box, metrics] = await Promise.all([surface.boxOf(selector), surface.metrics()]);
-      if (box === null) {
-        throw new BehaviorError('element_not_found', `no element matches ${selector}`);
+      inside = false;
+      const { box, metrics, look } = await this.place(selector, until);
+      if (look?.inward != null) {
+        flicks += 1;
+        inside = true;
+        await this.turnOver(look.inward, metrics);
+        if ((await surface.look(selector, null))?.y === look.y) {
+          stuck += 1;
+          if (stuck > 2) {
+            break;
+          }
+        }
+        await this.clock.sleep(random.uniform(90, 260));
+        continue;
       }
       if (Human.inView(box, metrics)) {
-        return { box, metrics };
+        if (look === null || look.shown !== null) {
+          return { box: look?.shown ?? box, metrics, look };
+        }
+        // It is there, and no turn of the wheel brings it: a closed panel, a menu beside the window.
+        await this.waited(until ?? AT_ONCE, () => Human.unseen(selector, look));
+        continue;
       }
+      flicks += 1;
+      paged += 1;
       await this.overPage(metrics);
       const middle = box.y + box.height / 2;
       const direction = middle < VIEW_MARGIN ? 'up' : 'down';
@@ -621,12 +669,14 @@ export class Human {
         // The page does not scroll any further this way, or not yet: once
         // it rests, an element that shows half of itself is enough.
         await this.resting();
-        const [now, at] = await Promise.all([surface.boxOf(selector), surface.metrics()]);
-        const shown = now === null ? null : Human.inView(now, at) ? now : Human.shownPart(now, at);
-        if (shown !== null) {
-          return { box: shown, metrics: at };
+        const now = await this.place(selector, until);
+        const shown = Human.inView(now.box, now.metrics)
+          ? now.box
+          : Human.shownPart(now.box, now.metrics);
+        if (shown !== null && (now.look === null || now.look.shown !== null)) {
+          return { ...now, box: now.look?.shown ?? shown };
         }
-        if (attempt > 1) {
+        if (paged > 2) {
           break;
         }
       }
@@ -639,27 +689,185 @@ export class Human {
     );
   }
 
-  /** Moves the pointer onto an element and rests there as a person does before acting. */
-  async hover(selector: string): Promise<void> {
+  /** Where an element is, once it shows a box: until `until` it is waited for. */
+  private async place(
+    selector: string,
+    until?: number,
+  ): Promise<{ box: Box; metrics: SurfaceMetrics; look: ElementLook | null }> {
+    const { surface } = this.parts;
+    if (until === undefined) {
+      const [box, metrics] = await Promise.all([surface.boxOf(selector), surface.metrics()]);
+      if (box === null) {
+        throw Human.unseen(selector, null);
+      }
+      return { box, metrics, look: null };
+    }
+    for (;;) {
+      const [look, metrics] = await Promise.all([surface.look(selector, null), surface.metrics()]);
+      if (look !== null && look.box !== null) {
+        return { box: look.box, metrics, look };
+      }
+      await this.waited(until, () => Human.unseen(selector, look));
+    }
+  }
+
+  /** Rests before the next look at an element, or fails with `why` once there is no time for one. */
+  private async waited(until: number, why: () => BehaviorError): Promise<void> {
+    const left = until - this.clock.now();
+    if (left <= 0) {
+      throw why();
+    }
+    await this.clock.sleep(Math.min(LOOK_AGAIN_MS, left));
+  }
+
+  /** Why an element has nothing to point at. */
+  private static unseen(selector: string, look: ElementLook | null): BehaviorError {
+    if (look === null) {
+      return new BehaviorError('element_not_found', `no element matches ${selector}`);
+    }
+    return look.beside === null
+      ? new BehaviorError('element_not_shown', `${selector} is in the page but not shown`)
+      : new BehaviorError(
+          'element_not_reachable',
+          `${selector} lies out of sight to the ${look.beside}`,
+        );
+  }
+
+  /** Turns the wheel over a box of the page, or over the page. */
+  private async turnOver({ over, way, by }: Turn, metrics: SurfaceMetrics): Promise<void> {
+    const random = this.stream;
+    if (over === null) {
+      await this.overPage(metrics);
+    } else {
+      const { origin } = metrics;
+      const pointer = await this.position();
+      const [x, y] = [pointer.x - origin.x, pointer.y - origin.y];
+      const inside =
+        x > over.x && x < over.x + over.width && y > over.y && y < over.y + over.height;
+      if (!inside || !this.touched) {
+        await this.moveToScreen(
+          {
+            x: origin.x + over.x + over.width * random.uniform(0.3, 0.7),
+            y: origin.y + over.y + over.height * random.uniform(0.3, 0.7),
+          },
+          Math.min(200, over.width, over.height),
+        );
+      }
+    }
+    await this.flick(way, by * random.uniform(0.85, 1.1));
+  }
+
+  /** Waits until an element shows something, for a step that is not to begin before; does nothing with the hand. */
+  async shows(selector: string, until: number): Promise<void> {
+    await this.place(selector, until);
+  }
+
+  /**
+   * Moves the pointer onto an element and rests there as a person does before acting.
+   *
+   * @param until as {@link Human.click} has it. Without it the caller looks
+   *   at what the pointer rests on itself, and the element only has to be there.
+   */
+  async hover(selector: string, until?: number): Promise<void> {
     // Nobody points at a page a tab is in front of (F280).
     await this.uncovered();
+    if (until !== undefined) {
+      await this.reach(selector, until);
+      return;
+    }
     const { box, metrics } = await this.reveal(selector);
-    const point = planClickPoint(box, this.stream);
+    await this.pointAt(planClickPoint(box, this.stream), box, metrics);
+  }
+
+  /** Moves the pointer to a point of the window, on something of the given size, and rests there. */
+  private async pointAt(point: Point, on: Box, { origin }: SurfaceMetrics): Promise<void> {
     await this.moveToScreen(
-      { x: metrics.origin.x + point.x, y: metrics.origin.y + point.y },
-      Math.min(box.width, box.height),
+      { x: origin.x + point.x, y: origin.y + point.y },
+      Math.min(on.width, on.height),
     );
     const { hover } = this.parts.profile;
     await this.clock.sleep(Math.min(1500, this.stream.logNormal(hover.median, hover.sigma)));
   }
 
-  /** Clicks an element: the pointer travels there, rests, the button goes down and up. */
-  async click(selector: string): Promise<void> {
+  /**
+   * Moves the pointer onto what a person sees of an element, until a press
+   * there is for it (F526). One that moved while the hand was on its way is
+   * followed. One that something lies over is brought out from under it
+   * where the wheel does that, and waited for otherwise: once the pointer
+   * is there, as many a page shows a button only then.
+   */
+  private async reach(selector: string, until: number): Promise<void> {
+    let turned = 0;
+    for (let there = false; ;) {
+      const { box, metrics, look } = await this.reveal(selector, until);
+      const takes = look?.takes ?? [];
+      const free = takes.includes(true);
+      if (!free && look?.outward != null && turned < BAR_TURNS) {
+        turned += 1;
+        await this.turnOver(look.outward, metrics);
+        await this.clock.sleep(this.stream.uniform(90, 260));
+        continue;
+      }
+      let last = look;
+      if (free || !there) {
+        there = true;
+        await this.pointAt(this.aimAt(box, takes), box, metrics);
+        last = await this.under(selector);
+        if (last?.on === true) {
+          return;
+        }
+      }
+      await this.waited(until, () => {
+        if (last?.shown == null || (!last.visible && !last.takes.includes(true))) {
+          return Human.unseen(selector, last);
+        }
+        return last.cover === null
+          ? new BehaviorError('element_not_reachable', `${selector} did not stay where it was`)
+          : new BehaviorError('element_covered', `${selector} is covered by <${last.cover}>`);
+      });
+    }
+  }
+
+  /** Where on what shows of an element the hand goes: to a part that takes a press, where any does. */
+  private aimAt(shown: Box, takes: readonly boolean[]): Point {
+    const point = planClickPoint(shown, this.stream);
+    const nearest = PARTS_FROM_MIDDLE.find((part) => takes[part] === true);
+    if (nearest === undefined || takes[partOf(shown, point)] === true) {
+      return point;
+    }
+    for (let drawn = 0; drawn < AIMS; drawn += 1) {
+      const other = planClickPoint(shown, this.stream);
+      if (takes[partOf(shown, other)] === true) {
+        return other;
+      }
+    }
+    return planClickPoint(boxOfPart(shown, nearest), this.stream);
+  }
+
+  /** The element as it is now, and whether a press where the pointer rests is for it. */
+  private async under(selector: string): Promise<ElementLook | null> {
+    const { surface } = this.parts;
+    const [{ x, y }, { origin }] = await Promise.all([this.position(), surface.metrics()]);
+    return surface.look(selector, { x: x - origin.x, y: y - origin.y });
+  }
+
+  /**
+   * Clicks an element: the pointer travels there, rests, the button goes down and up.
+   *
+   * @param until until when, on the hand's clock, an element is waited for
+   *   that does not show yet or that something lies over; without it, it has to show at once.
+   * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
+   */
+  async click(selector: string, until = AT_ONCE): Promise<void> {
     for (;;) {
-      await this.hover(selector);
+      await this.hover(selector, until);
       try {
-        await this.pressButton();
-        return;
+        const pressed = await this.pressButton(
+          async () => (await this.under(selector))?.on === true,
+        );
+        if (pressed) {
+          return;
+        }
       } catch (thrown) {
         // Something came in front as the button went down: the hand goes to it again.
         if (!(thrown instanceof InputCovered)) {

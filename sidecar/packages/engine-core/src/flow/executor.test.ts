@@ -18,6 +18,7 @@ import {
 import { ConsoleLog } from '../console-log.js';
 import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
+import { seenLook } from '../testing/seen-look.js';
 
 import {
   CAPTURE_RESERVE_MS,
@@ -42,6 +43,12 @@ const capture: CaptureOptions = {
   screenshot: null,
   pdf: null,
 };
+
+/** An element that is there to be seen, on the page of a rig with a hand. */
+const seenThere: PageSurface['look'] = (_selector, at) =>
+  Promise.resolve(
+    seenLook({ x: 500, y: 300, width: 140, height: 40 }, at, { width: 1200, height: 800 }),
+  );
 
 /** Runs a flow that asks before it acts, `answer` being how it is answered. */
 async function asked(
@@ -73,6 +80,8 @@ function rig(
     missing?: string[];
     text?: string;
     select?: { index: number; wanted: number } | null;
+    /** An element that is there and shows nothing. */
+    unshown?: string;
     /** The tab has no page to go back to. */
     nowhere?: boolean;
   } = {},
@@ -87,8 +96,12 @@ function rig(
       return Promise.resolve();
     };
   const human = {
-    click: note('human.click'),
-    hover: note('human.hover'),
+    shows: (selector: string) =>
+      selector === options.unshown
+        ? Promise.reject(new Error(`${selector} is in the page but not shown`))
+        : Promise.resolve(),
+    click: (selector: string) => note('human.click')(selector),
+    hover: (selector: string) => note('human.hover')(selector),
     type: note('human.type'),
     press: note('human.press'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
@@ -1008,7 +1021,8 @@ function pacedRig(options: { seed?: string; persona?: string; leaves?: readonly 
         scrollHeight: 800,
       }),
     visibleWords: () => Promise.resolve(120),
-    boxOf: () => Promise.resolve({ x: 500, y: 300, width: 140, height: 40 }),
+    boxOf: () => Promise.resolve(null),
+    look: seenThere,
     painted: () => Promise.resolve(true),
   };
   const human = new Human({
@@ -1032,11 +1046,11 @@ function pacedRig(options: { seed?: string; persona?: string; leaves?: readonly 
     return dwell(ms, how);
   };
   const click = human.click.bind(human);
-  human.click = (selector) => {
+  human.click = (selector, until) => {
     acted = selector;
     calls.push(`human.click ${selector}`);
     clicks.push(now);
-    return click(selector);
+    return click(selector, until);
   };
   const chord = human.chord.bind(human);
   human.chord = (modifiers, key) => {
@@ -1109,6 +1123,22 @@ const page = (name: string): FlowAction => ({
 });
 
 describe('a flow that asks before it acts (F388)', () => {
+  it('does not ask for a step whose element never shows (F527)', async () => {
+    for (const action of [
+      { action: 'click', selector: '#later' },
+      { action: 'type', selector: '#later', text: 'lamp' },
+      { action: 'select', selector: '#later', value: 'price' },
+    ] satisfies FlowAction[]) {
+      const { ok, calls, error } = await asked(
+        [action],
+        () => Promise.resolve(),
+        rig({ unshown: '#later' }),
+      );
+      expect([ok, error]).toEqual([false, '#later is in the page but not shown']);
+      expect(calls).toEqual([`waitForSelector #later ${DEFAULT_STEP_TIMEOUT_MS}`]);
+    }
+  });
+
   const yes: AskToAct = () => Promise.resolve();
   const never: AskToAct = () => new Promise(() => undefined);
 
@@ -1312,7 +1342,8 @@ describe('a type step whose budget runs out', () => {
           scrollHeight: 800,
         }),
       visibleWords: () => Promise.resolve(120),
-      boxOf: () => Promise.resolve({ x: 500, y: 300, width: 140, height: 40 }),
+      boxOf: () => Promise.resolve(null),
+      look: seenThere,
       painted: () => Promise.resolve(true),
     };
     const human = new Human({
@@ -1365,6 +1396,7 @@ describe('a type step whose budget runs out', () => {
     const calls: string[] = [];
     const warnings: [Record<string, unknown>, string][] = [];
     const human = {
+      shows: () => Promise.resolve(),
       click: async () => {
         calls.push('click');
         await new Promise((resolve) => setTimeout(resolve, 1900));
@@ -1438,7 +1470,8 @@ const stillSurface: PageSurface = {
       scrollHeight: 800,
     }),
   visibleWords: () => Promise.resolve(120),
-  boxOf: () => Promise.resolve({ x: 500, y: 300, width: 140, height: 40 }),
+  boxOf: () => Promise.resolve(null),
+  look: seenThere,
   painted: () => Promise.resolve(true),
 };
 
@@ -1510,6 +1543,7 @@ describe('the input of a step whose budget ran out (QA round four, input-01)', (
       }
     };
     const human = {
+      shows: () => Promise.resolve(),
       hover: () => stubborn('move', () => gated.pointerMove(10, 10)),
       scrollTo: () => stubborn('wheel', () => gated.wheelNotch('down')),
       // A key held down past the end, and a button whose release comes late.
