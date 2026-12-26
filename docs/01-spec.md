@@ -1483,10 +1483,15 @@ one job's, begun once and ended once (QA round three's flows-03).
   fetch metadata, `Accept-Encoding: gzip, deflate`. `Accept-Language` is
   written in the family's own format from the client's language list
   (the persona's; `en-US, en` for a client without one).
-- **A `POST` without a body** says `Content-Length: 0`, over HTTP/2 and
-  HTTP/1.1 (F663). At level 1 it stands where Chrome 155 and Firefox 156 were
-  captured putting it (`tests/fixtures/fingerprints/browser/`): where the length
-  of a body goes, but in a script's request of Firefox near its end.
+- **A `POST` of a page or of its script** has its length and its type where
+  Chrome 155 and Firefox 156 were captured putting them, over HTTP/2 and
+  HTTP/1.1 (F663, F667; `tests/fixtures/fingerprints/browser/`): of a form with a
+  field, of one without, and of a `fetch()` and an `XMLHttpRequest` without a
+  body. One without a body says `Content-Length: 0`, in a script's request of
+  Firefox near its end. A navigation with `POST` is a form's: without a body it
+  is that of a form without fields, so that it names the page's `Origin` and
+  has the `Content-Type` `application/x-www-form-urlencoded` unless the caller
+  gives another. Level 0 says `Content-Length: 0` as well and adds no more.
 - **Caller headers** are checked against a denylist, and a denied header is
   a typed error that names it, never a silent drop. Denied: `User-Agent`,
   `Accept-Language`, `Accept-Encoding`, `Cookie`, `Authorization` (a

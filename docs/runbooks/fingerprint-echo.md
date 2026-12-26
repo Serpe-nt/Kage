@@ -370,7 +370,10 @@ value differs as well: the navigation `Accept` now names `image/jxl`.
 The capture also holds the header sets of `fetch()` and `XMLHttpRequest` as
 the real browser sends them, which the http path's request kinds follow
 (F6). The forms and the POSTs without a body were added to this capture and to
-Firefox 156's on 2026-12-26, from the same builds (F663).
+Firefox 156's on 2026-12-26, from the same builds (F663). Level 1 sends a
+form's `POST` in the order captured here (F667), as it does a `fetch()`: the
+capture is of Chrome 155, while the Chrome profiles of level 1 end at 149, and
+there is none of Kage's own of an older one.
 
 ### Firefox 156: verified, on Kage's own profile
 
