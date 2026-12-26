@@ -458,7 +458,10 @@ and `Authorization` included; only the transport's own headers,
   keeps their names with `[redacted]` values.
 - A job refuses them (`header_denied`): a job keeps its items until they
   run. A fetch that is carried on as a job after a restart is not made
-  again without them; it ends `interrupted`.
+  again without them; it ends `interrupted`. One that would have to wait longer
+  than the five minutes a job's page waits in the scheduler ends at once with the
+  reason (`domain_paused` and the like) and, when it is known, `retry_at`
+  (F536).
 - The plain client keeps no cookie jar: cookies a redirect chain sets
   live for that chain only.
 
