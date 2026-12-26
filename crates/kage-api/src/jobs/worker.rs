@@ -1684,6 +1684,10 @@ struct Runner {
     stop: watch::Sender<bool>,
     /// A write of the job was refused: its lease is another claim's (F249).
     lost: std::sync::atomic::AtomicBool,
+    /// The items [`Runner::end_queued`] ended and counted. One of them may
+    /// have been begun at that moment: it comes back, and is not counted a
+    /// second time (F591).
+    counted: Mutex<HashSet<JobItemId>>,
 }
 
 impl Runner {
@@ -1700,6 +1704,7 @@ impl Runner {
             stopping,
             stop,
             lost: std::sync::atomic::AtomicBool::new(false),
+            counted: Mutex::new(HashSet::new()),
         }
     }
 
@@ -1881,13 +1886,11 @@ impl Runner {
         // Counted once it is written: an end the lease refused is the new
         // holder's to count (review of #113).
         for item in items {
-            metrics::counter!(
-                "kage_job_items_total",
-                "job_type" => self.job.kind.as_str(),
-                "state" => item.state.as_str(),
-                "level" => super::item_level(&self.job, &item.input),
-            )
-            .increment(1);
+            let counted = self.counted.lock();
+            let counted = counted.unwrap_or_else(PoisonError::into_inner);
+            if !counted.contains(&item.id) {
+                self.count(item, item.state);
+            }
         }
         if stored_progress(&job.spec).is_none() {
             return Ok(());
@@ -1906,6 +1909,17 @@ impl Runner {
             self.progressed(&then).await?;
         }
         Ok(())
+    }
+
+    /// Counts an item that ended as `state`.
+    fn count(&self, item: &JobItem, state: JobItemState) {
+        metrics::counter!(
+            "kage_job_items_total",
+            "job_type" => self.job.kind.as_str(),
+            "state" => state.as_str(),
+            "level" => super::item_level(&self.job, &item.input),
+        )
+        .increment(1);
     }
 
     /// Ends the job as its items ended, and reports it.
@@ -2109,8 +2123,12 @@ impl Runner {
         reason: &str,
         own: &HashMap<JobItemId, String>,
     ) -> Result<(), WorkError> {
+        let mut waiting = Vec::new();
         for item in self.store().job_items().open(self.job.id).await? {
-            if item.state == JobItemState::Queued && item.request_id.is_some() {
+            if item.state != JobItemState::Queued {
+                continue;
+            }
+            if item.request_id.is_some() {
                 let reason = own.get(&item.id).map_or(reason, String::as_str);
                 // One that was read after all is not ended with the others
                 // (F393).
@@ -2119,13 +2137,27 @@ impl Runner {
                 }) = self.work.abandon(&item, reason, Next::Ends).await?
                 {
                     self.finish_stored(item, outcome, reason.as_deref()).await?;
+                    continue;
                 }
             }
+            waiting.push(item);
         }
-        self.store()
-            .job_items()
+        let items = self.store().job_items();
+        items
             .end_queued(self.lease(), state, Some(reason), own, self.now())
             .await?;
+        // One that was begun meanwhile is still open, and counted as it ends.
+        // The others are ended whether or not that can be read.
+        let open = items.open(self.job.id).await.unwrap_or_else(|error| {
+            tracing::warn!(job = %self.job.id, %error, "the items that ended are counted as if none was begun meanwhile");
+            Vec::new()
+        });
+        let open: HashSet<JobItemId> = open.iter().map(|item| item.id).collect();
+        for item in waiting.iter().filter(|item| !open.contains(&item.id)) {
+            self.count(item, state);
+            let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+            counted.insert(item.id);
+        }
         Ok(())
     }
 
