@@ -2095,7 +2095,8 @@ and a PDF (`beforeprint`, `afterprint`). A page is drawn as it is: nothing
 is written into it to hide a text cursor, and one that blinks may be in a
 screenshot (F354).
 
-A picture the browser cannot draw is no failure of the page (F333). Of a
+A picture the browser cannot draw is no failure of the page (F333), and one
+that Chrome itself refuses is no other (F634). Of a
 page larger than the browser draws, a full-page screenshot holds the first
 part, from the top left corner. Firefox draws at most 32,767 pixels a side
 and 472,907,776 in all; the first part has at most 32,767 a side and
