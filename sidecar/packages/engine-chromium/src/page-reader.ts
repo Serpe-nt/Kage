@@ -118,6 +118,15 @@ export class PageReader {
     return new PageReader(session, key, options);
   }
 
+  /** Calls `listener` whenever the tab shows a page out of the back/forward cache. */
+  onRestored(listener: () => void): void {
+    this.session.on('Page.frameNavigated', ({ frame, type }) => {
+      if (type === 'BackForwardCacheRestore' && frame.parentId === undefined) {
+        listener();
+      }
+    });
+  }
+
   /** The expression behind the check that it runs in this reader's world of the top frame. */
   private guarded(expression: string): string {
     const key = JSON.stringify(this.key);
@@ -297,5 +306,9 @@ export function pageWithReader(
     keyboard: driver.keyboard,
     mouse: driver.mouse,
     on: driver.on.bind<DriverPage['on']>(driver),
+    // The driver tells of such a page as of any new address.
+    onRestored: (listener) => {
+      reader.onRestored(listener);
+    },
   };
 }

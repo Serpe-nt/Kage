@@ -638,7 +638,7 @@ describe('a picture or a print Chrome refuses (F634)', () => {
     return new ChromiumContext({
       downloadDir: savedInto(),
       context: { pages: () => [page], on: () => undefined },
-      tab: { page, targetId: 'first', session, reader: {} },
+      tab: { page, targetId: 'first', session, reader: { onRestored: () => undefined } },
       browserSession,
       targets,
       applied: { screen: { width: 1920, height: 1080, dpr: 1 } },
@@ -873,7 +873,7 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     const context = new ChromiumContext({
       downloadDir: savedInto(),
       context: { pages: () => [page], on: () => undefined },
-      tab: { page, targetId: 'first', session, reader: {} },
+      tab: { page, targetId: 'first', session, reader: { onRestored: () => undefined } },
       browserSession: session,
       targets: await TabTargets.of(session as never),
       applied: { screen: { width: 1920, height: 1080 } },
@@ -901,10 +901,15 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     const context = new ChromiumContext({
       downloadDir: savedInto(),
       context: { pages: () => [first, next, popup], on: () => undefined },
-      tab: { page: first, targetId: 'first', session, reader: {} },
+      tab: { page: first, targetId: 'first', session, reader: { onRestored: () => undefined } },
       openTab: () => {
         opens('next');
-        return Promise.resolve({ page: next, targetId: 'next', session, reader: {} });
+        return Promise.resolve({
+          page: next,
+          targetId: 'next',
+          session,
+          reader: { onRestored: () => undefined },
+        });
       },
       browserSession: session,
       targets,
@@ -954,7 +959,7 @@ describe('the tabs of a browser besides the open one (F280)', () => {
       const context = new ChromiumContext({
         downloadDir: savedInto(),
         context: { pages: () => (open ? [first, unknown] : [first]), on: () => undefined },
-        tab: { page: first, targetId: 'first', session, reader: {} },
+        tab: { page: first, targetId: 'first', session, reader: { onRestored: () => undefined } },
         browserSession: session,
         targets: await TabTargets.of(session as never),
         personaSeed: SEED,
@@ -979,12 +984,17 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     const context = new ChromiumContext({
       downloadDir: savedInto(),
       context: { pages: () => [first], on: () => undefined },
-      tab: { page: first, targetId: 'first', session, reader: {} },
+      tab: { page: first, targetId: 'first', session, reader: { onRestored: () => undefined } },
       openTab: () =>
         new Promise((resolve) => {
           opens('next');
           there = () => {
-            resolve({ page: first, targetId: 'next', session, reader: {} });
+            resolve({
+              page: first,
+              targetId: 'next',
+              session,
+              reader: { onRestored: () => undefined },
+            });
           };
         }),
       browserSession: session,
@@ -1028,7 +1038,7 @@ describe('a browser that ended of itself (F146)', () => {
     const context = new ChromiumContext({
       downloadDir: savedInto(),
       context: browser,
-      tab: { page: first, targetId: 'first', session, reader: {} },
+      tab: { page: first, targetId: 'first', session, reader: { onRestored: () => undefined } },
       browserSession: session,
       targets: await TabTargets.of(session as never),
       personaSeed: SEED,

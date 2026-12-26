@@ -62,9 +62,24 @@ class FakeBrowser {
   /** When set, an evaluation never answers. */
   hang = false;
 
+  /** Who listens for `Page.frameNavigated`. */
+  private readonly navigated: ((event: unknown) => void)[] = [];
+
   readonly session = {
     send: (method: string, params?: Record<string, unknown>) => this.send(method, params),
+    on: (event: string, listener: (event: unknown) => void) => {
+      if (event === 'Page.frameNavigated') {
+        this.navigated.push(listener);
+      }
+    },
   } as unknown as CDPSession;
+
+  /** Tells of a document a frame shows. */
+  shows(type: string, parentId?: string): void {
+    for (const listener of this.navigated) {
+      listener({ type, frame: { id: this.frameId, parentId } });
+    }
+  }
 
   /** A world of the current document; `marked` is what the registered script does. */
   private world(marked: boolean, top: boolean, document: object = this.document): vm.Context {
@@ -518,6 +533,23 @@ describe('PageReader', () => {
       );
       expect(Date.now() - started).toBeLessThan(1500);
     });
+  });
+});
+
+describe('a page out of the back/forward cache (F681)', () => {
+  it('is told of as restored, and neither a new document nor one of a frame is', async () => {
+    const browser = new FakeBrowser();
+    const reader = await PageReader.attach(browser.session);
+    const page = pageWithReader({ on: () => undefined } as unknown as Page, reader);
+    let restored = 0;
+    page.onRestored?.(() => {
+      restored += 1;
+    });
+    browser.shows('Navigation');
+    browser.shows('BackForwardCacheRestore', 'F0');
+    expect(restored).toBe(0);
+    browser.shows('BackForwardCacheRestore');
+    expect(restored).toBe(1);
   });
 });
 

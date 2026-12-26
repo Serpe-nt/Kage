@@ -14,7 +14,11 @@ function tab(unreadUntold = false) {
       listener(value);
     }
   };
-  return { running: new RunningRequests({ on } as unknown as DriverPage, unreadUntold), emit };
+  const onRestored = (listener: () => void) => {
+    on('restored', listener);
+  };
+  const page = { on, onRestored } as unknown as DriverPage;
+  return { running: new RunningRequests(page, unreadUntold), emit };
 }
 
 const main = { isDetached: () => false, url: () => 'https://www.example.org/next#there' };
@@ -195,6 +199,21 @@ describe('the requests of a tab that run', () => {
     expect(await waits(running, 1000)).toBeInstanceOf(Error);
     emit('requestfinished', own);
     expect(await waits(running)).toBeLessThan(600);
+  });
+
+  it('lets go of what a page asked for once the tab shows one it had kept, and of nothing for another address alone (F681)', async () => {
+    const { running, emit } = tab();
+    const [left, own] = [request(), request()];
+    emit('request', left);
+    // An address its script gave the page, or a fragment.
+    emit('framenavigated', main);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
+    emit('restored');
+    emit('framenavigated', main);
+    expect(await waits(running)).toBeLessThan(600);
+    // What the page that came back asks for is its own.
+    emit('request', own);
+    expect(await waits(running, 1000)).toBeInstanceOf(Error);
   });
 
   it('keeps what another frame asked for, until that frame is gone', async () => {
