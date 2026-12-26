@@ -4469,7 +4469,8 @@ Per-key limits: requests per minute (a token bucket; default 60),
 requests in flight (default 4; a fetch that outlasts the wall time gives
 its slot back with its `202`, and so does one whose client hangs up, which
 leaves the queue with it, §8.4, F128), and an optional daily page budget (every
-fetch a key starts is a page, whatever came of it; counted per UTC day
+fetch a key starts is a page, whatever came of it, and a flow is one, however
+many of its steps capture (F518); counted per UTC day
 from the stored requests, so a restart forgets nothing). The API as a
 whole has `server.requests_per_minute` (600), counted before a key is
 looked at, so guessing keys is limited too. All are `429` with
