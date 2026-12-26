@@ -413,15 +413,17 @@ pub(crate) async fn fetch(
     // The page counts as one of the key's under way on its site until the
     // answer is made.
     let mut _under_way = None;
+    let mut counted = None;
     if !held {
         // A key's fetches carried on as jobs are bounded where a fetch is
         // accepted (QA round four, api-05; L2).
         crate::jobs::within_carried_limit(&state, &caller).await?;
         let store = state.store().clone();
         let key = caller.key.id;
+        let now = state.clock().now();
         state
             .limits()
-            .spend_page(&caller.key, state.clock().now(), async move |since| {
+            .spend_page(&caller.key, now, async move |since| {
                 store
                     .requests()
                     .count_for_key_since(key, since)
@@ -436,6 +438,7 @@ pub(crate) async fn fetch(
                     crate::metrics::refusal(error.code().as_str());
                 }
             })?;
+        counted = Some(now);
         (advisories, _under_way) =
             begin(&state, &policies, &caller, &planned, found.as_ref()).await;
     }
@@ -475,6 +478,11 @@ pub(crate) async fn fetch(
             answer
         })? {
         Synchronous::Finished(report) => {
+            // An equal request under way answered it after all: no visit of
+            // its own, and no page of the budget (F660).
+            if let Some(at) = counted.filter(|_| report.cached.is_some()) {
+                state.limits().give_page_back(caller.key.id, at);
+            }
             // The session's persona became the site's scout while the
             // fetch waited for its turn (F264): refused as it is when it
             // is the scout from the start.

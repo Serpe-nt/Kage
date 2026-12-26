@@ -4662,7 +4662,8 @@ minute like any call.
 - **Two at once (F52).** Of two requests with one key under way at the
   same moment in one process, the second waits for the first and is
   answered from the cache with what the first one stored, the moment it
-  stored it: one visit. When the first stored nothing (a block, a
+  stored it: one visit, and one page of the daily budget (the second's is
+  counted while it waits and given back, F660). When the first stored nothing (a block, a
   failure, thin content) the second makes its own visit. It waits as
   long as the request waits for anything: a job's fetch stops with its
   job, a synchronous one that outlasts the wall time is carried on as a

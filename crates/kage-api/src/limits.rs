@@ -237,6 +237,26 @@ impl Limits {
         Ok(())
     }
 
+    /// Gives a page back that was counted at `counted` and was no visit: an
+    /// equal request that was under way answered it (F660). The count of
+    /// another day, and one that is read from the store anew, never had it.
+    pub(crate) fn give_page_back(&self, key: ApiKeyId, counted: Timestamp) {
+        let state = {
+            let keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+            keys.get(&key).cloned()
+        };
+        let Some(state) = state else {
+            return;
+        };
+        let mut day = state.day.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = day
+            .as_mut()
+            .filter(|count| count.day == place::utc_day(counted))
+        {
+            count.pages = count.pages.saturating_sub(1);
+        }
+    }
+
     /// What each key has read of each site lately.
     pub(crate) const fn tally(&self) -> &Tally {
         &self.tally
@@ -397,6 +417,30 @@ mod tests {
                 .code(),
             ErrorCode::Internal
         );
+    }
+
+    /// F660.
+    #[tokio::test]
+    async fn a_page_that_is_given_back_may_be_spent_again_on_its_day() {
+        let all = Limits::new(0);
+        let key = key(limits(1000, 10, Some(1)));
+        let noon = "2026-10-11T12:00:00Z".parse::<Timestamp>().unwrap();
+        let next_day = "2026-10-12T12:00:00Z".parse::<Timestamp>().unwrap();
+        let none = async |_: Timestamp| -> Result<u64, ApiError> { Ok(0) };
+        // Nothing is known of the key yet.
+        all.give_page_back(key.id, noon);
+
+        all.spend_page(&key, noon, none).await.unwrap();
+        all.give_page_back(ApiKeyId::new(), noon);
+        assert!(all.spend_page(&key, noon, none).await.is_err());
+        all.give_page_back(key.id, noon);
+        all.spend_page(&key, noon, none).await.unwrap();
+        assert!(all.spend_page(&key, noon, none).await.is_err());
+
+        // A page of yesterday's is none of today's.
+        all.spend_page(&key, next_day, none).await.unwrap();
+        all.give_page_back(key.id, noon);
+        assert!(all.spend_page(&key, next_day, none).await.is_err());
     }
 
     #[test]

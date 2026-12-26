@@ -4944,6 +4944,115 @@ async fn reason_of(api: &Api, request: &str) -> Option<String> {
         .flatten()
 }
 
+/// F660: of equal requests at one moment one visits the page and the others
+/// are answered from what it stored (F52). Those are no pages of the key's
+/// day: a fetch, one that is carried on as a job, and a job's page.
+#[tokio::test]
+async fn a_request_that_joined_an_equal_one_costs_no_page_of_the_day() {
+    // The second bound is over while the page is read.
+    for wall in [Duration::from_secs(180), Duration::from_millis(300)] {
+        let mut api = Api::start_with(2, 149, FAST, |config| {
+            quick(config);
+            config.scheduler.sync_wall_time = HumanDuration::new(wall);
+        })
+        .await;
+        let (hold, mut answer) = hold_back();
+        let hold = std::sync::Mutex::new(Some(hold));
+        Mock::given(method("GET"))
+            .and(path("/equal/1"))
+            .respond_with(move |_: &wiremock::Request| {
+                let first = hold.lock().unwrap().take();
+                if let Some(hold) = first {
+                    hold();
+                }
+                page("One")
+            })
+            .mount(&api.lab.site)
+            .await;
+        pages(&api, "/equal", page("Another")).await;
+        let limits = KeyLimits {
+            daily_page_budget: Some(3),
+            ..common::ROOMY
+        };
+        let (key, token) = api.key_with(&[Scope::Jobs, Scope::Fetch], limits).await;
+        common::clear_of_midnight().await;
+        let work = api.work();
+        let ask_for = |url: String, ttl: u64| json!({ "url": url, "level": 1, "include": ["raw"], "cache_ttl_s": ttl });
+        let send = |body: &Value| {
+            let router = api.router.clone();
+            let sent = request(Method::POST, "/v1/fetch", Some(&token), Some(body));
+            tokio::spawn(async move { ask(&router, sent).await })
+        };
+        // The result of a fetch, also of one that is carried on.
+        let result = async |reply: Reply| {
+            let body = reply.json();
+            if reply.status == StatusCode::OK {
+                return body;
+            }
+            assert_eq!(reply.status, StatusCode::ACCEPTED, "{body}");
+            let job = body["job_id"].as_str().unwrap();
+            api.job_until(&token, job, ended).await;
+            let id = body["id"].as_str().unwrap();
+            api.get(&token, &format!("/v1/results/{id}")).await.json()
+        };
+        // A request is written once its page is counted.
+        let begun = async |requests: i64| {
+            for _ in 0..600 {
+                if count(&api, "requests").await == requests {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("{requests} requests never began");
+        };
+
+        let asking = ask_for(Api::url("/equal/1"), 600);
+        let first = send(&asking);
+        answer.asked().await;
+        let second = send(&asking);
+        begun(2).await;
+        let batch = json!({
+            "type": "batch", "urls": [Api::url("/equal/1")],
+            "defaults": { "level": 1, "include": ["raw"], "cache_ttl_s": 600 },
+        });
+        let batch = api.post(&token, "/v1/jobs", &batch).await.json();
+        let job = batch["id"].as_str().unwrap();
+        begun(3).await;
+        // Both are carried on before the page is answered, where they are.
+        let carried_on = wall < Duration::from_secs(1);
+        while carried_on && !(first.is_finished() && second.is_finished()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        answer.go();
+
+        let first = result(first.await.unwrap()).await;
+        let second = result(second.await.unwrap()).await;
+        let done = api.job_until(&token, job, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        let items = api.job_items(&token, job).await;
+        let third = items[0]["request_id"].as_str().unwrap();
+        let third = api.get(&token, &format!("/v1/results/{third}")).await;
+        assert_eq!(first["cached"], false, "{first}");
+        assert_eq!(second["cached"], true, "{second}");
+        assert_eq!(third.json()["cached"], true, "{:?}", third.json());
+        assert_eq!(asked(&api, "/equal").await, ["/equal/1"]);
+
+        // One page of three is used up, as the store says too.
+        for path in ["/equal/2", "/equal/3"] {
+            let reply = send(&ask_for(Api::url(path), 0)).await.unwrap();
+            let read = result(reply).await;
+            assert_eq!(read["outcome"], "ok", "{wall:?}: {read}");
+        }
+        let refused = send(&ask_for(Api::url("/equal/4"), 0)).await.unwrap();
+        refused.problem(StatusCode::TOO_MANY_REQUESTS, "budget_exhausted");
+        let since = Timestamp::now() - jiff::SignedDuration::from_hours(1);
+        let stored = api.lab.store().requests();
+        assert_eq!(stored.count_for_key_since(key, since).await.unwrap(), 3);
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// F391: an item of a batch or a crawl that waits is cancelled, and its
 /// request cannot be ended now. The job is given back, and its next claim
 /// ends both.

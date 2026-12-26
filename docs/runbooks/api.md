@@ -389,7 +389,8 @@ page (how far it was scrolled matters for what the document holds);
 - A flow has no part in the cache.
 - Two identical requests at the same moment are one visit: the second
   waits for the first and is answered from what it stored (`cached:
-  true`, `cached_at` the first one's). When the first one's page is none
+  true`, `cached_at` the first one's). It counts against the key's daily
+  budget while it waits, and no longer once it is answered so. When the first one's page is none
   the cache keeps, the second makes its own visit.
 
 An operator sets the bounds: `cache.max_ttl` in `kage.yaml` for every
