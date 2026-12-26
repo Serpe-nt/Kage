@@ -7451,6 +7451,38 @@ export function defineParitySuite(subject: ParitySubject): void {
     /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
     const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
 
+    for (const part of [0, 1, 2]) {
+      it(`goes back in front of a tab, ${String(part)}`, async () => {
+        const stayed: unknown[] = [];
+        for (let nth = 0; nth < 10; nth += 1) {
+          const seed = nth < 3 ? SEEDS.other : String((part * 7 + nth) % 10).repeat(64);
+          await site.reset();
+          const run = await withContext(`late-${String(part)}-${String(nth)}`, (context) =>
+            flow(context, {
+              behavior: { seed, typos: false },
+              timeout_ms: 90_000,
+              actions: [
+                { action: 'goto', url: named('/late-tab') },
+                { action: 'type', selector: '#name', text: 'ada' },
+                { action: 'click', selector: '#terms' },
+                { action: 'click', selector: '#privacy' },
+                { action: 'type', selector: '#street', text: 'lane' },
+                { action: 'click', selector: '#shipping' },
+                { action: 'type', selector: '#q', text: 'leave it' },
+              ],
+            }),
+          );
+          const steps = run.steps.map((step) => [step.action, step.duration_ms, step.error]);
+          measured('goes back in front of a tab', { part, nth, steps });
+          // A click takes some 2 s with the wait for its tab; one that went back again and again took 5.
+          if (steps.some(([, took, error]) => error !== null || Number(took) > 4000)) {
+            stayed.push([nth, steps]);
+          }
+        }
+        expect(stayed).toEqual([]);
+      }, 900_000);
+    }
+
     it('tells the page once that a window or a tab took its focus, and once that it has it again (F282)', async () => {
       // A stock Firefox 156 that nothing drives, under a window manager, says
       // exactly this of a window of its own size a person goes back from and
