@@ -59,9 +59,11 @@ describe('whether a step’s input reached the page (F413)', () => {
   it('asks nothing of a scroll that had no way to go', () => {
     expect(lost({ action: 'scroll', depth: 0.02 })).toBe(false);
     const down = { ...still, y: 3000 };
-    // The hand scrolls down only, the driver either way.
-    expect(inputLost({ action: 'scroll', depth: 0 }, down, down)).toBe(false);
-    expect(inputLost({ action: 'scroll', depth: 0, human: false }, down, down)).toBe(true);
+    // Up is a way like down, for the hand and for the driver.
+    for (const human of [true, false]) {
+      expect(inputLost({ action: 'scroll', depth: 0, human }, down, down)).toBe(true);
+      expect(inputLost({ action: 'scroll', depth: 0.75, human }, down, down)).toBe(false);
+    }
   });
 
   it('explains only the failures that lost input makes', () => {

@@ -5551,7 +5551,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "How far down to end, as a share of the document height."
+            "description": "Where to end, as a share of the document height: 0 is the top, 1 the end. The page is scrolled down or up to it; where the document stands still and the page scrolls in a box that fills its window, that box is."
           },
           "human": {
             "description": "Perform the step the way a person would (mouse path, key cadence); default true.",

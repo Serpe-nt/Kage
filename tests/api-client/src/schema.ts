@@ -3189,7 +3189,9 @@ export interface components {
         ScrollStep: {
             /**
              * Format: double
-             * @description How far down to end, as a share of the document's height.
+             * @description Where to end, as a share of the document's height: 0 is the top, 1 the end.
+             *     The page is scrolled down or up to it; where the document stands still and
+             *     the page scrolls in a box that fills its window, that box is.
              */
             depth: number;
             /** @description See `click`. */

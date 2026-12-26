@@ -158,11 +158,9 @@ export function inputLost(
     case 'press':
       // Escape closes the question as it goes down: the page hears it come up only.
       return keysLost && !(action.key === 'Escape' && after.ups !== before.ups);
-    case 'scroll': {
-      const way = after.end * action.depth - before.y;
-      // The hand scrolls down only.
-      return wheelLost((action.human ?? true) ? way : Math.abs(way));
-    }
+    case 'scroll':
+      // Up or down, the hand as the driver.
+      return wheelLost(Math.abs(after.end * action.depth - before.y));
     default:
       return false;
   }
