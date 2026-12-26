@@ -792,6 +792,25 @@ describe('a body read with bounded memory', () => {
     next?.();
   });
 
+  it('has the driver told of a page that came short that it failed (F516)', () => {
+    const { bodies } = tab(entries, LIMITS, new Turns(LIMITS.together, 60_000));
+    const requestId = 'short';
+    bodies.heard({
+      method: 'Network.requestWillBeSent',
+      params: { requestId, url: API, method: 'GET', cause: 'TYPE_DOCUMENT' },
+    });
+    bodies.heard({
+      method: 'Network.responseReceived',
+      params: { requestId, status: 200, headers: [{ name: 'content-length', value: '9' }] },
+    });
+    const end = {
+      method: 'Network.requestFinished',
+      params: { requestId, transferSize: 90, encodedBodySize: 8 },
+    };
+    bodies.heard(end);
+    expect(end.method).toBe('Network.requestFailed');
+  });
+
   it('gives its turn back where the driver has none, and fails as the driver does', async () => {
     const turns = new Turns(LIMITS.together, 60_000);
     const { bodies, answer } = tab(entries, LIMITS, turns);
