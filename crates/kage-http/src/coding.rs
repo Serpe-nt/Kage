@@ -21,6 +21,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use http::header::{
     ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, HeaderMap, HeaderValue, RANGE,
 };
+use http::{StatusCode, Version};
 use http_body_util::BodyExt;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, ReadBuf};
 
@@ -51,6 +52,10 @@ enum Coding {
 /// its extensions.
 #[derive(Debug, Clone)]
 struct Applied(Vec<Coding>);
+
+/// The length an answer of HTTP/2 gave its body, kept there too.
+#[derive(Debug, Clone, Copy)]
+struct Announced(u64);
 
 impl Coding {
     /// Every name a coding goes by, in lower case.
@@ -134,9 +139,27 @@ pub(crate) fn ask_for_parts_uncoded(headers: &mut HeaderMap) {
     }
 }
 
-/// Notes the codings [`read`] will undo. The headers that describe the coded
+/// The length an answer of HTTP/2 gives the body that follows it. One of
+/// HTTP/1.1 is held against its own by the client.
+fn announced(response: &wreq::Response) -> Option<Announced> {
+    let without_body = matches!(
+        response.status(),
+        StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+    );
+    if response.version() != Version::HTTP_2 || without_body {
+        return None;
+    }
+    let length = response.headers().get(CONTENT_LENGTH)?.to_str().ok()?;
+    length.trim().parse().ok().map(Announced)
+}
+
+/// Notes what [`read`] needs of the headers: the codings it will undo and
+/// the length the body has on the wire. The headers that describe the coded
 /// body go, as they do not describe the one the caller gets.
 pub(crate) fn note(response: &mut wreq::Response) {
+    if let Some(length) = announced(response) {
+        response.extensions_mut().insert(length);
+    }
     if let Some(codings) = named_in(response.headers()) {
         response.headers_mut().remove(CONTENT_ENCODING);
         response.headers_mut().remove(CONTENT_LENGTH);
@@ -149,8 +172,9 @@ pub(crate) fn note(response: &mut wreq::Response) {
 ///
 /// # Errors
 ///
-/// Fails when the transfer does, with a [`wreq::Error`] inside, and when the
-/// body is not coded as it says.
+/// Fails when the transfer does, with a [`wreq::Error`] inside, when it ends
+/// before the length the answer gave (F642), and when the body is not coded
+/// as it says.
 pub(crate) async fn read(response: wreq::Response, cap: usize) -> io::Result<(Bytes, bool)> {
     let codings = response
         .extensions()
@@ -228,11 +252,18 @@ struct Source {
     body: Pin<Box<wreq::Response>>,
     chunk: Bytes,
     over: bool,
+    /// Bytes that are still to come by the length the answer gave.
+    owed: u64,
 }
 
 impl Source {
     fn new(response: wreq::Response) -> Self {
+        let owed = response
+            .extensions()
+            .get::<Announced>()
+            .map_or(0, |Announced(length)| *length);
         Self {
+            owed,
             body: Box::pin(response),
             chunk: Bytes::new(),
             over: false,
@@ -248,6 +279,8 @@ impl AsyncBufRead for Source {
                 Some(Ok(frame)) => {
                     // Trailers carry no content.
                     if let Ok(data) = frame.into_data() {
+                        let came = u64::try_from(data.len()).unwrap_or(u64::MAX);
+                        this.owed = this.owed.saturating_sub(came);
                         this.chunk = data;
                     }
                 }
@@ -255,7 +288,14 @@ impl AsyncBufRead for Source {
                     this.over = true;
                     return Poll::Ready(Err(io::Error::other(error)));
                 }
-                None => this.over = true,
+                None => {
+                    this.over = true;
+                    // A stream of HTTP/2 that is reset without an error
+                    // ends like one that is complete.
+                    if this.owed > 0 {
+                        return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()));
+                    }
+                }
             }
         }
         Poll::Ready(Ok(&this.chunk))
