@@ -78,11 +78,13 @@ try {
     }
   };
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  // The driver of the browsers listens for none of these (F515).
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.once(signal, () => {
       server.log.info({ signal }, 'shutting down');
-      // Closing drains requests, closes every context (which flushes its
-      // profile) and the engine; the process then exits by itself.
+      // Closing takes no request any more, closes every context (which flushes
+      // its profile and ends what runs on it), answers what still ran and
+      // closes the engine; the process then exits by itself.
       server
         .close()
         .catch((error: unknown) => {

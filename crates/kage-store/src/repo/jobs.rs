@@ -51,7 +51,8 @@ use super::{
 };
 use crate::StoreError;
 use crate::convert::{
-    bits_to_i64, bits_to_u64, from_json, parse, parse_opt, to_i32, to_i64, to_json, to_u32, to_u64,
+    bits_to_i64, bits_to_u64, from_json, parse, parse_opt, text, text_opt, to_i32, to_i64, to_json,
+    to_json_opt, to_u32, to_u64,
 };
 
 /// How many items one statement inserts.
@@ -683,7 +684,8 @@ impl JobRepo<'_> {
     /// and would end this job with it (F449). While it is worked, or waits for
     /// that, no other job that lost a worker is claimed. One that lost more
     /// waits its turn as well, after those: it is only to be ended, but that may
-    /// be what takes the server down. One that is over is
+    /// be what takes the server down. One that is over (cancelled, past its
+    /// deadline, or of a key that is disabled, F519) is
     /// claimed all the same: nothing more of it is asked for. One of `held` that
     /// is over counts until it has ended, since its page under way is finished.
     ///
@@ -717,6 +719,7 @@ impl JobRepo<'_> {
                    AND (lease_until IS NULL OR lease_until <= $2)
                    AND (paused_until IS NULL OR paused_until <= $2)
                    AND NOT cancel_requested AND (deadline IS NULL OR deadline > $2)
+                   AND NOT api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL)
                    AND lost_leases + (worker IS NOT NULL)::integer > 0
                    AND id <> ALL($5)
              ), turn AS (
@@ -734,11 +737,13 @@ impl JobRepo<'_> {
                  WHERE state IN ('queued', 'running', 'paused')
                    AND (lease_until IS NULL OR lease_until <= $2)
                    AND (state <> 'paused' OR cancel_requested OR paused_until IS NULL
-                        OR paused_until <= $2 OR deadline <= $2)
+                        OR paused_until <= $2 OR deadline <= $2
+                        OR api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL))
                    AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
                         OR paused_until <= $2)
                    AND jobs.id <> ALL($5)
                    AND (cancel_requested OR deadline <= $2
+                        OR api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL)
                         OR lost_leases + (worker IS NOT NULL)::integer = 0
                         OR CASE WHEN next IS NULL THEN beside < $6
                                 ELSE beside = 0 AND jobs.id = next END)
@@ -828,6 +833,7 @@ impl JobRepo<'_> {
                      AND (lease_until IS NULL OR lease_until <= $1)
                      AND (paused_until IS NULL OR paused_until <= $1)
                      AND NOT cancel_requested AND (deadline IS NULL OR deadline > $1)
+                     AND NOT api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL)
                      AND lost_leases + (worker IS NOT NULL)::integer > 0
                      AND id <> ALL($2)
                ), first AS (
@@ -856,7 +862,8 @@ impl JobRepo<'_> {
     }
 
     /// Claims up to `limit` jobs that are over and that nobody works:
-    /// cancelled, or past their deadline; queued ones (behind
+    /// cancelled, past their deadline, or of a key that is disabled (F519);
+    /// queued ones (behind
     /// `jobs.max_running`), paused ones, and running ones whose worker's
     /// lease ran out, oldest first, each under a lease until `lease_until`.
     /// A worker claims them whatever its limit says: nothing of them is
@@ -887,7 +894,8 @@ impl JobRepo<'_> {
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
                  SELECT id FROM jobs
-                 WHERE (cancel_requested OR deadline <= $2)
+                 WHERE (cancel_requested OR deadline <= $2
+                        OR api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL))
                    AND state IN ('queued', 'running', 'paused')
                    AND (paused_reason IS DISTINCT FROM 'error' OR paused_until IS NULL
                         OR paused_until <= $2)
@@ -1093,14 +1101,20 @@ impl JobRepo<'_> {
 
     /// Asks a job to stop (spec §16.3, cooperative cancel). Returns the job
     /// as it stands afterwards, or `None` when there is no such job. A job
-    /// that has ended is returned unchanged.
+    /// that has ended is returned unchanged. One that waits because its last run
+    /// failed inside is free to be claimed at once, and once only: where the
+    /// cancel fails as well, it waits its time like any other (F520).
     ///
     /// # Errors
     ///
     /// Fails when the query fails or the row does not parse.
     pub async fn request_cancel(&self, id: JobId) -> Result<Option<Job>, StoreError> {
         sqlx::query!(
-            "UPDATE jobs SET cancel_requested = true WHERE id = $1 AND finished_at IS NULL",
+            "UPDATE jobs
+             SET paused_until = CASE WHEN paused_reason = 'error' AND NOT cancel_requested
+                                     THEN NULL ELSE paused_until END,
+                 cancel_requested = true
+             WHERE id = $1 AND finished_at IS NULL",
             id.as_uuid(),
         )
         .execute(self.pool)
@@ -2054,11 +2068,11 @@ impl JobItemRepo<'_> {
                 item.id.as_uuid(),
                 item.state.as_str(),
                 item.request_id.map(|id| id.as_uuid()),
-                item.error,
+                text_opt(item.error.as_deref()),
                 item.started_at.map(Timestamp::to_sqlx),
                 item.finished_at.map(Timestamp::to_sqlx),
                 item.outcome.map(Outcome::as_str),
-                item.output,
+                to_json_opt(("job_items", "output"), item.output.as_ref())?,
                 lease.job.as_uuid(),
             )
             .execute(&mut *transaction)
@@ -2076,7 +2090,7 @@ impl JobItemRepo<'_> {
             sqlx::query!(
                 "UPDATE jobs SET error = $2 WHERE id = $1",
                 lease.job.as_uuid(),
-                error,
+                text(error),
             )
             .execute(&mut *transaction)
             .await?;

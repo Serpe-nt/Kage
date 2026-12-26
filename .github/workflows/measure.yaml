@@ -21,8 +21,8 @@ concurrency:
 
 env:
   # What is tried, and the CI run that built its images (of the same tree).
-  BASE: a9de849685c0acd6860cbe3d9a0663811d880ca1
-  CI_RUN: "51873749713"
+  BASE: de7e8ea58ebbc785ef00dbd3588f1910ec7d392c
+  CI_RUN: "51945818738"
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
 

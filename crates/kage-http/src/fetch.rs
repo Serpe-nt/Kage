@@ -63,7 +63,7 @@ use kage_core::domain::{Header, Timing};
 use kage_core::seed::Seed;
 use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy, Target, check_resolved_with};
 use tokio::time::Instant;
-use url::Url;
+use url::{Url, form_urlencoded};
 use wreq::http2::{StreamDependency, StreamId};
 
 use crate::client::{HopResolver, HttpClient};
@@ -801,11 +801,27 @@ pub(crate) fn redirect_location(response: &wreq::Response) -> Option<String> {
     if !follows {
         return None;
     }
-    let location = response.headers().get(LOCATION)?;
-    let text = String::from_utf8_lossy(location.as_bytes())
-        .trim()
-        .to_owned();
+    let text = location_text(response.headers().get(LOCATION)?);
     (!text.is_empty()).then_some(text)
+}
+
+/// A `Location` as text. One that is no UTF-8 (an old site's Latin-1) keeps
+/// its bytes, each past ASCII percent-encoded, as Chrome and Firefox ask for
+/// them: read any other way it is an address the site does not have.
+pub(crate) fn location_text(value: &HeaderValue) -> String {
+    let bytes = value.as_bytes();
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.trim().to_owned();
+    }
+    let mut text = String::with_capacity(bytes.len() + 8);
+    for byte in bytes.trim_ascii() {
+        if byte.is_ascii() {
+            text.push(char::from(*byte));
+        } else {
+            text.extend(form_urlencoded::byte_serialize(std::slice::from_ref(byte)));
+        }
+    }
+    text
 }
 
 /// Reads a body up to `cap` bytes. The flag says whether more was there.

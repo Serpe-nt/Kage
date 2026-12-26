@@ -48,6 +48,10 @@ x-sidecar: &sidecar
   mem_limit: 4g
   cpus: 2
   pids_limit: 1024
+  # A sidecar that is told to stop ends the visits under way and closes its
+  # browsers, which write their profiles to the end. Docker kills it after 10 s
+  # unless told otherwise. A browser that does not close is killed after 30 s.
+  stop_grace_period: 45s
   healthcheck:
     test: [CMD, node, dist/healthcheck.js]
     interval: 10s

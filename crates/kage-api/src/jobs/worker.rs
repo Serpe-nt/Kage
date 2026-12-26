@@ -66,8 +66,8 @@ use kage_core::schedule::queue::Priority;
 use kage_crawl::scope::DenyRules;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, CANCELLED, Capture, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED, JobFetch,
-    Running, SchedulerError, Stop, at_the_proxy, caught,
+    Arrival, CANCELLED, Capture, Deferred, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED,
+    JobFetch, Running, SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -132,7 +132,7 @@ enum Signal {
     /// Another job that lost a worker waits for this one: it is given back
     /// once its pages under way are finished (F449).
     Yield,
-    /// A cancel was asked for.
+    /// A cancel was asked for, or the job's key was disabled.
     Cancel,
     /// The server is stopping.
     Shutdown,
@@ -863,6 +863,9 @@ struct Work {
     /// Whether the job lost a worker and has ended no item since: another such
     /// job may wait for it (F449).
     fallen: Arc<AtomicBool>,
+    /// Whether the job's key was disabled while it was worked: it stops as by
+    /// a cancel (F519).
+    key_off: Arc<AtomicBool>,
 }
 
 impl Work {
@@ -878,6 +881,27 @@ impl Work {
     /// Whether another job may be waiting for this one to get on (F449).
     fn is_waited_for(&self) -> bool {
         self.fallen.load(Ordering::SeqCst) && *self.state.jobs().kept_waiting.borrow()
+    }
+
+    /// Whether the job's key is disabled, as the store says now. Once it is
+    /// known the store is not asked again; what cannot be read is asked for at
+    /// the next beat.
+    async fn is_key_off(&self) -> bool {
+        if self.key_off.load(Ordering::SeqCst) {
+            return true;
+        }
+        let off = match self.state.store().api_keys().get(self.key.id).await {
+            Ok(key) => key.is_some_and(|key| !key.is_active()),
+            Err(error) => {
+                tracing::debug!(job = %self.job, %error, "a job's key could not be read");
+                false
+            }
+        };
+        if off {
+            tracing::info!(job = %self.job, key = %self.key.id, "the key of a job was disabled: the job is stopped");
+            self.key_off.store(true, Ordering::SeqCst);
+        }
+        off
     }
 
     /// How long a page of the job waits in the scheduler for its persona.
@@ -1424,11 +1448,24 @@ impl Work {
         reason: &str,
         next: Next,
     ) -> Result<Option<ItemEnd>, SchedulerError> {
-        let mut over = self.request_ends(input, request, reason).await;
+        self.abandon_until(request, input, (reason, None), next)
+            .await
+    }
+
+    /// The same, with the moment from when asking again is worth it, where
+    /// that is known (F536).
+    async fn abandon_until(
+        &self,
+        request: RequestId,
+        input: &Value,
+        why: (&str, Option<Timestamp>),
+        next: Next,
+    ) -> Result<Option<ItemEnd>, SchedulerError> {
+        let mut over = self.request_ends(input, request, why).await;
         if matches!(&over, Err(error) if error.is_record_conflict()) {
             // A worker that lost the job wrote the result meanwhile: what it
             // says is the item's too.
-            over = self.request_ends(input, request, reason).await;
+            over = self.request_ends(input, request, why).await;
         }
         match over {
             Ok(came_to) => Ok(came_to),
@@ -1441,7 +1478,7 @@ impl Work {
         &self,
         input: &Value,
         request: RequestId,
-        reason: &str,
+        (reason, retry_at): (&str, Option<Timestamp>),
     ) -> Result<Option<ItemEnd>, SchedulerError> {
         let store = self.state.store();
         let Some(record) = store.requests().get(request).await? else {
@@ -1475,8 +1512,9 @@ impl Work {
             scout: input.get("sitemap").and_then(Value::as_bool) == Some(true),
             ..order
         };
+        let why = (reason, retry_at);
         let pipeline = &self.engine.pipeline;
-        caught(pipeline.abandon(request, order, earlier, reason, self.lease())).await??;
+        caught(pipeline.abandon_until(request, order, earlier, why, self.lease())).await??;
         Ok(None)
     }
 
@@ -1550,8 +1588,9 @@ fn hold_lease(
 }
 
 /// Keeps a job's lease while it is worked, and reads what the job's row
-/// says: a cancel, or that the job is another worker's by now. Also keeps
-/// the job's session in use.
+/// says: a cancel, or that the job is another worker's by now. A key that was
+/// disabled stops the job as a cancel does (F519). Also keeps the job's
+/// session in use.
 async fn keep_lease(
     work: Work,
     signal: watch::Sender<Signal>,
@@ -1601,7 +1640,14 @@ async fn keep_lease(
         let failed_before = std::mem::replace(&mut failing, renewed.is_err());
         match renewed {
             Ok(Some(job)) if job.cancel_requested => raise(&signal, Signal::Cancel),
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => {
+                // Behind a lock it is asked again at the next beat, so that the
+                // lease is renewed in time.
+                let off = tokio::time::timeout(patience, work.is_key_off()).await;
+                if off.unwrap_or(false) {
+                    raise(&signal, Signal::Cancel);
+                }
+            }
             Ok(None) => {
                 raise(&signal, Signal::Lost);
                 return;
@@ -1891,6 +1937,9 @@ impl Runner {
             }
             (None, state) => state,
         };
+        // Stopped as by a cancel, it says what stopped it (F519).
+        let key_off = self.work.key_off.load(Ordering::SeqCst);
+        let error = error.or(key_off.then_some(KEY_DISABLED));
         let now = self.now();
         let crawl = webhook::crawl_of(self.store(), &job).await?;
         let ended = self
@@ -1939,6 +1988,13 @@ impl Runner {
             .defer(self.lease(), item, until, reason)
             .await?;
         Ok(())
+    }
+
+    /// How an item is put back that nobody asked again before the server
+    /// stopped: for its turn at once, with what it had been told it waits for
+    /// (F549). Its deadline may come before it is asked again.
+    fn its_turn<'t>(&self, told: Option<&'t String>) -> Option<(Timestamp, &'t str)> {
+        told.map(|reason| (self.now(), reason.as_str()))
     }
 
     /// The moment that says which waits hold a site when the job is taken up:
@@ -1993,6 +2049,8 @@ impl Runner {
     }
 
     async fn run(mut self) {
+        // Whether the job was given back because something failed inside.
+        let mut failed_before = false;
         if self.job.state == JobState::Paused {
             // It is being worked again.
             let resumed = self.store().jobs().set_paused(self.lease(), None).await;
@@ -2005,12 +2063,27 @@ impl Runner {
             // What failed inside is over; what the job waits for is what
             // its items say. Given back for longer as `error`, neither a
             // cancel nor its deadline would end it (F362).
-            self.job.paused_reason.take_if(|reason| reason == "error");
+            failed_before = self
+                .job
+                .paused_reason
+                .take_if(|reason| reason == "error")
+                .is_some();
         }
         let worked = match self.job.kind {
             JobKind::Batch => self.batch().await,
             JobKind::Flow => Box::pin(self.flow()).await,
             JobKind::Crawl => Box::pin(self.crawl()).await,
+        };
+        let worked = match (worked, self.ending()) {
+            // What a crawl found cannot be saved, now as before: that must not
+            // keep it from its end (F520).
+            (Err(error), Some(ending @ (Ending::Cancelled | Ending::Expired)))
+                if failed_before && self.job.kind == JobKind::Crawl && !error.is_lease_lost() =>
+            {
+                tracing::warn!(job = %self.job.id, %error, "a crawl that is over ends without what could not be saved of it");
+                self.end_unsaved_crawl(ending).await
+            }
+            (worked, _) => worked,
         };
         match self.kept(worked) {
             // Done, given back, or another claim's now: nothing more of it
@@ -2053,6 +2126,38 @@ impl Runner {
             .job_items()
             .end_queued(self.lease(), state, Some(reason), own, self.now())
             .await?;
+        Ok(())
+    }
+
+    /// Ends a crawl that was cancelled or whose deadline came, and whose
+    /// frontier cannot be saved: its pages as they stand in the store, and
+    /// nothing of what it found since (F520).
+    async fn end_unsaved_crawl(&mut self, ending: Ending) -> Result<(), WorkError> {
+        let cancelled = ending == Ending::Cancelled;
+        let (state, reason) = if cancelled {
+            (JobItemState::Cancelled, CANCELLED)
+        } else {
+            (JobItemState::Failed, "expired: waiting")
+        };
+        self.end_stored_crawl(reason).await?;
+        let mut own = HashMap::new();
+        if !cancelled {
+            let waits = self.store().job_items().waits(self.job.id).await?;
+            own.extend(
+                waits
+                    .into_iter()
+                    .map(|(item, waited_for)| (item, expired(Some(&waited_for), None))),
+            );
+        }
+        self.end_queued(state, reason, &own).await?;
+        for item in self.store().job_items().open(self.job.id).await? {
+            // Begun by a worker that is gone, or it could not be put back.
+            self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
+                .await?;
+        }
+        let forced = cancelled.then_some(JobState::Cancelled);
+        let error = (!cancelled).then_some(reason);
+        self.finalize_as(forced, error).await?;
         Ok(())
     }
 
@@ -2506,7 +2611,8 @@ impl Runner {
                         self.defer(item.id, wait).await?;
                     }
                     (Ending::Shutdown, ItemEnd::Stopped) => {
-                        self.defer(item.id, None).await?;
+                        let wait = self.its_turn(told.get(&item.id));
+                        self.defer(item.id, wait).await?;
                     }
                     (Ending::Expired, end @ (ItemEnd::Deferred { .. } | ItemEnd::Stopped)) => {
                         let said = expired_in_flight(&end, told.get(&item.id));
@@ -2693,6 +2799,11 @@ impl Runner {
             };
             match end {
                 ItemEnd::Finished(report) => {
+                    // What it captured are rows that no lease guards: a runner
+                    // that lost the job while the flow ran stores none (F518).
+                    if self.is_taken_over().await {
+                        return Ok(());
+                    }
                     self.write_flow(open, &report, &keeps).await?;
                     self.finalize(None).await?;
                     return Ok(());
@@ -2742,6 +2853,15 @@ impl Runner {
         }
     }
 
+    /// Whether another claim holds the job by now, as the store says when it is
+    /// asked to renew the lease. Where that cannot be asked, the next write
+    /// under the lease says it.
+    async fn is_taken_over(&self) -> bool {
+        let until = later(self.now(), self.work.state.config().jobs.lease.get());
+        let renewed = self.store().jobs().renew(self.lease(), until, LOOK).await;
+        matches!(renewed, Ok(None))
+    }
+
     /// Stops working a flow before it ran, or after it was taken out of
     /// the scheduler's queue.
     async fn end_flow(
@@ -2755,8 +2875,9 @@ impl Runner {
         let (state, reason) = match ending {
             Ending::Lost => return Ok(()),
             Ending::Shutdown => {
+                let wait = self.its_turn(self.job.paused_reason.as_ref());
                 for item in &open {
-                    self.defer(item.id, None).await?;
+                    self.defer(item.id, wait).await?;
                 }
                 return Ok(self.release(None).await?);
             }
@@ -3039,6 +3160,12 @@ fn take_up(
     )
 }
 
+/// The session `spec` names, a job's or a fetch's.
+fn session_of(spec: &Value) -> Option<SessionId> {
+    let session = spec.get("session_id")?.as_str()?;
+    SessionId::new(session).ok()
+}
+
 /// Works one claimed job to its end, or until it is given back. `token`
 /// is the claim's: the job is held under it (F249).
 async fn run_job(
@@ -3060,11 +3187,7 @@ async fn run_job(
         return;
     };
     let key = Arc::new(key);
-    let session = job
-        .spec
-        .get("session_id")
-        .and_then(Value::as_str)
-        .and_then(|session| SessionId::new(session).ok());
+    let session = session_of(&job.spec);
     let work = Work {
         state: state.clone(),
         engine,
@@ -3074,6 +3197,7 @@ async fn run_job(
         session,
         under_way: Arc::default(),
         fallen: Arc::new(AtomicBool::new(job.lost_leases > 0)),
+        key_off: Arc::default(),
     };
     // What the row said when it was claimed holds from the first moment:
     // a paused job is claimed for its cancel, and must not be given back
@@ -3207,7 +3331,8 @@ async fn claim_jobs(
         for run in taken_up {
             runners.spawn(run);
         }
-        // A job that was cancelled, or whose deadline came, while nobody
+        // A job that was cancelled, whose key was disabled (F519), or whose
+        // deadline came, while nobody
         // worked it (queued behind the limit, or paused) is ended now,
         // whatever the limit says: it fetches nothing more, and its end is
         // not to wait for a slot that a job of hours holds (F109, F321).
@@ -3299,7 +3424,8 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
 /// (spec §8.4): a batch of one item under the fetch's own request, held
 /// by this server while the fetch runs. Returns the job's id. When the
 /// server stops meanwhile, the job is taken up again under the same
-/// request after the restart.
+/// request after the restart. The job is in the fetch's session, so that
+/// whoever takes it up sends the session's persona (F514).
 ///
 /// # Errors
 ///
@@ -3314,12 +3440,16 @@ pub(crate) async fn carry_on(
     let now = crate::stored(state.clock().now());
     let config = state.config().jobs;
     let request = running.request;
+    let mut said = json!({ "type": "batch", "item_count": 1 });
+    if let Some(session) = session_of(&spec) {
+        said["session_id"] = json!(session.as_str());
+    }
     let job = Job {
         id: JobId::new(),
         api_key_id: key.id,
         kind: JobKind::Batch,
         state: JobState::Running,
-        spec: json!({ "type": "batch", "item_count": 1 }),
+        spec: said,
         idempotency_key: None,
         idempotency_hash: None,
         idempotency_until: None,
@@ -3459,9 +3589,10 @@ async fn carried(
         job: id,
         token,
         key,
-        session: None,
+        session: session_of(&job.spec),
         under_way: Arc::default(),
         fallen: Arc::default(),
+        key_off: Arc::default(),
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);
@@ -3499,6 +3630,15 @@ async fn carried(
         Err(SchedulerError::Panicked(error)) => {
             tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
             runner.unread(item, JobItemState::Failed, "internal").await
+        }
+        // Its caller's credential is kept nowhere (level 0): nobody could make
+        // the request again, so it ends with what it would wait for (F536).
+        Ok(JobFetch::Deferred(deferred))
+            if deferred.reason != Refusal::ShuttingDown
+                && serde_json::from_value::<FetchRequest>(item.input.clone())
+                    .is_ok_and(|request| lost_credential(&request)) =>
+        {
+            runner.not_waited_for(item, &deferred).await
         }
         // It waits, its job's deadline came, or the server stops: the job
         // worker takes it up again under its request.
@@ -3544,6 +3684,31 @@ impl Runner {
     ) -> Result<(), WorkError> {
         self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
             .await?;
+        Ok(self.finalize(None).await?)
+    }
+
+    /// The same for one that would have to wait and cannot: with what it would
+    /// wait for, and until when, in its result (F536).
+    async fn not_waited_for(&self, item: JobItem, deferred: &Deferred) -> Result<(), WorkError> {
+        let reason = deferred.reason.as_str();
+        let why = (reason, deferred.retry_at);
+        let stored = match item.request_id {
+            Some(request) => {
+                self.work
+                    .abandon_until(request, &item.input, why, Next::Ends)
+                    .await?
+            }
+            None => None,
+        };
+        if let Some(ItemEnd::Stored {
+            outcome, reason, ..
+        }) = stored
+        {
+            self.finish_stored(item, outcome, reason.as_deref()).await?;
+        } else {
+            self.finish_item(item, JobItemState::Failed, None, Some(reason.to_owned()))
+                .await?;
+        }
         Ok(self.finalize(None).await?)
     }
 }

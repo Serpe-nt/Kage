@@ -30,6 +30,7 @@ import { chromium, type BrowserContext, type Page } from 'patchright';
 
 import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
+import { CutHeads } from './cut-heads.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import { chromeUserAgentOf, generateFingerprint, requireLinux } from './fingerprint.js';
@@ -41,6 +42,9 @@ import { TabTargets, closeTab } from './tab-targets.js';
 
 /** The wrapper that starts Chrome under the persona's CPU affinity mask. */
 export const CHROME_WRAPPER = fileURLToPath(new URL('../bin/chrome-affinity.sh', import.meta.url));
+
+/** What the wrapper exits with where another browser still runs on the profile. */
+const PROFILE_IN_USE = 75;
 
 /** How long Chrome may take to start. */
 const LAUNCH_TIMEOUT_MS = 60_000;
@@ -179,6 +183,13 @@ export class ChromiumEngine implements Engine {
         chromiumSandbox: true,
         timeout: LAUNCH_TIMEOUT_MS,
         downloadsPath: downloadDir,
+        // The server alone answers the container's stop. The driver would close
+        // the browser at the signal too, and takes the server's own close for a
+        // second one, at which it kills the browser: the profile is then not
+        // written to its end, and its lock stays (F515).
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
         // The driver's defaults Kage leaves to Chrome (ADR 0014); Kage's own come with the plan.
         ignoreDefaultArgs: [...DRIVER_SWITCHES_LEFT_OUT],
         args: [...plan.args],
@@ -194,6 +205,7 @@ export class ChromiumEngine implements Engine {
           DISPLAY: display.name,
           KAGE_CHROME: this.host.chromePath,
           KAGE_CPU_LIST: cpuListOf(plan),
+          KAGE_PROFILE: path.resolve(paths.userData),
           ...(this.options.audioServer === undefined
             ? {}
             : { PULSE_SERVER: this.options.audioServer }),
@@ -201,11 +213,15 @@ export class ChromiumEngine implements Engine {
         },
       });
       browser = await started.orEnd(launch);
+      const heads = new CutHeads();
       gone = boundMessages(
         browser,
         request.persona_id,
         this.options.log,
         this.options.messageLimits,
+        (message) => {
+          heads.heard(message);
+        },
       );
       const owner = browser.browser();
       if (owner === null) {
@@ -276,6 +292,12 @@ export class ChromiumEngine implements Engine {
       await browser?.close().catch(() => undefined);
       await rm(downloadDir, { recursive: true, force: true }).catch(() => undefined);
       await release();
+      if (started.exitCode === PROFILE_IN_USE) {
+        throw new EngineError(
+          'browser_launch_failed',
+          'Chrome did not start: another browser still runs on this profile',
+        );
+      }
       if (error instanceof EngineError) {
         throw error;
       }
