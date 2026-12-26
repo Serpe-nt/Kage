@@ -236,7 +236,7 @@ interface Tabs {
   /** Has a frame of the page go to an address that the browser shows nothing for (F474). */
   frameFails: (to: string) => void;
   /** Has the page go to an address that answers at once (the fourth review of #112). */
-  goes: (to: string, shownAs?: string) => void;
+  goes: (to: string, shownAs?: string, status?: number) => void;
   /** Has the page answer no read again. */
   hang: () => void;
   /** Has the page go to an address that is answered, its document still to come (F261). */
@@ -516,8 +516,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     tabs.hang = () => {
       stuck = true;
     };
-    tabs.goes = (to, shownAs = to) => {
-      const there = answer(to);
+    tabs.goes = (to, shownAs = to, status = 200) => {
+      const there = answer(to, status);
       emit('request', there.request());
       committing = null;
       address = shownAs;
@@ -6821,6 +6821,43 @@ describe('a page that stops answering (F103)', () => {
     );
     expect(turns).toBe(1);
   });
+
+  // Its driver may hand over the answer it replaced, status and all, or not.
+  it.each([200, 403])(
+    'names the address where Chrome shows its own page in place of an answer the tab was sent on to: %i (F582)',
+    async (status) => {
+      const { session: on, tabs } = session(5000);
+      tabs.bare = true;
+      const replaced = site('/replaced');
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'wait_for', selector: '#never', timeout_ms: 3000 },
+          ],
+          capture,
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 0) {
+            tabs.goes(replaced, 'chrome-error://chromewebdata/', status);
+          }
+        },
+      );
+      const failed = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+      expect(failed?.error ?? '').toMatch(/^navigation_failed: the browser could not load /);
+      expect(failed?.error).toContain(replaced);
+      const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+      expect(final).toMatchObject({
+        final_url: replaced,
+        dom_html: null,
+        error: { code: 'navigation_failed' },
+      });
+      expect(final?.error?.message).toContain(replaced);
+    },
+  );
 
   const FF_PAGE = site('/a');
   /** A flow on Firefox whose page is sent on by `leaves` before its next steps. */
