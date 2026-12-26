@@ -74,6 +74,12 @@ export function ignoredPdfOptions(options: PdfOptions, paper: PaperFormat): stri
     : `the persona\u2019s Firefox prints on upright ${PAPER_NAMES[paper]}, with backgrounds, whatever ${ignored.join(' and ')} asked for`;
 }
 
+/**
+ * How often in a row the page is put in front of the windows that come
+ * meanwhile, before the keys go out all the same: a `p` is kept back then.
+ */
+const PRINT_FRONTS = 3;
+
 /** How often a print looks whether something came. */
 const PRINT_LOOK_MS = 20;
 
@@ -384,7 +390,7 @@ export class PdfPrinter {
     let press: Press = { sent: null, over: null, refused: null };
     /** Whether the key that prints went out. */
     let out = false;
-    /** The windows and tabs there were as the page was last seen to have the keys. */
+    /** The windows and tabs there were before the page was last seen to have the keys. */
     let comings = 0;
     /** Whether the page said that it began to be printed. */
     let printing = false;
@@ -420,8 +426,15 @@ export class PdfPrinter {
       }).then(({ is }) => is);
     };
     const ready = async () => {
-      await answer(this.page.ready());
-      comings = this.page.comings();
+      for (let front = 0; front < PRINT_FRONTS; front += 1) {
+        // Before the page is looked at: a window that comes just after the
+        // last look is not one the page is in front of (F665).
+        comings = this.page.comings();
+        await answer(this.page.ready());
+        if (this.page.comings() === comings) {
+          return;
+        }
+      }
     };
     try {
       await ready();
