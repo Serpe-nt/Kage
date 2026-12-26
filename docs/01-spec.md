@@ -5128,11 +5128,10 @@ As built (the OpenAPI document is the contract):
   of the encoding the page is read in (F614).
 - Of a PDF the browser shows, `raw_body` is the file, and never the page the
   browser shows it in (F609). Chrome gives its tab a page of its own, whose
-  viewer loads the file beside it, so the file is waited for: at most 5 s
-  where the site gives parts of it (`Accept-Ranges`), as the viewer may then
-  go on with the parts it shows and never have all of it. Such a file is not
-  asked for again: `raw_body` is null and `missing` says `not_kept`, as for
-  one of more than 16 MB and for one that came with a `Content-Encoding`.
+  viewer loads the file beside it, so the file is waited for, as any body
+  for 10 s at most (`timeout` after that). One of more than 16 MB and one that came with a
+  `Content-Encoding` are not asked for again: `raw_body` is null and
+  `missing` says `not_kept`.
 - A body takes little memory whatever its size unpacked, in both engines.
   Chrome's driver keeps none that is too large (a page's above some 16 MB
   unpacked, a script's answer above some 20 MB), and it is left out.

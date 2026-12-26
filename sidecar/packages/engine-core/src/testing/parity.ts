@@ -2805,8 +2805,9 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('gives a PDF the browser shows as the site sent it, never the page that shows it (F609)', async () => {
       await withContext('shown-pdf', async (context) => {
-        // The second is still on its way as Chrome's page for it is whole.
-        for (const at of ['/shown.pdf', '/shown.pdf?pauses=2500']) {
+        // The second is still on its way as Chrome's page for it is whole,
+        // and long so though its site would give parts of it.
+        for (const at of ['/shown.pdf', '/shown.pdf?kb=300&parts&pauses=6000']) {
           const sent = await fetch(`http://127.0.0.1:${site.port}${at}`);
           const file = Buffer.from(await sent.arrayBuffer());
           await site.reset();
@@ -2814,7 +2815,16 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(result, at).toMatchObject({ status: 200, error: null, missing: [] });
           expect(result.raw_body?.encoding, at).toBe('base64');
           expect(Buffer.from(result.raw_body?.data ?? '', 'base64').equals(file), at).toBe(true);
-          expect(await askedFor('/shown.pdf'), at).toEqual([at]);
+          // Firefox's own viewer asks for parts of a file whose site gives them.
+          const whole = (await site.requests()).filter(
+            ({ path: asked, headers }) =>
+              asked.startsWith('/shown.pdf') &&
+              !headers.some(([name]) => name.toLowerCase() === 'range'),
+          );
+          expect(
+            whole.map(({ path: asked }) => asked),
+            at,
+          ).toEqual([at]);
         }
       });
     });

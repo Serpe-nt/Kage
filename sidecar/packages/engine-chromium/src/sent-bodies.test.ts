@@ -169,7 +169,7 @@ describe('SentBodies', () => {
       expect(shown.body).not.toHaveBeenCalled();
     });
 
-    it('waits no longer than anybody wants it, nor long for one that may come in parts', async () => {
+    it('waits no longer than anybody wants it', async () => {
       const never = Number.POSITIVE_INFINITY;
       const left = new AbortController();
       const first = await viewed(never);
@@ -180,12 +180,6 @@ describe('SentBodies', () => {
       const ended = second.bodies.read(second.shown);
       await second.bodies.want(false);
       expect(await ended).toBeNull();
-      const third = await viewed(never, { 'Accept-Ranges': 'bytes' });
-      const now = vi.spyOn(Date, 'now');
-      const parts = third.bodies.read(third.shown);
-      now.mockReturnValue(Date.now() + 60_000);
-      expect(await parts).toBeNull();
-      now.mockRestore();
     });
 
     it('gives nothing of the viewer’s page where it does not know the document', async () => {
