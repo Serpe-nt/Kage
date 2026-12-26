@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs\n             SET paused_until = CASE WHEN paused_reason = 'error' AND NOT cancel_requested\n                                     THEN NULL ELSE paused_until END,\n                 cancel_requested = true\n             WHERE id = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ee511cc88249a882f82a1414911d1895080f32fd2c9bcf45126ab04b707e8fa9"
+}

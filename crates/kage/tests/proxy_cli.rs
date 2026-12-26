@@ -979,6 +979,48 @@ async fn a_server_started_on_an_empty_list_file_reads_it_again() {
     }
 }
 
+/// `kage proxy retire` counts the sites that lose the exit of their level 0
+/// with a proxy: those whose own plain exit it is, and those whose scout its
+/// persona is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sites_a_retired_proxy_was_an_exit_of_are_counted_for_a_scout_too() {
+    let db = TestDb::migrated().await;
+    let mut declared = base_env(&db);
+    declared.push((
+        "KAGE__PROXIES__STATIC_LIST".to_owned(),
+        "198.51.100.10:8080:::DE\n198.51.100.11:8080\n".to_owned(),
+    ));
+    let listed = json(&declared, &["proxy", "list", "--sync"]).await;
+    let id_of = |host: &str| -> ProxyId {
+        let proxies = listed["proxies"].as_array().unwrap();
+        let found = proxies.iter().find(|proxy| proxy["host"] == host).unwrap();
+        found["id"].as_str().unwrap().parse().unwrap()
+    };
+    let (carries, plain) = (id_of("198.51.100.10"), id_of("198.51.100.11"));
+    let scout = persona(carries, Engine::Firefox);
+    db.store.personas().insert(&scout).await.unwrap();
+    let now = jiff::Timestamp::now();
+    for site in ["one.example", "two.example"] {
+        let scouts = db.store.site_scouts();
+        scouts.set(site, scout.id, now).await.unwrap();
+    }
+    let exits = db.store.site_exits();
+    exits.set("three.example", plain, now).await.unwrap();
+
+    let env = base_env(&db);
+    let shown = json(&env, &["proxy", "retire"]).await;
+    let counted = |proxy: ProxyId| {
+        let proxies = shown["proxies"].as_array().unwrap();
+        let id = proxy.to_string();
+        let found = proxies.iter().find(|one| one["id"] == id).unwrap();
+        (found["plain_exit_of"].clone(), found["scout_of"].clone())
+    };
+    assert_eq!(counted(carries), (Value::from(0), Value::from(2)));
+    assert_eq!(counted(plain), (Value::from(1), Value::from(0)));
+    let table = ok(&env, &["proxy", "retire"]).await;
+    assert!(table.contains("SCOUT OF (SITES)"), "{table}");
+}
+
 /// F343, F344: `kage proxy retire` shows what no list in force names and
 /// changes nothing until it is told how many; it refuses what a list names,
 /// and is careful with a list that is empty or cannot be read.
