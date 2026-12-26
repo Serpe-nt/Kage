@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# `docker` for a try that types a document's commands (outside in lib.sh). The
+# world is closed, so nothing can be built or pulled in it: the images are
+# there already, and what would make them is left out, with a word about it.
+# Everything else is the real one's.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+real="$(PATH="${PATH#"${here}:"}" command -v docker)"
+[ "${1:-}" = compose ] || exec "${real}" "$@"
+arguments=() verb='' value=0
+for one in "$@"; do
+    if [ "${value}" = 1 ]; then value=0
+    elif [ -z "${verb}" ]; then
+        case "${one}" in
+        compose) ;;
+        --file | -f | --project-name | -p | --profile | --env-file | --project-directory | --progress | --ansi | --parallel) value=1 ;;
+        -*) ;;
+        *) verb="${one}" ;;
+        esac
+    elif [ "${verb}" = up ] && [ "${one}" = --build ]; then
+        echo "(the bench: --build left out, the images are there)" >&2
+        continue
+    fi
+    arguments+=("${one}")
+done
+case "${verb}" in
+build | pull) echo "(the bench: 'compose ${verb}' left out, the images are there)" >&2; exit 0 ;;
+esac
+exec "${real}" "${arguments[@]}"

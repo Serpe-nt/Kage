@@ -1,0 +1,160 @@
+name: measure
+
+# Tests claude/fix-jobs-2 before its pull request, never merged. The jobs run
+# beside each other; within a job every step runs whatever the one before it
+# said, but for those that need the crates or the builds.
+
+on:
+  push:
+    branches: [claude/measure-jobs-5]
+
+permissions:
+  contents: read
+  # The images of main come from the artifact of another run.
+  actions: read
+
+concurrency:
+  group: measure-jobs-5
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+  F561: 4b58c8c6d77ece9bbf49aab0f9a648627a3c98a3
+  F560: f380663d1a3c1a7a056ffe7e57ec2d1488db372b
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: fmt, clippy, the scheduler's and the jobs' tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: just fmt-check-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: just lint-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-core --lib --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-api --test jobs --test fetch --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - name: F561's tests without the fix (both must fail)
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F561}^" -- crates/kage-core/src/schedule/planner.rs
+          cargo test --package kage-core --lib --all-features --locked --no-fail-fast schedule::planner 2>&1 | tee red.log || true
+          grep -q "an_open_breaker_refuses_at_once_and_lets_one_trial_through_afterwards ... FAILED" red.log
+          grep -q "a_half_open_one_takes_it_as_its_trial ... FAILED" red.log
+          grep -q "; 0 failed" red.log && exit 1
+          grep "test result: FAILED" red.log | grep -q "; 2 failed"
+
+  sidecar:
+    name: the sidecar's format, lint and server tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - run: just fmt-check-node
+        if: ${{ !cancelled() }}
+      - id: lint
+        run: just lint-node
+        if: ${{ !cancelled() }}
+      - run: >-
+          cd sidecar && pnpm exec vitest run --project rest --coverage
+          --coverage.include='packages/server/src/{proxy-address,context-manager,app}.ts'
+          packages/server/src/{context-manager,proxy-address,app,main,probe}.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          # One part of the suite: no threshold is asked of it.
+          KAGE_TEST_PART: server
+      - name: F560's tests without the fix (each that expects a new browser must fail)
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --quiet "${F560}^" -- sidecar/packages/server/src/context-manager.ts
+          cd sidecar
+          pnpm exec vitest run --project rest packages/server/src/context-manager.test.ts --reporter=default --reporter=json --outputFile.json=red.json || true
+          jq --raw-output '[.testResults[].assertionResults[] | select(.status == "failed") | .title] | sort | .[]' red.json | tee red.txt
+          [ "$(grep -c . red.txt)" -eq 4 ]
+          grep "replaces a browser as its context is opened once its proxy has another address" red.txt
+          grep "replaces a browser that an operation still runs on once that ended" red.txt
+
+  server-moves:
+    name: try 091 with real browsers, a server killed and back at another address
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      BASE: de7e8ea58ebbc785ef00dbd3588f1910ec7d392c
+      LANE: state
+      KIND: stack
+      TRIES: "091"
+      NEEDS: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - id: kept
+        name: Find main's images, which the bench of the QA round kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=qa3-images-${BASE}&per_page=100" --jq '
+            [.artifacts[]
+              | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            ] | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          echo "kept by run: ${run:-none}"
+          [ -n "${run}" ]
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qa3-images-${{ env.BASE }}
+          path: target/
+          run-id: ${{ steps.kept.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Room for the images
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      # Loads main's images and builds Firefox's from this branch.
+      - name: Get everything the try needs, while there is a network
+        timeout-minutes: 90
+        run: bash tests/qa3/prepare.sh
+      - name: Chromium's sidecar from this branch, in place of main's
+        run: |
+          before="$(docker image inspect --format '{{.Id}}' kage-browser-chromium:dev)"
+          just build-images browser-chromium
+          [ "${before}" != "$(docker image inspect --format '{{.Id}}' kage-browser-chromium:dev)" ]
+          for engine in chromium firefox; do
+            docker run --rm --network none --entrypoint sh "kage-browser-${engine}:dev" -c 'find / -name proxy-address.js -path "*dist*" 2> /dev/null | grep .'
+          done
+          docker builder prune --all --force > /dev/null
+      - name: Close the world
+        run: bash tests/qa3/close.sh
+      - name: The try
+        run: |
+          bash tests/qa3/run.sh
+          jq . /out/qa3/091/result.json
+          jq --exit-status '.state == "passed"' /out/qa3/091/result.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: try-091
+          path: /out/qa3/
+          if-no-files-found: ignore
+          retention-days: 14
