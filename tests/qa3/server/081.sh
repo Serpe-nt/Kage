@@ -146,7 +146,7 @@ equal "0: and one that was never asked" "$(judge '[]' '["GET a/page/424242"]' | 
 echo "== A, B: a second server, then a kill =="
 IDS=() CARRIED=() WANT=()
 for i in $(seq 0 9); do
-    flow "$(site "$i")/form?j=F${i}&sent=15000" "F${i}"
+    flow "$(site "$i")/form?j=F${i}&sent=9000" "F${i}"
     WANT+=("GET ${HOSTS[$((i % 4))]}/form j=F${i}" "POST ${HOSTS[$((i % 4))]}/send name=F${i}")
 done
 FLOWS=("${IDS[@]}")
@@ -209,7 +209,7 @@ if second wait; then pass "3: the next server serves after the kill"; else fail 
 note "it served $((SECONDS - begun)) s after it was started"
 equal "3: and was not refused" "$(refusals kage2)" "$((before + 1))"
 SERVER=2
-rest B 300
+rest B 1000 # a killed server's browsers are closed after six minutes (F523)
 note "at the end: $(states "${ALL_B[@]}")"
 bad="$(judge "${may_twice}" "$(list "${wanted[@]}")" "$(list "${once[@]+"${once[@]}"}")")"
 equal "4, 5, 7: after the kill only a page under way was asked again, none three times, none lost, a form that was sent not again" "${bad}" '[]'
@@ -239,7 +239,7 @@ rm -f "${OUT}"/carried-B-*
 echo "== C: a stop with pages under way, the first started meanwhile =="
 IDS=() CARRIED=() WANT=()
 for i in $(seq 0 3); do
-    flow "$(site "$i")/form?j=G${i}&sent=12000" "G${i}"
+    flow "$(site "$i")/form?j=G${i}&sent=9000" "G${i}"
     WANT+=("GET ${HOSTS[$((i % 4))]}/form j=G${i}" "POST ${HOSTS[$((i % 4))]}/send name=G${i}")
 done
 until_true 90 "C: a form has been sent and waits for its answer" _posts G

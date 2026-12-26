@@ -8,7 +8,7 @@
 # has seven carried fetches at level 0, a plain one and one with the caller's
 # Authorization and Cookie (of this script's own making) in three states:
 #   qc qp  wait for their site's one slot, which `blk` holds (page-a)
-#   pc pp  got a 503, the site paused itself: their job is `paused` (page-b, -c)
+#   pc pp  got a 503, the site paused itself: their job waits (page-b, -c)
 #   uc up  their page is under way (page-d, -e)
 # What the responder was asked, and with which headers, is the witness.
 set -uo pipefail
@@ -68,7 +68,8 @@ start() {
 field() { jq --raw-output "$2 // empty" "${WORK}/$1.body" 2> /dev/null; }
 blocker_asked() { [ "$(asked "/r${R}-blk")" -ge 1 ]; }
 job_state() { call GET "/v1/jobs/$(field "$1" .job_id)" '' "${READER}"; value .state; }
-both_paused() { [ "$(job_state pc)" = paused ] && [ "$(job_state pp)" = paused ]; }
+# A wait that ends within five minutes is waited out in a `running` job (S 5045).
+both_paused() { [ "$(asked "/r${R}-pc")" = 1 ] && [ "$(asked "/r${R}-pp")" = 1 ] && [ "${SECONDS}" -ge "${REFUSED_BY}" ]; }
 all_ended() {
     local name
     for name in ${NAMES}; do
@@ -94,6 +95,7 @@ round() {
     start blk
     must until_true 30 "r${R}: the blocker holds page-a" blocker_asked
     start qc cred; start qp; start pc cred; start pp; start uc cred; start up
+    REFUSED_BY=$((SECONDS + 10)) # their 503 takes 7 s
     wait "${PIDS[@]}"
     for name in ${NAMES}; do
         equal "1: r${R} ${name} is answered 202, running, with its job, Location and Retry-After" \
@@ -102,7 +104,7 @@ round() {
     done
 
     # What phase the event meets.
-    until_true 30 "r${R}: pc and pp are paused for their site" both_paused
+    until_true 30 "r${R}: pc and pp were refused once and wait for their site" both_paused
     PAUSE_END=$((SECONDS + 42))
     call GET "/v1/jobs/$(field pc .job_id)" '' "${READER}"
     note "pc's job waits: $(value '.paused | tostring')"
