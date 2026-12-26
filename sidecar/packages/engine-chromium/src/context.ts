@@ -387,6 +387,9 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     tab.session.on('Network.requestWillBeSent', (event) => {
       sent.asked(event);
     });
+    tab.session.on('Network.responseReceived', (event) => {
+      sent.answered(event);
+    });
     tab.session.on('Network.dataReceived', (event) => {
       sent.received(event);
     });
@@ -406,8 +409,12 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   }
 
   /** As {@link SentBodies.read}: the responses the session hands back are the driver's own. */
-  boundedBody(response: DriverResponse): Promise<ReadBody> {
-    return this.sent.read(response);
+  boundedBody(
+    response: DriverResponse,
+    _limit: number,
+    signal?: AbortSignal,
+  ): Promise<ReadBody | null> {
+    return this.sent.read(response, signal);
   }
 
   /**
