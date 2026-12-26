@@ -3678,6 +3678,17 @@ export function defineParitySuite(subject: ParitySubject): void {
           code: 'navigation_failed',
         });
         expect((await go(context, named('/landing'))).error).toBeNull();
+        // Nor is it where one that was only named broke off after its visit (F581).
+        const unread = await go(context, named('/download?breaks=2000&named'), {
+          capture: { ...NO_CAPTURE, file: false },
+          timeout_ms: 20_000,
+        });
+        expect(unread.error).toMatchObject({ code: 'aborted' });
+        await sleep(3500);
+        expect((await go(context, named('/landing'))).error).toBeNull();
+        expect((await visit('/download?breaks=300&later')).error).toMatchObject({
+          code: 'navigation_failed',
+        });
         // In a tab that is kept, as a crawl's: what Firefox shows of the
         // first file stays, and says nothing of the next one.
         const kept = (path: string) =>

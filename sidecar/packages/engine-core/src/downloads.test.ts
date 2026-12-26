@@ -461,6 +461,37 @@ describe('the files a browser saves (F225)', () => {
       }
     });
 
+    it('ends a later file although one nobody waited for broke off before it (F581)', async () => {
+      let shows: object | null = null;
+      const downloads = await watched(() => Promise.resolve(shows));
+      const next = async () => {
+        downloads.begin(100);
+        const file = saving();
+        await file.write('012');
+        downloads.began(file);
+        return file;
+      };
+      const named = await next();
+      expect(await downloads.read(at(AT), soon(), undefined, false)).toMatchObject({
+        why: 'not_kept',
+      });
+      await downloads.end();
+      shows = {};
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      // It is left to whoever closes the message.
+      expect([named.cancels, downloads.size, downloads.still]).toEqual([0, 1, true]);
+      // Its message is no later file's in the same tab, and another tab has its own.
+      const pauses = await next();
+      const read = downloads.read(at(AT), soon());
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await pauses.finish();
+      expect((await read).data?.toString()).toBe('012');
+      await downloads.end();
+      shows = {};
+      await next();
+      expect(await downloads.read(at(AT), Date.now() + 3000)).toMatchObject({ why: 'failed' });
+    });
+
     it('waits on for one that only stands still, or that the browser said so of once', async () => {
       let asked = 0;
       const downloads = await watched(() => Promise.resolve((asked += 1) % 2 === 1 ? tab : null));

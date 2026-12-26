@@ -113,6 +113,8 @@ interface Kept {
   passing: boolean;
   /** Whether it is the one a request waits for. */
   answer: boolean;
+  /** Whether the browser said that it broke off once no request waited for it (F581). */
+  brokeOff: boolean;
   /** How much of it was there at the last look, and since when. */
   bytes: number;
   grew: number;
@@ -401,6 +403,7 @@ export class Downloads {
       state: 'under_way',
       passing,
       answer: false,
+      brokeOff: false,
       bytes: 0,
       grew: now,
       head: null,
@@ -504,11 +507,19 @@ export class Downloads {
    * (F389). A file that only stands still is no broken one. Nothing is said
    * while any other file is under way, which the message may be of, nor
    * where the message is one an earlier file left in the same tab.
+   *
+   * Between requests the same is looked for of a file nobody waits for: the
+   * driver has it under way for good, and no later message would be told
+   * from its (F581). It is only marked: what closes the message goes by the
+   * files under way.
    */
   private async seeBroken(): Promise<void> {
     const only = (): Kept | null => {
-      const [kept, ...others] = [...this.kept].filter(({ state }) => state === 'under_way');
-      return kept?.answer === true && others.length === 0 && this.unreported.size === 0
+      const [kept, ...others] = [...this.kept].filter(
+        ({ state, brokeOff }) => state === 'under_way' && !brokeOff,
+      );
+      const wanted = kept?.answer === true || this.limit === null;
+      return kept !== undefined && wanted && others.length === 0 && this.unreported.size === 0
         ? kept
         : null;
     };
@@ -525,6 +536,10 @@ export class Downloads {
     }
     this.broken = 0;
     this.leftIn = tab;
+    if (!kept.answer) {
+      kept.brokeOff = true;
+      return;
+    }
     kept.state = 'failed';
     void this.giveUp(kept);
   }

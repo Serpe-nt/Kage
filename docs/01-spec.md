@@ -1965,7 +1965,9 @@ file broke off, not at the end of the request's time (F389). Firefox's own
 message is what tells, known by the whole window being greyed out (what a
 page brings up, such as the choice of an app for a `mailto:` link, greys out
 the page alone). So there it stays `timeout` while another file is under
-way, and in a tab where an earlier file left that message. When the browser
+way, and in a tab where an earlier file left that message. An earlier file
+that nobody waited for is no other one once it was seen to break off between
+two requests (F581). When the browser
 gives a file up, and what becomes of the others a page has it save, is in
 §10.5. A request
 that asked for neither the document nor the raw body (`capture.file:
