@@ -3947,6 +3947,99 @@ fn a_job_waits_for_the_persona_that_is_known_to_be_back_first() {
     assert!(at.unwrap() > now + secs(1000), "{at:?}");
 }
 
+/// `count` personas, of whom persona 1 is asleep at noon in Berlin, and a
+/// synchronous request that prefers whoever is awake, which failed at its proxy
+/// at the moment returned: the planner and the persona it failed on.
+fn one_failed_beside_a_sleeper(count: u8) -> (Planner, PersonaId, Timestamp) {
+    let mut views = personas(count);
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let mut planner = Planner::new(rules(), Seed::from_u64(5));
+    planner.set_personas(views);
+    let (failed, at) = fails_at_its_proxy(&mut planner, ActiveHoursMode::Prefer, noon());
+    assert_ne!(failed, id(1));
+    (planner, failed, at)
+}
+
+/// A synchronous request of `example.org` that fails at its proxy a second
+/// after it left: on whom, and when.
+fn fails_at_its_proxy(
+    planner: &mut Planner,
+    active_hours: ActiveHoursMode,
+    from: Timestamp,
+) -> (PersonaId, Timestamp) {
+    let order = Work {
+        active_hours,
+        ..sync("example.org")
+    };
+    planner.submit(order, from);
+    let (left, dispatch) = first_dispatch(planner, &facts_for(&["example.org"]), from);
+    let at = left + secs(1);
+    let failure = Completion {
+        courtesy: Courtesy::NotTheSite,
+        blocked: false,
+        proxy_failed: true,
+    };
+    assert!(planner.complete(dispatch.grant, at, failure));
+    (dispatch.persona, at)
+}
+
+#[test]
+fn a_persona_whose_proxy_failed_once_goes_before_one_that_would_be_woken() {
+    // state-26: a sleeper is no other that could start (spec §8.2).
+    let prefers = || Work {
+        active_hours: ActiveHoursMode::Prefer,
+        ..sync("example.org")
+    };
+    let facts = facts_for(&["example.org"]);
+
+    // The suspect, which is awake, takes the next page once its gap is over.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(2);
+    let asked = at + secs(10);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &facts, asked);
+    assert_eq!((next.persona, next.woken), (failed, false));
+
+    // A third that is awake and no suspect goes before it.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(3);
+    let asked = at + secs(10);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &facts, asked);
+    let third = if failed == id(0) { id(2) } else { id(0) };
+    assert_eq!((next.persona, next.woken), (third, false));
+
+    // While the suspect cools on the site for hours, the sleeper is woken.
+    let (mut planner, failed, at) = one_failed_beside_a_sleeper(2);
+    let asked = at + secs(10);
+    let mut cools = facts_for(&["example.org"]);
+    let mut cooling = PersonaDomainState::new(failed, "example.org");
+    cooling.cooldown_until = Some(at + SignedDuration::from_hours(6));
+    let states = &mut cools.get_mut("example.org").unwrap().states;
+    states.insert(failed, cooling);
+    planner.submit(prefers(), asked);
+    let (_, next) = first_dispatch(&mut planner, &cools, asked);
+    assert_eq!((next.persona, next.woken), (id(1), true));
+
+    // Where the hours are kept, one that is up before the suspicion ends is
+    // such an other: the suspect stays aside until then.
+    let mut views = personas(2);
+    views[1].timezone = "America/Los_Angeles".to_owned();
+    let up = day::next_up(&views[1].seed, noon(), &views[1].timezone, &day_rules());
+    let mut planner = Planner::new(rules(), Seed::from_u64(5));
+    planner.set_personas(views);
+    let from = up - secs(60);
+    let (failed, at) = fails_at_its_proxy(&mut planner, ActiveHoursMode::Enforce, from);
+    assert_eq!(failed, id(0));
+    let asked = at + secs(10);
+    let kept = Work {
+        active_hours: ActiveHoursMode::Enforce,
+        ..sync("example.org")
+    };
+    planner.submit(kept, asked);
+    let (left, next) = first_dispatch(&mut planner, &facts, asked);
+    assert_eq!((next.persona, next.woken), (id(1), false));
+    assert!(left >= up, "{left} {up}");
+}
+
 #[test]
 fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
     // F108, review: the other persona is reading another site, so the work
