@@ -216,6 +216,15 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "let other; onclick = () => { other ??= open('/inner'); setTimeout(() => { document.body.dataset.opened = ''; }, 1000); }; asPrinted(() => { other.eval('call()'); document.documentElement.remove(); });",
   ),
+  // Opens a window or a tab so many milliseconds after `Control` went down, once.
+  '/window-at-keys': page(
+    2,
+    4,
+    `const { searchParams } = new URL(location);
+     addEventListener('keydown', ({ key }) => {
+       if (key === 'Control') setTimeout(() => open('/inner', '_blank', searchParams.get('as') === 'window' ? 'width=500,height=400' : ''), Number(searchParams.get('after')));
+     }, { once: true });`,
+  ),
   // As pages print a receipt: a frame written and printed, unasked.
   '/receipt': page(
     2,
@@ -883,6 +892,40 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   it('is the page’s, where the page wrote itself anew', async () => {
     await withContext(async (context) => {
       expect(await load(context, 'rewritten', { pdf: true, restMs: 1_000 })).toBe(4);
+    });
+  });
+
+  it.each([
+    ['window', 0],
+    ['window', 15],
+    ['window', 30],
+    ['window', 45],
+    ['tab', 0],
+    ['tab', 15],
+    ['tab', 30],
+    ['tab', 45],
+  ])('is the page’s where a %s comes %d ms after its keys begin (F572)', async (as, after) => {
+    await withContext(async (context) => {
+      asked = [];
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          actions: [
+            {
+              action: 'goto',
+              url: `http://print.localhost/window-at-keys?as=${as}&after=${String(after)}`,
+            },
+            // Without a click the browser opens nothing.
+            { action: 'click', selector: 'h1' },
+            { action: 'pdf', options: {} },
+          ],
+          capture: capture(false),
+        },
+        env(),
+        (event) => events.push(event),
+      );
+      expect(await printedIn(events)).toEqual([4]);
+      expect(asked).toContain('/inner');
     });
   });
 
