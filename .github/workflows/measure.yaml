@@ -1,0 +1,141 @@
+name: measure
+
+# Compiles and tests claude/fix-jobs before its pull request, never merged. The
+# jobs run beside each other; within a job every step runs whatever the one
+# before it said.
+
+on:
+  push:
+    branches: [claude/measure-jobs-3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-jobs-3
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt, clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: just fmt-check-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: just lint-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  openapi:
+    name: the API's document
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - uses: ./.github/actions/setup-node
+      - id: crates
+        run: just patched-crates
+      - run: just openapi && git --no-pager diff --exit-code
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  sqlx:
+    name: the queries checked offline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - name: Install sqlx-cli
+        run: just setup-sqlx
+      - id: crates
+        run: just patched-crates
+      - run: just sqlx-prepare && git add --intent-to-add .sqlx && git --no-pager diff --exit-code -- .sqlx
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  with:
+    name: with the fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: cargo test --package kage-core --lib --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-store --test jobs --test repositories --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-api --lib --test jobs --test crawl --test admin --test carried --test fetch --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  without:
+    name: the new tests without their fix (each must fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - name: F537
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet 8caed18c71b1d90d5f4617cdc1e9a944fe0d378b -- crates .sqlx
+          git checkout --quiet 8caed18c71b1d90d5f4617cdc1e9a944fe0d378b^ -- crates/kage-core/src/schedule/planner.rs .sqlx
+          cargo test --package kage-core --lib --all-features --locked a_job_waits_for_the_persona_that_is_known 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
+      - name: F519, the job held back
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet cc31f4c7f02154ada765a398302190295f44e38f -- crates .sqlx
+          git checkout --quiet cc31f4c7f02154ada765a398302190295f44e38f^ -- .sqlx
+          sed -i '/^ \{21\}AND NOT api_key_id IN/d' crates/kage-store/src/repo/jobs.rs
+          git --no-pager diff cc31f4c7f02154ada765a398302190295f44e38f -- crates
+          cargo test --package kage-store --test jobs --all-features --locked a_waiting_job_of_a_disabled_key 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
+      - name: F536
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet bb47e6ec1394d0c92218d3a286b5e15e21dbd511 -- crates .sqlx
+          git checkout --quiet bb47e6ec1394d0c92218d3a286b5e15e21dbd511^ -- crates/kage-api/src crates/kage-core/src crates/kage-scheduler/src .sqlx
+          cargo test --package kage-api --test carried --all-features --locked --no-fail-fast 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
+      - name: F549
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet 98c6cad9c425b585f5070c707c36ddf8db594384 -- crates .sqlx
+          git checkout --quiet 98c6cad9c425b585f5070c707c36ddf8db594384^ -- crates/kage-api/src .sqlx
+          cargo test --package kage-api --test jobs --all-features --locked an_item_that_was_sent_again 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
