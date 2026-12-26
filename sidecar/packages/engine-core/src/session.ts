@@ -4768,7 +4768,8 @@ export class PageSession {
                 return;
               }
               record.size = read.size;
-              record.body = bodyStart(read.body, most);
+              // With what may be left of the character the cut goes through (F614).
+              record.body = bodyStart(read.body, most + 3);
               const page = asker?.state ?? state;
               page.bytes += record.body.byteLength;
               if (page.bytes > MAX_XHR_BODIES) {

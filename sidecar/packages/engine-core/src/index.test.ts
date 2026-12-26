@@ -216,6 +216,26 @@ describe('captureBody', () => {
     expect(captureBody(body, 11)).toMatchObject({ truncated: false, data: 'aä€😀z' });
   });
 
+  it('loses nothing of a cut body that is not UTF-8 (F614)', () => {
+    // windows-1252's `é` begins a character of UTF-8, a Shift_JIS one is none.
+    for (const [sent, most] of [
+      ['636166e920', 4],
+      ['6162638ae020', 5],
+    ] as const) {
+      const body = Buffer.from(sent, 'hex');
+      expect(captureBody(body, most), sent).toEqual({
+        bytes: body.byteLength,
+        truncated: true,
+        encoding: 'base64',
+        data: body.subarray(0, most).toString('base64'),
+      });
+    }
+    // Only ASCII before it, and nothing after it: whose character it is nobody can say.
+    const start = Buffer.from('aä€').subarray(0, 2);
+    expect(captureBody(start, 2, 6)).toMatchObject({ encoding: 'base64', data: 'YcM=' });
+    expect(captureBody(Buffer.from('abc'), 2)).toMatchObject({ encoding: 'utf8', data: 'ab' });
+  });
+
   it('keeps the byte order mark a body begins with (F566)', () => {
     const marked = Buffer.from([0xef, 0xbb, 0xbf, 0xc3, 0xa4]);
     const kept = captureBody(marked, 100);
@@ -373,11 +393,14 @@ describe('XhrCollector', () => {
     const collector = new XhrCollector({ content_types: ['*/*'], max_bytes: 10 });
     collector.add({ ...observed('beginning'), size: 5000 });
     collector.add({ ...observed(''), size: 7 });
+    // Cut by the engine, and with what follows the cut (F614).
     collector.add({ ...observed('a\u00e4'), body: Buffer.from('a\u00e4').subarray(0, 2), size: 9 });
+    collector.add({ ...observed('beginning\u00e4'), size: 5000 });
     expect(collector.responses().map((response) => response.body)).toEqual([
       { bytes: 5000, truncated: true, encoding: 'utf8', data: 'beginning' },
       { bytes: 7, truncated: true, encoding: 'utf8', data: '' },
-      { bytes: 9, truncated: true, encoding: 'utf8', data: 'a' },
+      { bytes: 9, truncated: true, encoding: 'base64', data: 'YcM=' },
+      { bytes: 5000, truncated: true, encoding: 'utf8', data: 'beginning' },
     ]);
   });
 
