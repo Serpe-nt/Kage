@@ -462,12 +462,12 @@ pub(crate) struct JobsPage {
 /// What a purge deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct Purged {
-    /// Fetches that were not part of a job, with their results.
+    /// Fetches, with their results, those that were part of a job too.
     pub(crate) requests: u64,
     /// Finished jobs, with their items and their items' results.
     pub(crate) jobs: u64,
     /// Bodies, documents, screenshots and PDFs whose rows were deleted.
-    /// Their files go with the artifact store's next sweep.
+    /// Their files go with the first sweep that finds them an hour old.
     pub(crate) artifacts: u64,
 }
 

@@ -1206,8 +1206,13 @@ receiver's TLS refused or a certificate Kage refused (F208), `unresolved`,
 ### Retention and the purge
 
 A finished job goes `jobs.retention_days` (14) after it ended, with its
-items, their results and their artifacts; a result that is no job's goes
-with `artifacts.retention_days`. To delete what a key fetched before
+items and their results; a result that is no job's goes with
+`artifacts.retention_days`. Artifacts always go at that age, a job's too: a
+job that took five days has lost its first documents five days before it
+goes itself. The results still say what was read; `GET /v1/artifacts/{id}`
+is `404` then, and `dom_html` and `raw_body` are null. If you collect a long
+job's pages late, set `artifacts.retention_days` longer by the time your
+jobs take (`jobs.max_age` at most). To delete what a key fetched before
 that, for example on a deletion request:
 
 ```sh
@@ -1216,11 +1221,14 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/jso
 ```
 
 `before` (a time) limits it to what is older; without it everything to
-this moment goes. Work that is still under way is left: a request that
-has not ended, and the request an open item of a job waits on (cancel the
-job first to purge all of it). The answer counts the requests, jobs and
+this moment goes, also the results a job that is still worked has by then.
+Work that is under way is left: a request that has not ended, and the
+request an open item of a job waits on (cancel the job first to purge all
+of it). The answer counts the requests (a job's pages among them), jobs and
 artifacts that went, and the call is on the audit log as
-`admin.data.purge`. The files of deleted artifacts go with the next sweep.
+`admin.data.purge`. Nobody can read a deleted artifact from that moment; its
+file goes with the first sweep (`artifacts.sweep_interval`, 1 h, and at
+start) that finds it an hour old, so within about two hours.
 
 ## Sessions
 
