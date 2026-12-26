@@ -1,0 +1,29 @@
+name: measure
+
+# Never merged. A form filled again by one persona (F512), without the setting and with it.
+
+on:
+  push:
+    branches: [claude/measure-entries]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-entries
+  cancel-in-progress: true
+
+jobs:
+  entries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: bash tests/measure/entries.sh
