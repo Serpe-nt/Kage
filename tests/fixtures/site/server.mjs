@@ -741,6 +741,23 @@ const SCROLL_PAGES = {
   lists: `<div style="height:420px;width:25%;overflow:auto;border:1px solid">${'<p style="margin:60px 0">Lamps, desks and chairs for a quiet room.</p>'.repeat(120)}</div><div style="height:160px"></div>`.repeat(12),
 };
 
+/** Pages with a picture to point at, `#t`, that something lies over (F669): of its own card, or of the page. */
+const SHOP = '<style>.card{position:relative;width:300px;height:340px;border:1px solid}.card img{display:block;width:300px;height:230px;background:#cde}.lid{position:absolute;inset:0;background:#0002}</style>';
+const cardOf = (id, more = '') => `<div class="card"><img ${id} alt="A lamp" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"><p>A lamp</p>${more}</div>`;
+const PICTURE_PAGES = {
+  tint: `${SHOP}${cardOf('id="t"', '<div class="lid"></div>')}`,
+  drawn: `${SHOP}<style>.card::after{content:"";position:absolute;inset:0;background:linear-gradient(#0000,#0008)}</style>${cardOf('id="t"')}`,
+  // One that comes with the pointer, over a picture that is a link.
+  raised: `${SHOP}<style>.lid{display:none}.card:hover .lid{display:block}</style>${cardOf('id="t"', '<div class="lid"><button>Quick view</button></div>').replace(/<img[^>]*>/, '<a href="#read">$&</a>')}`,
+  slides: `${SHOP}<style>.card{overflow:hidden}.lid{transform:translateY(100%);transition:transform .6s}.card:hover .lid{transform:none}</style>${cardOf('id="t"', '<div class="lid"></div>')}`,
+  // What is in the way of the picture, and no part of it.
+  behind: `${SHOP}${cardOf('id="t"')}<div id="other" style="${VEIL}"></div>`,
+  menu: `${SHOP}<div style="position:relative;width:1000px;height:600px">${cardOf('id="t"')}<div id="other" style="position:absolute;left:0;top:0;width:700px;height:400px;background:#ccc">Lamps, desks</div></div>`,
+  loading: `${SHOP}<div style="position:relative;display:flex;width:930px">${cardOf('id="t"')}${cardOf('')}${cardOf('')}<div id="other" class="lid"></div></div>`,
+  stuck: `${SHOP}${cardOf('id="t"', '<div id="other" class="lid" style="position:fixed"></div>')}`,
+  unseen: `${SHOP}<style>#t{visibility:hidden}</style>${cardOf('id="t"')}`,
+};
+
 /** A PDF of one empty page and at least `most` bytes, most of them in a stream no page uses. */
 const pdfOf = (most) => {
   const objects = [
@@ -1710,7 +1727,7 @@ addEventListener('mousedown', (event) => {
   navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'seen', name: ${JSON.stringify(name)}, met: met ?? (label || around ? 't' : 'page') }));
 }, true);
 </script>
-<div id="at" style="position:absolute;left:400px;top:200px">${SEEN_PAGES[name] ?? ''}</div>`,
+<div id="at" style="position:absolute;left:400px;top:200px">${SEEN_PAGES[name] ?? PICTURE_PAGES[name] ?? ''}</div>`,
       ),
     );
   },

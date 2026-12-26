@@ -50,6 +50,12 @@ export interface ElementLook {
   readonly outward: Turn | null;
   /** Whether a press at the point asked about is for the element. */
   readonly on: boolean;
+  /**
+   * Whether what takes the press at that point is only drawn over the element
+   * by the card it is in, as a tint or what comes with the pointer: who
+   * presses nothing there points at the element all the same (F669).
+   */
+  readonly through: boolean;
 }
 
 /** Into how many rows, and columns, the part of an element that shows is looked at. */
@@ -117,7 +123,9 @@ const OPERABLE = [
  *   field), or on another part of what shows a hand as a whole;
  * - inside a component that lets nobody look into it.
  *
- * Anything else lies over the element.
+ * Anything else lies over the element. Who only points at it, and presses
+ * nothing, points at it through what its own card draws over it, too: the box
+ * around both that is hardly larger than the element, and no list of several.
  *
  * @param at a point of the window to say of whether a press there is for the element.
  */
@@ -196,7 +204,7 @@ export function lookExpression(selector: string, at: Point | null): string {
   const link = element.closest('a[href], summary');
   const labelled = link && control?.contains(link) ? null : control?.control;
   const disabled = [element, control, labelled].some((node) => node?.matches(':disabled') === true);
-  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, first: null, inward: null, beside: null, takes: [], cover: null, outward: null, on: false };
+  const look = { box: null, y: 0, shown: null, visible: style.visibility === 'visible', disabled, first: null, inward: null, beside: null, takes: [], cover: null, outward: null, on: false, through: false };
   if (rects.length === 0) return look;
   const shownOf = (rect) => cut(clips.reduce(cut, rect), view);
   const size = (rect) => Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
@@ -328,6 +336,18 @@ export function lookExpression(selector: string, at: Point | null): string {
     const over = hit.getBoundingClientRect();
     return !around && holds(rect, over.left, over.top, 2) && holds(rect, over.right, over.bottom, 2) && !stays(hit, common);
   };
+  // Whether it is seen through what takes a press there: something that lies wholly in the card both are in.
+  const seenThrough = (hit) => {
+    const card = hit && style.visibility === 'visible' ? commonOf(hit) : null;
+    if (!card || stays(hit, card)) return false;
+    const whole = card.getBoundingClientRect();
+    const lid = hit.getBoundingClientRect();
+    if (!holds(whole, lid.left, lid.top, 2) || !holds(whole, lid.right, lid.bottom, 2)) return false;
+    if (hit === card && !['::before', '::after'].some((part) => !/^(none|normal)$/.test(getComputedStyle(hit, part).content))) return false;
+    // One that fills the window is the page, and one three times as large a list or a section.
+    const page = whole.right - whole.left >= view.right * 0.9 && whole.bottom - whole.top >= view.bottom * 0.9;
+    return !page && size(whole) <= 3 * size(rect);
+  };
   const [wide, high] = [seen.right - seen.left, seen.bottom - seen.top];
   let covering = null;
   const takes = [];
@@ -341,7 +361,9 @@ export function lookExpression(selector: string, at: Point | null): string {
   look.takes = takes;
   if (at !== null) {
     const hit = hitAt(at.x, at.y);
-    look.on = isFor(hit, at.x, at.y) && (within(element, hit) || rects.some((each) => holds(each, at.x, at.y, 1)));
+    const inside = rects.some((each) => holds(each, at.x, at.y, 1));
+    look.on = isFor(hit, at.x, at.y) && (within(element, hit) || inside);
+    look.through = !look.on && inside && seenThrough(hit);
   }
   if (!covering) return look;
   const common = commonOf(covering);
