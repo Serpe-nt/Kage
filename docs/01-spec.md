@@ -2156,7 +2156,9 @@ changelog. Beside what §10.4 and §10.5 say of a visit and a flow:
 Every change of the contract moves its version, and no change has to stay
 readable for an older sidecar or server: the two work together only with the
 same version. `just contract-check` fails when the committed document is not
-what the schemas emit.
+what the schemas emit, and when a release has another document of the same
+version (F558): the first change after a release moves the version, and a
+change of a description counts, since it says what a field means.
 
 ### 10.3 Engines
 

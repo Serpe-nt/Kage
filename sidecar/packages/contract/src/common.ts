@@ -26,7 +26,8 @@ export const CONTRACT_VERSION = 'v1';
  * Version of the contract. Kage and its sidecars are released together and
  * work together only when both have the same one (spec §10.2): there is no
  * older client and no older server to stay readable for, so a field is
- * optional only where leaving it out means something.
+ * optional only where leaving it out means something. The first change after
+ * a release moves it; `just contract-check` fails until it does.
  */
 export const CONTRACT_SEMVER = '2.0.0';
 

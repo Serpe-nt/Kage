@@ -201,8 +201,9 @@ lint-scripts:
     fi
 
 # The sidecar contract: the committed OpenAPI document is what the zod
-# schemas emit (spec §10.2, §21). Whether it breaks an older client is asked
-# by nobody: server and sidecar work together only with the same contract.
+# schemas emit (spec §10.2, §21), and no release has another one of the same
+# version, by which alone Kage knows a sidecar for its own. Whether it breaks
+# an older client is asked by nobody: the two work together only with the same.
 #
 # The public API (spec §16, §21): its committed document
 # (crates/kage-api/openapi.json) is valid OpenAPI 3.1 by a validator that is
@@ -210,6 +211,7 @@ lint-scripts:
 # the document is the one the server serves is a test of kage-api.
 contract-check:
     cd sidecar && pnpm --filter @kage/contract run build && pnpm --filter @kage/contract run check:openapi
+    node scripts/check-contract-version.mjs
     cd tests/api-client && pnpm run build && pnpm run check
 
 # --- Test --------------------------------------------------------------------
