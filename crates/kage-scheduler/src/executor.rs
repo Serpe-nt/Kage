@@ -621,6 +621,8 @@ struct AttemptExits<'a> {
     home: (String, PlainRoute),
     /// The clients of the other routes a hop left by.
     used: Mutex<Vec<(PlainRoute, Arc<PlainClient>)>>,
+    /// The route of the last hop: where a fetch that failed did so (F644).
+    last: Mutex<PlainRoute>,
 }
 
 impl AttemptExits<'_> {
@@ -633,11 +635,21 @@ impl AttemptExits<'_> {
             .map(|(route, _)| *route)
             .collect()
     }
+
+    /// The route the last hop was asked for by.
+    fn last(&self) -> PlainRoute {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn leaves_by(&self, route: PlainRoute) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = route;
+    }
 }
 
 #[async_trait]
 impl HopExits for AttemptExits<'_> {
     async fn client_for(&self, url: &Url) -> Result<Option<Arc<PlainClient>>, String> {
+        self.leaves_by(self.home.1);
         let Some(host) = host_of(url) else {
             return Ok(None);
         };
@@ -653,6 +665,7 @@ impl HopExits for AttemptExits<'_> {
         if route == self.home.1 {
             return Ok(None);
         }
+        self.leaves_by(route);
         if let Some((_, client)) = self
             .used
             .lock()
@@ -2448,8 +2461,9 @@ impl PathExecutor {
     }
 
     /// One attempt of a plain client: its caller's request as given, from
-    /// its exit, through the forwarder.
-    async fn plain_attempt(&self, job: &PlainJob) -> AttemptOutput {
+    /// its exit, through the forwarder. `failed_by` becomes the route of the
+    /// hop it failed at, where that is another than the job's (F644).
+    async fn plain_attempt(&self, job: &PlainJob, failed_by: &mut PlainRoute) -> AttemptOutput {
         let Some(egress) = &self.plain else {
             return AttemptOutput::failed(
                 Outcome::ProviderError,
@@ -2487,6 +2501,7 @@ impl PathExecutor {
                 job.route,
             ),
             used: Mutex::new(Vec::new()),
+            last: Mutex::new(job.route),
         });
         let mark = self.denials_mark();
         let mut asked = Vec::new();
@@ -2499,6 +2514,7 @@ impl PathExecutor {
         let fetched = match fetched {
             Ok(fetched) => fetched,
             Err(error) => {
+                *failed_by = exits.as_ref().map_or(job.route, AttemptExits::last);
                 // A hop the forwarder refused, under whichever exit it left by.
                 return std::iter::once(job.route)
                     .chain(hop_routes.iter().copied())
@@ -3292,8 +3308,11 @@ impl AttemptExecutor for PathExecutor {
         // A plain client's bytes count toward the host they went to, at
         // the forwarder.
         let started = tokio::time::Instant::now();
-        let output = self.plain_attempt(job).await;
-        let proxy = match job.route {
+        let mut failed_by = job.route;
+        let output = self.plain_attempt(job, &mut failed_by).await;
+        // The pool is told of the exit the failed hop left by: the ones
+        // before it had carried their answers.
+        let proxy = match failed_by {
             PlainRoute::Pool(proxy) => Some(proxy),
             PlainRoute::Host => None,
         };

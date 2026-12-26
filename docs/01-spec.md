@@ -990,7 +990,8 @@ not, for want of an http path (F488). Under `egress.mode: direct` it,
 (`proxies.health_endpoints`).
 
 An attempt that failed at a proxy (`proxy_failed`, §8.3) is reported to
-the pool (`Pool::report_traffic_failed`), and the proxy's next probe comes
+the pool (`Pool::report_traffic_failed`; at level 0 the exit of the hop that
+failed, not the first hop's, F644), and the proxy's next probe comes
 at the health checker's next turn; the probe decides the proxy's state as
 any probe does. The scheduler's own setting aside of the persona for 5
 minutes (§8.2) is not lifted by a healthy probe, only by an answered attempt
