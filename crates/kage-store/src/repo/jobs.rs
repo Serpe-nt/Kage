@@ -2044,7 +2044,8 @@ impl JobItemRepo<'_> {
     /// as a whole, when it did: it is kept with the job, whose end is
     /// another write and may be another claim's (F364). With an item that ends
     /// the count of the job's lost workers begins again, unless it has come to
-    /// what ends the job: whoever claims it next still ends it (F434).
+    /// what ends the job: whoever claims it next still ends it (F434). An item
+    /// that does not say when it was begun keeps what the store has (F591).
     ///
     /// # Errors
     ///
@@ -2061,7 +2062,8 @@ impl JobItemRepo<'_> {
         for item in items {
             let ended = sqlx::query!(
                 "UPDATE job_items
-             SET state = $2, request_id = $3, error = $4, started_at = $5, finished_at = $6,
+             SET state = $2, request_id = $3, error = $4,
+                 started_at = COALESCE($5, started_at), finished_at = $6,
                  outcome = $7, output = $8, not_before = NULL,
                  waits_for = NULL
              WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",

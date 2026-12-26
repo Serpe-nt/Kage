@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_items\n             SET state = $2, request_id = $3, error = $4,\n                 started_at = COALESCE($5, started_at), finished_at = $6,\n                 outcome = $7, output = $8, not_before = NULL,\n                 waits_for = NULL\n             WHERE id = $1 AND job_id = $9 AND state IN ('queued', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Jsonb",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "16014466118beb460bf349ab63b0b28415fd8bf99b48227cd5350dce67ca752a"
+}

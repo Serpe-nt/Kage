@@ -671,6 +671,9 @@ async fn a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result() {
         assert_eq!(item["request_id"].is_string(), captured, "{item}");
         assert_eq!(item["result"].is_object(), captured, "{item}");
     }
+    // The step the flow's request was written with keeps when it was begun
+    // (F591).
+    assert!(items[0]["started_at"].is_string(), "{}", items[0]);
     // What each `extract` captured is a result of its own.
     let listing = &items[4]["result"];
     assert_eq!(listing["final_url"], Api::url("/start"));
@@ -724,8 +727,26 @@ async fn a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result() {
     api.shut_down().await;
 }
 
+/// How many items of batches at level 1 ended as `state`, as the metric says.
+fn counted_as(rendered: &str, state: &str) -> Option<u32> {
+    let count = rendered.lines().find_map(|line| {
+        let of = |label: &str| line.contains(label);
+        let state = format!("state=\"{state}\"");
+        (line.starts_with("kage_job_items_total{")
+            && of("job_type=\"batch\"")
+            && of("level=\"1\"")
+            && of(&state))
+        .then(|| line.rsplit(' ').next())
+        .flatten()
+    });
+    count.map(|count| count.parse().unwrap())
+}
+
 #[tokio::test]
 async fn a_cancel_stops_a_job_within_one_item() {
+    // The test's runtime has one thread, so this recorder sees all of it.
+    let (recorder, counted) = kage_api::metrics::local().unwrap();
+    let _recording = metrics::set_default_local_recorder(&recorder);
     let mut api = Api::start_with(2, 149, FAST, quick).await;
     pages(
         &api,
@@ -754,6 +775,8 @@ async fn a_cancel_stops_a_job_within_one_item() {
     let done = api.job_until(&token, &early, ended).await;
     assert_eq!(done["state"], "cancelled");
     assert_eq!(done["items"]["cancelled"], 12);
+    // Items that ended as they waited are counted like any other (F591).
+    assert_eq!(counted_as(&counted.render(), "cancelled"), Some(12));
     assert_eq!(asked(&api, "/slow/").await.len(), 0);
 
     // While it is read: the page that is being fetched is finished, and
@@ -5512,6 +5535,19 @@ async fn a_job_of_any_kind_that_lost_its_workers_ends_as_what_ended_it() {
 /// ended the item. It ends as its job does, not as a page that failed.
 #[tokio::test]
 async fn an_item_begun_as_its_job_is_cancelled_ends_as_the_job_does() {
+    begun_as_its_job_is_cancelled(true).await;
+}
+
+/// F591: the same where the write goes through: the item was ended with those
+/// that waited, comes back all the same, and is counted once.
+#[tokio::test]
+async fn an_item_begun_as_its_job_is_cancelled_is_counted_once() {
+    begun_as_its_job_is_cancelled(false).await;
+}
+
+async fn begun_as_its_job_is_cancelled(refused: bool) {
+    let (recorder, counted) = kage_api::metrics::local().unwrap();
+    let _recording = metrics::set_default_local_recorder(&recorder);
     let mut api = Api::start_with(1, 149, FAST, quick).await;
     let token = api.key(&[Scope::Jobs]).await;
     let work = api.work();
@@ -5526,7 +5562,9 @@ async fn an_item_begun_as_its_job_is_cancelled_ends_as_the_job_does() {
     let request = first_request(&api, &job).await;
     work.stop().await;
     put_off(&api, &job, 0, "domain_paused", -1.0).await;
-    refuse_first(&api, "job_items").await;
+    if refused {
+        refuse_first(&api, "job_items").await;
+    }
 
     // The item looks for a result, and so does the end of the job: both wait.
     let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
@@ -5552,14 +5590,17 @@ async fn an_item_begun_as_its_job_is_cancelled_ends_as_the_job_does() {
         .unwrap();
     sqlx::raw_sql("COMMIT").execute(&mut holder).await.unwrap();
 
-    let given_back = api.job_until(&token, &job, ended_or_given_back).await;
-    assert_eq!(given_back["state"], "paused", "{given_back}");
-    claimed_again(&api, &job).await;
+    if refused {
+        let given_back = api.job_until(&token, &job, ended_or_given_back).await;
+        assert_eq!(given_back["state"], "paused", "{given_back}");
+        claimed_again(&api, &job).await;
+    }
     let done = api.job_until(&token, &job, ended).await;
     assert_eq!(done["state"], "cancelled", "{done}");
     let items = api.job_items(&token, &job).await;
     assert_eq!(items[0]["state"], "cancelled", "{items:?}");
     work.stop().await;
+    assert_eq!(counted_as(&counted.render(), "cancelled"), Some(1));
     api.shut_down().await;
 }
 
