@@ -1424,7 +1424,8 @@ and says why.
 
 `/healthz` answers while the process runs. `/readyz` is `200` when the
 database answers, at least one persona is ready behind a usable proxy and
-at least one sidecar answers; otherwise `503` with the three checks, and
+at least one sidecar answers; otherwise `503` with the three checks (after
+three seconds at most: what has not answered by then has failed), and
 `503` with `status: "stopping"` from the moment the server is told to
 stop, while the pages that are being read are waited for
 (`jobs.wind_down`, 150 s; `docs/runbooks/fetching.md`, "Stopping the

@@ -383,6 +383,32 @@ async fn what_is_not_served_is_a_problem_document_too() {
     api.shut_down().await;
 }
 
+/// F616: with the database away `/readyz` answers within a few seconds. It
+/// asked the store three times in a row, and each waited for a connection.
+#[tokio::test]
+async fn readiness_is_answered_in_time_without_the_database() {
+    let mut api = Api::start(1, 149, FAST).await;
+    let pool = api.lab.store().pool().clone();
+    // No connection is to be had.
+    let mut held = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        held.push(pool.acquire().await.unwrap());
+    }
+
+    let sent = request(Method::GET, "/readyz", None, None);
+    let fresh = api.restarted();
+    let answer = tokio::time::timeout(Duration::from_secs(8), common::ask(&fresh, sent)).await;
+
+    let answer = answer.expect("no answer within eight seconds");
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        answer.json()["checks"],
+        json!({ "database": false, "persona": false, "sidecar": true })
+    );
+    drop(held);
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn readiness_says_what_is_missing_and_a_stop_lets_requests_in_flight_finish() {
     let mut api = Api::start(1, 149, FAST).await;
