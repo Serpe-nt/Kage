@@ -4230,8 +4230,9 @@ What the lanes found beside their work (2026-12-23):
   same title cannot be told apart.
 - **F581 (low, seen in the QA round, fixed):** in Firefox a file that was
   only named and then broke off counted as under way for good, so the next
-  broken file ended as `timeout`. It is seen to have broken off between two
-  requests. Where the next request begins sooner, it stays as it was.
+  broken file ended as `timeout`. A file now counts beside those of its own
+  tab alone, however soon the next request begins. In a tab that is kept, as
+  a crawl's, a later broken file still ends as `timeout`.
 - **F582 (low, seen in the QA round, fixed):** the state that begins with an
   answer after a click did not note where the tab was sent, so a page Chrome
   replaced with its own was named by the browser's address. It is noted as
@@ -4403,6 +4404,204 @@ What the lanes found beside their work (2026-12-23):
   sidecar took that for a proxy that had refused the credentials. It is
   `navigation_failed`; that status and headers are missing stands in spec
   10.2.
+- **F628 (medium, seen in the QA round, fixed; breaking):** a `POST` without
+  `max_retries` was repeated by the site's policy, though the first may have
+  arrived. It is sent once at levels 0 and 1 (D66). `requests.acted_at` is
+  written before it goes out, by one worker only, so that one whose server
+  died counts; the HTTP client has a body it cannot copy and does not repeat
+  it after `REFUSED_STREAM` or `GOAWAY`. Several lost attempts in a row
+  count as one, and a restored backup knows nothing of what was sent after
+  it.
+- **F636, F637 (medium, measured, fixed):** Chrome's permission question at
+  the page's top left and its passkey window took a flow's clicks, and
+  nothing told of either. Before the button goes down the hand asks whether
+  the page knows of the pointer; if not, it closes what lies there with
+  Escape, twice at most. Not covered: a lone `press`, a `scroll`, `human:
+  false` and a visit. "Save card?" does not go by Escape: the step fails and
+  says so.
+- **F648 (medium, seen in the QA round, fixed):** after a change of
+  `egress.mode`, sessions and `/readyz` took any ready persona, and only the
+  scheduler went by the mode. One rule, `EgressMode::serves`, holds for all
+  of them now, and a session on a persona of the other mode ends. `ready` of
+  `GET /v1/admin/pool` still counts both modes, and says so.
+- **F649 (low-medium, seen in the QA round, fixed):** `Contexts::close_of`
+  passed over a browser in use, and the attempt that held it kept it open;
+  the command line's retire knew of no browser of the server's. `Contexts`
+  remembers who is gone and who used a proxy last (`PersonaManager::egress`,
+  for browser and HTTP alike). The page under way is not cut. A level 1
+  request of the old persona that is under way is waited for as well (F674).
+  Not covered: a browser that a killed server left open, whose persona is
+  retired before the new server used it, is closed by the sidecar's idle
+  limit: the contract has no list of open contexts.
+- **F650 (low, seen in the QA round, fixed):** the sidecar hears stop
+  signals to the end, and only the first one counts. A browser that hangs is
+  still killed after 30 s.
+- **F651 (low, seen in the QA round, fixed):** a probe was compared with the
+  address an older proxy had at its last probe, though the addresses may
+  have moved since; the later proxy was marked `exit_shared_with` and its
+  persona retired for good. The health checker probes the older one again
+  and applies the result before the two are compared.
+- **F652 (low, seen in the QA round, fixed):** `up --detach --wait` with the
+  profile `echo` ended with 1, since the echo's health check was switched
+  off. `kage echo healthcheck` opens a connection and waits for the echo to
+  end it; the end-to-end test starts the stack that way.
+- **F653 (low, seen in the QA round, fixed):** `pool_capacity_low` left out
+  a proxy whose backoff had run out before a probe had passed, so a dead one
+  ended the shortage and began it anew at each cycle. It counts by the
+  reported state, as the gauge does.
+- **F654 (documented):** a fix release from a branch as old as 2.1 needs
+  files of main, and leaves one step out: `docs/runbooks/repo.md` names
+  them.
+- **F656 (low, seen in the QA round, fixed):** a delivery that fails before
+  it is sent says nothing about its receiver: a secret that cannot be read,
+  a target that is no longer allowed, a job or a receiver that is gone. Only
+  the first is tested.
+- **F657 (low-medium, seen in the QA round, fixed):** a proxy whose
+  replacement was refused stayed due, so every pass of the pool asked the
+  provider again and raised `replacement_failed`: nine requests and nine
+  alerts in 80 s. The pool keeps, per proxy, how often it was refused and
+  when it may ask again, in memory only, and alerts once per episode. An
+  operator's own request never waits.
+- **F658 (low, measured, new with F516, fixed; one limit stated):** Firefox
+  calls the request of an empty error answer with `Content-Length: 0`
+  failed, under a name of its own for a `4xx` and one for a `5xx`, and the
+  engine took both for a connection that had ended. The site's headers were
+  kept, and after a click over `https` the answer counted as a failed load.
+  The two names are left out now, and a click's wait ends at Firefox's own
+  error page. An error answer that promised a page and sent none, at a typed
+  address, is said to have broken off. Left as it is: Chrome has one name
+  for both, so there such an answer is told as an empty one (spec 10.2).
+- **F659 (low-medium, seen in the QA round, fixed):** the scheduler looked
+  only at personas that exist, so work that only a persona still to be made
+  could take was refused without a moment and failed for good. It reads
+  which personas live proxies have still to get as well, by the mix, the
+  country and the mode. A job's page that every other persona has tried
+  waits for a proxy that has never answered, too.
+- **F660 (low, seen in the QA round, fixed; two limits stated):** the page
+  is counted before the pipeline finds the equal request, and
+  `Limits::give_page_back` takes it off its own day: for a fetch, a fetch
+  that is carried on and a job's page. Not covered: a caller that hangs up
+  while it waits, whose page stays counted until the count is read from the
+  store again, and a job that met the used-up budget in that moment, which
+  waits until midnight UTC.
+- **F661 (low, seen in the QA round, fixed):** `SiteFiles::add` drops the
+  fragment, and `Crawl::seed` lists through it as well.
+- **F662 (low, by reading, fixed):** `end_batch` ended a page of a job that
+  is over so that the next claim would ask again, and its request stayed
+  open. It ends where the job is over; while a server stops, the next claim
+  still asks. The crawl had the same gap. A flow is as it was.
+- **F663 (low, by reading, fixed):** a `POST` without a body had no
+  `Content-Length` over HTTP/1.1, at level 0 and for all but Firefox's
+  scripts at level 1. It says 0, at level 1 where Chrome 155 and Firefox 156
+  were captured saying it. The capture tool records these requests now.
+- **F664 (low, by reading, new with F532, fixed):** with `behavior.typos`
+  the hand waited up to a second for what a busy page said of a wrong key,
+  with the letter before still down. The keyboard repeated that letter and
+  the step failed. The keys that are down come up in their time now; where
+  the page answers at once they overlap as before.
+- **F665 (low, by reading, left by F572, fixed):** the windows that had come
+  were counted up to 20 ms after the last look that saw the page have the
+  keys of a print. One that came in between took the `p`, no second one went
+  out, and there was no PDF after 18 s. They are counted before that look
+  now, and the page is put in front again where one came meanwhile, three
+  times at most before the keys go out.
+- **F666 (by reading, not shown):** a step back in Chrome from the answer to
+  a form at the page's own address gave that page's own answer each time,
+  without a change. Chrome had not kept the page there (2 of 2), though it
+  does for a form to another address; why is not known. The test stays, the
+  code is as it was.
+- **F667 (low, measured, fixed):** the places of a form's `POST` came from
+  published captures, and one without fields had neither `Origin` nor
+  `Content-Type`. Both follow Kage's own captures now. That of Chrome is of
+  155, while level 1's Chrome profiles end at 149.
+- **F668 (medium, shown by two tries, fixed):** in Firefox a tab behind the
+  flow's page whose site answers late, with a field that asks for the focus,
+  took it from the page, and putting the page in front again did not bring
+  it back. The persona goes to another window for a drawn moment and comes
+  back, only as a step asks and with no key down. Limits: Firefox's choice
+  of an app for a `mailto:` link can be taken for this where a tab with a
+  field is behind it, and the step then fails as before. During a `wait_for`
+  the focus comes back with the next step that acts. Where another open tab
+  does not answer within half a second nothing is done, and the step fails
+  as before. A print during which this happens is not tested. Tests: parity
+  (three cases), session, Firefox context, display.
+- **F669 (medium, by reading, new with F526, fixed):** a `hover` on a
+  picture failed as covered where its card has a tint over it or shows
+  something there as the pointer comes. It is enough now that the pointer is
+  on the element and that what lies there is its own card's: wholly in the
+  box around both, which is no more than three times as large as the element
+  and smaller than the window. A veil, a bar, an open menu and a veil over a
+  row of three cards still cover it, and a click there still presses
+  nothing. Limit: a small thing in a large card, such as its title, stays
+  covered; a veil over a list of two cards may pass for one of the card.
+- **F670 (low-medium, by reading, new with F545, fixed):** a link in the
+  label of a disabled field counted as disabled. A link or a summary is
+  pressed for itself; the words beside it stay the label's.
+- **F671 (low-medium, by reading, new with F526, fixed):** an element whose
+  middle its box cuts off for good, as a cropped picture, was not shown. It
+  shows by the part that is seen: 24 pixels of its height, or half of a
+  lower one. A closed panel and a narrower edge stay not shown.
+- **F672 (low-medium, by reading, new with F529, fixed):** a `type` into a
+  line of an editor that had the keys already failed with `takes no text`.
+  The editor a line is in counts as its field, so the text takes the place
+  of all that is in the editor, as it did where the click brought the keys.
+- **F673 (medium, shown by two tries, fixed):** with `artifacts` full or not
+  writable a fetch was `ok` with no artifact and an empty `missing`, a job's
+  item succeeded with nothing in it, and the next call was answered from the
+  cache without the body. What could not be stored is in `missing` as
+  `not_kept` (`xhr` for the body of a script's answer), for a fetch, a job's
+  page and a flow's capture, and the page stays out of the cache. A picture
+  or a PDF the sidecar cannot write costs that file and not the page.
+- **F674 (medium, shown by a try, fixed):** the forwarder refused every
+  persona that was not `active`, so a page that was under way when its
+  persona was retired or regenerated lost what it had not loaded.
+  `PoolRoutes::look_up` answers for one retired as `operator` or
+  `regenerated`, not where its proxy is `exit_shared`. Any other refusal for
+  the persona's state is noted, and an attempt without the site's answer
+  ends `provider_error`, `persona_gone`. Nothing new starts for such a
+  persona, a browser that was given up is relayed no more, and the next
+  persona waits for the level 1 requests under way as for the browser
+  (F649).
+- **F675 (low to medium, shown by a try, fixed):** `kage fetch` had no
+  signal handler, so Ctrl-C left its request open, wrote no audit event and
+  left its browser to the sidecar's idle limit. It cuts the page as a
+  stopping server does, writes both down, and closes the browser once it
+  runs nothing.
+- **F676 (low, shown by a try, fixed):** the self-test of a proxy without a
+  persona judged a run by the pages it had read alone. It goes by the
+  persona's rule now: a hard failure fails, and a page unread is
+  inconclusive.
+- **F677 (low, shown by a try, fixed):** the origin of a refused key was
+  looked for at or above its path only. A variable below it is named now,
+  unless the file holds the section itself.
+- **F678 (low, shown by a try, fixed):** only `kage config check` asked the
+  proxy and http crates whether this build can do what the configuration
+  says. `kage serve` asks both before it opens anything.
+- **F679 (low, shown by a try, fixed):** `scripts/dev-secrets.sh` took a key
+  with an empty value for one that is set.
+- **F680 (low, measured, open; a limit of 3.0.0):** in Chrome a click that
+  opens a window which prints, and which has the page's own title, still
+  ends as `timeout`: the preview is told from the page by its title (F579).
+- **F681 (medium, seen in the QA round, new with F542 and F543, fixed):**
+  where a page went back by itself, by its own button for example, to one
+  Chrome had kept, no answer said that the tab had left it, and what it
+  still waited for counted on: `wait_for` with `network_idle` ran out of
+  time on a page at rest. Chrome names such a return, and the requests of
+  the page that was left are let go of there. An address a script gives the
+  page, or a fragment, lets go of nothing. Firefox loads the page anew and
+  was right.
+- **F682 (medium, fixed):** the forwarder refused a cooling persona, the
+  self-test that ends its cooling included, so one that had failed a
+  self-test, or whose address had moved to another country, never came back
+  by itself. No test had the real forwarder between a self-test and its
+  page. `look_up` answers for a persona whose cooling only a self-test ends,
+  and a page still wants the persona `active`. Test:
+  `kage-scheduler/tests/selftest.rs`.
+- **F683 (low, shown by a try, fixed):** only a fetch with `cache_ttl_s` had
+  its site's scout looked up where a lost database is `503`. Any other met
+  it inside the pipeline, whose failures are all `500`. The pipeline says
+  when nothing was asked yet, and makes all lookups of a new fetch before it
+  stores it.
 
 ---
 

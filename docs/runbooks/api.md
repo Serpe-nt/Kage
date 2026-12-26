@@ -968,7 +968,8 @@ A flow is a script of steps in one browser, by one persona:
   Cmd+A for a Firefox persona with a Mac, and types;
   an empty `text` empties the field. A page that keeps that for itself fails
   the step, which has typed nothing then. To add to a text, send the whole of
-  it. A date or
+  it. The field is the whole editor, also where the selector names one line
+  of it (F672). A date or
   a time is typed in the order of the persona's country, without the signs
   between (`24122026` in Germany, `12242026` in the United States; `0915`, or
   `0915a` where the clock has twelve hours; F544). A `select` takes one option by its value,
