@@ -388,6 +388,63 @@ describe('the tabs of a Firefox browser and its PDFs (F262)', () => {
     expect(order).toEqual(['tab', 'window 7']);
   });
 
+  it('go behind the open tab only once Firefox hid its page for them, and within a time (F533)', async () => {
+    const order: string[] = [];
+    let says: string[] = [];
+    Object.assign(context.page, {
+      evaluate: () => {
+        const one = says.length > 1 ? says.shift() : says[0];
+        order.push(one ?? '');
+        return Promise.resolve(one);
+      },
+      bringToFront: () => {
+        order.push('tab');
+        return Promise.resolve();
+      },
+    });
+    const fronted = async (...stands: string[]) => {
+      order.length = 0;
+      says = stands;
+      const began = performance.now();
+      await context.front();
+      return performance.now() - began;
+    };
+    // With no other tab, or beside a window of its own, there is none to wait for.
+    await fronted('visible');
+    expect(order).toEqual(['tab']);
+    browser.tab();
+    windows.beside = true;
+    await fronted('visible');
+    expect(order).toEqual(['tab']);
+    windows.beside = false;
+    await fronted('focused', 'visible', 'visible', 'hidden');
+    expect(order).toEqual(['focused', 'visible', 'visible', 'hidden', 'tab']);
+    await fronted('focused');
+    expect(order).toEqual(['focused', 'focused', 'tab']);
+    expect(await fronted('visible')).toBeGreaterThan(650);
+    expect(order.at(-1)).toBe('tab');
+    // It stays as it is: not waited for again, until it was another.
+    await fronted('visible');
+    expect(order).toEqual(['visible', 'tab']);
+    await fronted('hidden');
+    await fronted('visible', 'hidden');
+    expect(order).toEqual(['visible', 'hidden', 'tab']);
+    // Nor until another tab opens: with no flow, the session closes the tabs there are.
+    await fronted('visible');
+    const { times } = windows;
+    browser.emit('page', browser.tab());
+    await vi.waitFor(() => {
+      expect([context.otherTabs(), windows.times]).toEqual([[], times + 1]);
+    });
+    browser.tab();
+    await fronted('visible', 'hidden');
+    expect(order).toEqual(['visible', 'hidden', 'tab']);
+    // One that does not answer holds the persona no longer.
+    Object.assign(context.page, { evaluate: () => new Promise(() => undefined) });
+    expect(await fronted()).toBeLessThan(1500);
+    expect(order).toEqual(['tab']);
+  });
+
   it('go behind the open tab only once the page of one that just opened has the focus, and within a time (F282)', async () => {
     const order: string[] = [];
     Object.assign(context.page, {
