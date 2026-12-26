@@ -276,8 +276,7 @@ pub struct Work {
     pub priority: Priority,
     /// The path the attempt takes.
     pub render: Render,
-    /// The only persona that may make it: a session's, or the one that is
-    /// escalating to its browser.
+    /// The only persona that may make it: a session's.
     pub pin: Option<PersonaId>,
     /// Personas that may not: they already tried.
     pub exclude: Vec<PersonaId>,
