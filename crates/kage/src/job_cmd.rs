@@ -123,6 +123,9 @@ pub(crate) async fn list(
 const SERVER_RUNS: &str = "a kage server is running on this database and works its jobs, so no \
      flow was ended. Stop it, end the flows, and start it again";
 
+/// What it says when the store failed on the way, after the flows it ended.
+const CUT: &str = "cannot end the flows; what was ended stays so, and another run ends the rest";
+
 /// `kage job end-flows`.
 pub(crate) async fn end_flows(
     config: &Config,
@@ -153,14 +156,13 @@ async fn end_flows_in(
     else {
         bail!(SERVER_RUNS);
     };
-    let ended = end_flows_that_act(store, Timestamp::now(), dry_run)
-        .await
-        .context("cannot end the flows; what was ended stays so, and another run ends the rest");
+    let (ended, done) = end_flows_that_act(store, Timestamp::now(), dry_run).await;
     if let Err(error) = lock.release().await {
         // Its session ends with the command anyway, and the lock with it.
         tracing::warn!(%error, "cannot give the server lock back");
     }
-    let ids: Vec<JobId> = ended?.iter().map(|job| job.id).collect();
+    // Those that were ended are named, whatever stopped the rest (F592).
+    let ids: Vec<JobId> = ended.iter().map(|job| job.id).collect();
     if !dry_run {
         let event = AuditEvent {
             id: AuditEventId::new(),
@@ -168,7 +170,11 @@ async fn end_flows_in(
             actor: AuditActor::Cli,
             action: "jobs.end_flows".to_owned(),
             target: None,
-            outcome: AuditOutcome::Success,
+            outcome: if done.is_ok() {
+                AuditOutcome::Success
+            } else {
+                AuditOutcome::Failure
+            },
             details: json!({ "jobs": ids }),
         };
         if let Err(error) = store.audit_events().insert(&event).await {
@@ -179,7 +185,7 @@ async fn end_flows_in(
     if json {
         serde_json::to_writer_pretty(&mut *out, &json!({ "dry_run": dry_run, "jobs": ids }))?;
         writeln!(out)?;
-        return Ok(());
+        return done.context(CUT);
     }
     let flows = if ids.len() == 1 { "flow" } else { "flows" };
     let did = if dry_run { "would end" } else { "ended" };
@@ -187,7 +193,7 @@ async fn end_flows_in(
     for id in ids {
         writeln!(out, "{id}")?;
     }
-    Ok(())
+    done.context(CUT)
 }
 
 async fn list_in(store: &Store, options: &ListOptions, out: &mut impl Write) -> anyhow::Result<()> {
