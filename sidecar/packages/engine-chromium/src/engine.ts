@@ -30,6 +30,7 @@ import { chromium, type BrowserContext, type Page } from 'patchright';
 
 import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
+import { CutHeads } from './cut-heads.js';
 import { endCrashedFrames, endWithBrowser, endWithCrash, orBrowserEnd } from './driver-crash.js';
 import { driverClasses, handleDriverPromise, handleDriverPromiseEarly } from './driver-promise.js';
 import { chromeUserAgentOf, generateFingerprint, requireLinux } from './fingerprint.js';
@@ -212,11 +213,15 @@ export class ChromiumEngine implements Engine {
         },
       });
       browser = await started.orEnd(launch);
+      const heads = new CutHeads();
       gone = boundMessages(
         browser,
         request.persona_id,
         this.options.log,
         this.options.messageLimits,
+        (message) => {
+          heads.heard(message);
+        },
       );
       const owner = browser.browser();
       if (owner === null) {
