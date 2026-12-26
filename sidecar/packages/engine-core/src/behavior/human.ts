@@ -644,7 +644,7 @@ export class Human {
         continue;
       }
       if (Human.inView(box, metrics)) {
-        if (look === null || look.shown !== null) {
+        if (look?.shown !== null) {
           return { box: look?.shown ?? box, metrics, look };
         }
         // It is there, and no turn of the wheel brings it: a closed panel, a menu beside the window.
@@ -676,7 +676,7 @@ export class Human {
         const shown = Human.inView(now.box, now.metrics)
           ? now.box
           : Human.shownPart(now.box, now.metrics);
-        if (shown !== null && (now.look === null || now.look.shown !== null)) {
+        if (shown !== null && now.look?.shown !== null) {
           return { ...now, box: now.look?.shown ?? shown };
         }
         if (paged > 2) {
