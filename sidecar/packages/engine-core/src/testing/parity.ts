@@ -6755,7 +6755,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       it('presses what is there to be pressed, whatever is drawn on it, around it or over it', async () => {
         const own = [
           ...['plain', 'label', 'words', 'through', 'open', 'closed'],
-          ...['lines', 'tall', 'hover', 'part', 'terms'],
+          ...['lines', 'tall', 'hover', 'part', 'terms', 'cropped'],
         ];
         // The button and the link that take the press for what is seen in them.
         const stands = ['icon', 'card'];
@@ -6766,7 +6766,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 240_000);
 
       it('brings an element out from under a head, out of a list, and out of a page in a box', async () => {
-        const names = ['head', 'list', 'app'];
+        const names = ['head', 'list', 'app', 'croplist'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 
@@ -6781,6 +6781,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           dialog: '#t is covered by <dialog#other>',
           hidden: '#t is in the page but not shown',
           folded: '#t is in the page but not shown',
+          peek: '#t is in the page but not shown',
           left: '#t lies out of sight to the left',
           right: '#t lies out of sight to the right',
           foot: '#t is covered by <div#other>',

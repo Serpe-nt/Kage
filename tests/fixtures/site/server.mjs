@@ -711,6 +711,10 @@ const SEEN_PAGES = {
   // A link in the label of a box that is off takes a press (F670), the words beside it none.
   terms: '<label><input type="checkbox" disabled> I accept <a id="t" href="#read">the terms</a></label>',
   offwords: '<label><input type="checkbox" disabled> <span id="t">I accept</span></label>',
+  // A picture of which a box shows a strip, its middle cut off (F671), and one of which hardly anything shows.
+  cropped: '<div style="height:90px;width:300px;overflow:hidden"><div id="t" style="height:500px;margin-top:-20px;background:#cde"></div></div>',
+  peek: '<div style="height:90px;width:300px;overflow:hidden"><div style="height:78px"></div><div id="t" style="height:500px;background:#cde"></div></div>',
+  croplist: '<div style="height:240px;width:320px;overflow:auto;border:1px solid"><div style="height:1500px"></div><div style="height:90px;width:300px;overflow:hidden"><div id="t" style="height:500px;margin-top:-20px;background:#cde"></div></div><div style="height:400px"></div></div>',
   // What nobody could press.
   covered: `<button id="t">Go</button><div id="other" style="${VEIL}"></div>`,
   dialog: '<button id="t">Go</button><dialog id="other"><p>Shall we?</p></dialog><script>addEventListener("load", () => other.showModal());</script>',
