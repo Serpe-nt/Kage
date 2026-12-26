@@ -192,7 +192,7 @@ const cookie = (name) => ({
   secure: false,
   http_only: false,
   same_site: 'lax',
-  expires_at: '2030-01-01T00:00:00Z',
+  expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
 });
 const imported = (id, name) => call('POST', `/v1/contexts/${id}/state/import`, { origin: ORIGIN, cookies: [cookie(name)] });
 const flow = (id, actions, onLine) => call('POST', `/v1/contexts/${id}/flow`, { actions, capture, timeout_ms: 90_000 }, onLine);
