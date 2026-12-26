@@ -82,7 +82,9 @@ server:
   docs: true
   # Days an event of the audit trail is kept, 1 to 3650. Older events are
   # deleted by the retention job at start and every
-  # artifacts.sweep_interval.
+  # artifacts.sweep_interval. The bandwidth counts (bandwidth_usage) and the
+  # health events (health_events) are kept as long, but never shorter than
+  # the billing term that runs or personas.upgrade_backup_days.
   audit_retention_days: 400
 
 database:

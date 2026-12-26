@@ -715,7 +715,9 @@ GROUP BY domain, egress ORDER BY mb DESC LIMIT 20;
 ```
 
 `(idle)` is what a browser sent while its persona was fetching nothing:
-its own background traffic. Only the bytes of the pool (`egress: pool`)
+its own background traffic. A row is kept `server.audit_retention_days` (400),
+and never less than the term the budget runs over; until the provider's account
+was read none is deleted (F595). Only the bytes of the pool (`egress: pool`)
 count against the budget: the host's own connection under
 `egress.mode: direct` is not the provider's. The budget (`bandwidth.monthly_cap_gb`, 250)
 runs over the provider's subscription term, or the calendar month before

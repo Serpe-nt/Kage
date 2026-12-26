@@ -685,7 +685,9 @@ sends the persona's traffic out of the host's own connection.
 
 ## Alerts
 
-Alerts are logged and stored in `health_events`. In the log a proxy is named
+Alerts are logged and stored in `health_events`, for
+`server.audit_retention_days` (400) and never less than the budget's term or
+`personas.upgrade_backup_days` (F595). In the log a proxy is named
 by its id; its host, port and exit address are `[redacted]` at `info` and
 above and in full at `debug` (F153), since a log may be public. Each is raised once per
 episode, not once per check. What is standing is kept in memory, so a

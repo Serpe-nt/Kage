@@ -154,6 +154,65 @@ fn hour(day: i8, hour: i8) -> Timestamp {
         .unwrap()
 }
 
+/// F595: in batches, and nothing of `before` itself or after it.
+#[tokio::test]
+async fn counts_and_events_before_a_moment_are_deleted_in_batches() {
+    let db = TestDb::migrated().await;
+    let persona = common::seed_persona(&db.store).await;
+    let bandwidth = db.store.bandwidth();
+    let events = db.store.health_events();
+    let before = hour(10, 0);
+    let mut kept = Vec::new();
+    // Seven hours before it, itself and one after; every hour with a row of
+    // a persona's and one of nobody's.
+    for past in -1..=7 {
+        let at = before - SignedDuration::from_hours(past);
+        bandwidth
+            .add(&[
+                usage(at, persona.id, "example.org", 1, 10),
+                BandwidthUsage {
+                    persona_id: None,
+                    ..usage(at, persona.id, "example.org", 1, 10)
+                },
+            ])
+            .await
+            .unwrap();
+        let event = HealthEvent {
+            id: HealthEventId::new(),
+            at,
+            subject_kind: SubjectKind::System,
+            subject_id: None,
+            kind: "bandwidth_budget_warning".to_owned(),
+            severity: AlertSeverity::Warning,
+            details: serde_json::json!({}),
+        };
+        events.insert(&event).await.unwrap();
+        if at >= before {
+            kept.push(event.id);
+        }
+    }
+
+    // Batches of four and of three, the last of each a short one.
+    assert_eq!(bandwidth.delete_before(before, 4).await.unwrap(), 14);
+    assert_eq!(events.delete_before(before, 3).await.unwrap(), 7);
+
+    let total = bandwidth.total_since(hour(1, 0), Exit::Pool).await.unwrap();
+    assert_eq!((total.bytes_up, total.bytes_down), (4, 40));
+    let mut left: Vec<HealthEventId> = events
+        .recent(None, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.id)
+        .collect();
+    left.sort();
+    kept.sort();
+    assert_eq!(left, kept);
+    // Nothing more goes, and a batch of 0 is a batch of 1.
+    assert_eq!(bandwidth.delete_before(before, 0).await.unwrap(), 0);
+    assert_eq!(events.delete_before(before, 0).await.unwrap(), 0);
+}
+
 fn usage(at: Timestamp, persona: PersonaId, domain: &str, up: u64, down: u64) -> BandwidthUsage {
     BandwidthUsage {
         hour: at,

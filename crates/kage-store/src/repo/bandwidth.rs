@@ -75,6 +75,33 @@ impl BandwidthRepo<'_> {
         Ok(())
     }
 
+    /// Deletes the counts of the hours before `before` (F595), in batches of
+    /// at most `batch` rows, each a statement of its own. Returns how many
+    /// rows went.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a query fails; what earlier batches deleted stays deleted.
+    pub async fn delete_before(&self, before: Timestamp, batch: u32) -> Result<u64, StoreError> {
+        let batch = i64::from(batch.max(1));
+        let mut deleted = 0;
+        loop {
+            let done = sqlx::query!(
+                "DELETE FROM bandwidth_usage WHERE ctid = ANY (ARRAY(
+                     SELECT ctid FROM bandwidth_usage WHERE hour < $1 LIMIT $2
+                 ))",
+                before.to_sqlx(),
+                batch,
+            )
+            .execute(self.pool)
+            .await?;
+            deleted += done.rows_affected();
+            if done.rows_affected() < batch.unsigned_abs() {
+                return Ok(deleted);
+            }
+        }
+    }
+
     /// Everything counted from `since` on that left through `egress`:
     /// the pool's is what the proxy plan's budget is judged on.
     ///

@@ -5744,7 +5744,8 @@ which would be compared as it is written and match nothing; F136; written as a
 browser writes it, the scheme and host in lower case and the scheme's own port
 left out, or refused at load with the form to write, QA round four api-07),
 `docs` (true) and `audit_retention_days` (400, 1 to 3650: how long an event of
-the audit trail is kept, §19, F227). `security` holds `allow_ip_targets`,
+the audit trail is kept, §19, F227, and at least how long a bandwidth count and
+a health event, §18, F595). `security` holds `allow_ip_targets`,
 `resolve_on_host` and `expose_set_cookie`, all false. `jobs` holds `max_items`
 (10 000), `max_running` (8), `max_items_in_flight` (24), `max_open_per_key`
 (20, at least 1), `max_open_carried_per_key` (20, at least 1; §16.2),
@@ -5928,6 +5929,13 @@ has something to say: `pacing`, `behavior`, `console`, `side_effects`,
 `capture_notes`, `retry_at` (F536) (§16.5; null for a result that keeps none of it), and, for a page of a
 crawl until the crawl has recorded it, what the crawl took from the page
 in `results.reading` (§13).
+The retention job also deletes the rows of `bandwidth_usage` and
+`health_events` that are older than `server.audit_retention_days` (F595), but
+none that something still asks for: none of the budget's term that runs (§7.5;
+until the provider's account was read, which says when it began, none at all),
+and none younger than `personas.upgrade_backup_days`, since the event of a
+browser upgrade is the way back from it (§6.2). The rows of `selftest_runs`
+stay: their number decides the time of a persona's next run.
 Postgres ends a statement of the store's after 30 s, its wait for a lock
 included (`statement_timeout`, set as the pool connects; F365): a call that
 was given up keeps its connection until its statement ends, and with a

@@ -1339,6 +1339,12 @@ it must be kept elsewhere; the sweep keeps no copy:
 `kage serve` logs `audit events past their retention are deleted` with
 the count when a sweep removed any.
 
+The bandwidth counts (`bandwidth_usage`) and the health events
+(`health_events`) go by the same setting, but stay longer where something
+still asks for them: the counts and events of the budget's term that runs,
+and of the last `personas.upgrade_backup_days` (F595). The log says
+`bandwidth counts and health events past their retention are deleted`.
+
 | Endpoint | What |
 |---|---|
 | `GET /v1/admin/personas[?state=…&all=true]` | The personas; live ones unless asked. |

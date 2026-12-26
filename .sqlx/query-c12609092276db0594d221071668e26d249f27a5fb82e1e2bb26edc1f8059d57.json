@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM bandwidth_usage WHERE ctid = ANY (ARRAY(\n                     SELECT ctid FROM bandwidth_usage WHERE hour < $1 LIMIT $2\n                 ))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c12609092276db0594d221071668e26d249f27a5fb82e1e2bb26edc1f8059d57"
+}

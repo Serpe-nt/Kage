@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM health_events WHERE id IN (\n                     SELECT id FROM health_events WHERE at < $1 LIMIT $2\n                 )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "721f90e6eb36ddf4361b9c5d4393c5c4c805624f132ea262866f380bc8f428b2"
+}
