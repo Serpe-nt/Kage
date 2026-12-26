@@ -5307,7 +5307,9 @@ A job that nobody works when it is cancelled, when its key is disabled (it fails
 with `key_disabled`), or when its deadline comes (F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
 is fetched any more. It may be queued behind that limit, paused, or its worker
 gone. One whose last run failed inside Kage waits for its next try first, half
-a minute, as any job does (F362). An item that ends without its page
+a minute, as any job does (F362); the cancel itself ends that wait, once (F520). A crawl of which the store will not take what
+it found is ended without that once such a try has failed: its pages end as
+they stand in the store (F520). An item that ends without its page
 (cancelled, expired, failed before an attempt) ends its request with it, so
 that `GET /v1/results/{id}` answers `200` with what ended it (F109). When the
 database cannot end that request now, an item that was cancelled or expired,
