@@ -42,7 +42,9 @@ anything of a flow whose answer never came.
    nothing and fails with `flow_not_permitted`; where Kage comes too late it
    takes its mark back, and the flow may be run again. Where it cannot tell,
    the mark stays. So a flow whose end nobody knows has the mark if it can
-   have acted.
+   have acted. A step with `human: false` asks once its element is in the
+   page; the driver then still waits for it to show and to be enabled, so
+   that such a flow can have the mark and have sent nothing.
 3. **A flow with the mark is never run again, whatever ended it.**
 
    | What ended it | With the mark | Without |
@@ -50,7 +52,11 @@ anything of a flow whose answer never came.
    | a wall, a timeout, a failed connection | ends | another attempt, as for a page |
    | the sidecar gone, or its answer broken off | ends | another attempt |
    | a server that stopped or died, a lease that ran out | ends when the job is taken up again | is begun again |
-   | its items or its result could not be written | ends | is begun again |
+   | its result could not be written | ends | is begun again, unless its last attempt had failed for good (point 5) |
+   | its items could not be written, its result was | ends by its result | ends by its result |
+
+   Another attempt is made, and a flow begun again, only while a try is left:
+   a flow in a session, or one with `max_retries: 0`, has one.
 
    The mark only forbids. What is repeated at all stays as it was: a step
    that failed on a page that is no wall is the script's failure and is not
@@ -65,7 +71,8 @@ anything of a flow whose answer never came.
    request taken up again without a result ends by that word when the
    attempt failed for good (F455). A page that was read and whose result was
    lost is asked for again, and so is a flow that only read: nobody has what
-   it read. (Until now such a flow ended `interrupted`, F374.)
+   it read. With no try left it ends `interrupted`. (Until now every such flow
+   did, F374.)
 6. **A restored backup knows nothing of what came after it.** A flow that is
    open in it may have acted since, mark or none. `kage job end-flows`, run
    before the server starts, ends every open flow whose script can act with

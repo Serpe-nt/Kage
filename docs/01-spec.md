@@ -3498,6 +3498,9 @@ run set, under the same lease. After any other answer, `permit_unknown` and
 `context_not_found` among them, or none, the mark stays: a sidecar may have
 forgotten what it let act. An answer that is lost is asked for again, twice at
 most, and the mark is taken back also where its own write may have been lost.
+With `human: false` the driver still waits, after the permit, for the element
+to show and to be enabled: a flow that ends in that wait has acted, though it
+sent nothing.
 A flow in a session asks as any other.
 
 A flow with the mark ends with the attempt that stopped it. Where it would
