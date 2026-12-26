@@ -85,12 +85,13 @@ jobs:
           if-no-files-found: ignore
 
   # The sidecar's suite runs once, instrumented, in parts: `rest` here, and
-  # the engines' parity suites and the print suite in `node-parity`, most of
-  # its time by far. `node-coverage` judges the parts together.
+  # the engines' parity suites, the print suite and the sessions' in
+  # `node-parity`, most of its time by far. `node-coverage` judges the parts
+  # together.
   node:
     name: node
     runs-on: ubuntu-24.04
-    # 13 to 17 minutes by the times of 2026-12-24.
+    # 17 to 18 minutes by the times of 2026-12-26, without the sessions.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,15 +125,16 @@ jobs:
 
   # The engines' parity suites and the print suite, by itself as long as the
   # rest of `rest` (F444): real browsers, one at a time, so they are split
-  # over runners and not over a runner's cores. The parts are the
-  # projects of sidecar/vitest.config.ts; scripts/ci-workflow.test.mjs holds
-  # this list to them.
+  # over runners and not over a runner's cores. The sessions' suite waits as
+  # its persona does, 12 minutes of it. The parts are the projects of
+  # sidecar/vitest.config.ts; scripts/ci-workflow.test.mjs holds this list to
+  # them.
   node-parity:
     name: node ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    # Half as much again as the longest, a part of Firefox's: 23 to 25
-    # minutes by the times of 2026-12-24.
-    timeout-minutes: 35
+    # Half as much again as the longest, a part of Firefox's: 27 to 32
+    # minutes by the times of 2026-12-26.
+    timeout-minutes: 48
     strategy:
       # One engine's failure says nothing about the other's.
       fail-fast: false
@@ -144,6 +146,7 @@ jobs:
           - parity-chromium-1
           - parity-chromium-2
           - parity-chromium-3
+          - session
           - print
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

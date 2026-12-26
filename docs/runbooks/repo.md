@@ -157,9 +157,9 @@ queue. Each job calls the same `just` targets a developer runs locally, and
 | `commits` | `scripts/check-conventional-commits.sh` | PR title and commit subjects |
 | `rust` | `fmt-check-rust`, `lint-rust`, `setup-sqlx`, `sqlx-check`, `test-rust` | rustfmt, clippy `-D warnings`, migrations and committed query data, tests |
 | `rust-coverage` | `cov-rust` | the same tests instrumented, a build of its own: 80 % line coverage on the gated crates |
-| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parity suites and the print suite |
-| `node-parity`, seven legs | `test-node-part parity-<engine>-<n>`, `test-node-part print` | each engine's parity suite, in three parts, and the print suite |
-| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the eight parts above together; fails when a part is missing |
+| `node` | `fmt-check-node`, `lint-node`, `lint-observability`, `lint-docs`, `lint-scripts`, `test-scripts`, `contract-check`, `test-api-client`, `test-node-part rest` | prettier, tsc, eslint, the dashboards and alert rules (promtool), the README's badges and figures, every `*.sh` executable in git, the gate scripts' own tests, the sidecar contract, the API test client, vitest but for the parts below |
+| `node-parity`, eight legs | `test-node-part parity-<engine>-<n>`, `test-node-part print`, `test-node-part session` | each engine's parity suite, in three parts, the print suite and the sessions' |
+| `node-coverage` | `cov-node-merge` | 80 % line coverage on each of the sidecar's five packages, from the nine parts above together; fails when a part is missing |
 | `security` | `deny`, `hardening`, `secrets`, `sbom` | cargo-deny, cargo-audit, pnpm audit, sidecar license policy, `openssl-sys` check, the container checklist on the Dockerfiles and compose files, gitleaks, CycloneDX SBOMs |
 | `images` | `build-images kage browser-chromium`, `save-images` | the builds of the two published images; the jobs below load them from the run's `images` artifact |
 | `image-checks` | `load-images`, `build-images browser-firefox`, `hardening-images`, `scan-images`, `sbom-images` | the container checklist on the images, Trivy (fixable HIGH and CRITICAL), SBOM per image |
@@ -181,7 +181,8 @@ in the pull request that split it, [Serpe-nt/Kage#120](https://github.com/Serpe-
   `sidecar/vitest.config.ts`: each parity suite, real browsers one at a time,
   over `PARITY_PARTS` of them, whose tests take turns by their place in the
   file; `print`, the one file that took over half of the `node` job's tests
-  (12 to 14 of 23 to 27 minutes on 2026-12-24, F444); and `rest`, every other
+  (12 to 14 of 23 to 27 minutes on 2026-12-24, F444); `session`, 12 of the 27
+  minutes that `rest` had come to on 2026-12-26; and `rest`, every other
   file. `just test` and `just cov` still run all of it on one machine.
 - **The images a release publishes are built once** and handed to the jobs
   that need them as an artifact. The Firefox image never is: anyone signed in
