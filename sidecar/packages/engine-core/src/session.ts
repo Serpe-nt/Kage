@@ -2651,7 +2651,8 @@ export class PageSession {
    */
   private async closeDialog(tabs: FlowTabs, withinMs: number): Promise<number | null> {
     const { dialog } = this.parts.driver;
-    if (dialog === undefined) {
+    // The clock may tick meanwhile: a step that failed would name a window that never was.
+    if (dialog === undefined || (tabs.closing === null && !dialog.open())) {
       return 0;
     }
     const began = Date.now();
