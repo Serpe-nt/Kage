@@ -40,6 +40,7 @@ import {
   dateTakenExpression,
   keysPlaceExpression,
   NOTE_FOCUS,
+  READ_ALL_SELECTED,
   READ_PICKER,
   type KeysPlace,
 } from './field.js';
@@ -95,6 +96,8 @@ function rig(
     places?: KeysPlace[];
     /** Whether a date's field holds the text afterwards. */
     dateTaken?: boolean;
+    /** Whether the page lets the text in a field be selected; it does unless said. */
+    selects?: boolean;
     /** How many looks find a window of a field's own open. */
     pickers?: number;
     /** That the browser ended meanwhile. */
@@ -187,9 +190,11 @@ function rig(
           takes: true,
           at: 'input',
           dated: options.dateTaken !== undefined,
+          filled: false,
         },
       );
     },
+    allSelected: () => Promise.resolve(options.selects ?? true),
     dateTaken: () => Promise.resolve(options.dateTaken ?? true),
     pickerOpen: () => {
       pickers -= 1;
@@ -244,6 +249,7 @@ describe('what the hand asks a page', () => {
       keysPlaceExpression('#a'),
       dateTakenExpression('0909'),
       NOTE_FOCUS,
+      READ_ALL_SELECTED,
       READ_PICKER,
     ]) {
       expect(() => new Script(script), script.slice(0, 200)).not.toThrow();
@@ -1286,16 +1292,41 @@ describe('a flow that asks before it acts (F388)', () => {
       ['input#a', '#a takes no text: <input#a> has the keys'],
       ['', '#a takes no text'],
     ] as const) {
-      const locked = rig({ places: [{ takes: false, at, dated: false }] });
+      const locked = rig({ places: [{ takes: false, at, dated: false, filled: false }] });
       const { ok, calls, error } = await asked([step], yes, locked);
       expect([ok, error]).toEqual([false, why]);
       expect(calls.filter((call) => call.startsWith('human.type'))).toEqual([]);
     }
     // One the page opens for writing a moment after the click.
-    const places = [false, false, true].map((takes) => ({ takes, at: 'input#a', dated: false }));
+    const places = [false, false, true].map((takes) => ({
+      takes,
+      at: 'input#a',
+      dated: false,
+      filled: false,
+    }));
     const { ok, calls } = await asked([step], yes, rig({ places }));
     expect(ok).toBe(true);
     expect(calls).toContain('human.type x');
+  });
+
+  it('types over what a field holds, and beside nothing (F529)', async () => {
+    const keysOf = async (text: string, filled: boolean, selects = true) => {
+      const places = [{ takes: true, at: 'input#a', dated: false, filled }];
+      const step = { action: 'type', selector: '#a', text } as const;
+      const { calls, error } = await asked([step], yes, rig({ places, selects }));
+      return [error, ...calls.filter((call) => /^human\.(chord|press|type)/.test(call))];
+    };
+    expect(await keysOf('x', true)).toEqual([null, 'human.chord Control a', 'human.type x']);
+    expect(await keysOf('', true)).toEqual([
+      null,
+      'human.chord Control a',
+      'human.press Backspace',
+    ]);
+    expect(await keysOf('x', false)).toEqual([null, 'human.type x']);
+    expect(await keysOf('x', true, false)).toEqual([
+      'the page does not let the text that is in #a already be selected',
+      'human.chord Control a',
+    ]);
   });
 
   it('fails a date the field did not take (F544)', async () => {

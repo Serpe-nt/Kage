@@ -1767,7 +1767,10 @@ export class Human {
       down.push(key);
       const downAt = this.clock.now();
       // What a letter gives with a modifier is the layout's: any one is taken for it.
-      const heard = key.length === 1 && modifiers.length > 0 ? null : key;
+      // As a command it gives none.
+      const command = modifiers.some((modifier) => modifier !== 'Shift' && modifier !== 'AltGraph');
+      const letter = command ? `${modifiers.join('+')}+${key}` : null;
+      const heard = key.length === 1 && modifiers.length > 0 ? letter : key;
       sent.push({ place: 0, key: heard, waits: false, at: downAt });
       await this.clock.sleep(hold);
       await device.keyUp(key);

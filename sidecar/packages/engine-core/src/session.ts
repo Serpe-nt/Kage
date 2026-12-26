@@ -136,6 +136,7 @@ import {
 } from './flow/input-reached.js';
 import {
   NOTE_FOCUS,
+  READ_ALL_SELECTED,
   READ_PICKER,
   dateTakenExpression,
   keysPlaceExpression,
@@ -7712,6 +7713,7 @@ export class PageSession {
       otherChoice: (selector, value) => this.otherChoice(selector, value),
       noteKeys: () => this.handRead<void>(NOTE_FOCUS),
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
+      allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
       dateTaken: async (text) => {
         if (this.sending !== null) {
           return true;

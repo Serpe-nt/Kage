@@ -637,6 +637,14 @@ const FIELD_PAGES = {
   returns: '<div style="position:relative;width:246px"><input id="own" autofocus style="width:240px;height:40px"><div id="f" style="position:absolute;inset:0" onclick="own.focus()">Your name</div></div>',
   // A button that leaves the keys where they are, as one over a text does.
   keeps: '<input id="own" autofocus><button id="f" type="button" style="display:block;margin-top:40px" onmousedown="event.preventDefault()">Bold</button>',
+  // What holds a text already.
+  filled: '<input id="f" value="old text">',
+  mail: '<input id="f" type="email" value="old@example.org">',
+  lines: '<textarea id="f" rows="3">old text\nin two lines</textarea>',
+  editor: '<div id="f" contenteditable="true" style="width:300px;min-height:40px">old text</div>',
+  emptyarea: '<textarea id="f" rows="3"></textarea>',
+  // One whose page keeps Ctrl+A for itself.
+  keepsall: '<input id="f" value="old text" onkeydown="if (event.ctrlKey) event.preventDefault()">',
   hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
   date: '<input id="f" type="date">',
   time: '<input id="f" type="time">',
@@ -1512,10 +1520,11 @@ addEventListener('mousedown', (event) => {
       res,
       page(
         'Fields',
-        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre>
+        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre><pre id="downs"></pre>
 <script>
-const tell = () => { has.textContent = Array.from(document.querySelectorAll('input'), (one) => one.value).join('|'); };
+const tell = () => { has.textContent = Array.from(document.querySelectorAll('input,textarea,[contenteditable]'), (one) => one.value ?? one.textContent).join('|'); };
 addEventListener('input', tell);
+addEventListener('keydown', ({ key }) => { downs.textContent += key + ' '; }, true);
 tell();
 </script>`,
       ),

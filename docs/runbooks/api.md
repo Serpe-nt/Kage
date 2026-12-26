@@ -898,7 +898,11 @@ A flow is a script of steps in one browser, by one persona:
   that is not filled in (F545); `the page showed nothing within … ms` is of
   a `press` on a page that is still blank, as one whose stylesheet has not
   come: give the step a longer `timeout_ms` (F555); `#go takes no text` is of a `type` into
-  something that is no field, or one that is only to be read (F529). A date or
+  something that is no field, or one that is only to be read (F529). A `type`
+  replaces what the field holds: the hand clicks it, presses Ctrl+A and types;
+  an empty `text` empties the field. A page that keeps Ctrl+A for itself fails
+  the step, which has typed nothing then. To add to a text, send the whole of
+  it. A date or
   a time is typed in the order of the persona's country, without the signs
   between (`24122026` in Germany, `12242026` in the United States; `0915`, or
   `0915a` where the clock has twelve hours; F544). A `select` takes one option by its value,
