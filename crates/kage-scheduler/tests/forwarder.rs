@@ -850,6 +850,56 @@ async fn a_site_that_hangs_up_in_the_middle_of_its_answer_ends_the_clients_conne
     rig.stop().await;
 }
 
+/// F641: an answer over plain `http://` that names no length is whole when
+/// its connection ends in order. One whose proxy broke off in the middle of
+/// it is not, and the client must be able to tell.
+#[tokio::test]
+async fn an_answer_the_proxy_broke_off_does_not_end_in_order() {
+    for reset in [true, false] {
+        let mut rig = Rig::start(settings()).await;
+        let proxy = HeldProxy::start().await;
+        rig.table.set(id(0), Ok(proxy.endpoint.clone()));
+        let (go_on, seen) = oneshot::channel::<()>();
+        let provider = tokio::spawn(async move {
+            let (mut stream, _) = proxy.listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nhalf")
+                .await
+                .unwrap();
+            seen.await.unwrap();
+            if reset {
+                stream.set_zero_linger().unwrap();
+            }
+        });
+        let mut client = rig.client().await;
+        client
+            .send(&format!(
+                "GET http://shop.kage.test/ HTTP/1.1\r\nHost: shop.kage.test\r\nProxy-Authorization: {}\r\n\r\n",
+                rig.credential(id(0))
+            ))
+            .await;
+        // What came before the end is the client's all the same.
+        client.until("\r\n\r\nhalf").await;
+        go_on.send(()).unwrap();
+        provider.await.unwrap();
+
+        let mut more = [0_u8; 16];
+        let end = tokio::time::timeout(Duration::from_secs(10), client.stream.read(&mut more))
+            .await
+            .expect("the connection stays open");
+        if reset {
+            assert_eq!(end.unwrap_err().kind(), std::io::ErrorKind::ConnectionReset);
+        } else {
+            assert_eq!(end.unwrap(), 0);
+        }
+        rig.stop().await;
+    }
+}
+
 /// Every request a [`KeepAlive`] proxy saw: its head and its body.
 type Requests = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
