@@ -122,8 +122,8 @@ use crate::archive::{Archive, Archived, Keep};
 use crate::backend::Backend;
 use crate::executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
-    CONTEXT_CONFLICT, CONTEXT_LIMIT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE,
-    SiteExits, default_capture, default_wait, found_no_answer, same_page,
+    CONTEXT_CONFLICT, CONTEXT_LIMIT, FLOW_NOT_PERMITTED, FlowPlan, PlainJob, REDIRECT_SCOUT,
+    STORE_UNAVAILABLE, SiteExits, default_capture, default_wait, found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -695,6 +695,13 @@ fn unmade_by(reason: Option<&str>) -> Option<Unmade> {
         Some(REDIRECT_SCOUT) => Some(Unmade::Scout),
         _ => None,
     }
+}
+
+/// Whether Kage itself ended the attempt that ended with `reason`: a stop cut
+/// it, or its flow was not let act in time. It spends a retry, and its persona
+/// may make the next: neither the persona nor the site had a part in it (F631).
+fn ended_by_kage(reason: Option<&str>) -> bool {
+    matches!(reason, Some(INTERRUPTED | FLOW_NOT_PERMITTED))
 }
 
 /// Whether an attempt that ended with `reason` met a browser that a server
@@ -1494,9 +1501,7 @@ impl Pipeline {
         let progress = RequestProgress::new(order.level, retries).resumed_marked(
             earlier.iter().map(|attempt| {
                 let reason = attempt.reason.as_deref();
-                // One that a stop cut spends a retry, and its persona may make
-                // the next: neither it nor the site ended it (F631).
-                let tried = attempt.persona_id.filter(|_| reason != Some(INTERRUPTED));
+                let tried = attempt.persona_id.filter(|_| !ended_by_kage(reason));
                 (tried, attempt.outcome, unmade_before(reason))
             }),
         );
@@ -2655,7 +2660,9 @@ impl Pipeline {
             course.progress.record_unmade(Some(persona.id), why)
         } else {
             let verdict = AttemptVerdict::of(&output.classification);
-            course.progress.record(Some(persona.id), verdict)
+            let ended_by_kage = ended_by_kage(output.reason.as_deref());
+            let tried = (!ended_by_kage).then_some(persona.id);
+            course.progress.record(tried, verdict)
         };
         if output.acted {
             course.acted = Some(started_at);

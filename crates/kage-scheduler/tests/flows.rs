@@ -1137,6 +1137,34 @@ async fn a_flow_that_was_not_let_act_in_time_has_not_acted() {
     lab.shut_down().await;
 }
 
+/// F631: a flow that was not let act in time is run again by the same persona
+/// where no other can serve it.
+#[tokio::test]
+async fn the_only_persona_runs_a_flow_again_that_was_not_let_act() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| {
+        // It lets every flow act that asks it to, so this one does not ask:
+        // one that is let has acted, and is not run again.
+        sidecar.next_flows.push_back(json!({
+            "fail": {
+                "index": 1, "asked": false,
+                "error": "flow_not_permitted: Kage did not let the flow act in time",
+            },
+        }));
+    });
+
+    let report = lab.pipeline.fetch(flow(&search())).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let [first, second] = report.attempts.as_slice() else {
+        panic!("two attempts, not {:?}", report.attempts);
+    };
+    assert_eq!(first.reason.as_deref(), Some("flow_not_permitted"));
+    assert!(first.persona_id.is_some());
+    assert_eq!(second.persona_id, first.persona_id);
+    lab.shut_down().await;
+}
+
 /// F388: the database went away under the write of a flow's mark, which may
 /// have arrived all the same, or under the one that takes it back. The flow was
 /// not let act, and the mark is taken back once the database answers.

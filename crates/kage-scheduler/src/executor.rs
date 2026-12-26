@@ -346,7 +346,7 @@ pub const FLOW_STEP_FAILED: &str = "flow_step_failed";
 /// Why an attempt ended whose flow was about to act for the first time and
 /// was not let: Kage could not write down in time that it does, or no longer
 /// holds its job. Nothing was sent, and it is tried again (F388).
-const FLOW_NOT_PERMITTED: &str = "flow_not_permitted";
+pub(crate) const FLOW_NOT_PERMITTED: &str = "flow_not_permitted";
 
 /// The pauses between the tries to take back the mark of a flow that did not
 /// act, where the database cannot be reached.
