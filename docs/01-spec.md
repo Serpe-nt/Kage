@@ -3888,6 +3888,10 @@ host: the SSRF guard refuses it on every road (§19).
 **Duplicates.** A crawl holds one entry per normalized URL and never asks
 for one twice; the end of a redirect counts, so a page that another
 address redirected to is not asked for again under its own (`already_read`).
+An address of any length a request may have (8 KiB) has its entry: the
+store tells two apart by the SHA-256 of the normalized URL, since an index
+of Postgres holds no text that long (F520: one link of some 3000
+characters stopped the crawl).
 What a page says is its text without what the site repeats on every page
 (`nav`, `header`, `footer`, `aside` and their ARIA roles), white space
 collapsed: its SHA-256 is the content hash, and a 64-bit SimHash over
