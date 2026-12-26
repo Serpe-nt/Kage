@@ -8761,6 +8761,91 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(timed.final.ok).toBe(false);
     });
 
+    it('waits for the requests that run now, whatever was quiet before them (F542)', async () => {
+      await withContext('network-late', async (context) => {
+        for (const how of ['late=2500', 'slow=6500']) {
+          const run = await flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named(`/network?${how}`) },
+              { action: 'wait_for', selector: 'body[data-asked]' },
+              { action: 'wait_for', network_idle: true },
+              { action: 'assert', selector: 'body[data-answered]' },
+            ],
+          });
+          expect(
+            run.steps.map((step) => [step.action, step.ok]),
+            how,
+          ).toEqual([
+            ['goto', true],
+            ['wait_for', true],
+            ['wait_for', true],
+            ['assert', true],
+          ]);
+        }
+      });
+    });
+
+    it('counts no request whose end nobody tells, and fails a wait for one that is not answered (F543)', async () => {
+      await withContext('network-idle', async (context) => {
+        const idle = (timeout_ms: number) =>
+          ({ action: 'wait_for', network_idle: true, timeout_ms }) as const;
+        for (const how of ['unread', 'events']) {
+          const visit = await go(context, named(`/network?${how}`), {
+            wait: { until: 'network_idle' },
+            timeout_ms: 15_000,
+          });
+          expect(visit.error, how).toBeNull();
+          const run = await flow(context, {
+            actions: [{ action: 'goto', url: named(`/network?${how}`) }, idle(12_000)],
+          });
+          expect(run.steps[1], how).toMatchObject({ ok: true });
+        }
+        // What a frame that is gone had asked for, and a page the tab left.
+        const gone = await flow(context, {
+          actions: [
+            {
+              action: 'goto',
+              url: named(`/network?frame=${encodeURIComponent(secure('/network?hang'))}`),
+            },
+            { action: 'wait_for', selector: 'body[data-alone]' },
+            idle(8000),
+            { action: 'goto', url: named('/network?hang') },
+            { action: 'back' },
+            idle(8000),
+            { action: 'goto', url: named('/network?hang') },
+            { action: 'goto', url: named('/landing') },
+            idle(8000),
+          ],
+        });
+        expect(gone.steps.map((step) => [step.action, step.ok])).toEqual([
+          ['goto', true],
+          ['wait_for', true],
+          ['wait_for', true],
+          ['goto', true],
+          ['back', true],
+          ['wait_for', true],
+          ['goto', true],
+          ['goto', true],
+          ['wait_for', true],
+        ]);
+        for (const how of ['hang', 'stream']) {
+          const hangs = await flow(context, {
+            actions: [{ action: 'goto', url: named(`/network?${how}`) }, idle(3000)],
+          });
+          expect(hangs.steps[1], how).toMatchObject({
+            ok: false,
+            error: 'the network was not idle within 3000 ms',
+          });
+        }
+        const late = await go(context, named('/network?hang'), {
+          wait: { until: 'network_idle' },
+          timeout_ms: 5000,
+        });
+        expect(late).toMatchObject({ status: 200, title: 'Network', error: { code: 'timeout' } });
+      });
+    });
+
     it('paces a flow when asked: stays on a page before it acts, and never as long between two clicks', async () => {
       const floor = 2200;
       const run = await withContext('flow-paced', (context) =>
