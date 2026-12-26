@@ -12,6 +12,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2420,6 +2421,75 @@ async fn a_disabled_key_stops_its_running_job_as_a_cancel_does() {
     assert_eq!(done["error"], "key_disabled");
     assert_eq!(done["cancel_requested"], false);
     assert_eq!(done["items"]["succeeded"], 1);
+    assert_eq!(asked(&api, "/held").await, ["/held/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Disables every key, and waits until the server that works the job has read
+/// it: it looks at the key after each renewal of the lease, so that it has
+/// looked twice when the third one is written.
+async fn key_is_seen_disabled(api: &Api, job: &str) {
+    let pool = api.lab.store().pool();
+    sqlx::query("UPDATE api_keys SET disabled_at = now()")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut leases = BTreeSet::new();
+    for _ in 0..600 {
+        let until: Option<String> =
+            sqlx::query_scalar("SELECT lease_until::text FROM jobs WHERE id = $1::uuid")
+                .bind(job)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        leases.extend(until);
+        // The one that was held, and three that were written since.
+        if leases.len() >= 4 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the lease of {job} is not renewed");
+}
+
+/// F608: nothing of the job was left to be stopped: it ends as its page did,
+/// and names no error.
+#[tokio::test]
+async fn a_job_whose_last_page_ends_after_its_key_was_disabled_has_succeeded() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let work = api.work();
+    let order = batch_of(&[Api::url("/held/1")]);
+    let (id, _, answer) = under_way(&api, &order).await;
+    key_is_seen_disabled(&api, &id).await;
+    answer.go();
+
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    let done = api.job_until(&auditor, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["error"], Value::Null, "{done}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F608: a crawl that its key stops ends as a cancelled one, and says that it
+/// could not go on, as one does that nobody worked (F502).
+#[tokio::test]
+async fn a_running_crawl_whose_key_is_disabled_says_that_it_failed() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let work = api.work();
+    let seeds = [1, 2, 3].map(|number| Api::url(&format!("/held/{number}")));
+    let order = json!({ "type": "crawl", "seeds": seeds, "max_depth": 0,
+                        "defaults": { "level": 1 } });
+    let (id, _, answer) = under_way(&api, &order).await;
+    key_is_seen_disabled(&api, &id).await;
+    answer.go();
+
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    let done = api.job_until(&auditor, &id, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(done["error"], "key_disabled", "{done}");
+    assert_eq!(done["crawl"]["ended"], "failed", "{done}");
     assert_eq!(asked(&api, "/held").await, ["/held/1"]);
     work.stop().await;
     api.shut_down().await;
@@ -7511,7 +7581,7 @@ async fn under_way(api: &Api, order: &Value) -> (String, String, Held) {
         })
         .mount(&api.lab.site)
         .await;
-    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch, Scope::Crawl]).await;
     let reply = api.post(&token, "/v1/jobs", order).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
     let id = reply.json()["id"].as_str().unwrap().to_owned();

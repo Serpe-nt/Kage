@@ -5045,8 +5045,9 @@ ended it before every item ran. A crawl has no item for a page it never
 took up; one it had taken up and not asked for yet when it was cancelled has
 one, `cancelled` (F549). When its deadline came with pages left to read, it ends `failed`
 when no page succeeded, else `partial`, with the `error`
-`expired: waiting`; when it ends for another reason of its own
-(`key_disabled`, `worker_lost`), the same with that reason (F360).
+`expired: waiting`; when it is taken up only to be ended for another reason
+(`key_disabled`, `worker_lost`), the same with that reason (F360). A job that
+`succeeded` has no `error`.
 
 **Acceptance.** `POST /v1/jobs` takes `{ "type": "batch", ... }`,
 `{ "type": "flow", ... }` or `{ "type": "crawl", ... }` (§13; every seed
@@ -5432,7 +5433,8 @@ persona is taken out of the scheduler's queue, and an attempt that is under way
 is finished, never cut, but a flow's, which stops at the step under way (F175).
 A key that is disabled stops its running jobs the same way at the next renewal
 (a third of `jobs.lease` at most): they end as cancelled ones do, with the
-`error` `key_disabled` (F519).
+`error` `key_disabled` (F519), and a crawl with `crawl.ended` `failed`. One of
+which nothing was left to stop ends as its items did, without that error (F608).
 A job that nobody works when it is cancelled, when its key is disabled (it fails
 with `key_disabled`), or when its deadline comes (F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
 is fetched any more. It may be queued behind that limit, paused, or its worker

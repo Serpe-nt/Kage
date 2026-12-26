@@ -1951,9 +1951,15 @@ impl Runner {
             }
             (None, state) => state,
         };
-        // Stopped as by a cancel, it says what stopped it (F519).
+        // Stopped as by a cancel, it says what stopped it (F519). A flow that
+        // is stopped at a step failed there; of any other job something was
+        // cancelled, or nothing was left to stop. What succeeded was ended by
+        // nothing (F608).
         let key_off = self.work.key_off.load(Ordering::SeqCst);
-        let error = error.or(key_off.then_some(KEY_DISABLED));
+        let stopped = state == JobState::Cancelled || job.kind == JobKind::Flow;
+        let error = error
+            .or((key_off && stopped).then_some(KEY_DISABLED))
+            .filter(|_| state != JobState::Succeeded);
         let now = self.now();
         let crawl = webhook::crawl_of(self.store(), &job).await?;
         let ended = self

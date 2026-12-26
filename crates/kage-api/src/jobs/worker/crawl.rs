@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -2210,6 +2211,8 @@ impl Crawl {
                 let cancelled = ending == Ending::Cancelled;
                 self.kept.progress.ended = Some(
                     match (unread, cancelled) {
+                        // It could not go on: the job's error says why (F608).
+                        (true, true) if runner.work.key_off.load(Ordering::SeqCst) => "failed",
                         (true, true) => "cancelled",
                         (true, false) => "expired",
                         (false, _) if self.frontier.may_begin() => "completed",
@@ -2350,8 +2353,9 @@ impl Runner {
         self.end_sitemaps(&kept.asking, reason).await?;
         leave_unread(&mut kept.progress.sitemaps);
         kept.progress.ended.get_or_insert_with(|| {
+            let key_off = self.work.key_off.load(Ordering::SeqCst);
             match reason {
-                CANCELLED => "cancelled",
+                CANCELLED if !key_off => "cancelled",
                 _ if reason.starts_with("expired: ") => "expired",
                 _ => "failed",
             }
