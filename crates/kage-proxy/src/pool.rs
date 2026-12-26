@@ -2321,10 +2321,16 @@ impl Pool {
     fn check_capacity(&self, live: &[Proxy]) {
         publish_states(live);
         // A proxy that was never checked is not counted as lost: at first
-        // start every proxy is new for a moment.
+        // start every proxy is new for a moment. One whose backoff ran out is
+        // lost until a probe passes: the shortage is the same one (F653).
         let out = live
             .iter()
-            .filter(|proxy| matches!(proxy.state, ProxyState::Backoff | ProxyState::Replacing))
+            .filter(|proxy| {
+                matches!(
+                    machine::reported_state(proxy),
+                    ProxyState::Backoff | ProxyState::Replacing
+                )
+            })
             .count();
         if live.len() >= MIN_POOL_FOR_SHARES && out * 4 >= live.len() {
             self.raise_once(self.alert(

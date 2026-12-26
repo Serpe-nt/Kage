@@ -1711,6 +1711,34 @@ async fn a_quarter_of_the_pool_unusable_raises_one_alert_until_it_recovers() {
     assert_eq!(harness.alerts_of(AlertKind::PoolCapacityLow), 2);
 }
 
+/// F653: proxies that stay dead are one shortage, however often their
+/// backoffs end.
+#[tokio::test]
+async fn a_shortage_is_said_once_while_its_proxies_stay_dead() {
+    let harness = harness(8).await;
+    let proxies = harness.healthy_pool().await;
+    for proxy in &proxies[..2] {
+        for _ in 0..3 {
+            harness.fail(proxy).await;
+        }
+    }
+    harness.pool.tick().await.unwrap();
+    assert_eq!(harness.alerts_of(AlertKind::PoolCapacityLow), 1);
+
+    for _ in 0..2 {
+        harness.advance(jiff::SignedDuration::from_hours(1));
+        let report = harness.pool.tick().await.unwrap();
+        assert_eq!(report.expired.len(), 2);
+        harness.pool.tick().await.unwrap();
+        for proxy in &proxies[..2] {
+            let failed = harness.fail(&harness.proxy(proxy.id).await).await;
+            assert_eq!(failed.state, ProxyState::Backoff);
+        }
+        harness.pool.tick().await.unwrap();
+        assert_eq!(harness.alerts_of(AlertKind::PoolCapacityLow), 1);
+    }
+}
+
 // One proxy through every finding, each step building on the one before.
 #[allow(clippy::too_many_lines)]
 #[tokio::test]

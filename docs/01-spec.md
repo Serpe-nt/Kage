@@ -918,7 +918,9 @@ the same way (F193): a plain client's request waits as the plain route's
 own wait has it (`plain_exit_unavailable` with `retry_at`, a job
 `paused`), never sent from another address, and the forwarder relays
 nothing through a held exit. `pool_capacity_low` fires
-when a quarter or more of such a pool is in `backoff` or `replacing`.
+when a quarter or more of such a pool is in `backoff` or `replacing`, as
+`kage_proxy_state` counts them: a proxy whose backoff ran out is lost until a
+probe passes, so one shortage is said once (F653).
 
 Replacement: budget `proxies.replacements_per_month` (default 5) counts
 requests in the current budget window (the provider's subscription term
