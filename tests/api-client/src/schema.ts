@@ -587,7 +587,8 @@ export interface paths {
          * The result of a fetch, by the request's id.
          * @description `200` with the result once the fetch has ended; `202` while it runs.
          *     A request whose job ended without it (cancelled, expired, interrupted, its
-         *     worker lost) has ended too: `200` with what ended it.
+         *     worker lost) has ended too: `200` with what ended it. So has a fetch that
+         *     was answered `500`: `provider_error` with the reason `internal`.
          *     What the visit did (`pacing`, `behavior`, `console`, `side_effects`) is
          *     kept with the result and said here as the synchronous answer said it
          *     (F36); `console` when the request asked for it.
@@ -5331,7 +5332,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason. */
+            /** @description The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason; for a fetch that was answered `500`, `provider_error` with `internal`. */
             200: {
                 headers: {
                     [name: string]: unknown;

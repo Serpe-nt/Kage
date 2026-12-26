@@ -2550,7 +2550,7 @@
           "fetch"
         ],
         "summary": "The result of a fetch, by the request's id.",
-        "description": "`200` with the result once the fetch has ended; `202` while it runs.\nA request whose job ended without it (cancelled, expired, interrupted, its\nworker lost) has ended too: `200` with what ended it.\nWhat the visit did (`pacing`, `behavior`, `console`, `side_effects`) is\nkept with the result and said here as the synchronous answer said it\n(F36); `console` when the request asked for it.",
+        "description": "`200` with the result once the fetch has ended; `202` while it runs.\nA request whose job ended without it (cancelled, expired, interrupted, its\nworker lost) has ended too: `200` with what ended it. So has a fetch that\nwas answered `500`: `provider_error` with the reason `internal`.\nWhat the visit did (`pacing`, `behavior`, `console`, `side_effects`) is\nkept with the result and said here as the synchronous answer said it\n(F36); `console` when the request asked for it.",
         "operationId": "get_result",
         "parameters": [
           {
@@ -2566,7 +2566,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason.",
+            "description": "The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason; for a fetch that was answered `500`, `provider_error` with `internal`.",
             "content": {
               "application/json": {
                 "schema": {

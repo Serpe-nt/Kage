@@ -469,8 +469,15 @@ pub(crate) async fn fetch(
         .pipeline
         .fetch_sync_as(caller.request, order)
         .await
-        .map_err(|error| failed(&error))?
-    {
+        .map_err(|error| {
+            let answer = failed(&error);
+            // Its task is over: nobody else ends the request it was accepted
+            // as (F606).
+            if answer.code() == ErrorCode::Internal {
+                tokio::spawn(crate::results::end_failed(state.clone(), caller.request));
+            }
+            answer
+        })? {
         Synchronous::Finished(report) => {
             // The session's persona became the site's scout while the
             // fetch waited for its turn (F264): refused as it is when it

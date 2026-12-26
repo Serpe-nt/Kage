@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 use std::io;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Body as HttpBody;
@@ -23,7 +24,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use kage_core::domain::{
     Artifact, ArtifactEncoding, ArtifactKind, FetchRecord, JobItem, JobItemState, RequestRecord,
     Scope, SessionId, Visit,
@@ -32,6 +33,7 @@ use kage_core::ids::{ArtifactId, RequestId, ResultId};
 use kage_core::outcome::Outcome;
 use kage_store::{ArtifactError, StoreError};
 use tokio::io::AsyncReadExt;
+use tokio::time::Instant;
 
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
@@ -46,6 +48,10 @@ use crate::state::ApiState;
 /// server stopped while it ran. Longer than any fetch can take (three
 /// attempts at the hard cap of five minutes each, and their pauses).
 const LOST_AFTER_MINUTES: i64 = 60;
+
+/// How long the end of a failed fetch's request waits before it is written
+/// again.
+const END_AGAIN: Duration = Duration::from_secs(2);
 
 /// How many bytes of an artifact are read from disk at a time.
 const CHUNK_BYTES: usize = 64 * 1024;
@@ -151,10 +157,24 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
     if !item.state.is_terminal() || item.state == JobItemState::Succeeded {
         return None;
     }
+    let ended_at = item
+        .finished_at
+        .or(item.started_at)
+        .unwrap_or(item.created_at);
     Some(FetchRecord {
         id: ResultId::from_uuid(item.id.as_uuid()),
-        request_id: request,
         outcome: item.outcome.unwrap_or(Outcome::ProviderError),
+        reason: item.error.clone(),
+        ..without_page(request, ended_at)
+    })
+}
+
+/// The result of a request that ended at `at` without a page of its own.
+fn without_page(request: RequestId, at: Timestamp) -> FetchRecord {
+    FetchRecord {
+        id: ResultId::new(),
+        request_id: request,
+        outcome: Outcome::ProviderError,
         status: None,
         headers: Vec::new(),
         final_url: None,
@@ -168,20 +188,43 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
         block: None,
         cached: false,
         cached_at: None,
-        reason: item.error.clone(),
+        reason: None,
         visit: Visit::default(),
-        created_at: item
-            .finished_at
-            .or(item.started_at)
-            .unwrap_or(item.created_at),
-    })
+        created_at: at,
+    }
+}
+
+/// Ends the request of a fetch that failed inside Kage and was answered `500`
+/// (F606): nobody works it any more, so it is not running. What failed may
+/// have been the database itself, so it is written once that is back, for as
+/// long as the request would be shown as running.
+pub(crate) async fn end_failed(state: ApiState, request: RequestId) {
+    let record = FetchRecord {
+        reason: Some(ErrorCode::Internal.as_str().to_owned()),
+        ..without_page(request, state.clock().now())
+    };
+    let until = Instant::now() + Duration::from_mins(LOST_AFTER_MINUTES.unsigned_abs());
+    loop {
+        match state.store().results().insert(&record).await {
+            Err(error) if error.is_connection() && !error.is_closed() && Instant::now() < until => {
+                tokio::time::sleep(END_AGAIN).await;
+            }
+            // A result that was stored after all says more than this one.
+            Err(error) if !error.is_record_conflict() => {
+                tracing::warn!(%request, %error, "the request of a fetch that failed could not be ended");
+                return;
+            }
+            _ => return,
+        }
+    }
 }
 
 /// The result of a fetch, by the request's id.
 ///
 /// `200` with the result once the fetch has ended; `202` while it runs.
 /// A request whose job ended without it (cancelled, expired, interrupted, its
-/// worker lost) has ended too: `200` with what ended it.
+/// worker lost) has ended too: `200` with what ended it. So has a fetch that
+/// was answered `500`: `provider_error` with the reason `internal`.
 /// What the visit did (`pacing`, `behavior`, `console`, `side_effects`) is
 /// kept with the result and said here as the synchronous answer said it
 /// (F36); `console` when the request asked for it.
@@ -192,7 +235,7 @@ pub(crate) fn ended_with(item: &JobItem, request: RequestId) -> Option<FetchReco
     operation_id = "get_result",
     params(("id" = String, Path, format = Uuid, description = "The request's id, as in `X-Request-Id`.")),
     responses(
-        (status = 200, description = "The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason.", body = FetchResult),
+        (status = 200, description = "The result; for a request whose job ended without it (cancelled, expired, interrupted, its worker lost), `provider_error` with the item's reason; for a fetch that was answered `500`, `provider_error` with `internal`.", body = FetchResult),
         (status = 202, description = "The fetch is still under way.", body = FetchAccepted,
             headers(("Retry-After" = u64, description = "Seconds to wait before asking again."))),
         (status = 404, description = "`result_not_found`: no such request of this key, or it expired.", body = Problem, content_type = "application/problem+json"),
