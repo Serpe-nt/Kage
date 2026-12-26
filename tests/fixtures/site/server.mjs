@@ -44,6 +44,8 @@ const requests = [];
 const reports = [];
 /** How often /twice was served since the last reset. */
 let twice = 0;
+/** How often /amount was served since the last reset. */
+let amounts = 0;
 /** How many of `/download?endless` a browser gave up. */
 let givenUp = 0;
 /** The `flip` names /spa has answered with its page once: every later answer is a `204`. */
@@ -1386,6 +1388,30 @@ ${
       { 'x-fixture': `twice-${twice}` },
     );
   },
+  // One address, several documents (F666): the page's forms post to its own
+  // address, one answered with a `422`. Each answer says which one it is,
+  // and its page asks for data that says so too.
+  '/amount': (req, res) => {
+    amounts += 1;
+    const nth = amounts;
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      const how = body === '' ? 'asked' : body.slice('how='.length);
+      html(
+        res,
+        page(
+          'Amount',
+          `<h1 id="answer">answer ${nth}</h1><p id="how">${how}</p>
+<form method="post"><button id="much" name="how" value="refused">too much</button>
+<button id="enough" name="how" value="taken">enough</button></form>
+<script>fetch('/api/time?amount=${nth}');</script>`,
+        ),
+        { 'x-fixture': `amount-${nth}` },
+        how === 'refused' ? 422 : 200,
+      );
+    });
+  },
   '/storage.html': (_req, res) => html(res, STORAGE_PAGE),
   '/console.html': (_req, res) => html(res, CONSOLE_PAGE),
   '/webrtc.html': (_req, res) => html(res, WEBRTC_PAGE),
@@ -2053,6 +2079,7 @@ addEventListener('load', () => {
     requests.length = 0;
     reports.length = 0;
     twice = 0;
+    amounts = 0;
     flipped.clear();
     hungUp.clear();
     json(res, { ok: true });

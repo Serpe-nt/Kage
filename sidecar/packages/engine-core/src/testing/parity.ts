@@ -10598,6 +10598,72 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    // Whether Chrome brings the page out of its cache here or asks for it
+    // again is not asserted: the notes say how often the site was asked. A
+    // page out of the cache comes with no answer of its own, and is the case
+    // F666 is about.
+    it('goes back from the answer to a form at the page’s own address, to that page’s own answer (F666)', async () => {
+      await site.reset();
+      const url = named('/amount');
+      const wanted = {
+        ...DOM,
+        raw: true,
+        xhr: { content_types: ['application/json'], max_bytes: 10_000 },
+      };
+      const extract = { action: 'extract', capture: wanted } as const;
+      // Its data has come by then.
+      const rest = { action: 'wait_for', ms: 500 } as const;
+      const run = await withContext('back-own-form', (context) =>
+        flow(context, {
+          timeout_ms: 160_000,
+          capture: wanted,
+          actions: [
+            { action: 'goto', url },
+            { action: 'click', selector: '#much' },
+            rest,
+            extract,
+            { action: 'back', timeout_ms: 10_000 },
+            rest,
+            extract,
+            { action: 'click', selector: '#enough' },
+            rest,
+            extract,
+            { action: 'back', human: false, timeout_ms: 10_000 },
+            rest,
+          ],
+        }),
+      );
+      expect(run.steps.filter((step) => !step.ok)).toEqual([]);
+      const captures = run.steps
+        .filter((step) => step.action === 'extract')
+        .map((step) => step.capture);
+      const told = [...captures, run.final.result].map((page) => {
+        // What the page says of itself is what its answer has to say too.
+        const nth = /<h1 id="answer">answer (\d+)<\/h1>/.exec(page?.dom_html ?? '')?.[1] ?? 'none';
+        return {
+          status: page?.status,
+          how: /<p id="how">(\w+)<\/p>/.exec(page?.dom_html ?? '')?.[1],
+          header:
+            page?.headers.find((header) => header.name === 'x-fixture')?.value === `amount-${nth}`,
+          asked: page?.xhr.map((entry) => entry.url.endsWith(`?amount=${nth}`)),
+        };
+      });
+      measured('a step back to a page at the address it leaves', {
+        asked: (await site.requests())
+          .filter((request) => request.path === '/amount')
+          .map((request) => request.method),
+      });
+      const own = { header: true, asked: [true] };
+      expect(told).toEqual([
+        { status: 422, how: 'refused', ...own },
+        { status: 200, how: 'asked', ...own },
+        { status: 200, how: 'taken', ...own },
+        { status: 200, how: 'asked', ...own },
+      ]);
+      expect(captures[0]?.raw_body?.data).toContain('<p id="how">refused</p>');
+      expect(captures[1]?.raw_body?.data).toContain('<p id="how">asked</p>');
+    });
+
     it('keeps the document of a page that only changes its address', async () => {
       const run = await withContext('single-page', (context) =>
         flow(context, {
