@@ -1774,10 +1774,11 @@ impl Pipeline {
             cached_at: None,
             reason: output.reason.clone(),
             // A capture point of a flow is no visit of its own: the flow's
-            // last result says what applied. What its screenshot and PDF
-            // fired in the page (F583), what came of them, and what it
-            // lacks, is its own.
+            // last result says what applied. The page's log where the step
+            // asked for it (F610), what its screenshot and PDF fired in the
+            // page (F583), what came of them, and what it lacks, is its own.
             visit: Visit {
+                console: visit::asked_console(page),
                 side_effects: visit::side_effects(page),
                 missing: visit::missing(page),
                 capture_notes: visit::capture_notes(page),
