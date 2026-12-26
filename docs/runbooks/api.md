@@ -277,6 +277,10 @@ leaves either out.
   rules, without navigation, side bars, footers and bylines. On a page
   that is a list of the same thing (a thread, search results) every one
   of them is content.
+- Dialogs, menus, search fields and messages with `role="alert"` are left
+  out as well, wherever they stand. A form that answers a flow with such a
+  message has it in the page itself: ask for `dom` or `raw` beside
+  `extract`.
 - A page whose content is a table, a list or short paragraphs gives the
   rules no paragraph to score. When it has a `<main>`, that is its
   content whatever it holds (the owner's decision on F141, an amendment

@@ -4107,7 +4107,9 @@ reader view) ported onto that tree in `kage-extract`, with three rules of
 Kage's own: what the markup names as furniture (`nav`, `aside`, `footer`,
 the ARIA roles of the same, dialogs: the role `dialog` and the
 `<dialog>` element, open or closed, a closed one also being what the
-markup hides; QA round three's extract-05) is never content, and a page without
+markup hides; QA round three's extract-05; and the other roles that the
+reader view leaves out, `alert`, `alertdialog`, `menu` and `menubar`, with
+`search`, F547) is never content, and a page without
 a candidate has no content, unless it has a `<main>`: where the rules
 find less than a few sentences (500 characters) and the page's first
 `<main>` a reader sees holds more, the `<main>` is the content whatever it
