@@ -366,8 +366,13 @@ mod tests {
         };
         assert!(!worth_keeping(&cut, false));
         // Nor is one that lacks what was asked for, unless the address has
-        // no such part to give (F266).
-        for (reason, kept) in [("print_unavailable", false), ("no_document", true)] {
+        // no such part to give (F266). One that could not be stored may be
+        // the next time (F673).
+        for (reason, kept) in [
+            ("print_unavailable", false),
+            ("not_kept", false),
+            ("no_document", true),
+        ] {
             let mut lacking = record(Outcome::Ok, Some(200));
             lacking.visit.missing = vec![kage_core::domain::MissingPart {
                 what: "pdf".to_owned(),

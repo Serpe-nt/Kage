@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setFlagsFromString } from 'node:v8';
@@ -5784,6 +5784,51 @@ describe('a page that stops answering (F103)', () => {
     expect(await missing(() => new Promise(() => undefined))).toEqual([
       { what: 'raw_body', reason: 'timeout' },
     ]);
+  });
+
+  it('keeps a page whose picture and print cannot be written, and says so (F673)', async () => {
+    const { driver } = scriptedDriver();
+    // A plain file where the volume would be.
+    const root = path.join(await mkdtemp(path.join(tmpdir(), 'kage-unwritten-')), 'volume');
+    await writeFile(root, '');
+    Object.assign(driver, {
+      screenshot: () =>
+        Promise.resolve({ data: Buffer.from('png'), sideEffects: ['resize'], format: 'png' }),
+      pdf: () =>
+        Promise.resolve({ data: Buffer.from('%PDF'), sideEffects: ['beforeprint', 'afterprint'] }),
+    });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 200,
+    });
+    const page = await on.navigate(
+      {
+        url: site('/unwritten'),
+        wait: { until: 'load' },
+        capture: { ...capture, screenshot: { full_page: true, format: 'png' }, pdf: {} },
+      },
+      { artifacts: new ArtifactWriter(root), defaultArtifactPrefix: 'sidecar/test' },
+    );
+    expect(PageResultSchema.parse(page)).toEqual(page);
+    expect(page).toMatchObject({
+      error: null,
+      screenshot: null,
+      pdf: null,
+      side_effects: ['resize', 'beforeprint', 'afterprint'],
+      // Without the place on the disk.
+      capture_notes: [
+        { capture: 'screenshot', kind: 'not_taken', message: 'the file could not be written' },
+        { capture: 'pdf', kind: 'not_taken', message: 'the file could not be written' },
+      ],
+      missing: [
+        { what: 'screenshot', reason: 'not_kept' },
+        { what: 'pdf', reason: 'not_kept' },
+      ],
+    });
+    expect(page.dom_html).toContain('A page');
   });
 
   it('keeps a page whose picture the browser cannot draw, and says so (F333)', async () => {

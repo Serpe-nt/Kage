@@ -1847,6 +1847,9 @@ impl Pipeline {
             }
             _ => None,
         };
+        // What the sidecar did not have, and what could not be stored (F673).
+        let mut missing = visit::missing(page);
+        missing.extend(archived.missing);
         let record = FetchRecord {
             id: ResultId::new(),
             request_id: id,
@@ -1871,7 +1874,7 @@ impl Pipeline {
             visit: Visit {
                 console: visit::asked_console(page),
                 side_effects: visit::side_effects(page),
-                missing: visit::missing(page),
+                missing,
                 capture_notes: visit::capture_notes(page),
                 ..Visit::default()
             },
@@ -3230,10 +3233,11 @@ impl Pipeline {
             waited: course.waited,
         };
         let asked = course.order.capture.console;
-        let kept = Visit {
+        let mut kept = Visit {
             retry_at,
             ..visit::of(visit::pacing(&pacing), outcome, last.as_ref(), asked)
         };
+        kept.missing.extend(archived.missing);
         let record = FetchRecord {
             id: ResultId::new(),
             request_id: course.request.id,

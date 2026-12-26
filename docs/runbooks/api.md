@@ -369,8 +369,10 @@ page (how far it was scrolled matters for what the document holds);
   (a site that shows everybody the same). Across keys the result does not
   say who fetched it (`persona: null`).
 - **Only good pages are kept**: `ok` or `challenge_passed` with a `2xx`,
-  not a page extraction called thin, and not half a page (cut at
-  `max_body_bytes` or at the time of its parse).
+  not a page extraction called thin, not half a page (cut at
+  `max_body_bytes` or at the time of its parse), and not one that lacks a
+  part that was asked for and may come the next time, a body Kage could not
+  store among them (`missing` says `not_kept`).
   A block is never served twice.
 - **A body that is gone is no answer.** When the stored body of an entry
   is gone from the artifacts volume (a disk restored without it, a

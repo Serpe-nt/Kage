@@ -2099,7 +2099,8 @@ part the request asked for. `missing` names each with a stable reason:
 `no_document` (a file or no content came, or a flow's tab has no page yet, so
 there is no document to read, picture or print, F633), `unreadable` (a picture the browser could not draw at
 all among them), `not_kept` (the browser no longer held the
-body, or it is too large to be read), `print_unavailable` (a flow's final
+body, it is too large to be read, or the part could not be stored, F673,
+below), `print_unavailable` (a flow's final
 PDF the browser could not print, or a page's whose print waited for an
 image that did not come, F345, that kept the keys of the print, or that went
 as it was printed, F445), `timeout` (the request's time was over before the
@@ -2109,6 +2110,12 @@ over `https` that the browser replaced with its own page (below) is the
 site's answer, so all that was asked for is `no_document` there (F615). A picture that
 was cut and a PDF made without an option are there, so `missing` names
 neither; `capture_notes` does (below).
+Where the artifacts volume is full or cannot be written, the page stays what
+it was and the log says why (F673). `missing` names each part that could not
+be stored as `not_kept`, for a fetch, a job's page and a flow's capture, and
+`xhr` where it was the body of a script's answer. The answer to a fetch that
+still has the text of the document or the body does not list it; the result
+read later does. Such a page is not kept in the response cache (§15).
 
 A browser shows a page of its own in place of an error answer with an
 empty body (an empty `403`, as a provider's proxy refuses a plain

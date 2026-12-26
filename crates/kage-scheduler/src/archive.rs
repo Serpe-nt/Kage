@@ -11,7 +11,8 @@
 //! [`StoreArchive`] keeps bodies in the content-addressed artifact store.
 //! Only what the request asked for is kept ([`Keep`]), nothing of an
 //! attempt the SSRF guard refused, and a body that cannot be stored is a
-//! warning in the log, never a failed fetch.
+//! warning in the log and a part the result says it lacks, never a failed
+//! fetch (F673).
 //!
 //! A file the sidecar wrote is taken only as the sidecar describes it: in
 //! the sidecars' part of the artifacts directory, a plain file and no link,
@@ -31,7 +32,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
 use kage_browser::contract::{ArtifactRef as SidecarFile, BodyEncoding, CapturedBody, PageResult};
-use kage_core::domain::{ArtifactKind, ArtifactRef, ContentHash, Header};
+use kage_core::domain::{ArtifactKind, ArtifactRef, ContentHash, Header, MissingPart};
 use kage_core::ids::RequestId;
 use kage_core::outcome::Outcome;
 use kage_http::Fetched;
@@ -83,13 +84,35 @@ pub struct Archived {
     /// `truncated`, and its body either as `body` (text, when it is small)
     /// or as `body_artifact` (the id of an artifact).
     pub xhr: Option<Value>,
+    /// What was to be kept and could not be stored (F673), each part once;
+    /// `xhr` stands for the bodies of any of the responses.
+    pub missing: Vec<MissingPart>,
+}
+
+impl Archived {
+    /// Lists what became of the part `kind`.
+    fn add(&mut self, kind: ArtifactKind, stored: Option<ArtifactRef>) {
+        match stored {
+            Some(stored) => self.artifacts.push(stored),
+            None => self.lacks(kind.as_str()),
+        }
+    }
+
+    fn lacks(&mut self, what: &str) {
+        if self.missing.iter().all(|part| part.what != what) {
+            self.missing.push(MissingPart {
+                what: what.to_owned(),
+                reason: "not_kept".to_owned(),
+            });
+        }
+    }
 }
 
 /// Keeps what a request asked to keep of its last attempt.
 #[async_trait]
 pub trait Archive: Send + Sync + fmt::Debug {
     /// Stores the parts of `output` that `keep` names. Never fails: what
-    /// could not be stored is missing from what is returned.
+    /// could not be stored is named in [`Archived::missing`].
     async fn keep(
         &self,
         request: RequestId,
@@ -308,20 +331,19 @@ impl StoreArchive {
         if keep.dom
             && let Some(dom) = &page.dom_html
         {
-            archived.artifacts.extend(
-                self.put(
+            let stored = self
+                .put(
                     request,
                     ArtifactKind::DomHtml,
                     "text/html; charset=utf-8",
                     dom.as_bytes(),
                     now,
                 )
-                .await,
-            );
+                .await;
+            archived.add(ArtifactKind::DomHtml, stored);
         }
         if keep.raw
             && let Some(body) = &page.raw_body
-            && let Some(bytes) = bytes_of(body)
         {
             let headers: Vec<Header> = page
                 .headers
@@ -332,25 +354,28 @@ impl StoreArchive {
                 })
                 .collect();
             let content_type = content_type_of(&headers);
-            archived.artifacts.extend(
-                self.put(request, ArtifactKind::RawBody, &content_type, &bytes, now)
-                    .await,
-            );
+            let stored = match bytes_of(body) {
+                Some(bytes) => {
+                    self.put(request, ArtifactKind::RawBody, &content_type, &bytes, now)
+                        .await
+                }
+                None => None,
+            };
+            archived.add(ArtifactKind::RawBody, stored);
         }
         if keep.screenshot
             && let Some(file) = &page.screenshot
         {
-            archived.artifacts.extend(
-                self.take(request, ArtifactKind::Screenshot, file, now)
-                    .await,
-            );
+            let stored = self
+                .take(request, ArtifactKind::Screenshot, file, now)
+                .await;
+            archived.add(ArtifactKind::Screenshot, stored);
         }
         if keep.pdf
             && let Some(file) = &page.pdf
         {
-            archived
-                .artifacts
-                .extend(self.take(request, ArtifactKind::Pdf, file, now).await);
+            let stored = self.take(request, ArtifactKind::Pdf, file, now).await;
+            archived.add(ArtifactKind::Pdf, stored);
         }
         if keep.xhr {
             let mut responses = Vec::with_capacity(page.xhr.len());
@@ -369,17 +394,23 @@ impl StoreArchive {
                         body.encoding == BodyEncoding::Utf8 && body.data.len() <= INLINE_XHR_BYTES;
                     if inline {
                         entry["body"] = json!(body.data);
-                    } else if let Some(bytes) = bytes_of(body) {
+                    } else {
                         let content_type = response
                             .content_type
                             .as_deref()
                             .unwrap_or("application/octet-stream");
-                        if let Some(stored) = self
-                            .put(request, ArtifactKind::XhrBody, content_type, &bytes, now)
-                            .await
-                        {
+                        let stored = match bytes_of(body) {
+                            Some(bytes) => {
+                                self.put(request, ArtifactKind::XhrBody, content_type, &bytes, now)
+                                    .await
+                            }
+                            None => None,
+                        };
+                        if let Some(stored) = stored {
                             entry["body_artifact"] = json!(stored.id);
                             archived.artifacts.push(stored);
+                        } else {
+                            archived.lacks("xhr");
                         }
                     }
                 }
@@ -404,16 +435,16 @@ impl StoreArchive {
         // The http path has no document but the body, and runs no script.
         if keep.raw {
             let content_type = content_type_of(&fetched.headers);
-            archived.artifacts.extend(
-                self.put(
+            let stored = self
+                .put(
                     request,
                     ArtifactKind::RawBody,
                     &content_type,
                     &fetched.body,
                     now,
                 )
-                .await,
-            );
+                .await;
+            archived.add(ArtifactKind::RawBody, stored);
         }
         archived
     }

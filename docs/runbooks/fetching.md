@@ -118,6 +118,9 @@ for itself. A `204` is
 `ok` with its status at every level, and so is a `304` the browser kept
 no page for, and the answer to a `HEAD`: nothing is judged of a document
 there is none of, and none is ever a block.
+A part Kage could not store, because its artifacts volume is full or cannot
+be written, is `not_kept`: the page is `ok` and lacks that part, and the log
+of `kage` or of the sidecar says why. Make room, then ask again.
 `aborted` is a page the browser broke off for another reason (a page that
 closed, an entry that found no link).
 

@@ -5204,7 +5204,7 @@
             "items": {
               "$ref": "#/components/schemas/MissingView"
             },
-            "description": "What `include` asked for and the result does not have though the site\nanswered, each with why. Empty when nothing is missing, and for a\nfetch that failed: `outcome` and `reason` say why then."
+            "description": "What `include` asked for and the result does not have though the site\nanswered, each with why; a page that is a block may lack a part too.\nEmpty when nothing is missing, and where no answer of the site was\nread: `outcome` and `reason` say why then. A `dom_html` or `raw_body`\nthat could not be stored is not listed in the answer to the fetch\nthat still has it, only in the result read later."
           },
           "outcome": {
             "$ref": "#/components/schemas/OutcomeField",
@@ -6623,11 +6623,11 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body, or it is too large\nto be read.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
+            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body, it is too large to be\nread, or Kage could not store the part.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
           },
           "what": {
             "type": "string",
-            "description": "The part: `dom_html`, `raw_body`, `screenshot` or `pdf`."
+            "description": "The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `xhr` where\nKage could not store the body of an answer to the page's scripts."
           }
         }
       },

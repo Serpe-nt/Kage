@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ArtifactRef } from '@kage/contract';
@@ -42,7 +42,8 @@ export class ArtifactWriter {
    * Writes one file and returns its reference.
    *
    * The file is written under a temporary name and renamed, so Kage never
-   * reads half a file.
+   * reads half a file. One that could not be written whole is removed: a
+   * full volume is not made fuller.
    *
    * @param relative path below the volume, with forward slashes.
    * @throws {ArtifactPathError} when the path would leave the volume.
@@ -52,8 +53,13 @@ export class ArtifactWriter {
     const target = path.join(this.root, ...segments);
     await mkdir(path.dirname(target), { recursive: true, mode: 0o750 });
     const temporary = `${target}.part`;
-    await writeFile(temporary, data, { mode: 0o640 });
-    await rename(temporary, target);
+    try {
+      await writeFile(temporary, data, { mode: 0o640 });
+      await rename(temporary, target);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
     return {
       path: segments.join('/'),
       bytes: data.byteLength,

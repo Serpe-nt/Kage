@@ -650,6 +650,10 @@ async fn a_sidecar_cannot_hand_over_a_file_outside_its_part_of_the_artifacts_dir
     let result = reply.json();
     assert_eq!(result["outcome"], "ok");
     assert_eq!(result["artifacts"]["screenshot"], Value::Null, "{result}");
+    assert_eq!(
+        result["missing"],
+        json!([{ "what": "screenshot", "reason": "not_kept" }])
+    );
     assert_eq!(count_artifacts(&api).await, 0);
     assert_eq!(std::fs::read(host.path().join("environ")).unwrap(), secret);
     api.shut_down().await;

@@ -19,9 +19,10 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use common::{Api, ROOMY};
 use kage_core::config::Config;
-use kage_core::domain::{KeyLimits, Scope};
+use kage_core::domain::{ContentHash, KeyLimits, Scope};
 use kage_core::duration::HumanDuration;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
@@ -803,6 +804,132 @@ async fn serve(api: &Api, at: &str, content_type: &str, body: impl Into<Vec<u8>>
         .respond_with(ResponseTemplate::new(200).set_body_raw(body.into(), content_type))
         .mount(&api.lab.site)
         .await;
+}
+
+/// F673: with a store that takes nothing, what could not be stored is named
+/// in `missing`, for a fetch, a page of a job and a flow's capture, and the
+/// page is not served from the cache without it, also once there is room.
+#[tokio::test]
+async fn what_could_not_be_stored_is_named_and_never_served_from_the_cache() {
+    let mut api = Api::start_with(3, 155, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let dir = api.lab.config.artifacts.dir.clone();
+    let shot = b"RIFF\x10\x00\x00\x00WEBPVP8 not really a picture";
+    std::fs::create_dir_all(dir.join("sidecar/ctx")).unwrap();
+    std::fs::write(dir.join("sidecar/ctx/shot.webp"), shot).unwrap();
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            Api::url("/shop"),
+            json!({
+                "title": "The shop",
+                "dom_html": article("The shop", &[]),
+                "xhr": [{
+                    "url": Api::url("/tile"), "method": "GET", "kind": "fetch", "status": 200,
+                    "content_type": "application/octet-stream",
+                    "body": { "bytes": 4, "truncated": false, "encoding": "base64", "data": "AAH/ww==" },
+                }],
+                "screenshot": {
+                    "path": "sidecar/ctx/shot.webp",
+                    "bytes": shot.len(),
+                    "sha256": ContentHash::from_digest(Sha256::digest(shot).into()).as_str(),
+                    "content_type": "image/webp",
+                },
+            }),
+        );
+    });
+    serve(
+        &api,
+        "/table.bin",
+        "application/octet-stream",
+        vec![0, 1, 0xff],
+    )
+    .await;
+    // A plain file where each folder of the store goes: nobody can write
+    // there, root included.
+    let folders: Vec<_> = (0..=255_u8)
+        .map(|first| dir.join(format!("{first:02x}")))
+        .collect();
+    for folder in &folders {
+        std::fs::write(folder, "").unwrap();
+    }
+    let lacks = |parts: &[&str]| -> Value {
+        parts
+            .iter()
+            .map(|what| json!({ "what": what, "reason": "not_kept" }))
+            .collect()
+    };
+    let stored = async |id: &Value| {
+        let path = format!("/v1/results/{}", id.as_str().unwrap());
+        api.get(&token, &path).await.json()
+    };
+
+    let asking = json!({
+        "url": Api::url("/shop"), "level": 3, "include": ["dom", "xhr", "screenshot"],
+        "cache_ttl_s": 600,
+    });
+    let first = api.post(&token, "/v1/fetch", &asking).await.json();
+    assert_eq!(first["outcome"], "ok", "{first}");
+    assert_eq!(first["artifacts"], json!({}));
+    // The answer has the document still, the stored result does not.
+    assert!(first["dom_html"].is_string(), "{first}");
+    assert_eq!(first["missing"], lacks(&["screenshot", "xhr"]), "{first}");
+    let later = stored(&first["id"]).await;
+    assert_eq!(later["outcome"], "ok", "{later}");
+    assert_eq!(later["dom_html"], Value::Null);
+    assert_eq!(later["missing"], lacks(&["dom_html", "screenshot", "xhr"]));
+
+    let file = json!({
+        "url": Api::url("/table.bin"), "level": 0, "include": ["raw"], "cache_ttl_s": 600,
+    });
+    let bytes = api.post(&token, "/v1/fetch", &file).await.json();
+    assert_eq!(bytes["outcome"], "ok", "{bytes}");
+    assert_eq!(bytes["missing"], lacks(&["raw_body"]), "{bytes}");
+
+    let work = api.work();
+    for (job, item) in [
+        (
+            json!({
+                "type": "batch", "urls": [Api::url("/shop")],
+                "defaults": { "level": 3, "include": ["dom"] },
+            }),
+            0,
+        ),
+        (
+            json!({
+                "type": "flow", "level": 3, "include": ["headers"],
+                "actions": [
+                    { "action": "goto", "url": Api::url("/shop") },
+                    { "action": "extract", "include": ["dom"] },
+                ],
+            }),
+            1,
+        ),
+    ] {
+        let reply = api.post(&token, "/v1/jobs", &job).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+        let items = api.job_items(&token, &id).await;
+        let result = stored(&items[item]["request_id"]).await;
+        assert_eq!(result["outcome"], "ok", "{result}");
+        assert_eq!(result["missing"], lacks(&["dom_html"]), "{result}");
+    }
+    work.stop().await;
+
+    // There is room again: the site is asked, and only then the cache.
+    for folder in &folders {
+        std::fs::remove_file(folder).unwrap();
+    }
+    for (asking, part) in [(&asking, "screenshot"), (&file, "raw_body")] {
+        for cached in [false, true] {
+            let answer = api.post(&token, "/v1/fetch", asking).await.json();
+            assert_eq!(answer["cached"], cached, "{answer}");
+            assert_eq!(answer["missing"], json!([]), "{answer}");
+            assert!(answer["artifacts"][part].is_string(), "{answer}");
+        }
+    }
+    api.shut_down().await;
 }
 
 /// A text in ISO-8859-1: every character is one byte.

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -553,6 +553,16 @@ describe('ArtifactWriter', () => {
     expect(await readFile(path.join(root, 'sidecar', 'ctx-1', 'shot.png'), 'utf8')).toBe('hello');
     // No temporary file is left behind.
     expect(await readdir(path.join(root, 'sidecar', 'ctx-1'))).toEqual(['shot.png']);
+  });
+
+  it('leaves nothing of a file that could not be written (F673)', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kage-artifacts-'));
+    // A folder where the file goes.
+    await mkdir(path.join(root, 'ctx', 'shot.png', 'taken'), { recursive: true });
+    await expect(
+      new ArtifactWriter(root).write('ctx/shot.png', new Uint8Array(4), 'image/png'),
+    ).rejects.toThrow();
+    expect(await readdir(path.join(root, 'ctx'))).toEqual(['shot.png']);
   });
 
   it.each([
