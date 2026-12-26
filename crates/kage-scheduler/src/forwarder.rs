@@ -70,7 +70,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -738,6 +738,63 @@ struct MeterState {
     /// What each persona's browser asked its proxy for, to whatever target
     /// (F459). One entry per persona, never pruned, as for [`Owned`].
     browsers: HashMap<PersonaId, Asking>,
+    /// The connections whose proxy has said nothing yet, by a number of
+    /// their own (F569).
+    waiting: HashMap<u64, Waiting>,
+    /// The number of the next of them.
+    next_wait: u64,
+}
+
+/// A connection whose proxy has said nothing yet ([`Meter::waits_for_proxy`]).
+#[derive(Debug)]
+struct Waiting {
+    of: Unrelayed,
+    since: Instant,
+    /// Whether the proxy took the connection.
+    taken: bool,
+}
+
+/// How a proxy kept a connection waiting until its attempt's time was up
+/// (F569).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProxySilence {
+    /// It had not taken the connection: whatever the site is like, it was
+    /// asked for nothing.
+    NotReached,
+    /// It took the connection and what was asked on it, and had said nothing.
+    /// It may wait for a site that is silent itself.
+    Unanswered,
+}
+
+/// A connection that waits for its proxy's first word, until that comes or
+/// the guard is dropped ([`Meter::waits_for_proxy`]).
+#[derive(Debug)]
+struct ProxyWait<'a> {
+    meter: &'a Meter,
+    number: u64,
+    over: AtomicBool,
+}
+
+impl ProxyWait<'_> {
+    /// The proxy took the connection.
+    fn taken(&self) {
+        if let Some(waiting) = self.meter.state().waiting.get_mut(&self.number) {
+            waiting.taken = true;
+        }
+    }
+
+    /// The proxy said something: it is no longer waited for.
+    fn over(&self) {
+        if !self.over.swap(true, Ordering::Relaxed) {
+            self.meter.state().waiting.remove(&self.number);
+        }
+    }
+}
+
+impl Drop for ProxyWait<'_> {
+    fn drop(&mut self) {
+        self.over();
+    }
 }
 
 /// The connections of one browser ([`Meter::browser_asks`]).
@@ -786,6 +843,8 @@ struct Asker<'a> {
     client: Client,
     /// A browser's connection, held as open.
     asks: Option<BrowserAsks<'a>>,
+    /// The connection's wait for its proxy's first word.
+    waits: Option<ProxyWait<'a>>,
 }
 
 impl Asker<'_> {
@@ -1054,6 +1113,57 @@ impl Meter {
             persona,
             passed_on: false,
         })
+    }
+
+    /// Holds a connection of `caller` to `host`:`port` as one whose proxy
+    /// has said nothing yet, until the guard is dropped or told otherwise.
+    /// An attempt whose time is up before the forwarder gives the proxy up
+    /// learns from it that the proxy never answered (F569).
+    fn waits_for_proxy(&self, caller: Caller, host: &str, port: u16) -> ProxyWait<'_> {
+        let mut state = self.state();
+        let number = state.next_wait;
+        state.next_wait = number.wrapping_add(1);
+        let waiting = Waiting {
+            of: (caller, host.to_ascii_lowercase(), port),
+            since: Instant::now(),
+            taken: false,
+        };
+        state.waiting.insert(number, waiting);
+        ProxyWait {
+            meter: self,
+            number,
+            over: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether `caller` waits for its proxy's first word on a connection to
+    /// one of `targets` that it asked for at `since` or later, and how. A
+    /// target the proxy opened a tunnel to since then is none of them: there
+    /// it did answer. Where several connections wait, one the proxy took
+    /// decides.
+    pub(crate) fn silent_since<'a>(
+        &self,
+        caller: Caller,
+        targets: impl IntoIterator<Item = (&'a str, u16)>,
+        since: Instant,
+    ) -> Option<ProxySilence> {
+        let state = self.state();
+        let mut silence = None;
+        for (host, port) in targets {
+            let target = (caller, host.to_ascii_lowercase(), port);
+            let relayed = state.relayed.get(&target);
+            if relayed.is_some_and(|relayed| relayed.open > 0 || relayed.last >= since) {
+                continue;
+            }
+            let waiting = state.waiting.values();
+            for one in waiting.filter(|one| one.of == target && one.since >= since) {
+                if one.taken {
+                    return Some(ProxySilence::Unanswered);
+                }
+                silence = Some(ProxySilence::NotReached);
+            }
+        }
+        silence
     }
 
     /// Notes that the forwarder refused a credential that names `caller`
@@ -1925,6 +2035,23 @@ impl Forwarder {
         connected
     }
 
+    /// [`Self::connect_upstream`] for `by`, which waits for the proxy's first
+    /// word on a connection to `host`:`port` from here on (F569).
+    async fn reach_proxy<'a>(
+        &'a self,
+        by: &mut Asker<'a>,
+        (host, port): (&str, u16),
+        upstream: &ProxyEndpoint,
+    ) -> Result<TcpStream, String> {
+        let waits = self.meter.waits_for_proxy(by.caller, host, port);
+        let connected = self.connect_upstream(upstream).await;
+        if connected.is_ok() {
+            waits.taken();
+        }
+        by.waits = Some(waits);
+        connected
+    }
+
     async fn try_upstream(&self, upstream: &ProxyEndpoint) -> Result<TcpStream, String> {
         let addresses: Vec<SocketAddr> = if let Ok(address) = upstream.host.parse::<IpAddr>() {
             vec![SocketAddr::new(address, upstream.port)]
@@ -2023,6 +2150,7 @@ impl Forwarder {
             caller,
             client: from,
             asks: self.meter.browser_asks((caller, from)),
+            waits: None,
         };
         if let Err(reason) = self.check_target(&url, &host, port) {
             self.denials.record(caller, &host, &reason);
@@ -2067,7 +2195,8 @@ impl Forwarder {
         if self.is_closing() {
             return refuse(client, tunnel, Refused::Closing).await;
         }
-        let mut server = match self.connect_upstream(&upstream).await {
+        let reached = self.reach_proxy(&mut by, (&host, port), &upstream);
+        let mut server = match reached.await {
             // The forwarder stopped while the proxy was connected to:
             // nothing is written to it.
             Ok(_) if self.is_closing() => return refuse(client, tunnel, Refused::Closing).await,
@@ -2437,6 +2566,7 @@ impl Forwarder {
         .await
         .map_err(|_| Refused::Upstream("the proxy did not answer the tunnel".to_owned()))?
         .map_err(failed)?;
+        by.waits = None;
         self.meter.add_for(payer, 0, answer.len() as u64);
         if status == 407 {
             // Before the client hears of it, whose attempt then ends and is
@@ -2495,6 +2625,7 @@ impl Forwarder {
         };
         let first_client = client_of(&first).filter(|(first, _)| *first == caller);
         by.passes_on();
+        let waits = by.waits.take();
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let active = Activity::new();
         let idle = self.settings.idle_timeout;
@@ -2506,6 +2637,9 @@ impl Forwarder {
             Tally::Read,
             std::future::pending(),
             |bytes| {
+                if let Some(waits) = &waits {
+                    waits.over();
+                }
                 self.meter.add_for(payer, 0, bytes);
             },
         );
@@ -2897,7 +3031,7 @@ mod tests {
 
     use super::{
         Body, Caller, Client, Counted, DENIALS_FORGOTTEN, Denials, Head, Meter, Payer, PlainRoute,
-        Refused, RouteRefusal, Tokens, base64_decode, base64_encode, target_of,
+        ProxySilence, Refused, RouteRefusal, Tokens, base64_decode, base64_encode, target_of,
     };
 
     fn head(text: &str) -> Head {
@@ -3405,6 +3539,42 @@ mod tests {
         let _new = meter.open_tunnel(Caller::Persona(other), "other.kage.test", 443);
         assert_eq!(meter.state().relayed.len(), 2);
         drop(held);
+    }
+
+    /// F569: a connection waits for its proxy until the proxy says its first
+    /// word or the connection is over, for the caller and the target it was
+    /// asked for and an attempt that began before it.
+    #[tokio::test(start_paused = true)]
+    async fn the_meter_says_whose_proxy_has_said_nothing_yet() {
+        let meter = Meter::default();
+        let [one, other] = [PersonaId::new(), PersonaId::new()].map(Caller::Persona);
+        let site = [("shop.kage.test", 443)];
+        let before = tokio::time::Instant::now();
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert_eq!(meter.silent_since(one, site, before), None);
+
+        let first = meter.waits_for_proxy(one, "Shop.Kage.Test", 443);
+        let not_reached = Some(ProxySilence::NotReached);
+        assert_eq!(meter.silent_since(one, site, before), not_reached);
+        assert_eq!(meter.silent_since(other, site, before), None);
+        let plain = [("shop.kage.test", 80)];
+        assert_eq!(meter.silent_since(one, plain, before), None);
+        // One the proxy took decides over one it did not.
+        first.taken();
+        let second = meter.waits_for_proxy(one, "shop.kage.test", 443);
+        let unanswered = Some(ProxySilence::Unanswered);
+        assert_eq!(meter.silent_since(one, site, before), unanswered);
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        let later = tokio::time::Instant::now();
+        assert_eq!(meter.silent_since(one, site, later), None);
+
+        first.over();
+        assert_eq!(meter.silent_since(one, site, before), not_reached);
+        // The proxy opened a tunnel to the site: there it did answer.
+        let open = meter.open_tunnel(one, "shop.kage.test", 443);
+        assert_eq!(meter.silent_since(one, site, before), None);
+        drop((first, second, open));
+        assert!(meter.state().waiting.is_empty());
     }
 
     #[tokio::test(start_paused = true)]

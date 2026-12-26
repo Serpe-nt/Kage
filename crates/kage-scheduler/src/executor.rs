@@ -90,7 +90,9 @@ use tokio::task::JoinSet;
 use tracing::Instrument as _;
 use url::Url;
 
-use crate::forwarder::{Caller, Client, Denial, Denials, ForwarderEgress, Meter, PlainRoute};
+use crate::forwarder::{
+    Caller, Client, Denial, Denials, ForwarderEgress, Meter, PlainRoute, ProxySilence,
+};
 use crate::verdicts::{
     NoDocument, Verdicts, cookies_set, courtesy_of, no_document, observe_fetched, page_failure,
     site_error_answer, unanswered,
@@ -1935,6 +1937,34 @@ fn blame_the_proxy(mut output: AttemptOutput, unrelayed: bool) -> AttemptOutput 
     output
 }
 
+/// The evidence of an attempt whose time was up while its proxy had taken
+/// the connection and said nothing (F569).
+const PROXY_UNANSWERED: &str = "proxy_unanswered";
+
+/// An attempt whose time was up before its proxy had said a word (F569).
+/// Where the proxy had not even taken the connection (`NotReached`), the
+/// attempt is the proxy's ([`blame_the_proxy`]). Where it had, nobody can
+/// tell yet: a proxy answers a tunnel, and a plain `http://` request, only
+/// once the site has answered it, so a silent site looks the same. The
+/// attempt stays the `timeout` it is, since a failed proxy sets its persona
+/// aside for minutes, and carries [`PROXY_UNANSWERED`], for which the pool
+/// is told: the probe says whether it was the proxy. Anything else is as it
+/// was.
+fn time_ran_out(mut output: AttemptOutput, silence: Option<ProxySilence>) -> AttemptOutput {
+    if output.outcome() != Outcome::Timeout || output.status.is_some() {
+        return output;
+    }
+    match silence {
+        None => {}
+        Some(ProxySilence::NotReached) => return blame_the_proxy(output, true),
+        Some(ProxySilence::Unanswered) => {
+            let evidence = &mut output.classification.evidence;
+            evidence.push(PROXY_UNANSWERED.to_owned());
+        }
+    }
+    output
+}
+
 /// An attempt that got no answer from the site while the proxy refused a
 /// tunnel of it to one of its own targets with a `4xx` (`refused`) ended
 /// at that refusal: `provider_error`, `proxy_refused`, never retried,
@@ -2080,9 +2110,11 @@ fn targets_of(url: &Url, output: &AttemptOutput) -> Vec<(String, u16)> {
 /// ran, that the proxy failed a connection of `caller` to one of the
 /// attempt's own targets (`targets_of`); else the proxy's refusal
 /// (`blame_the_refusal`) when it noted that the proxy refused a tunnel of
-/// `caller` to one of them; else the site's (`blame_the_site`) when the
-/// client named a failed proxy although a tunnel of it to one of them was
-/// open, or the proxy answered one with a `5xx` (guard-03).
+/// `caller` to one of them; else, when its time was up while the proxy had
+/// said nothing, what `time_ran_out` says; else the site's
+/// (`blame_the_site`) when the client named a failed proxy although a tunnel
+/// of it to one of them was open, or the proxy answered one with a `5xx`
+/// (guard-03).
 fn whose_failure(
     meter: Option<&Meter>,
     output: AttemptOutput,
@@ -2119,6 +2151,11 @@ fn whose_failure(
     if refused.is_some() {
         return blame_the_refusal(output, refused);
     }
+    let silence = callers
+        .iter()
+        .filter_map(|caller| meter.silent_since(*caller, targets(), started))
+        .min_by_key(|silence| *silence == ProxySilence::NotReached);
+    let output = time_ran_out(output, silence);
     let relayed = callers
         .iter()
         .any(|caller| meter.relayed_since(*caller, targets(), started));
@@ -2506,7 +2543,9 @@ impl PathExecutor {
     /// attempt ran (F108, `whose_failure`). A browser told a plain
     /// `http://` request that the forwarder had to close without an answer
     /// reports `navigation_failed`, as for a site that does not answer.
-    /// The pool is told, so that the proxy is probed now.
+    /// The pool is told, so that the proxy is probed now; so it is where the
+    /// time was up before a proxy that was asked had answered, whatever kept
+    /// it (F569).
     fn whose(
         &self,
         output: AttemptOutput,
@@ -2515,9 +2554,14 @@ impl PathExecutor {
         started: tokio::time::Instant,
     ) -> AttemptOutput {
         let output = whose_failure(self.meter.as_deref(), output, caller, url, started);
-        if output.reason.as_deref() == Some(PROXY_FAILED)
+        let evidence = &output.classification.evidence;
+        let unanswered = evidence.iter().any(|one| one == PROXY_UNANSWERED);
+        if (output.reason.as_deref() == Some(PROXY_FAILED) || unanswered)
             && let Some(proxy) = proxy
         {
+            if unanswered {
+                tracing::info!(%proxy, "an attempt's time was up before its proxy answered");
+            }
             self.manager.pool().report_traffic_failed(proxy);
         }
         output
@@ -3718,6 +3762,14 @@ mod tests {
                 resolver: Arc::new(SystemResolver),
                 resolve_names: false,
             };
+            forwarder_with(settings, routes).await
+        }
+
+        /// The same with settings of the test's own.
+        async fn forwarder_with(
+            settings: ForwarderSettings,
+            routes: Arc<dyn Routes>,
+        ) -> (Arc<Forwarder>, tokio::task::JoinHandle<()>) {
             let (forwarder, listener) = Forwarder::bind(
                 "127.0.0.1:0".parse().unwrap(),
                 settings,
@@ -4208,6 +4260,100 @@ mod tests {
                     Err(format!("{host} is unknown"))
                 }
             }
+        }
+
+        /// The one name of a proxy that no lookup ever answers.
+        #[derive(Debug)]
+        struct NeverFound;
+
+        #[async_trait]
+        impl kage_http::HopResolver for NeverFound {
+            async fn resolve(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                std::future::pending().await
+            }
+        }
+
+        /// F569: the attempt's time is up while its proxy has said nothing.
+        /// One that had not taken the connection failed: the attempt is the
+        /// proxy's. One that was asked may wait for the site: the attempt
+        /// stays a `timeout` and says so, for a tunnel as for a plain
+        /// request. One that opened the tunnel did answer: nothing is said
+        /// of it.
+        #[tokio::test]
+        async fn a_time_that_is_up_before_the_proxy_answered_is_told() {
+            let (away, silent) = (PersonaId::new(), PersonaId::new());
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut unfound = endpoint(listener.local_addr().unwrap());
+            unfound.host = "proxy.kage.test".to_owned();
+            let settings = ForwarderSettings {
+                advertised: ("kage".to_owned(), 0),
+                connect_timeout: Duration::from_secs(30),
+                idle_timeout: Duration::from_secs(30),
+                max_connections: 16,
+                operator_hosts: HashSet::new(),
+                private_names: HashSet::new(),
+                resolver: Arc::new(NeverFound),
+                resolve_names: false,
+            };
+            let routes = Two {
+                dead: (away, unfound),
+                refusing: (silent, endpoint(listener.local_addr().unwrap())),
+            };
+            let (forwarder, serving) = forwarder_with(settings, Arc::new(routes)).await;
+            // It takes every connection and never answers.
+            let holding = tokio::spawn(async move {
+                let mut held = Vec::new();
+                while let Ok((connection, _)) = listener.accept().await {
+                    held.push(connection);
+                }
+            });
+            let meter = Arc::clone(forwarder.meter());
+            let timeout = || unanswered(Outcome::Timeout, "timeout");
+            let tunnel = "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test:443\r\n\r\n";
+            let plain = "GET http://shop.kage.test/a HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n";
+
+            for (persona, scheme, head, reason, evidence) in [
+                (
+                    away,
+                    "https",
+                    tunnel,
+                    "proxy_failed",
+                    "site_saw_nothing:timeout",
+                ),
+                (
+                    away,
+                    "http",
+                    plain,
+                    "proxy_failed",
+                    "site_saw_nothing:timeout",
+                ),
+                (silent, "https", tunnel, "timeout", "proxy_unanswered"),
+                (silent, "http", plain, "timeout", "proxy_unanswered"),
+            ] {
+                let page = Url::parse(&format!("{scheme}://shop.kage.test/a")).unwrap();
+                let started = tokio::time::Instant::now();
+                let caller = Caller::Persona(persona);
+                // The client hangs up when its time is up, and the forwarder
+                // still waits.
+                let asked = ask(&forwarder, persona, head);
+                let time = Duration::from_millis(500);
+                assert!(tokio::time::timeout(time, asked).await.is_err());
+
+                let output = whose_failure(Some(&meter), timeout(), caller, &page, started);
+                assert_eq!(output.reason.as_deref(), Some(reason), "{scheme}");
+                let said = &output.classification.evidence;
+                assert!(said.contains(&evidence.to_owned()), "{scheme}: {said:?}");
+                // Another failure, or an attempt that began later, is as it was.
+                let reset = unanswered(Outcome::ProviderError, "connection_failed");
+                let other = whose_failure(Some(&meter), reset, caller, &page, started);
+                assert_eq!(other.reason.as_deref(), Some("connection_failed"));
+                let now = tokio::time::Instant::now();
+                let later = whose_failure(Some(&meter), timeout(), caller, &page, now);
+                assert_eq!(later.reason.as_deref(), Some("timeout"));
+                assert_eq!(later.classification.evidence, ["failure:timeout"]);
+            }
+            holding.abort();
+            serving.abort();
         }
 
         /// F246 (#92's review, guard-03's road without a proxy): under

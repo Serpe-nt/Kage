@@ -138,7 +138,11 @@ if the site did not answer (`navigation_failed`); the forwarder knows
 better, and such an attempt is `proxy_failed` too (F108). Only a proxy
 that could not be reached, did not answer or refused the provider's
 credential counts, and only for the attempt's own page: a third party's
-host the page loads from remains the site's. The persona leaves its visit
+host the page loads from remains the site's. With a `timeout_ms` of less than
+`forwarder.connect_timeout` (20 s), and for a plain `http://` page, the time
+can be up before Kage knows whether the proxy or the site is silent: that is
+`timeout`, the site's, and the proxy is probed at the health checker's next
+turn (F569). After a `proxy_failed` the persona leaves its visit
 and, for five minutes or until an attempt of it is answered, is set aside
 for a persona that could start before then (not for one cooling for
 hours); its proxy is probed at the health checker's next turn, and a

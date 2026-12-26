@@ -1234,7 +1234,14 @@ persona's proxy fails in the browser as if the site did not answer
 (`navigation_failed`, a timeout); the forwarder notes each connection whose
 proxy failed by caller and by target host and port, and an attempt that got
 no answer while that happened to its own page (its address, a redirect it
-followed, where it ended) is the proxy's (F108). A third party's
+followed, where it ended) is the proxy's (F108). An attempt whose own time
+is up before the forwarder gives the proxy up (a `timeout_ms` shorter than
+`forwarder.connect_timeout`, or a plain `http://` page, whose silence the
+forwarder never ends) is the proxy's too where the proxy had not taken the
+connection. Where it had, and had said nothing, nobody can tell a silent proxy
+from one that waits for a silent site: the attempt stays the site's `timeout`
+and its persona is not set aside, and the proxy is probed all the same
+(F569). A third party's
 host on the page and a client that went away are never the proxy's. The pool is told, and
 the proxy is probed at the health checker's next turn. A `5xx` to a
 tunnel (`502`, `503`, `504`: a target the exit could not reach, a proxy
