@@ -159,6 +159,46 @@ version's date is the day, in UTC, its tag was made.
   it otherwise is refused at start and by `kage config check`. One copied
   from the example file of an earlier release has `connect_timeout: 15s`
   under `http`: remove the line or set it to `25s`.
+- **A flow's step waits until its element can be used, and fails where it
+  did nothing (F526 to F529, F544, F545, F555).** Some of these said `ok`
+  before though the page had been given nothing. Look at the flows that
+  relied on it:
+  - a `click`, `hover`, `type` or `select` waits until its element shows and
+    nothing lies over it, for as long as the step has time (30 s unless
+    said), and then fails with the reason. Close a banner with a step of its
+    own, and give a selector that matches the visible element;
+  - a `click`, `type` or `select` on a disabled control waits as well, then
+    fails with `#go is disabled`;
+  - a `select` fails for an option that is disabled or hidden, and where the
+    select has another option afterwards;
+  - a `type` fails with `#go takes no text` where nothing takes a text after
+    the click: a read-only field, a button, a place that is no field.
+    Nothing is typed then;
+  - a `type` into a date's or a time's field fails where the field does not
+    hold it afterwards. Give the text in the order of the persona's country,
+    without the signs between: `24122026` in Germany, `12242026` in the
+    United States;
+  - a `press` waits until the page shows something and fails where it never
+    does, as a page whose stylesheet does not come. Give the step a longer
+    `timeout_ms` for a slow page.
+- **A flow's `type` replaces the text a field holds (F529).** It added to it
+  before, where the click had put the caret; with `human: false` it always
+  replaced. An empty `text` empties the field. To add to a text, send the
+  whole of it. A page that does not let the old text be selected fails the
+  step, which has typed nothing then.
+- **A flow stays at a tab its page opened for 0.7 to 2 s before it goes
+  back, whatever the tab shows (F533).** It went back at once from one whose
+  site had answered. A step that opens a tab takes that much longer: give
+  one with a short `timeout_ms` more time. Several tabs that open together
+  are one look.
+- **A Firefox persona with a Mac uses Command for the browser's shortcuts
+  (F529, F564).** The hand selects all with Cmd+A and prints with Cmd+P. A
+  flow's own `press` of `Control+A` or the like (`human: false`) is no
+  shortcut of the browser there: send `ControlOrMeta+A`, which is Command
+  for such a persona and Ctrl for every other.
+- **`kage proxy list --sync` refuses under `egress.mode: direct` (F568).**
+  The pool is idle there, and the command synced it all the same. Without
+  `--sync` it lists what is stored, as before.
 
 ### Added
 
@@ -1207,10 +1247,13 @@ version's date is the day, in UTC, its tag was made.
 - **A page whose connection ends half way is no page (F516).** At levels 2
   and 3 Firefox gave what had come as `ok`, and Chrome waited out the
   request's time and said `timeout`. Where the connection ended inside the
-  answer's head, both gave an empty page as `ok`, Chrome over plain `http`
-  only. All of these now end soon with `navigation_failed`, and no part of
-  the page is returned. An empty page over HTTP/1 that gives no length and
-  whose head is written in an unusual way ends as a failed load too.
+  answer's head, both took it for an empty page, Chrome over plain `http`
+  only. These now end soon with `navigation_failed`, and no part of the page
+  is returned. A head that broke off is still taken for an empty page where
+  the number of bytes that came does not tell it from a whole one, as in
+  Firefox where it ended inside a header's name. One case is left in
+  Firefox: an error page sent in chunks that ends without its last one is
+  given as far as it came.
 - **A proxy that never answers is no longer the site's timeout (F517).** At
   levels 0 and 1 the client gave up on an `https` page before the forwarder
   could say that the proxy was silent. The attempt ended `timeout`, counted
@@ -1265,9 +1308,10 @@ version's date is the day, in UTC, its tag was made.
 - **A job waits for the persona that is back first (F537).** With one persona kept
   from a site for hours and another one's proxy about to come back, a job was put
   off for the hours.
-- **A job waits for a visitor on the last page of its burst (F538),** as for one
-  between two pages. It took another persona to the site instead. It concerns sites
-  with a `domain_concurrency` of 2 or more.
+- **A job waits for a visitor on the last page of its burst (F538, F618),**
+  as for one between two pages. It took another persona to the site instead.
+  It concerns sites with a `domain_concurrency` of 2 or more. A visitor that
+  reads another site meanwhile is not waited for.
 - **A persona whose proxy failed once goes before one that is asleep (F539).** A
   single failed connection was enough for a page to wake another persona in its
   night.
@@ -1312,6 +1356,143 @@ version's date is the day, in UTC, its tag was made.
   browser by itself (F551). That a page's `confirm` is answered no and its
   `prompt` with nothing (F548). And that only a PDF that differs from what
   was asked for has a note (F554).
+- **A flow's `scroll` goes up as well, and scrolls a page that scrolls in a
+  box (F530).** A step to a `depth` above where the page was did nothing and
+  said `ok`; so did one in an app whose document stands still and that
+  scrolls in a box. Both are scrolled now, by hand and with `human: false`.
+  A visit scrolls such a box too, and no longer ends early, with
+  `scroll_ended_by: page`, because a list, a frame or a map under the
+  pointer took the wheel. By hand the way up takes as long as the way down:
+  a long page may need a longer `timeout_ms`.
+- **In Chrome, a flow stays on its page where that page shows a tab again
+  that it had opened under a name (F531).** The next clicks and typed text
+  could go into that tab while the steps said `ok`. A `type` or `press`
+  whose keys the page did not all hear while such a tab is open now fails.
+- **A flow in Firefox gets back to its page from a tab that opened (F533).**
+  The page could be left without the keys, and the step failed after about
+  four seconds. The flow goes back only once Firefox has changed to the new
+  tab, and again while the step has time.
+- **A `select` takes the option it was asked for (F528).** The arrow keys
+  were counted over options an open list passes over, so a list with a
+  separator gave another one. In a list that is open on the page
+  (`multiple`, or a `size` above one) the option itself is clicked, and is
+  the only one chosen then.
+- **A date and a time are typed from the first part of their field (F544).**
+  After a click on a colour in Chrome, the next step no longer types and
+  clicks into the colour window.
+- **With `behavior.typos`, a field that refuses a wrong key keeps its right
+  letters (F532).**
+- **A `type` or a `press` fails with `browser_ended` where the browser ended
+  meanwhile (F541).** It said `ok`.
+- **`opened_tabs` names a tab that has closed itself (F553).** A receipt or
+  a sign-in window that closed before the step ended was in no step's list,
+  though its site was asked for it.
+- **A failed step no longer blames a window that never was (F553, F575).**
+  Its error could end with `1 ms of the step's time passed at a tab or a
+  window the page had opened`.
+- **A step of a flow that ran out of time writes nothing more (F557).** Its
+  screenshot or PDF was still written, for nobody, and it could set
+  `documents_truncated` on the flow's last page.
+- **In Firefox a click with `human: false` on a link that the site redirects
+  to `mailto:` ends at once (F573).** It waited out the step's whole time.
+  It now fails as a click on a plain `mailto:` link does: `a window of the
+  browser's stays in front of the flow's page`.
+- **Firefox prints a page that opens a window at that moment (F572).** A
+  window or a tab that came just as a PDF was made took the keys that print
+  the page. The PDF was missing after 18 seconds (`not_taken`), and that
+  browser made no other. Kage now puts the page in front and prints it
+  again.
+- **Waiting for an idle network waits for what runs now (F542, F543).** The
+  flow step `wait_for` with `network_idle` was done at once if the page had
+  been quiet before, whatever it asked for since. In Chrome it could also
+  run out of time over an answer the page never read. Kage now counts the
+  page's requests itself: the step is done after half a second without one,
+  counted from its start. `wait.until: network_idle` counts the same way
+  after the load. A request that is never answered, or a stream, keeps it
+  waiting until the time is up: wait for a `selector` there. In Chrome an
+  answer with `Cache-Control: no-store` to a `fetch` counts for five seconds
+  at most.
+- **A flow may follow as many redirects as a fetch (F570).** A flow's page
+  counted one redirect too many, so that one with exactly
+  `http.max_redirects` (10) redirects ended the whole flow as
+  `too_many_redirects`. An address that a script, and no redirect, led to is
+  no longer counted either, for a flow and a fetch alike.
+- **`raw_body` is right in every encoding at levels 2 and 3 (F565, F566).**
+  With a Chrome persona, a page in KOI8-R, EUC-JP, GB18030 or UTF-16, for
+  example, came back garbled, and its artifact was not what the site sent.
+  In both browsers a UTF-8 byte order mark was lost. The artifact now holds
+  the site's bytes; where Chrome has only text, it holds that text in UTF-8
+  with a byte order mark. After a step back in a flow, `raw_body` is no
+  longer missing.
+- **Levels 0 and 1 read a page in the encoding the browsers take (F567).**
+  With two `Content-Type` lines the last one counts, a `charset` nobody
+  knows no longer gives way to a second one in the same line, and an HTML
+  page that names its encoding only in an XML declaration is read by it. A
+  stored `raw_body` artifact and a sitemap go by the same `Content-Type`
+  line.
+- **A preflight or a redirect whose body never ends no longer uses up the
+  fetch's time (F567).** The next request goes out after a second at most.
+- **Chrome names a downloaded file as the site does, in any letters
+  (F546).** A name with a letter outside ASCII, `résumé.bin` for one, came
+  back as `download` in `download.file_name`. The documents now also say
+  what the field holds where the site gives no name: the last part of the
+  address, or a name of the browser's own.
+- **An answer from the cache names files of its own (F562).** The bodies of
+  the page's XHR responses were named by the first visit's artifacts: with
+  `cache.shared` another key got a `404` for them, and so did the same key
+  once the first result was gone. The documents now say when artifacts and
+  purged files go, and that a purge's `requests` counts those of jobs.
+- **A screenshot or PDF nobody took no longer stays on the sidecars' volume
+  (F571).** One of a refused page, a repeated attempt or an abandoned call
+  was left there. The retention job removes it after an hour.
+- **A proxy that stays silent until a short time is up is probed (F569).**
+  With a `timeout_ms` below `forwarder.connect_timeout` (20 s), or on a
+  plain `http://` page, the attempt ended `timeout` and the proxy was probed
+  only when it was due. It is probed at the next turn now. Where the proxy
+  had not even taken the connection, the attempt ends `proxy_failed` and
+  counts nothing against the site.
+- **A proxy is retired only after three syncs in a row without it (F568).**
+  A list too short to be believed did not end the row, even where it named
+  the proxy.
+- **A waiting time given as a date is read (F568).** A `429` whose
+  `Retry-After` is a date was taken for one that does not say how long. This
+  holds for lists at a URL, the Webshare API and the reputation lookup.
+- **A persona that cannot be replaced stays (F563).** `kage persona
+  regenerate` and `POST /v1/admin/personas/{id}/regenerate` retired the old
+  persona before the new one was generated, so a call that failed left its
+  proxy with none.
+- **An admin call goes on to its end when its caller hangs up or is answered
+  `408` (F574).** It was dropped where it waited: a persona retired that way
+  kept its sessions and http cookies, and the audit trail did not show how
+  the call ended.
+- **An open refused because the persona's browser still closes counts as
+  `refused` (F556).** `sidecar_context_opens_total` counted it as `failed`.
+- **A flow's clicks and texts at the top right of a page in another language
+  reach the page in Chrome (F585).** Chrome offered to translate a page that
+  is not in the persona's language, in a bubble that opened by itself over
+  the top right of the page and stayed. It took every click and key meant
+  for what was under it, and each step said `ok`. Chrome no longer offers
+  it.
+- **In Chrome a click at the page's top right reaches the page after a
+  restart too (F580).** After a browser that did not end by itself, every
+  later start of that persona's Chrome showed "Restore pages?" over that
+  corner, and a click there was lost while its step said `ok`. A minute
+  after such a start Chrome now drops the session cookies nobody used for
+  seven days, as it does after any other end.
+- **A Firefox persona with a Mac goes back with Cmd+[ (F576).** It pressed
+  Alt and the left arrow, a word to the left on a Mac. It still does where
+  its keyboard layout has the `[` only with another key, as the German one.
+- **A page that broke off after a redirect is named by its own address
+  (F622).** `final_url` was the address asked for, beside the status and
+  headers of the page the redirect led to, and the failure counted against
+  the first site.
+- **A persona's browser finds a server that came back at another address
+  (F560).** After a killed server's container was made anew, its first pages
+  at levels 2 and 3 could end `proxy_failed` for a minute or more. The
+  sidecar now starts such a browser anew, on the same profile.
+- **A request refused beside the trial of a paused site has a `retry_at`
+  (F561).** It had none in that very moment, and a page of a job refused so
+  waited a minute.
 
 ## [2.2.1] - 2026-12-25
 

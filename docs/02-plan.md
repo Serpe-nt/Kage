@@ -2830,9 +2830,11 @@ What the round's fixes, reviews and runs found:
   page of a flow whose tab shows that page names the failure, also where
   no answer of the page before is left to tell it by.
   **Left:** after a redirect to `mailto:` Firefox's driver reports neither
-  an answer nor a failure, and its own `click` and wait for an element wait
-  for that navigation until their time is over, as in 2.1.0; the flow's
-  final page is right.
+  an answer nor a failure. By hand the click's step fails by itself after
+  about 4 s (13 of 13), and the page answers every read meanwhile (336 of
+  336). The driver's own click waited out its time until F573. An address
+  opened directly that redirects there still ends as `timeout` after its
+  whole time (4 of 4).
 - **F274 (low, fixed by [Serpe-nt/Kage#120](https://github.com/Serpe-nt/Kage/pull/120)):** tests that judge the machine and not the code: the parity
   suite's `intervalSpread` (`parity.ts`, fails when a move has one
   interval, seen once in CI), its stall test (it depends on the second
@@ -3072,21 +3074,26 @@ What the round's fixes, reviews and runs found:
 - **F294 (low, fixed by [Serpe-nt/Kage#148](https://github.com/Serpe-nt/Kage/pull/148)):** the tests `cli.rs` and `key_cli.rs` give `kage serve` a
   port that was free a moment before, and do not say so when it is taken
   meanwhile. `proxy_cli.rs` does since [Serpe-nt/Kage#142](https://github.com/Serpe-nt/Kage/pull/142).
-- **F295 (low):** what F282's fix leaves on Firefox ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s
-  reviews). A window a page opens in the very moment a PDF is printed can
-  cost the PDF: none comes, never a wrong one (by reading). A text goes on
-  after a window from the first key the page was not given, or its step
-  fails (ADR 0021): before, 98 of the 113 keys sent while Firefox built a
-  window were lost, and 7 of the 35 sent in the 30 ms before that, with the
-  step `ok`. Three things stay. A letter that Firefox gave to the new
-  window's own field cannot be taken back: it stands there, and the page has
-  it too. The step fails where nobody can tell: an accent among the lost
-  keys, an address's or a number's field, a field its page changes or
+- **F295 (low):** what F282's fix leaves on Firefox
+  ([Serpe-nt/Kage#139](https://github.com/Serpe-nt/Kage/pull/139)'s
+  reviews). A window a page opens 20 to 60 ms before the `p` of a print cost
+  the PDF (20 of 169 prints, measured): none came, never a wrong one (F572).
+  A text goes on after a window from the first key the page was not given,
+  or its step fails (ADR 0021): before, 98 of the 113 keys sent while
+  Firefox built a window were lost, and 7 of the 35 sent in the 30 ms before
+  that, with the step `ok`. Three things stay. A letter that Firefox gave to
+  the new window's own field cannot be taken back: it stands there, and the
+  page has it too. The step fails where nobody can tell: an accent among the
+  lost keys, an address's or a number's field, a field its page changes or
   selects as it loses the focus or has it again, one that hands the focus on
-  as a code's boxes do, a page that wrote itself anew. And three losses are
-  not noticed: an `Enter` in the open list of a `select`, a focus that moves
-  within a closed shadow root, and letters that a window open since an
-  earlier step took, where the page has the focus again as the text ends.
+  as a code's boxes do, a page that wrote itself anew. Two losses are not
+  noticed. Where the page moves its focus inside a closed shadow root as the
+  window comes, the text is split over two fields (29 of 30). A window
+  between two `press` steps closes the open list of a `select`, and the
+  `Enter` goes to the closed one (90 of 90): the choice is lost, not the
+  key. A `select` step chose right or failed (128 of 128). Letters lost to a
+  window open since an earlier step were not seen without an error (0 of
+  260). The runbook names the first two.
 - **F296 (low, fixed by [Serpe-nt/Kage#143](https://github.com/Serpe-nt/Kage/pull/143)):** a persona's first virtual display was
   given 10 seconds, which a machine that reads its libraries for the first
   time can need; one more is started now, on another number.
@@ -3875,8 +3882,8 @@ What the lanes found beside their work (2026-12-23):
   only when it was due. `http.connect_timeout` is 25 s by default, and a
   configuration in which it is not longer than `forwarder.connect_timeout`
   is refused. An attempt whose whole time is shorter than the forwarder's
-  limit still ends `timeout`, and so does a plain `http://` page (F569,
-  open).
+  limit still ends `timeout`, and so does a plain `http://` page; F569 is
+  what became of those.
 - **F518 (medium, fixed):** the pages a flow captured counted towards the key's day
   when the count was read from the database (after a restart or two idle minutes)
   and not while it was held in memory. A flow is one page of the day, as the runbook
@@ -3988,6 +3995,228 @@ What the lanes found beside their work (2026-12-23):
 - **F554 (seen in the QA round, documented):** the documents said that a PDF
   of a Firefox persona always has a note. It has one where paper,
   orientation or backgrounds are not what was asked for.
+- **F526 (medium, seen in the QA round, fixed):** a step could say `ok`
+  though its element was covered, out of sight or had moved. The hand now
+  looks at what shows of it before it moves and before it presses.
+- **F527 (medium, seen in the QA round, fixed):** an element in the page but
+  not displayed yet failed its step after 0.35 s. It is now waited for until
+  the step's time is over.
+- **F528 (medium, seen in the QA round, fixed):** a `select` counted its
+  arrow keys over every option and never looked at what was chosen. It
+  counts what an open list stops at, clicks the option itself in a list box
+  (beside the scroll bar that Firefox draws over it), fails before it acts
+  for an option that is disabled or hidden, and fails where the select has
+  another option afterwards. A choice the page heard counts, also where the
+  page then sets the select back or draws it again.
+- **F529 (medium, seen in the QA round, fixed):** a `type` into a read-only
+  field, or into no field, said `ok` and the text was lost. The step looks
+  where the keys go after its click and gives the page two seconds to change
+  that. Where the element is only the frame of a field, the hand clicks the
+  field in it. A field that holds a text gets the new one in its place (the
+  owner's decision): the hand selects the old one with Ctrl+A, a Firefox
+  persona with a Mac with Cmd+A, and types, or presses `Backspace` for an
+  empty `text`. The step fails where the page does not let the text be
+  selected.
+- **F530 (low-medium, seen in the QA round, fixed):** a flow's `scroll` to a
+  place above did nothing and said `ok`, and so did one on a page that
+  scrolls in a box; a box under the resting pointer ended a scrolling early.
+  The hand turns the wheel either way, over the box the page is read in, and
+  takes the pointer off what took the wheel after a flick that moved
+  nothing. A visit still only scrolls down. With `human: false` a scroll
+  goes all the way in Firefox too, where one turn of the wheel moves such a
+  box by no more than its own height.
+- **F531 (medium, seen in the QA round, fixed):** in Chrome a named tab used
+  again took the flow's input, `ok`. The flow's page is now put in front
+  before every acting step and every press while it has a tab open, and keys
+  it did not hear fail the step.
+- **F532 (low, seen in the QA round, fixed):** a field that refused a typo's
+  wrong key lost a right letter to the `Backspace`. The hand looks whether
+  the field changed, and takes back only what is there.
+- **F533 (medium, seen in the QA round, fixed):** in Firefox a tab whose
+  site answered late stayed in front of the flow's page after the persona
+  went back to it once, and the step ended after about four seconds. The
+  page had been put in front while Firefox was still changing to a tab, and
+  was left shown and without the focus. The persona looks at every tab the
+  page opened for the moment it looks at an empty one (F280: 0.7 to 2 s, of
+  the flow's seed; the owner's decision), in both browsers, and Firefox puts
+  the page in front only once it has hidden it for the tab. A tab that stays
+  all the same is gone back from again, 0.6 to 1.5 s after each look, until
+  the step's time is over. A visit, which has no step, goes back once.
+- **F541 (low-medium, seen in the QA round, fixed):** a `type` or a `press`
+  said `ok` though the browser had ended: the display takes the keys all the
+  same. The step asks for that at its end.
+- **F542 (medium, measured, fixed):** `network_idle` went by the driver's
+  word, which is said once per document and stands from then on, so a wait
+  ended while requests ran. The session counts the running requests itself
+  (`running-requests.ts`); idle is none for 500 ms from the start of the
+  wait.
+- **F543 (low, measured, fixed):** Chrome tells no end of a `no-store`
+  answer to a `fetch` the page never reads, so the wait ran out of time.
+  Such an answer counts for 5 s at most, which the API's text says; a read
+  one that takes longer is cut there too.
+- **F544 (low-medium, seen in the QA round, fixed):** a date or a time was
+  typed from the part of the field the click met. The hand clicks the first
+  part, and the step fails where the field does not hold the value. The
+  window Chrome opens for a colour is shut with `Escape` before the next
+  step that acts on an element.
+- **F545 (low, seen in the QA round, fixed):** a click on a disabled button
+  said `ok`. A `click`, a `type` and a `select` wait until the control takes
+  a press, then fail with `<selector> is disabled`. A `hover` does not wait.
+- **F546 (low, seen in the QA round, fixed):** Chrome called a file
+  `download` whose name has a letter outside ASCII, where Firefox has
+  `résumé.bin`. `LANG` named a locale the image does not have, so the C
+  library fell back to ASCII. Chrome's start script now gives it a UTF-8
+  locale of that name. The character type is set without a language, since a
+  Thai locale would bring an input method of its own. With it: the documents
+  said that `file_name` is null where the site names none; it is the last
+  part of the address, or the browser's own name.
+- **F553 (low, seen in the QA round, fixed):** a tab a flow's page opened
+  that closed itself before the step ended was in no step's `opened_tabs`:
+  the list was read from the tabs still open. A tab is noted as the browser
+  reports it. One that closed before it had an address is not named, and a
+  step names a hundred at most, as the contract bounds the list. With it,
+  the error of a failed step names no time spent at a tab or a window where
+  there was none; that a clock's tick counted as such a time was F575.
+- **F555 (low, seen in the QA round, fixed):** a `press` on a page whose
+  stylesheet was on its way said `ok` and the page heard no key, in both
+  browsers. No key is pressed before the page has painted, loaded or drawn a
+  frame, for as long as the step has time; then the step fails and says so.
+  In Chrome the wait had ended after 2 s (F421), Firefox had none.
+- **F556 (low, found by reading in the QA round, fixed):** an open answered
+  `context_busy` counted as `failed`, though nothing was opened and nothing
+  failed. It counts as `refused` now. The place that a self-test kept when
+  its caller hung up during the close went with F524.
+- **F557 (low, seen in the QA round, fixed):** the capture of a flow's step
+  that ran out of time went on: its file was written though nobody would
+  fetch it, and it could say of the flow's last page that its documents were
+  cut. It stops at the next look at the page.
+- **F558 (low, seen in the QA round, fixed):** nothing made the sidecar
+  contract's version move when the contract changed, and Kage knows its
+  sidecars by that version alone. `just contract-check` asks the releases
+  and fails when one has another document of the same version.
+- **F559 (closed, no fault):** each start of Chrome leaves a 4 MB
+  `BrowserMetrics-*.pma` in the profile, and Chrome deletes them all about 5
+  s into its next run.
+- **F560 (low-medium, seen in the QA round, fixed):** a context left open by
+  a killed server was reused by the next one at another address, and its
+  browser went on asking for the forwarder at the old one. The sidecar looks
+  up the proxy's name at every open (2 s at most) and replaces the browser,
+  the way a worn one goes, when none of the addresses it was started with is
+  left.
+- **F561 (low, seen in the QA round, fixed):** a request refused beside a
+  trial chosen in the same pass was told no moment. It is told the end of
+  the trial's time now, for the site itself and for a flow's later sites.
+- **F562 (low, seen in the QA round, fixed):** a cache hit's XHR responses
+  named the first visit's artifacts, because the code expected a list where
+  the stored value is an object. They name the hit's own rows now. With it,
+  the documents on a job's artifacts (they go after
+  `artifacts.retention_days`, before the job where it runs longer), a
+  purge's files and its counts.
+- **F563 (low, found by reading in the QA round, fixed):** `regenerate`
+  retired the old persona first, so a failed call left the proxy with none
+  until a later sweep could generate one. The new persona is generated first
+  now.
+- **F564 (low, found beside F529, fixed):** a Firefox persona with a Mac
+  printed with Ctrl+P. It prints with Cmd+P.
+- **F565 (medium, seen in the QA round, fixed):** Chrome's driver gives a
+  page as text already read, and the server read it again in the page's own
+  encoding. The engine now asks Chrome for the bytes as sent; where there
+  are none, a byte order mark says the text is UTF-8.
+- **F566 (medium, seen in the QA round, fixed):** the sidecar's text decoder
+  dropped a UTF-8 byte order mark, so the artifact was three bytes short and
+  a page with no declared encoding, or a wrong one, was garbled in
+  `raw_body`.
+- **F567 (low, seen in the QA round, fixed):** levels 0 and 1 chose another
+  encoding than both browsers for two `Content-Type` lines, an unknown
+  `charset` before a known one, and HTML with only an XML declaration. They
+  now decide as the browsers do. The rest of a preflight's or a redirect's
+  answer is read for at most a second, so a body that never ends no longer
+  keeps the next request from being sent. The stored artifact's type and a
+  sitemap's encoding, which also took the first `Content-Type` line, now go
+  by the same one.
+- **F568 (low, seen in the QA round, fixed):** a list that is not believed
+  did not end a proxy's row of missed syncs; a `Retry-After` given as a date
+  was taken for 60 s; `kage proxy list --sync` synced the idle pool in
+  direct mode. A replacement without an answer is still given up after 5
+  minutes; the runbook says so and what follows.
+- **F569 (low-medium, seen in the QA round, fixed):** what was left of F517:
+  an attempt whose time was up before the forwarder gave a silent proxy up
+  ended as the site's `timeout`, and the pool was not told. The pool is told
+  now. The attempt is `proxy_failed` only where the proxy had not taken the
+  connection: a proxy that took it may wait for a silent site, and
+  `proxy_failed` sets the persona aside for five minutes.
+- **F570 (low, by reading, fixed):** the redirect check of a flow's page
+  began at the address the page was read at, behind its redirects, and
+  counted the way back to the first as one more. It begins at the first
+  address that redirected. The address a page had at last, where no redirect
+  led to it, is judged and no longer counted.
+- **F571 (low, by reading, fixed):** no test noticed if a refused page kept
+  `download` or `missing`; one does now. Files that a sidecar wrote and Kage
+  never took stayed for good; the retention job removes them after an hour.
+- **F572 (medium, measured, fixed):** a window or a tab that came as the
+  keys of a print went out took the `p`: 25 of 32 prints had no PDF, and the
+  browser printed nothing more. The `p` is kept back where a window came
+  since the page had the keys. Where one took it, which the browser's own
+  count of the page's keys says, the keys go out once more 1.5 s later. 32
+  of 32 have their PDF, and so they do with the second press alone.
+- **F573 (low, measured, fixed):** in Firefox a click with `human: false` on
+  a link redirected to `mailto:` waited out its time (16 of 16). It ends
+  once the tab waits for that navigation no more and the page was given the
+  click.
+- **F574 (low, found by reading while fixing F563, fixed):** an admin call
+  was dropped when its caller hung up or after `server.request_timeout`. A
+  persona retired halfway kept its sessions and http cookies, and the trail
+  had no event or only the `408`. The call and its event run in a task of
+  their own now.
+- **F575 (low, seen in the QA round, fixed):** the error of a failed step
+  could name a millisecond spent at a tab or a window that never was. It
+  names one only where there was one.
+- **F576 (low, found beside F529, fixed):** a Firefox persona with a Mac
+  went back with Alt and the left arrow. It presses Cmd+[ where its layout
+  has the bracket without another key; limit: with a layout that has not,
+  such as the German one, it goes back as before.
+- **F580 (medium, seen in the QA round, fixed):** after a Chrome that did
+  not end by itself, "Restore pages?" lay over the page's top right at every
+  later start and took the clicks there. `--hide-crash-restore-bubble` joins
+  Kage's switches (D53, ADR 0014).
+- **F585 (high, seen in the QA round, fixed):** Chrome's offer to translate
+  a page opened by itself over the top right of a page in another language
+  than the persona's and took every click and text there, while the step
+  said `ok`. The profile's `translate.enabled` is off now, the setting a
+  person has.
+- **F612 (low, by reading, new with F516, fixed):** a whole but empty page
+  over HTTP/1 with neither a length nor chunks was `navigation_failed` in
+  Firefox where its head repeated a line (two `Set-Cookie`, two `Vary`),
+  instead of being judged as an empty page: `soft_block` for HTML, `ok` for
+  other types such as `text/plain`. Firefox tells the two lines as one, and
+  the head was counted too short. A head without the space after a colon
+  failed too, and in both browsers one whose lines end with a bare line
+  feed. The page fails now only where as many bytes are missing as a break
+  leaves out, and not where the way the head is written explains the number.
+  Left as it is: a head that broke off inside a header's name is an empty
+  page in Firefox, which leaves that line out.
+- **F618 (low-medium, seen in the QA round, new with F538, fixed):** whether
+  a visitor on its break was still on a page was asked of the persona and
+  not of the site, so a synchronous request waited for an attempt on another
+  site. The same held for the seats of a flow's later site, before F538 too.
+- **F619 (low, seen in the QA round, new with F539, fixed):** a persona
+  whose proxy had failed was not set aside for healthy sleepers where it
+  slept itself. Sleepers are left out only while a suspect that is awake
+  could start before its five minutes end.
+- **F621 (low-medium, by reading, new with F516, fixed):** at levels 2 and 3
+  an `https` `4xx` other than `403` and `429` whose body broke off was `ok`
+  with its status, no content and no word why. The rule for the site's empty
+  error answer took it, as nothing of such a page is read. It is
+  `navigation_failed` now. The other way round, an empty error answer that a
+  click led to was said to have broken off in Chrome; it is told as an empty
+  one again. Left as it is: Firefox looks for the last chunk of a `2xx`
+  only, so an answer in chunks of any other status that ends without it is
+  the page as far as it came.
+- **F622 (low-medium, by reading, new with F516, fixed):** a visit
+  redirected to a page that broke off gave the address asked for as
+  `final_url`, beside the other page's status and head, and between two
+  sites the first was held to have failed. The address is the answer's now.
+  A flow's was right before.
 
 ---
 
