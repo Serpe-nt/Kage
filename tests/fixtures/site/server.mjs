@@ -621,6 +621,9 @@ const SEEN_PAGES = {
   veil: `<button id="t">Go</button><div id="other" style="${VEIL}"></div><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (Math.hypot(clientX - 417, clientY - 210) < 60) setTimeout(() => other.remove(), 1500); });</script>`,
   late: '<button id="t" style="display:none">Go</button><script>setTimeout(() => { t.style.display = ""; }, 5000);</script>',
   moved: '<button id="t" style="margin-top:150px">Go</button><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (window.other || Math.hypot(clientX - 420, clientY - 370) > 200) return; const advert = document.createElement("a"); advert.id = "other"; advert.href = "#advert"; advert.style = "display:block;width:500px;height:260px;background:#fc9"; t.before(advert); });</script>',
+  // A button that takes a press only after a while (F545), and one that never does.
+  grey: '<button id="t" disabled>Go</button><script>setTimeout(() => { t.disabled = false; }, 5000);</script>',
+  greyed: '<fieldset disabled><button id="t">Go</button></fieldset>',
   // What nobody could press.
   covered: `<button id="t">Go</button><div id="other" style="${VEIL}"></div>`,
   dialog: '<button id="t">Go</button><dialog id="other"><p>Shall we?</p></dialog><script>addEventListener("load", () => other.showModal());</script>',
