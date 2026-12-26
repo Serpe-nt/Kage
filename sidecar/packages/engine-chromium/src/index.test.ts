@@ -760,8 +760,11 @@ describe('the tabs of a browser besides the open one (F280)', () => {
   const browser = (stay: readonly string[] = []) => {
     const heard = new Map<string, (event: unknown) => void>();
     const told: string[] = [];
-    const opens = (targetId: string, type = 'page') =>
-      heard.get('Target.targetCreated')?.({ targetInfo: { targetId, type, url: '' } });
+    const titles = new Map<string, string>();
+    const opens = (targetId: string, type = 'page', canAccessOpener = false) =>
+      heard.get('Target.targetCreated')?.({
+        targetInfo: { targetId, type, url: '', canAccessOpener },
+      });
     const session = {
       on: (event: string, listener: (event: unknown) => void) => heard.set(event, listener),
       send: (method: string, asked: { targetId: string }) => {
@@ -776,13 +779,14 @@ describe('the tabs of a browser besides the open one (F280)', () => {
             setTimeout(() => heard.get('Target.targetDestroyed')?.({ targetId: asked.targetId }));
           }
         }
-        return Promise.resolve({ success: true });
+        const targetInfos = [...titles].map(([targetId, title]) => ({ targetId, title }));
+        return Promise.resolve({ success: true, targetInfos });
       },
       detach: () => Promise.resolve(),
     };
     const shows = (targetId: string, url: string) =>
       heard.get('Target.targetInfoChanged')?.({ targetInfo: { targetId, type: 'page', url } });
-    return { session, told, opens, shows };
+    return { session, told, opens, shows, titles };
   };
 
   it('are known as Chrome opens them, and each is told to close once', async () => {
@@ -808,6 +812,51 @@ describe('the tabs of a browser besides the open one (F280)', () => {
     expect([told, tabs.besides('first')]).toEqual([['popup'], []]);
     // One that is gone already.
     expect([await tabs.close('popup'), told]).toEqual([true, ['popup']]);
+  });
+
+  it('are told from a print preview, which holds up the tab it is of and the one that opened that tab (F579)', async () => {
+    const { session, opens, shows, titles } = browser();
+    const tabs = await TabTargets.of(session as never);
+    let told = 0;
+    tabs.onPreview(() => {
+      told += 1;
+    });
+    let nth = 0;
+    const prints = async (title: string) => {
+      nth += 1;
+      const preview = `preview ${nth}`;
+      // Made as a target of no kind; it is told of again as it loads.
+      opens(preview, 'other');
+      shows(preview, 'chrome://print/');
+      shows(preview, 'chrome://print/');
+      const [before, holding] = [told, tabs.previewHolding('first')];
+      // Its title comes later, and Chrome does not tell of that.
+      titles.set(preview, title);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const now = tabs.previewHolding('first');
+      const after = told;
+      // Escape closes it.
+      await session.send('Target.closeTarget', { targetId: preview });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(tabs.previewHolding('first')).toBeNull();
+      told = 0;
+      return { before, holding: holding?.tab, after, now: now?.tab };
+    };
+    titles.set('first', 'A shop');
+    // The only tab: nobody has to say it.
+    expect(await prints('')).toMatchObject({ before: 1, holding: 'first', now: 'first' });
+    opens('receipt', 'page', true);
+    titles.set('receipt', 'A receipt');
+    opens('elsewhere');
+    titles.set('elsewhere', 'Elsewhere');
+    const unknown = { before: 1, holding: undefined };
+    expect(await prints('A shop')).toEqual({ ...unknown, after: 2, now: 'first' });
+    expect(await prints('A receipt')).toEqual({ ...unknown, after: 2, now: 'receipt' });
+    // One that cannot reach the page that opened it runs apart from it.
+    expect(await prints('Elsewhere')).toEqual({ ...unknown, after: 2, now: undefined });
+    titles.set('receipt', 'A shop');
+    expect(await prints('A shop')).toEqual({ ...unknown, after: 1, now: undefined });
+    expect(tabs.besides('first')).toEqual(['receipt', 'elsewhere']);
   });
 
   it('are clicked where their page is: below the desktop’s bar, and from the top where the window has the whole screen', async () => {

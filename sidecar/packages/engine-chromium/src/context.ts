@@ -545,7 +545,62 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   }
 
   /**
-   * How many tabs and windows a page opened so far. Chrome loses a key it is
+   * Chrome's print preview, which a page opens with `window.print()` (F579).
+   * The page behind it stands still. It has the keys, and Escape closes it:
+   * the page hears `afterprint` and the key come up, as of a person. A window
+   * the page opened may have one that holds the page up too: the persona goes
+   * there for it, and comes back.
+   */
+  readonly dialog = {
+    name: "Chrome's print preview",
+    open: () => this.held() !== null,
+    onStill: (listener: () => void) => {
+      let told: string | null = null;
+      this.parts.targets.onPreview(() => {
+        const held = this.held();
+        if (held !== null && held.preview !== told) {
+          told = held.preview;
+          this.came.push(performance.now());
+          listener();
+        }
+      });
+    },
+    goTo: async () => {
+      const held = this.held();
+      if (held !== null && held.tab !== this.tab.targetId) {
+        this.away = true;
+        // It may close by itself on the way.
+        await this.parts.targets.activate(held.tab).catch(() => undefined);
+      }
+    },
+    comeBack: async () => {
+      if (this.away) {
+        this.away = false;
+        await this.front();
+      }
+    },
+    giveKeys: async () => {
+      // A tab that opened meanwhile, or the way back from one, may have changed what is in front.
+      await this.dialog.goTo();
+      return this.held() !== null;
+    },
+    takeKeys: () => Promise.resolve(),
+  };
+
+  /** Whether the persona is at a window the page opened, for the print preview there. */
+  private away = false;
+
+  private held() {
+    return this.parts.targets.previewHolding(this.tab.targetId);
+  }
+
+  /** Not while the print preview has them: the page behind it is not asked, and answers nothing. */
+  keys(): Promise<boolean> {
+    return Promise.resolve(!this.dialog.open());
+  }
+
+  /**
+   * How many tabs, windows and print previews a page opened so far. Chrome loses a key it is
    * given as it opens one, and tells of it up to some 80 ms later (F357).
    */
   comings(): number {

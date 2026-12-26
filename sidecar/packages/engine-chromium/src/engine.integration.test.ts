@@ -1351,6 +1351,65 @@ describe('the browser stays inside its limits', () => {
     expect(await heard()).toBe('click:basket');
   }, 120_000);
 
+  it('closes the print preview a page opened as a person does, in a flow and on a visit (F579)', async () => {
+    const heardOf = (html: string | null | undefined) =>
+      / data-heard="([^"]*)"/
+        .exec(html ?? '')?.[1]
+        ?.trim()
+        .split(' ') ?? [];
+    // The key goes down in the preview and comes up in the page.
+    const printed = ['beforeprint', 'afterprint', 'keyup:Escape'];
+    const dom = { ...NO_CAPTURE, dom: true };
+    await withContext('prints', async (context) => {
+      const run = async (page: string, steps: FlowRequest['actions']) => {
+        const events: FlowEvent[] = [];
+        const actions = [{ action: 'goto' as const, url: named(page) }, ...steps];
+        const request = { capture: dom, timeout_ms: 60_000, actions };
+        await context.flow(request, env, (event) => events.push(event));
+        const errors = events.flatMap((event) => (event.type === 'step' ? [event.error] : []));
+        const last = events.at(-1);
+        expect(errors, page).toEqual(actions.map(() => null));
+        return heardOf(last?.type === 'final' ? last.result.dom_html : null);
+      };
+      const next = { action: 'click', selector: '#next' } as const;
+      // As it loads, while the hand rests, and by a click on its button.
+      expect(await run('/input/prints?at=load', [next])).toEqual([...printed, 'click:next']);
+      const rests = { action: 'wait_for', ms: 600 } as const;
+      expect(await run('/input/prints?at=300', [rests, next])).toEqual([...printed, 'click:next']);
+      const print = { action: 'click', selector: '#print' } as const;
+      expect(await run('/input/prints', [print, next])).toEqual([
+        'click:print',
+        ...printed,
+        'click:next',
+      ]);
+      // A window it opened prints, at once or once the persona is back from it.
+      for (const at of ['load', '1200']) {
+        const receipt = { action: 'click', selector: `#receipt-${at}` } as const;
+        const heard = [`click:receipt-${at}`, 'click:next'];
+        expect(await run('/input/prints', [receipt, next]), at).toEqual(heard);
+      }
+      // The page itself, a tab it opened before behind it.
+      const beside = { action: 'click', selector: '#beside' } as const;
+      expect(await run('/input/prints', [beside, print, next])).toEqual([
+        'click:beside',
+        'click:print',
+        ...printed,
+        'click:next',
+      ]);
+      const visit = await go(context, named('/input/prints?at=300'), {
+        capture: dom,
+        dwell_ms: 1500,
+        behavior: { seed: '5'.padStart(64, '0'), scroll_depth: 0.5, dwell: 'fixed', wander: true },
+      });
+      expect(visit.error).toBeNull();
+      expect(heardOf(visit.dom_html)).toEqual(printed);
+      // A fetch without a hand leaves it open: the next request has a tab of its own.
+      const still = await go(context, named('/input/prints?at=load'), { capture: dom });
+      expect(still.error).toBeNull();
+      expect(await run('/input/prints', [next])).toEqual(['click:next']);
+    });
+  }, 200_000);
+
   it('closes no page Chrome rendered ahead, nor the open tab once it shows one (F280)', async () => {
     await withContext('ahead', async (context) => {
       await site.reset();

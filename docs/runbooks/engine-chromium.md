@@ -88,6 +88,18 @@ no key. A step
 with `human: false` waits too where it clicks, hovers or presses a key;
 `type` and `select` use no mouse or keyboard then.
 
+A page that calls `window.print()` opens Chrome's print preview over itself
+and stands still until it is closed. A flow, and a visit that scrolls or
+dwells, closes it with Escape after a short look (F579, spec §10.5). A
+`timeout` that says "Chrome's print preview is open over it" comes from a
+fetch without such a behavior whose page printed before it was read,
+or from a page that prints again and again. The preview of a window the page
+opened, such as a receipt, holds the page up too and is closed in that window.
+Whose a preview is Chrome says by its title alone, which `Target.getTargets`
+has some 100 ms after it opened: one of two tabs with the same title is left
+open, and a step fails with "its renderer is stuck". The next request runs in a
+tab of its own and is not touched by it.
+
 What the HTTPS upgrade looks like in a result: an `http` address of a
 public host is asked on 443 first. A site with https gives the page over
 https, and the result's `final_url` says so. A site without it is asked
