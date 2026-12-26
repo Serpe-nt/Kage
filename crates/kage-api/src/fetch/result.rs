@@ -1296,7 +1296,7 @@ pub(crate) fn from_stored(
         state: ResultState::Finished,
         outcome: record.outcome.into(),
         reason: record.reason.clone(),
-        retry_at: None,
+        retry_at: record.visit.retry_at,
         level: level.map(|level| u64::from(level.number())),
         status: record.status,
         final_url: record.final_url.clone(),

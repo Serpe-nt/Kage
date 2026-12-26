@@ -1363,7 +1363,11 @@ again under the same id, with the attempts that were made in its record
 and counted against its retries. The job of a session's fetch is in that
 session (`session_id`): the session's persona makes it and no other, and once
 the session has ended it fails with `session_not_found` when it is taken up
-again (F514). The result is at `GET /v1/results/{id}`
+again (F514). A fetch at level 0 that holds the caller's `Cookie` or
+`Authorization` does not wait so: Kage keeps no credential, so where a job's
+page would be put off it ends at once with the reason it would have waited for
+and, where that is known, the moment (`retry_at`), and its caller sends it
+again (F536). The result is at `GET /v1/results/{id}`
 either way (F35). The job's cancel reaches the fetch at once: what waits
 for a persona is taken out of the scheduler's queue and the request ends
 `provider_error` with the reason `cancelled`; an attempt under way is
@@ -5802,7 +5806,7 @@ bodies; the daily page budget counts requests whose result is not
 `cached`. A result keeps what its answer says of the visit besides the
 page in `results.visit`, one document with a member for each part that
 has something to say: `pacing`, `behavior`, `console`, `side_effects`,
-`capture_notes` (§16.5; null for a result that keeps none of it), and, for a page of a
+`capture_notes`, `retry_at` (F536) (§16.5; null for a result that keeps none of it), and, for a page of a
 crawl until the crawl has recorded it, what the crawl took from the page
 in `results.reading` (§13).
 Postgres ends a statement of the store's after 30 s, its wait for a lock
