@@ -1,6 +1,6 @@
 name: measure
 
-# F518, F520 and F521: the store and the API, with the fixes and without. This branch only;
+# F521: the tests of a fetch, with the fix and without (the rest ran as 51932018268). This branch only;
 # never merged.
 
 on:
@@ -50,19 +50,11 @@ jobs:
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: just fmt-check-rust
       # Starts Postgres containers. To the end whatever fails.
-      - name: The tests of the store
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: cargo test -p kage-store --all-features --locked --no-fail-fast
       - name: The tests of the API that store what a site says
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: cargo test -p kage-api --all-features --locked --no-fail-fast --test fetch --test jobs --test crawl --test extract
+        run: cargo test -p kage-api --all-features --locked --no-fail-fast --test fetch
       - name: Each test fails without its part of the change
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash measure/red.sh
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: cargo clippy -p kage-store -p kage-api --all-targets --all-features --locked -- -D warnings
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: just setup-sqlx
-      - name: The migration and .sqlx agree with the queries
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: just sqlx-check
+        run: cargo clippy -p kage-api --all-targets --all-features --locked -- -D warnings
