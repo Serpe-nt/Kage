@@ -2910,7 +2910,9 @@ export interface components {
             bandwidth: components["schemas"]["FreeForm"] | null;
             /**
              * @description The personas: how many per state and per engine, how many are
-             *     ready, and how many browsers are open.
+             *     ready, and how many browsers are open. After a change of `egress.mode`
+             *     `ready` counts the personas of both modes, while `/readyz` counts only
+             *     those of the mode in force.
              */
             personas: components["schemas"]["FreeForm"];
             provider: components["schemas"]["FreeForm"] | null;

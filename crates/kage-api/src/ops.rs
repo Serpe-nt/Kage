@@ -195,7 +195,8 @@ async fn sidecar_health(
     tokio::time::timeout_at(until, sidecar.health()).await.ok()
 }
 
-/// Whether a persona is ready behind a proxy that can carry traffic.
+/// Whether a persona is ready behind a proxy that can carry traffic, one the
+/// installation's `egress.mode` serves: no other fetches anything (F648).
 async fn persona_ready(state: &ApiState, engine: &EngineParts) -> bool {
     let (Ok(personas), Ok(proxies)) = (
         state.store().personas().list_live().await,
@@ -203,11 +204,12 @@ async fn persona_ready(state: &ApiState, engine: &EngineParts) -> bool {
     ) else {
         return false;
     };
+    let mode = state.config().egress.mode;
     personas.iter().any(|persona| {
         persona.is_ready()
-            && proxies
-                .iter()
-                .any(|proxy| proxy.id == persona.proxy_id && proxy.state.is_usable())
+            && proxies.iter().any(|proxy| {
+                proxy.id == persona.proxy_id && proxy.state.is_usable() && mode.serves(proxy)
+            })
     })
 }
 

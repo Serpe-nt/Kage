@@ -464,6 +464,7 @@ mod tests {
         Declaration, GeoRecord, HealthFailure, Proxy, ProxyHealth, ProxyProviderKind, ProxyScheme,
         ProxyState, ReplaceReason,
     };
+    use crate::config::EgressMode;
     use crate::ids::ProxyId;
     use crate::macros::test_support::assert_string_enum;
     use crate::secret::SealedSecret;
@@ -539,6 +540,20 @@ mod tests {
             ReplaceReason::as_str,
             &["unreachable", "reputation", "operator"],
         );
+    }
+
+    /// F648: the pool's rows under `proxies`, the host's own under `direct`.
+    #[test]
+    fn a_mode_serves_its_own_rows_only() {
+        for provider in ProxyProviderKind::ALL {
+            let row = Proxy {
+                provider: *provider,
+                ..proxy()
+            };
+            let host = *provider == ProxyProviderKind::Host;
+            assert_eq!(EgressMode::Direct.serves(&row), host, "{provider:?}");
+            assert_eq!(EgressMode::Proxies.serves(&row), !host, "{provider:?}");
+        }
     }
 
     #[test]

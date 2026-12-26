@@ -4,20 +4,23 @@
 //! API key: two keys may both call a session `checkout` and never meet. A
 //! session is pinned to one persona when it is opened and never moves; it
 //! ends after `sessions.idle_ttl` without use, `sessions.max_lifetime`
-//! after it was opened, or at once when its persona is retired. An id
+//! after it was opened, or at once when its persona is retired or, after a
+//! change of `egress.mode`, belongs to the other mode (F648). An id
 //! whose session has ended names a new session, on whichever persona is
 //! chosen then. A key has at most `sessions.max_open_per_key` open.
 //!
-//! A new session goes to a persona that is ready (active and warmed up),
-//! the one with the fewest open sessions; among equals the session id
-//! decides, so that the first persona of the list is not everyone's. A
-//! persona that cools gets no new sessions and its open ones go on
-//! (spec §6.3).
+//! A new session goes to a persona of the mode in force that is ready
+//! (active and warmed up), the one with the fewest open sessions; among
+//! equals the session id decides, so that the first persona of the list is
+//! not everyone's. A persona that cools gets no new sessions and its open
+//! ones go on (spec §6.3).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use kage_core::config::EgressMode;
 use kage_core::domain::{Persona, Session, SessionId, SessionLimits};
-use kage_core::ids::{ApiKeyId, PersonaId};
+use kage_core::ids::{ApiKeyId, PersonaId, ProxyId};
 use kage_core::seed::Seed;
 use kage_proxy::Clock;
 use kage_store::repo::{Inserted, OpenSessions};
@@ -77,15 +80,23 @@ pub struct Sessions {
     store: Store,
     clock: Arc<dyn Clock>,
     limits: SessionLimits,
+    mode: EgressMode,
 }
 
 impl Sessions {
-    /// A service over `store` with the given limits.
-    pub fn new(store: Store, clock: Arc<dyn Clock>, limits: SessionLimits) -> Self {
+    /// A service over `store` with the given limits, for the personas that
+    /// `mode` serves.
+    pub fn new(
+        store: Store,
+        clock: Arc<dyn Clock>,
+        limits: SessionLimits,
+        mode: EgressMode,
+    ) -> Self {
         Self {
             store,
             clock,
             limits,
+            mode,
         }
     }
 
@@ -115,8 +126,14 @@ impl Sessions {
         }
         // A session never outlives its persona: retiring one deletes its
         // sessions. One that is found here anyway has ended.
+        // So has one whose persona is of the other `egress.mode`: nothing is
+        // fetched as that persona any more, and its id is free again (F648).
         let persona = self.store.personas().get(session.persona_id).await?;
-        let Some(persona) = persona.filter(Persona::is_live) else {
+        let served = match &persona {
+            Some(persona) => persona.is_live() && self.serves(persona).await?,
+            None => false,
+        };
+        let Some(persona) = persona.filter(|_| served) else {
             self.store.sessions().delete(key, id).await?;
             return Ok(None);
         };
@@ -129,6 +146,13 @@ impl Sessions {
             persona,
             created: false,
         }))
+    }
+
+    /// Whether the mode in force serves a persona. Its proxy may be in
+    /// backoff or on its way out: that ends no session (spec §6.3).
+    async fn serves(&self, persona: &Persona) -> Result<bool, StoreError> {
+        let proxy = self.store.proxies().get(persona.proxy_id).await?;
+        Ok(proxy.is_some_and(|proxy| self.mode.serves(&proxy)))
     }
 
     /// The key's session with this id, opened when there is none: pinned
@@ -173,10 +197,10 @@ impl Sessions {
 
     /// The first half of [`Sessions::open_for`], which reads and writes
     /// nothing a scout's choice reads: the key's open session with this
-    /// id, or else the personas a new one may be pinned to, the ready ones
-    /// `allowed` lets through, fewest open sessions first. A caller that
-    /// must hold something while the session is stored holds it for
-    /// [`Sessions::open_prepared`] alone (review of #113).
+    /// id, or else the personas a new one may be pinned to, the ready ones of
+    /// the mode in force that `allowed` lets through, fewest open sessions
+    /// first. A caller that must hold something while the session is stored
+    /// holds it for [`Sessions::open_prepared`] alone (review of #113).
     ///
     /// A key that has as many open sessions as it may have is refused here,
     /// before its caller does anything for the session (chooses a site's
@@ -206,9 +230,18 @@ impl Sessions {
         if !taken && open >= u64::from(most) {
             return Err(SessionError::TooMany { open, most });
         }
+        // Not those of the other mode, which the scheduler never chooses: the
+        // pool's wait under `direct`, and the host's are retired only a moment
+        // after a start under `proxies` (F648).
+        let live = self.store.proxies().list_live(None).await?;
+        let served: HashSet<ProxyId> = live
+            .iter()
+            .filter(|proxy| self.mode.serves(proxy))
+            .map(|proxy| proxy.id)
+            .collect();
         let mut ranked: Vec<((u64, u64), Persona)> = Vec::new();
         for persona in self.store.personas().list_live().await? {
-            if !persona.is_ready() || !allowed(&persona) {
+            if !persona.is_ready() || !served.contains(&persona.proxy_id) || !allowed(&persona) {
                 continue;
             }
             let load = self

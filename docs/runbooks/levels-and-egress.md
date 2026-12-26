@@ -367,7 +367,10 @@ that mark.
 retired at the next start (`egress_mode`) and their personas with them:
 their profiles are archived and deleted after `personas.retention_days`.
 Going back to `direct` makes new host personas that know nothing of the
-old ones. The pool's personas outlive a stretch under `direct` unused.
+old ones. The pool's personas outlive a stretch under `direct` unused: they
+get no session and do not make `/readyz` say `ready`, which it does once a
+host persona is. A session that was open on a persona of the other mode has
+ended (`404 session_not_found`): open it again (F648).
 
 To switch, set the keys in `kage.yaml`, or in a compose deployment the
 mode in `deploy/.env` (`KAGE_EGRESS_MODE=direct`, which the shipped

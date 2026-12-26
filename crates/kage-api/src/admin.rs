@@ -1051,7 +1051,9 @@ pub(crate) struct PoolView {
     #[schema(value_type = FreeForm)]
     pub(crate) proxies: Value,
     /// The personas: how many per state and per engine, how many are
-    /// ready, and how many browsers are open.
+    /// ready, and how many browsers are open. After a change of `egress.mode`
+    /// `ready` counts the personas of both modes, while `/readyz` counts only
+    /// those of the mode in force.
     #[schema(value_type = FreeForm)]
     pub(crate) personas: Value,
     /// The bandwidth budget of the proxy plan: bytes counted by Kage and

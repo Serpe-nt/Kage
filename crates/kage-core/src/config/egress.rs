@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{CountryCode, Engine, Exit};
+use crate::domain::{CountryCode, Engine, Exit, Proxy, ProxyProviderKind};
 use crate::duration::HumanDuration;
 use crate::macros::string_enum;
 use crate::policy::normalize_host;
@@ -46,6 +46,18 @@ string_enum! {
         /// The host's own connection, with the personas of
         /// `egress.direct.personas` standing for it.
         Direct => "direct",
+    }
+}
+
+impl EgressMode {
+    /// Whether an installation of this mode keeps personas for a row and
+    /// leaves through it (spec §25): under `direct` the host's own rows only,
+    /// under `proxies` the pool's only. Never both: a site that sees a visitor
+    /// move from a residential address to the host's has seen a bot. The one
+    /// rule for whoever chooses a persona: the scheduler, a new session, the
+    /// readiness probe (F648).
+    pub fn serves(self, proxy: &Proxy) -> bool {
+        (proxy.provider == ProxyProviderKind::Host) == (self == Self::Direct)
     }
 }
 
