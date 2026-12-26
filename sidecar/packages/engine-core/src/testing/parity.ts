@@ -5968,6 +5968,97 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(pressed).toEqual(thin);
     });
 
+    describe('chooses what a list offers (F528)', () => {
+      /** Chooses on each page and sends the form where the page did not go on: the step's error, what the server got, what the page noted. */
+      const choose = (asked: readonly (readonly [string, string, number?])[]) =>
+        withContext(`select-${asked[0]?.[0] ?? ''}`, async (context) => {
+          const found: Record<string, unknown> = {};
+          for (const [name, value, timeout] of asked) {
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: named(`/input/selects?name=${name}`) },
+                {
+                  action: 'select',
+                  selector: '#s',
+                  value,
+                  ...(timeout === undefined ? {} : { timeout_ms: timeout }),
+                },
+                { action: 'extract', capture: DOM },
+                ...(['back', 'anew', 'leaves'].includes(name)
+                  ? [{ action: 'wait_for' as const, ms: 1000 }]
+                  : [
+                      { action: 'click' as const, selector: '#send' },
+                      { action: 'wait_for' as const, selector: '#chosen' },
+                    ]),
+                { action: 'extract', capture: DOM },
+              ],
+            });
+            const text = (nth: number, id: string) =>
+              new RegExp(`<pre id="${id}">([^<]*)</pre>`).exec(
+                run.steps[nth]?.capture?.dom_html ?? '',
+              )?.[1] ?? null;
+            const step = run.steps[1];
+            found[name] = step?.ok
+              ? (text(run.steps.length - 1, 'chosen') ?? `noted ${text(2, 'had') ?? ''}`)
+              : step?.error;
+            measured('a choice in a list', {
+              name,
+              value,
+              came: found[name],
+              ms: step?.duration_ms,
+            });
+          }
+          return found;
+        });
+
+      it('counts only what the open list stops at', async () => {
+        const asked = [
+          ['separator', 'at'],
+          ['holder', 'y'],
+          ['hidden', 'fr'],
+          ['group', 'thu'],
+          ['up', 'a'],
+          ['later', 'gra'],
+        ] as const;
+        expect(await choose(asked)).toEqual(Object.fromEntries(asked));
+      }, 240_000);
+
+      it('clicks the option in a list that is open on the page', async () => {
+        expect(await choose([['multiple', 'c']])).toEqual({ multiple: 'c' });
+        expect(await choose([['sized', 'g']])).toEqual({ sized: 'g' });
+      }, 120_000);
+
+      it('says why where the option cannot be chosen, or another one was', async () => {
+        expect(
+          await choose([
+            ['separator', '-'],
+            ['hidden', 'be'],
+            ['group', 'mon'],
+            ['off', 'a', 3000],
+            ['grows', 'b'],
+          ]),
+        ).toEqual({
+          separator: 'the option with the value "-" of #s is disabled',
+          hidden: 'the option with the value "be" of #s is hidden',
+          group: 'the option with the value "mon" of #s is disabled',
+          off: '#s is disabled',
+          grows: '#s did not take the option with the value "b": it has "a"',
+        });
+      }, 240_000);
+
+      it('takes a choice the page heard for made, whatever the page does then', async () => {
+        expect(
+          await choose([
+            ['back', 'b'],
+            ['anew', 'b'],
+            ['leaves', 'b'],
+          ]),
+        ).toEqual({ back: 'noted b', anew: 'noted b', leaves: 'b' });
+      }, 120_000);
+    });
+
     describe('goes to what a person sees of an element (F526, F527)', () => {
       const seen = (name: string) => named(`/input/seen?name=${name}`);
       /** Clicks the element of each page, and says of each what its step said and what the page heard pressed. */

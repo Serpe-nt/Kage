@@ -10,6 +10,7 @@ import type {
 } from '@kage/contract';
 
 import { TAB_LEFT, childGrant, movesFocus, withInputGrant, type Human } from '../behavior/index.js';
+import type { SelectState } from './select.js';
 import type { EngineLog } from '../engine.js';
 
 /** Default budget of one step (spec §10.5). */
@@ -110,8 +111,14 @@ export interface FlowHost {
   exists(selector: string): Promise<boolean>;
   /** The visible text of the page. */
   text(): Promise<string>;
-  /** The selected and the wanted option of a select element; `null` when the selector matches none. */
-  selectState(selector: string, value: string): Promise<{ index: number; wanted: number } | null>;
+  /** Where the wanted option of a select element is; `null` when the selector matches none. */
+  selectState(selector: string, value: string): Promise<SelectState | null>;
+  /**
+   * The value the select has in place of the one just chosen, once it had a
+   * moment to get that; `null` where it got it, whatever the page made of it
+   * then, and where the page was left (F528).
+   */
+  otherChoice(selector: string, value: string): Promise<string | null>;
   /** The same actions done by the driver: fast, and visible to a page as not a person's. */
   readonly driver: {
     click(selector: string, timeoutMs: number): Promise<void>;
@@ -379,7 +386,8 @@ async function inStepTime(what: string, timeout: number, act: () => Promise<void
 /**
  * Chooses an option of a select element the way a person without a mouse
  * on the list does: a click to open it, the arrow keys to the option,
- * `Enter`. The browser fires its own `input` and `change` events. It stops
+ * `Enter`. In a list that is open on the page the option itself is clicked.
+ * The step fails where the select has another option then (F528). The browser fires its own `input` and `change` events. It stops
  * before the next key once `signal` is aborted, the `Enter` included (QA
  * round four, input-01): a long list is many keys.
  *
@@ -400,26 +408,40 @@ async function selectByKeyboard(
       throw new FlowStepError('the budget of the step ran out before the option was reached');
     }
   };
+  // A list may be filled while its select is disabled: it is read after.
+  await human.shows(selector, until);
   const state = await host.selectState(selector, value);
+  const asked = `option with the value ${JSON.stringify(value)}`;
   if (state === null) {
     throw new FlowStepError(`${selector} is not a select element`);
   }
-  if (state.wanted < 0) {
-    throw new FlowStepError(`${selector} has no option with the value ${JSON.stringify(value)}`);
+  if (state.is === 'missing') {
+    throw new FlowStepError(`${selector} has no ${asked}`);
   }
-  await human.shows(selector, until);
+  if (state.is !== 'offered') {
+    throw new FlowStepError(`the ${asked} of ${selector} is ${state.is}`);
+  }
   await mayAct();
   stopIfOver();
-  await human.click(selector, until);
-  // The click may have opened a tab: the keys are for the flow's page (F184).
-  await host.keepFront();
-  const steps = state.wanted - state.index;
-  for (let step = 0; step < Math.abs(steps); step += 1) {
+  if (state.open) {
+    await human.click(state.option, until);
+  } else {
+    await human.click(selector, until);
+    // The click may have opened a tab: the keys are for the flow's page (F184).
+    await host.keepFront();
+    for (let step = 0; step < Math.abs(state.steps); step += 1) {
+      stopIfOver();
+      await human.press(state.steps > 0 ? 'ArrowDown' : 'ArrowUp');
+    }
     stopIfOver();
-    await human.press(steps > 0 ? 'ArrowDown' : 'ArrowUp');
+    await human.press('Enter');
   }
-  stopIfOver();
-  await human.press('Enter');
+  const other = await host.otherChoice(selector, value);
+  if (other !== null) {
+    throw new FlowStepError(
+      `${selector} did not take the ${asked}: it has ${JSON.stringify(other)}`,
+    );
+  }
 }
 
 /** What a step did besides succeeding. */
