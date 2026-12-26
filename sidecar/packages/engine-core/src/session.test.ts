@@ -5718,6 +5718,52 @@ describe('a page that stops answering (F103)', () => {
     expect(error).toMatchObject({ code: 'aborted' });
   });
 
+  // The hand lies still for the whole dwell, and nothing else looks at the page.
+  it.each([
+    [
+      'paced flow',
+      async (on: PageSession) => {
+        const events: FlowEvent[] = [];
+        const pace = { min_dwell_ms: 3500, wander: false };
+        await on.flow(
+          {
+            actions: [{ action: 'goto', url: site('/a') }],
+            capture,
+            behavior: { seed: REQUEST_SEED, pace },
+            // 4 s of it are kept for the last capture, and no dwell is longer
+            // than the rest.
+            timeout_ms: 7800,
+          },
+          env,
+          (event) => events.push(event),
+        );
+        expect(events).toMatchObject([{ action: 'goto', ok: true }, { type: 'final' }]);
+        const final = events.at(-1);
+        return final?.type === 'final' ? final.result.error : null;
+      },
+    ],
+    [
+      'visit',
+      async (on: PageSession) => {
+        const behavior = { seed: REQUEST_SEED, wander: false };
+        return (await navigate(on, site('/a'), { dwell_ms: 3500, behavior })).error;
+      },
+    ],
+  ])('ends a %s whose hand rests as soon as its browser ended (F647)', async (_what, run) => {
+    const { session: on, tabs } = session(1000);
+    tabs.bare = true;
+    let ended = Number.POSITIVE_INFINITY;
+    setTimeout(() => {
+      ended = Date.now();
+      tabs.ended = true;
+      tabs.reports('close', undefined);
+    }, 500);
+    const error = await run(on);
+    expect(ended, 'it was over before its browser ended').toBeLessThanOrEqual(Date.now());
+    expect(Date.now() - ended).toBeLessThan(1500);
+    expect(error).toMatchObject({ code: 'aborted' });
+  });
+
   it('knows a browser that ended though nobody heard its tab close (F336)', async () => {
     // As its tab opened, before the session listened to it.
     const { session: on, tabs } = session(1000);
