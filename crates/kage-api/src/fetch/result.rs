@@ -1016,11 +1016,14 @@ fn bodies_of_page(page: &PageResult) -> Bodies {
     // path's and a stored result's are (F100): the sidecar sends bytes that
     // happen to be UTF-8 as text and others as base64, which says nothing
     // of what the page declared.
-    let content_type = page
+    let content_types: Vec<&str> = page
         .headers
         .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("content-type"))
-        .map(|header| header.value.as_str());
+        .filter(|header| header.name.eq_ignore_ascii_case("content-type"))
+        .map(|header| header.value.as_str())
+        .collect();
+    let content_type = kage_http::content_type::of_lines(&content_types);
+    let content_type = content_type.as_deref();
     // The page's address is the detector's hint for an undeclared body
     // (F160).
     let loaded_from = url::Url::parse(&page.final_url).ok();
@@ -1199,7 +1202,7 @@ fn read_bodies(report: &FetchReport) -> Bodies {
         // (QA round three's extract-08).
         bodies.raw_body = kage_http::charset::text_of_cut_from(
             Some(&fetched.final_url),
-            fetched.header("content-type"),
+            fetched.content_type().as_deref(),
             &fetched.body,
             fetched.truncated,
         );
