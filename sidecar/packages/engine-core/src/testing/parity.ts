@@ -4074,6 +4074,30 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('takes a head with nothing behind it for no page, and names its status where the browser does (F646)', async () => {
+      await withContext('head-alone', async (context) => {
+        const asked = named('/half?by=head');
+        const result = await go(context, asked, { capture: { ...DOM, raw: true } });
+        expect(result).toMatchObject({
+          final_url: asked,
+          // Firefox itself drops the head of a `2xx` of which no byte came.
+          status: subject.name === 'firefox' ? null : 200,
+          dom_html: null,
+          raw_body: null,
+          // Not the proxy's, though Firefox asks it anew with its credentials
+          // and names no answer.
+          error: {
+            code: 'navigation_failed',
+            ...(subject.name === 'firefox' ? { net_error: 'NS_ERROR_NET_PARTIAL_TRANSFER' } : {}),
+          },
+        });
+        const type = result.headers.find(({ name }) => name.toLowerCase() === 'content-type');
+        expect(type?.value ?? null).toBe(
+          subject.name === 'firefox' ? null : 'text/html; charset=utf-8',
+        );
+      });
+    });
+
     it('says of an error page that broke off what it says of any other (F621)', async () => {
       await withContext('half-errors', async (context) => {
         for (const by of ['length', 'chunks']) {

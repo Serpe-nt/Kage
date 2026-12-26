@@ -1512,6 +1512,7 @@ ${
   // A page whose connection ends half way, in good order (F516): short of
   // its `Content-Length` (`by=length`) or without its last chunk
   // (`by=chunks`). `whole` sends the rest of it; `status` is its status (F621), and `stays` leaves the connection open (F620).
+  // `by=head` sends the head alone, with a length (F646).
   '/half': (_req, res, url) => {
     const [first, rest] = ['<!doctype html><title>Half</title><p id="first">first</p>', '<p id="rest">rest</p>'];
     const chunks = url.searchParams.get('by') === 'chunks';
@@ -1520,7 +1521,8 @@ ${
       'cache-control': 'no-store',
       ...(chunks ? {} : { 'content-length': String(first.length + rest.length) }),
     });
-    res.write(first);
+    if (url.searchParams.get('by') === 'head') res.flushHeaders();
+    else res.write(first);
     if (url.searchParams.has('stays')) return;
     setTimeout(() => (url.searchParams.has('whole') ? res.end(rest) : res.destroy()), 200);
   },
