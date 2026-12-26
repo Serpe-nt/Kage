@@ -14,7 +14,9 @@
 //!    an admin call by the key's limits is on the audit trail (api-04).
 //! 3. [`audit`], on the admin endpoints only: the `admin` scope is asked
 //!    for, and whatever comes of the call is written to `audit_events`
-//!    with the key, the action, its target and its outcome (spec §19).
+//!    with the key, the action, its target and its outcome (spec §19). The
+//!    call and its event go on to their end when the caller hangs up or is
+//!    answered `408` meanwhile (F574).
 //!
 //! A handler then asks for the scope it needs ([`Caller::require`]).
 //!
@@ -35,6 +37,7 @@ use axum::response::{IntoResponse, Response};
 use kage_core::config::ServerConfig;
 use kage_core::domain::{ApiKey, AuditActor, AuditEvent, AuditOutcome, Scope};
 use kage_core::ids::{AuditEventId, RequestId};
+use kage_persona::contexts::to_its_end;
 use serde_json::{Value, json};
 use tracing::Instrument;
 
@@ -534,6 +537,13 @@ pub(crate) async fn audit(
     request: Request,
     next: Next,
 ) -> Response {
+    to_its_end(audited(state, caller, request, next)).await
+}
+
+/// Runs an admin call and writes its event. A persona that was retired half
+/// way kept its sessions and its cookies for good, and no event said who
+/// asked for it, so nothing may cut this off (F574).
+async fn audited(state: ApiState, caller: Caller, request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let route = route_of(&request);
     let path = request.uri().path().to_owned();
