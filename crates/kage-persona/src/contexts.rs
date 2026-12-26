@@ -200,6 +200,8 @@ pub enum Held {
     /// The persona is making an attempt, or the one before it on its proxy
     /// still is.
     PersonaBusy,
+    /// The persona is cooling: it reads no page until that ends.
+    Cooling,
     /// No browser session is free, or the last one is wanted by real work.
     NoSession,
     /// Nothing may be fetched: a leak is on record, or the bandwidth
@@ -216,6 +218,7 @@ impl fmt::Display for Held {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PersonaBusy => f.write_str("the persona is making an attempt"),
+            Self::Cooling => f.write_str("the persona is cooling"),
             Self::NoSession => f.write_str("no browser session is free"),
             Self::Stopped(reason) => write!(f, "nothing may be fetched ({reason})"),
             Self::DomainPaused { until: Some(until) } => {

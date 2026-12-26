@@ -2533,6 +2533,31 @@ async fn a_context_a_killed_server_left_running_is_not_relayed_until_it_is_free(
 /// none, and starts none now.
 #[tokio::test]
 async fn a_persona_retired_while_its_browser_is_waited_for_starts_no_page() {
+    Box::pin(no_page_after(async |lab, id| {
+        let gone = lab.manager.retire(id, "operator").await;
+        assert!(!gone.unwrap().is_live());
+    }))
+    .await;
+}
+
+/// F682: so with one that cools until a self-test passes, which the forwarder
+/// relays for that test.
+#[tokio::test]
+async fn a_persona_that_cools_while_its_browser_is_waited_for_starts_no_page() {
+    Box::pin(no_page_after(async |lab, id| {
+        let cools = |persona: &mut kage_core::domain::Persona| {
+            persona.state = kage_core::domain::PersonaState::Cooling;
+            persona.cooling_reason = Some(kage_core::domain::CoolingReason::SelftestFailed);
+        };
+        let personas = lab.store().personas();
+        personas.modify(id, cools).await.unwrap().unwrap();
+    }))
+    .await;
+}
+
+/// An attempt waits for its persona's browser, `change` is made to the
+/// persona, and the browser is free: nothing is asked of it.
+async fn no_page_after(change: impl AsyncFnOnce(&Lab, kage_core::ids::PersonaId)) {
     let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
     let persona = lab.personas[0].clone();
     // A killed server left its context, busy.
@@ -2563,8 +2588,7 @@ async fn a_persona_retired_while_its_browser_is_waited_for_starts_no_page() {
             !lab.chromium.with(|sidecar| sidecar.refused_busy.is_empty())
         })
         .await;
-        let gone = lab.manager.retire(persona.id, "operator").await;
-        assert!(!gone.unwrap().is_live());
+        change(&lab, persona.id).await;
         lab.chromium.with(|sidecar| sidecar.busy_until.clear());
     };
     let (page, ()) = tokio::join!(fetching, meanwhile);

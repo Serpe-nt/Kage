@@ -12,7 +12,8 @@
 //!   from the master key, so it is the same after a restart and names
 //!   exactly one persona. A persona that is unknown, retired or cooling,
 //!   or whose proxy cannot carry traffic, is refused, and an attempt that
-//!   ended at it is told so ([`Meter::note_persona_gone`]). One that an
+//!   ended at it is told so ([`Meter::note_persona_gone`]). One that cools
+//!   until a self-test passes is relayed, for that test (F682). One that an
 //!   operator retired or replaced ends the page it reads: it is relayed
 //!   still, its browser until that is closed ([`Egress::disown_browser`],
 //!   F674). A context that outlived its persona can never leave through
@@ -563,8 +564,8 @@ pub enum RouteRefusal {
     /// of the host under `egress.mode: proxies`, or of the pool under
     /// `direct`.
     NotConfigured,
-    /// The persona is cooling, or retired for a reason that lies with its
-    /// proxy or its address.
+    /// The persona cools for its proxy, or is retired for a reason that lies
+    /// with its proxy or its address.
     PersonaNotActive,
     /// Its proxy is in backoff, being replaced, or gone.
     ProxyNotUsable,

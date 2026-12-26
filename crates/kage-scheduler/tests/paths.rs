@@ -2331,13 +2331,20 @@ async fn only_a_persona_an_operator_let_go_keeps_its_way_out() {
         lab.manager.retire(id, reason).await.unwrap();
         assert_eq!(route(&lab, id).await, expected, "{reason}");
     }
-    let cools = |persona: &mut Persona| {
-        persona.state = PersonaState::Cooling;
-        persona.cooling_reason = Some(CoolingReason::ProxyBackoff);
-    };
-    let personas = lab.store().personas();
-    personas.modify(ids[5], cools).await.unwrap().unwrap();
-    assert_eq!(route(&lab, ids[5]).await, gone);
+    // A self-test ends the first two, and goes out as the persona (F682).
+    for (reason, expected) in [
+        (CoolingReason::SelftestFailed, Ok(())),
+        (CoolingReason::GeoChanged, Ok(())),
+        (CoolingReason::ProxyBackoff, gone),
+    ] {
+        let cools = |persona: &mut Persona| {
+            persona.state = PersonaState::Cooling;
+            persona.cooling_reason = Some(reason);
+        };
+        let personas = lab.store().personas();
+        personas.modify(ids[5], cools).await.unwrap().unwrap();
+        assert_eq!(route(&lab, ids[5]).await, expected, "{reason}");
+    }
 
     // Its proxy turns out to leave by the address of the one before it.
     let shared = lab.probe_ok(lab.personas[1].proxy_id, 0).await;

@@ -869,10 +869,10 @@ impl Backend for StoreBackend {
 type KnownRoute = (Instant, Result<Upstream, RouteRefusal>);
 
 /// The forwarder's routes over the store and the pool: a persona's own
-/// proxy, when the persona is active, or an operator let it go while a page
-/// of it was under way, and the proxy can carry traffic (the host's
-/// connection for a host persona); and a plain client's exit, as the
-/// configuration's `egress.plain` allows it.
+/// proxy, when the persona is active, or cools until a self-test passes, or an
+/// operator let it go while a page of it was under way, and the proxy can
+/// carry traffic (the host's connection for a host persona); and a plain
+/// client's exit, as the configuration's `egress.plain` allows it.
 #[derive(Debug)]
 pub struct PoolRoutes {
     store: Store,
@@ -941,13 +941,15 @@ impl PoolRoutes {
             .await
             .map_err(|error| unavailable(&error))?
             .ok_or(RouteRefusal::UnknownPersona)?;
-        // A cooling or retired persona sends nothing; one that is still
-        // warming up does: its warm-up visits. One an operator let go ends
+        // A retired persona sends nothing, nor one that cools for its proxy;
+        // one that is still warming up does: its warm-up visits. One that
+        // cools until a self-test passes sends that test (F682), and starts
+        // no page (`PersonaManager::may_read`). One an operator let go ends
         // the page it reads (F674): nothing new starts for it
         // (`PersonaManager::still_lives`), and the persona after it waits
         // for its browser.
         let let_go = let_go_by_an_operator(&persona);
-        if persona.state != PersonaState::Active && !let_go {
+        if persona.state != PersonaState::Active && !let_go && !waits_for_a_selftest(&persona) {
             return Err(RouteRefusal::PersonaNotActive);
         }
         let proxy = self
@@ -963,6 +965,15 @@ impl PoolRoutes {
         }
         self.upstream_of(&proxy, &id)
     }
+}
+
+/// Whether only a passing self-test ends the persona's cooling. The test goes
+/// out as the persona, through its proxy.
+fn waits_for_a_selftest(persona: &Persona) -> bool {
+    persona.state == PersonaState::Cooling
+        && persona
+            .cooling_reason
+            .is_some_and(CoolingReason::needs_selftest)
 }
 
 /// Whether a persona is gone because an operator retired or replaced it: its

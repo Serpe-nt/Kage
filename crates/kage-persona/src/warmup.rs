@@ -267,7 +267,7 @@ impl PersonaManager {
         persona: &Persona,
         visit: &PlannedVisit,
     ) -> Result<bool, PersonaError> {
-        let (proxy, endpoint) = match self.egress(persona, Via::Browser).await {
+        let (proxy, endpoint) = match self.egress_for_page(persona, Via::Browser).await {
             Ok(route) => route,
             Err(
                 PersonaError::ProxyNotUsable { .. }
@@ -319,6 +319,14 @@ impl PersonaManager {
             Err(PersonaError::Held { .. }) => return Ok(false),
             Err(error) => return Err(error),
         };
+        // It may have begun to cool while its browser was waited for (F682).
+        if let Err(error) = self.may_read(persona.id).await {
+            lease.close().await;
+            return match error {
+                PersonaError::Held { .. } => Ok(false),
+                error => Err(error),
+            };
+        }
         // A persona whose engine runs a newer browser visits as it was
         // moved and stored.
         let persona = moved.as_ref().unwrap_or(persona);
