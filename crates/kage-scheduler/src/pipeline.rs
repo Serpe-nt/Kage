@@ -2094,7 +2094,7 @@ impl Pipeline {
                 return Ok(Some(None));
             }
             // Weighed each time, as when it was chosen: a vendor may have
-            // moved it, and a version before F74 chose without looking.
+            // moved it.
             if own_scout || backend.read_by_persona(site, Some(proxy)).await?.is_empty() {
                 // The site is about to meet the address it has now.
                 if !backend.met_exit(site, proxy).await? {
