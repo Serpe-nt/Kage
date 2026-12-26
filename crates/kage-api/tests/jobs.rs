@@ -2301,6 +2301,50 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     api.shut_down().await;
 }
 
+/// F518: a server that lost a flow's job while the flow ran stores nothing of
+/// what its steps captured: whoever holds the job ends it by the flow's result.
+#[tokio::test]
+async fn a_flow_that_another_server_took_over_leaves_no_captures() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    let pool = api.lab.store().pool().clone();
+    // Another claim takes the job as the flow's own result is written.
+    for statement in [
+        "CREATE FUNCTION take_over() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             UPDATE jobs SET worker = gen_random_uuid(),
+                             lease_until = now() + interval '1 hour';
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER take_over AFTER INSERT ON results FOR EACH ROW
+         EXECUTE FUNCTION take_over()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "extract", "include": ["dom"] },
+        ],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let work = api.work();
+    for _ in 0..400 {
+        if count(&api, "results").await > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Its runner ends before the server does.
+    work.stop().await;
+    assert_eq!(count(&api, "results").await, 1);
+    assert_eq!(count(&api, "requests").await, 1);
+    assert_eq!(count(&api, "job_items WHERE state = 'succeeded'").await, 0);
+    api.shut_down().await;
+}
+
 /// F519: a key that is disabled while its job runs stops the job, as a cancel
 /// does: the page under way is finished, and no other is asked for.
 #[tokio::test]
