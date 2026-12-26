@@ -924,6 +924,13 @@ A flow is a script of steps in one browser, by one persona:
   `` `Tab` left the page ``, in a `press` and inside the text of a `type`:
   nothing after it is typed. The page may have fewer fields than the text
   has tabs.
+- A `wait_for` of `network_idle` is done once no request of the page ran
+  for half a second, counted from the start of the step. A request the site
+  leaves unanswered (a long poll) or answers without an end (a stream) keeps
+  it waiting until the step's time is up, and the step fails: wait for a
+  `selector` there. In Chrome an answer with `Cache-Control: no-store` to a
+  `fetch` counts for five seconds at most: where such an answer is slow, wait
+  for a `selector` too.
 - A `wait_for` of `ms` is done only when all of it was waited: one longer
   than its step's `timeout_ms`, or than what is left of the flow's
   `timeout_ms`, fails the step at once (jobs-11).
