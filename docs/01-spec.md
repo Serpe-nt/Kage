@@ -720,8 +720,10 @@ any proxy (§7.5), so nothing a site sees differs. A list from a `_FILE` is
 read again at every sync; one without an entry, a file cut to nothing too,
 is a declared list of no proxy, on whose word nothing is retired (§7.3), and
 `kage serve` warns of it at start (F508); a
-version that does not parse is `ProviderError::InvalidList`, the pool keeps
-what it has, and `static_list_invalid` is raised once. The entries are
+version that does not parse is `ProviderError::InvalidList`, a file that is
+gone or may not be read is `ProviderError::UnreadableList`; the pool keeps
+what it has, and `static_list_invalid`, which says which of the two it was,
+is raised once. The entries are
 **declared identities** (§6.1): an entry without a country carries no
 persona and is a **plain exit** (level 0, §25), with a warning at start and
 in `kage config check`; a changed country, locale or zone is announced

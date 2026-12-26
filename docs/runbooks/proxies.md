@@ -240,8 +240,21 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   `proxies.missing_syncs` (3) syncs; changed credentials are sealed again;
   an `id` at another address is a new proxy.
 - **An edit that does not parse changes nothing**: the last good list stays
-  in force and `static_list_invalid` (warning) names the entry and the rule.
-  Mend the file; the next sync takes it.
+  in force and `static_list_invalid` (warning) names the entry and the rule,
+  or the line where the text is no YAML. Mend the file; the next sync takes
+  it.
+- **A file that is gone or may not be read changes nothing either**: the same
+  alert says that it cannot be read, and why. Only a server that starts needs
+  it: it refuses to, and names `KAGE__PROXIES__STATIC_LIST_FILE`, which the
+  shipped compose file sets from `KAGE_STATIC_LIST_FILE`.
+- **Write into the file, do not replace it, where it alone is mounted**, as
+  the shipped compose file mounts it. `sed -i`, many editors, and `mv` or
+  `git pull` put a new file under the old name, and the container goes on
+  reading the old one: no sync sees the edit, and nothing is raised. Save with
+  an editor that writes in place (`nano`), or with
+  `sudo tee <file> < new-list > /dev/null`. Or restart the service, which
+  mounts the name again: `docker compose --file deploy/compose.yaml restart
+  kage`.
 - A list in the variable needs a restart:
   `docker compose --file deploy/compose.yaml up --detach --wait kage`.
 - **A shorter list is believed, however much shorter**: the file is your
@@ -685,7 +698,7 @@ restart, and a `kage proxy` command, raise a still-standing alert once more.
 | `provider_auto_replace_enabled` | warning | One of Webshare's automatic replacement settings is on |
 | `provider_account` | warning | The subscription is paused or throttled, or the plan has no replacements left |
 | `provider_sync_failed` | warning | The provider's list could not be read. The pool keeps what it has |
-| `static_list_invalid` | warning | The declared list's file changed and does not parse; the last good list stays in force. The alert names the entry and the rule |
+| `static_list_invalid` | warning | The declared list's file changed and does not parse, or cannot be read (it is gone, or its rights changed); the last good list stays in force. The alert names the entry and the rule, or why the file cannot be read |
 | `host_ip_unknown` | warning | The host's own address could not be read, so the leak check cannot run |
 
 Events that are no alert: `replacement_unsupported` (info: a proxy
