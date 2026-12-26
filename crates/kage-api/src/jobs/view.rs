@@ -164,6 +164,9 @@ pub(crate) struct DeliveryView {
     /// When the next attempt is due, while pending.
     #[schema(value_type = Option<String>, format = DateTime)]
     pub(crate) next_attempt_at: Option<Timestamp>,
+    /// When the last attempt began.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) last_attempt_at: Option<Timestamp>,
     /// The status of the last attempt, when the receiver answered.
     pub(crate) last_status: Option<u16>,
     /// Why the last attempt failed when the receiver did not answer:
@@ -183,6 +186,7 @@ impl DeliveryView {
             state: DeliveryState::as_str(delivery.state).to_owned(),
             attempts: delivery.attempts,
             next_attempt_at: delivery.next_attempt_at,
+            last_attempt_at: last.map(|attempt| attempt.started_at),
             last_status: last.and_then(|attempt| attempt.status),
             last_error: last.and_then(|attempt| attempt.error.clone()),
             created_at: delivery.created_at,
@@ -559,6 +563,11 @@ mod tests {
         assert_eq!(value["webhook"]["progress_every"], 10);
         assert_eq!(value["webhook"]["deliveries"][0]["type"], "job.progress");
         assert_eq!(value["webhook"]["deliveries"][0]["last_error"], "timeout");
+        // And when the last attempt was (F603).
+        assert_eq!(
+            value["webhook"]["deliveries"][0]["last_attempt_at"],
+            json!(failed.started_at)
+        );
         // Never its path, its query, its secret, or the idempotency key.
         for hidden in [
             "T0P-S3CR3T",

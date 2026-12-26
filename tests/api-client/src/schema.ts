@@ -1534,6 +1534,11 @@ export interface components {
              */
             id: string;
             /**
+             * Format: date-time
+             * @description When the last attempt began.
+             */
+            last_attempt_at: string | null;
+            /**
              * @description Why the last attempt failed when the receiver did not answer:
              *     `timeout`, `connect`, `tls` (the handshake was refused either way),
              *     `unresolved`, `address_denied`, …

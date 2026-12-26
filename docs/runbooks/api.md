@@ -1203,9 +1203,10 @@ once. A receiver is the origin of its URL: an address that fails holds up the
 other addresses there too. The job
 shows one row per event (`webhook.deliveries`): its state, how many
 attempts it took, and the status, the error and the time of the last one
-(jobs-10; the error is `timeout`, `connect`, `tls` for a handshake the
-receiver's TLS refused or a certificate Kage refused (F208), `unresolved`,
-`address_denied` or `transport`); every attempt is kept in the store (`webhook_attempts`), and
+(`last_status`, `last_error`, `last_attempt_at`; the error is `timeout`,
+`connect`, `tls` for a handshake the receiver's TLS refused or a certificate
+Kage refused (F208), `unresolved`, `address_denied` or `transport`); every
+attempt is kept in the store (`webhook_attempts`), and
 `kage_webhook_deliveries_total{event,result}` counts them.
 
 ### Retention and the purge

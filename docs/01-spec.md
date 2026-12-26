@@ -5526,7 +5526,7 @@ up after its last retry, the next one is the probe, `webhooks.first_retry`
 when a newer event of its job is queued is dropped (`superseded`). The
 delivery log on the job (`webhook.deliveries`) has one row per event: its
 state, how many attempts it took, and the status, the error and the time
-of its last attempt (the error when the receiver did not answer:
+(`last_attempt_at`, F603) of its last attempt (the error when the receiver did not answer:
 `timeout`, `connect` for a connection that could not be made or broke off,
 `tls` for a handshake the receiver's TLS refused or whose certificate Kage
 refused, F208, `unresolved`, `address_denied`, `transport`); every attempt is a row of the store

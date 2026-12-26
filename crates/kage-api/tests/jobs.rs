@@ -985,6 +985,13 @@ async fn a_webhook_is_signed_and_retried_on_its_schedule() {
         .unwrap();
     assert_eq!(completed["attempts"], 1);
     assert_eq!(completed["last_status"], 200);
+    // The sender's clock has stood still since it began (F603).
+    let attempted: Timestamp = completed["last_attempt_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(attempted.as_second(), clock.now().as_second());
     assert_eq!(completed["next_attempt_at"], Value::Null);
 
     // --- a receiver that is down ------------------------------------------
