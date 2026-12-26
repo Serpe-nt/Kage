@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 
 import {
   CONSENT_ANSWER_ALLOWANCE_MS,
@@ -2519,6 +2520,9 @@ export class PageSession {
         return waited === null ? null : before + waited;
       } catch (thrown) {
         const tabs = this.flowTabs;
+        if (tabs !== null && thrown instanceof TabStays) {
+          await this.diagnose(tabs, thrown.message);
+        }
         // A visit has no step whose time this could take: it goes on behind the tab.
         const step = tabs !== null && tabs !== this.visitTabs && Number.isFinite(withinMs);
         if (!(thrown instanceof TabStays) || !step) {
@@ -2538,6 +2542,85 @@ export class PageSession {
         before = Date.now() - began;
       }
     }
+  }
+
+  private async stands(what: string, tabs: FlowTabs): Promise<boolean> {
+    const { driver } = this.parts;
+    const quick = <T>(asked: Promise<T> | undefined) =>
+      Promise.race([
+        asked?.catch((thrown: unknown) => String(thrown)),
+        sleep(700).then(() => 'late'),
+      ]);
+    const page = await quick(
+      this.page.evaluate<unknown>(
+        '({ focus: document.hasFocus(), shown: document.visibilityState, active: document.activeElement?.localName ?? null })',
+      ),
+    );
+    const others = await Promise.all(
+      driver
+        .otherTabs()
+        .map(async (tab) => [
+          tab.url(),
+          await quick(
+            (tab as unknown as DriverPage).evaluate<unknown>(
+              '({ focus: document.hasFocus(), shown: document.visibilityState, state: document.readyState })',
+            ),
+          ),
+        ]),
+    );
+    const file = process.env['KAGE_PARITY_NOTES'];
+    if (file !== undefined && file !== '') {
+      const says = {
+        what: 'stays',
+        after: what,
+        at: Date.now() % 1_000_000,
+        page,
+        others,
+        keys: await quick(driver.keys?.()),
+        withheld: await quick(driver.withheld?.()),
+        message: await quick(driver.covered?.()),
+        coming: driver.coming?.(),
+        covered: tabs.covered,
+        looks: tabs.looks,
+        refused: tabs.refused,
+      };
+      appendFileSync(file, `${JSON.stringify(says)}\n`);
+    }
+    return (page as { focus?: boolean } | undefined)?.focus === true;
+  }
+
+  /** What a page that stays behind is, and what brings it back: for the measurement alone. */
+  private async diagnose(tabs: FlowTabs, why: string): Promise<void> {
+    const { driver } = this.parts;
+    if (await this.stands(why.slice(0, 80), tabs)) {
+      return;
+    }
+    await sleep(700);
+    if (await this.stands('0.7 s of rest', tabs)) {
+      return;
+    }
+    await driver.front();
+    await sleep(300);
+    if (await this.stands('in front once more', tabs)) {
+      return;
+    }
+    const other = driver.otherTabs().at(-1) as unknown as
+      { bringToFront(): Promise<void> } | undefined;
+    await Promise.race([other?.bringToFront(), sleep(1500)]);
+    await sleep(300);
+    await this.stands('the other tab in front', tabs);
+    await driver.front();
+    await sleep(300);
+    if (await this.stands('and back from it', tabs)) {
+      return;
+    }
+    const input = await this.parts.driver.openInput();
+    await input.pointerMove(900, 700);
+    await input.buttonDown('left');
+    await sleep(80);
+    await input.buttonUp('left');
+    await sleep(300);
+    await this.stands('a press on the page', tabs);
   }
 
   /** Puts the open tab in front: whether the browser did not say in time that it is. */

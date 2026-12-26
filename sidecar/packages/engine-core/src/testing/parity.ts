@@ -5968,6 +5968,142 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(pressed).toEqual(thin);
     });
 
+    describe('measures (lists and tabs)', () => {
+      it('notes what a click in an open list does', async () => {
+        const option = (nth: number) => `#s > option:nth-child(${String(nth)})`;
+        const click = (selector: string) => ({ action: 'click', selector }) as const;
+        const runs: [string, string, FlowRequest['actions']][] = [
+          [
+            'select',
+            'multiple',
+            [{ action: 'select', selector: '#s', value: 'c', timeout_ms: 20_000 }],
+          ],
+          [
+            'select',
+            'sized',
+            [{ action: 'select', selector: '#s', value: 'g', timeout_ms: 20_000 }],
+          ],
+          ['click', 'multiple', [click(option(3))]],
+          ['click twice', 'multiple', [click(option(3)), click(option(2))]],
+          ['click and wait', 'sized', [click(option(2)), { action: 'wait_for', ms: 1000 }]],
+          ['driver', 'multiple', [{ action: 'click', selector: option(3), human: false }]],
+          ['click and key', 'multiple', [click(option(3)), { action: 'press', key: 'ArrowDown' }]],
+        ];
+        for (const [how, name, steps] of runs) {
+          await withContext(`list-${how.replaceAll(' ', '-')}-${name}`, async (context) => {
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              capture: DOM,
+              timeout_ms: 60_000,
+              actions: [{ action: 'goto', url: named(`/input/selects?name=${name}`) }, ...steps],
+            });
+            measured('a click in a list', {
+              how,
+              name,
+              errors: run.steps.map((step) => step.error),
+              log: (
+                /<pre id="log"[^>]*>([^<]*)</.exec(run.final.result.dom_html ?? '')?.[1] ?? ''
+              ).split(';'),
+            });
+          });
+        }
+      }, 400_000);
+
+      it('notes what a shortcut does', async () => {
+        const generated = await engine.generatePersona({
+          seed: SEEDS.other,
+          claimed_os: 'macos',
+          languages: LANGUAGES,
+          generator: GENERATOR[subject.name],
+          screen: SCREEN,
+        });
+        const document = generated.fingerprint as FingerprintDocument;
+        for (const accel of [undefined, '224', '91']) {
+          if (accel === undefined) {
+            delete process.env['KAGE_MEASURE_ACCEL'];
+          } else {
+            process.env['KAGE_MEASURE_ACCEL'] = accel;
+          }
+          for (const [name, modifier, key] of [
+            ['lines', 'Control', 'a'],
+            ['lines', 'Meta', 'a'],
+            ['editor', 'Meta', 'a'],
+            ['lines', 'Meta', 'p'],
+          ] as const) {
+            const profile = `shortcut-${accel ?? 'none'}-${name}-${modifier}-${key}`;
+            const notes = { accel: accel ?? null, name, modifier, key };
+            try {
+              await withContext(
+                profile,
+                async (context) => {
+                  await go(context, named(`/input/fields?name=${name}`), { tab: 'keys' });
+                  const inside = context as unknown as {
+                    page: { evaluate<T>(script: string): Promise<T> };
+                    openInput: () => Promise<InputDevice>;
+                  };
+                  await inside.page.evaluate(`(() => {
+                    globalThis.kageLog = [];
+                    for (const type of ['keydown', 'keypress', 'keyup', 'select', 'beforeinput', 'input', 'beforeprint', 'blur']) {
+                      addEventListener(type, (event) => { kageLog.push([type, event.key ?? null, event.code ?? null, event.ctrlKey ?? null, event.metaKey ?? null, event.location ?? null]); }, true);
+                    }
+                    document.querySelector('#f').focus();
+                  })()`);
+                  const device = await inside.openInput();
+                  await device.keyDown(modifier);
+                  await sleep(60);
+                  await device.keyDown(key);
+                  await sleep(70);
+                  await device.keyUp(key);
+                  await sleep(40);
+                  await device.keyUp(modifier);
+                  await device.flush();
+                  await sleep(500);
+                  const found = await inside.page.evaluate<unknown>(`(() => {
+                    const f = document.querySelector('#f');
+                    return { from: f.selectionStart ?? null, to: f.selectionEnd ?? null, chosen: String(getSelection()).length, has: (f.value ?? f.textContent).length, log: kageLog };
+                  })()`);
+                  measured('a shortcut', { ...notes, found });
+                },
+                { document },
+              );
+            } catch (thrown) {
+              measured('a shortcut', { ...notes, failed: String(thrown).slice(0, 300) });
+            }
+          }
+        }
+        delete process.env['KAGE_MEASURE_ACCEL'];
+      }, 600_000);
+
+      for (const part of [0, 1, 2]) {
+        it(`notes what keeps a page behind a tab, ${String(part)}`, async () => {
+          for (let nth = 0; nth < 5; nth += 1) {
+            const seed = part === 0 ? SEEDS.other : String((part * 5 + nth) % 10).repeat(64);
+            await site.reset();
+            const run = await withContext(`late-${String(part)}-${String(nth)}`, (context) =>
+              flow(context, {
+                behavior: { seed, typos: false },
+                timeout_ms: 90_000,
+                actions: [
+                  { action: 'goto', url: named('/late-tab') },
+                  { action: 'type', selector: '#name', text: 'ada' },
+                  { action: 'click', selector: '#terms' },
+                  { action: 'click', selector: '#privacy' },
+                  { action: 'type', selector: '#street', text: 'lane' },
+                  { action: 'click', selector: '#shipping' },
+                  { action: 'type', selector: '#q', text: 'leave it' },
+                ],
+              }),
+            );
+            measured('steps beside a tab that answers late', {
+              part,
+              nth,
+              steps: run.steps.map((step) => [step.action, step.duration_ms, step.error]),
+            });
+          }
+        }, 900_000);
+      }
+    });
+
     describe('types where a person sees a caret (F529, F532, F544)', () => {
       /** Does the steps on a page of fields: what the steps said, and what is in its fields then. */
       const fill = (

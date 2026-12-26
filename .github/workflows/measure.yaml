@@ -1,0 +1,45 @@
+name: measure
+
+# Never merged. What a click in an open list does in Firefox (F528), and what
+# keeps a page behind a tab it opened (F533), and what a shortcut selects
+# (F529): notes, no verdict. Against the
+# fixture site only.
+
+on:
+  push:
+    branches: [claude/measure-firefox-lists-and-tabs]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-firefox-lists-and-tabs
+  cancel-in-progress: true
+
+jobs:
+  steps:
+    name: ${{ matrix.tests }} ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox]
+        tests: [list, keys, tab-0, tab-1, tab-2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/notes.sh ${{ matrix.tests }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.tests }}-${{ matrix.engine }}
+          path: measured/
+          if-no-files-found: ignore

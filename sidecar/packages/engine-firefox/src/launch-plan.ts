@@ -459,6 +459,9 @@ export function launchPlan(
     'webgl.enable-webgl2': generated.webgl2,
     'intl.locale.requested': firefoxUiLocale(request.locale, host.locales),
     ...webgpuPreferences(document.claimed_os, config),
+    ...(process.env['KAGE_MEASURE_ACCEL'] === undefined
+      ? {}
+      : { 'ui.key.accelKey': Number(process.env['KAGE_MEASURE_ACCEL']) }),
   };
   return {
     // No window is larger (`shownWindow`): a page reads this as its screen.

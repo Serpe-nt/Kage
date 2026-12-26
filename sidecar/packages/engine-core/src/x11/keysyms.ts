@@ -33,6 +33,7 @@ export const NAMED_KEYSYMS: Readonly<Record<string, number>> = {
   F12: 0xffc9,
   Shift: 0xffe1,
   Control: 0xffe3,
+  Meta: 0xffeb,
   Alt: 0xffe9,
   AltGraph: 0xfe03,
   ' ': 0x20,

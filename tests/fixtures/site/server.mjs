@@ -1534,7 +1534,12 @@ tell();
       ),
     ),
   '/input/selects': (_req, res, url) =>
-    html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
+    html(res, page('Select', `<pre id="log"></pre><pre id="had"></pre><script>
+const log = document.querySelector('#log'); log.style.cssText = 'height:0;overflow:hidden;margin:0';
+const box = (one) => { const r = one?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null; };
+for (const type of ['pointerdown','mousedown','pointerup','mouseup','click','input','change','focus','blur','pointercancel','dragstart','selectstart']) addEventListener(type, (event) => { const list = document.querySelector('#s'); const note = () => ({ t: Math.round(performance.now()), type, on: event.target?.localName, value: event.target?.value ?? null, x: event.clientX, y: event.clientY, button: event.button, buttons: event.buttons, source: event.mozInputSource, trusted: event.isTrusted, chosen: Array.from(list?.selectedOptions ?? [], (one) => one.value), scrolled: list?.scrollTop }); log.textContent += JSON.stringify(note()) + ';'; setTimeout(() => { log.textContent += JSON.stringify({ after: type, chosen: note().chosen }) + ';'; }, 0); }, true);
+addEventListener('load', () => { log.textContent += JSON.stringify({ list: box(document.querySelector('#s')), options: Array.from(document.querySelectorAll('#s option'), box), size: document.querySelector('#s')?.size }) + ';'; });
+</script><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
   '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[a-z]*$/.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
