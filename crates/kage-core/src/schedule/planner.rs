@@ -253,6 +253,20 @@ pub struct Coming {
     pub not_before: Option<Timestamp>,
 }
 
+impl Coming {
+    /// Whether it may take the work once it is made. Never pinned work, which
+    /// has its persona or none.
+    pub fn fits(&self, work: &Work) -> bool {
+        work.pin.is_none()
+            && work.engines.contains(&self.engine)
+            && (work.render == Render::Browser || self.level_one)
+            && work.countries.as_ref().is_none_or(|countries| {
+                self.country
+                    .is_none_or(|country| countries.contains(&country))
+            })
+    }
+}
+
 /// What is stored about one domain, as of the moment of planning.
 #[derive(Debug, Clone, Default)]
 pub struct DomainFacts {
@@ -1677,20 +1691,11 @@ impl Planner {
     /// When a persona that is still to be made may take the work, when one
     /// may: as for one whose proxy keeps it, the end of that proxy's backoff,
     /// else [`UNREADY_RECHECK`] from now (F659: such work failed for good,
-    /// moments before the persona was there). Never for pinned work, which
-    /// has its persona or none.
+    /// moments before the persona was there).
     fn made_later(&self, work: &Work, now: Timestamp) -> Option<Timestamp> {
         self.coming
             .iter()
-            .filter(|one| {
-                work.pin.is_none()
-                    && work.engines.contains(&one.engine)
-                    && (work.render == Render::Browser || one.level_one)
-                    && work.countries.as_ref().is_none_or(|countries| {
-                        one.country
-                            .is_none_or(|country| countries.contains(&country))
-                    })
-            })
+            .filter(|one| one.fits(work))
             .map(|one| back_at(one.not_before, now))
             .min()
     }
