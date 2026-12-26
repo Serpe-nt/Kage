@@ -4655,7 +4655,8 @@ dropped stays dropped, where at level 0 a hop back at the request's origin
 has all of the caller's headers again. A caller's `Cookie` and
 `Authorization` are never logged, and the stored request keeps their names
 with `[redacted]` values; a job, which keeps its items until they run,
-refuses them (`header_denied`).
+refuses them (`header_denied`), in a batch's `defaults` too where every
+item has headers of its own.
 
 At level 1 a `Referer`, caller headers, a method other than `GET`, a body
 or a `request_kind` other than `navigation` are sent as a persona's
@@ -4670,7 +4671,8 @@ family (every `X-Forwarded-*`, `X-Originating-IP`, `X-Cluster-Client-IP`,
 says that a proxy is in the way.
 
 Validation: `url` http(s) only, ≤ 8 KB, SSRF guard (§19); `headers` ≤ 32
-entries, denylist enforced (`header_denied`, naming the header); `include`
+entries, denylist enforced (`header_denied`, naming the header), each name
+as it is sent (`header_invalid` for one with a space around it); `include`
 ⊆ {`dom`,`raw`,`headers`,`extract`,`xhr`,`screenshot`,`pdf`,`console`},
 by default `dom` and `headers` at level 2 and 3, `raw` and `headers` at
 0 and 1. There is no `locale`: a persona's languages are its own.

@@ -477,6 +477,20 @@ async fn a_job_is_accepted_whole_or_not_at_all() {
             "header_denied",
             Some(("header", json!("Cookie"))),
         ),
+        // The defaults' headers too, though every item has its own (F513).
+        (
+            json!({
+                "type": "batch", "defaults": { "level": 0, "headers": { "Cookie": "sid=1" } },
+                "items": [{ "url": Api::url("/b"), "headers": { "X-A": "1" } }],
+            }),
+            "header_denied",
+            Some(("header", json!("Cookie"))),
+        ),
+        (
+            batch(json!({ "defaults": { "level": 0, "headers": { " Cookie": "sid=1" } } })),
+            "header_invalid",
+            Some(("header", json!(" Cookie"))),
+        ),
         // Visitors are personas, and a plain client has none.
         (
             batch(json!({ "visitors": 1, "defaults": { "level": 0 } })),
