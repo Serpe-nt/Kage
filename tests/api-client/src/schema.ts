@@ -3443,12 +3443,16 @@ export interface components {
              */
             site: string;
             /**
-             * @description `waiting`, `read` (a list of pages), `index` (a list of sitemaps),
-             *     `missing` (the site has none there), `sitemap_unreadable` (the
-             *     scout's browser cannot show what it is: a gzipped file in Chrome,
-             *     or no sitemap at all), `failed` (the request did not get through, was
-             *     redirected to an address `deny` matches, or was not made as the guard
-             *     refuses the address),
+             * @description `waiting`, `read` (a list of pages, in XML or as text with one
+             *     address a line: a text that names none is `read` with 0 `urls`),
+             *     `index` (a list of sitemaps), `missing` (the site has none there),
+             *     `sitemap_unreadable` (the scout's browser cannot show what it is: a
+             *     gzipped file in Chrome; or it is no sitemap at all; or it is longer
+             *     than `http.max_body_bytes`, 10 MB unless set, and was cut there: one
+             *     that can be read all the same is `read`, with what came before the
+             *     cut), `failed` (the request did not get through, was judged a block,
+             *     as an empty file sent as `text/html` is, was redirected to an address
+             *     `deny` matches, or was not made as the guard refuses the address),
              *     `no_scout` (no persona but the site's reader could have asked: it
              *     was not asked for), or `not_read`
              *     (the crawl ended first, or the site has more files than

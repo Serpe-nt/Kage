@@ -641,7 +641,7 @@ jobs:
   max_queued_items_per_key: null
   # How long after it was accepted a job stops waiting for a paused site,
   # a sleeping persona or the bandwidth term: the items left then fail with
-  # what they were waiting for.
+  # what they were waiting for. At least 1m.
   max_age: 7d
   # Days a finished job, its items and their results are kept.
   retention_days: 14
