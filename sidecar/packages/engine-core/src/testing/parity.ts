@@ -662,6 +662,25 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(run.final.result.screenshot).not.toBeNull();
         await sleep(300);
         expect(await events('flow')).toEqual(['ready']);
+
+        // What a step's capture fires is named with that step (F583).
+        const fired = await flow(context, {
+          actions: [
+            { action: 'goto', url: named('/events.html?steps') },
+            { action: 'wait_for', selector: 'body[data-ready]' },
+            { action: 'screenshot', options: { full_page: true, format: 'png' } },
+            { action: 'pdf', options: {} },
+          ],
+        });
+        expect(
+          fired.steps.map((step) => step.capture?.side_effects ?? null),
+          JSON.stringify(fired.steps.map((step) => step.error)),
+        ).toEqual([null, null, subject.fullPageSideEffects, ['beforeprint', 'afterprint']]);
+        expect(fired.final.result.side_effects).toEqual([]);
+        await sleep(300);
+        expect(new Set((await events('steps')).slice(1))).toEqual(
+          new Set([...subject.fullPageSideEffects, 'beforeprint', 'afterprint']),
+        );
       });
     });
 
