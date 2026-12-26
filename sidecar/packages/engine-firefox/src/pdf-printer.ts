@@ -1,6 +1,7 @@
 import type { PaperFormat, PdfOptions } from '@kage/contract';
 import {
   EngineError,
+  PLACE,
   PrintUnavailable,
   childGrant,
   currentGrant,
@@ -18,22 +19,22 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * whose input grant is still active (QA round four input-01, the review of
  * #96). `Control` is let up whatever happened to the `p`.
  *
- * @param sent called right before the `p` goes out, and only where the gate lets it: from then on the browser may print.
+ * @param sent called right before the `p` goes out, and only where the gate lets it: from then on the browser may print. `false` keeps the `p` back.
  */
 export async function pressPrint(
   device: InputDevice,
   wait: (ms: number) => Promise<void> = sleep,
-  sent: () => void = () => undefined,
+  sent: () => boolean = () => true,
 ): Promise<void> {
   await device.keyDown('Control');
   try {
     await wait(60);
-    if (currentGrant()?.active === true) {
-      sent();
+    // Without a grant the gate says so itself.
+    if (currentGrant()?.active !== true || sent()) {
+      await device.keyDown('p');
+      await wait(70);
+      await device.keyUp('p');
     }
-    await device.keyDown('p');
-    await wait(70);
-    await device.keyUp('p');
     await wait(40);
   } finally {
     await device.keyUp('Control');
@@ -102,6 +103,13 @@ const PRINT_ASK_MS = 500;
  */
 const PRINT_HELD_MS = 500;
 
+/**
+ * How long after its keys a page that was not given them is taken not to be
+ * printed either (F572): the browser may print a page that lost the focus
+ * just then and heard no key, and that says within this that it is printed.
+ */
+const PRINT_UNHEARD_MS = 1_500;
+
 /** The clock and the waits of a print. */
 export interface PrintClock {
   /** The time now, in milliseconds, of a clock no change of the machine's time moves (the review of #116). */
@@ -117,18 +125,21 @@ const realClock: PrintClock = {
 
 /**
  * What the open document says of the keys that print it: it began to be
- * printed, or it kept them from the browser; `open` where it heard of
- * neither, as a page may keep both events from every other listener. `null`
+ * printed, or it kept them from the browser; `unheard` where neither
+ * happened and the browser counted no `p` there (F572); `open` where nobody
+ * can tell, as a page may keep both events from every other listener. `null`
  * where it is not the document that was told to listen.
  */
-export type PrintAnswer = 'printed' | 'kept' | 'open' | null;
+export type PrintAnswer = 'printed' | 'kept' | 'unheard' | 'open' | null;
 
 /** What a {@link PdfPrinter} asks of the open page. */
 export interface PrintedPage {
   /** Where the browser writes a print of the shortcut in the open tab; `null` where that cannot be known. */
   file(): KeysFile | null;
-  /** Waits until the keys would reach the page. */
+  /** Puts the page in front and waits until the keys would reach it. */
   ready(): Promise<void>;
+  /** How many windows and tabs came so far. */
+  comings(): number;
   /** Has the open document note from now on what comes of the keys. */
   listen(): Promise<void>;
   /** What it noted. */
@@ -151,30 +162,47 @@ export const LISTEN_TO_PRINT = `(() => {
         window.kagePrint.printed = true;
       } else if (event.ctrlKey && event.key === 'p') {
         window.kagePrint.key = event;
+      } else {
+        window.kagePrint.others += 1;
       }
     },
   });
   print.printed = false;
   print.key = null;
+  print.others = 0;
+  print.downs = performance.eventCounts?.get('keydown');
   addEventListener('beforeprint', print.heard, true);
   addEventListener('keydown', print.heard, true);
 })()`;
 
-/** What it noted, a {@link PrintAnswer}. A page that keeps the keys may print itself, too. */
+/**
+ * What it noted, a {@link PrintAnswer}. A page that keeps the keys may print
+ * itself, too. It was given no `p` where the browser counted no key more
+ * than those it heard, none of them that one, and the keys do not go to a
+ * frame, which counts for itself.
+ */
 export const PRINT_ANSWER = `(() => {
   const print = window.kagePrint;
   if (print === undefined) {
     return null;
   }
-  return print.key?.defaultPrevented === true ? 'kept' : print.printed ? 'printed' : 'open';
+  if (print.key?.defaultPrevented === true) {
+    return 'kept';
+  }
+  if (print.printed) {
+    return 'printed';
+  }
+  const { win, below } = ${PLACE}();
+  const given = performance.eventCounts?.get('keydown') - print.downs;
+  return print.key === null && !below && win === window && given <= print.others ? 'unheard' : 'open';
 })()`;
 
-/** What a print asks the browser with: the keys, and where it says that `Control` and `p` are about to reach it. */
-export type PrintPress = (sent: () => void) => Promise<void>;
+/** What a print asks the browser with: the keys, and where it says that the `p` is about to go out; it does not where that is `false`. */
+export type PrintPress = (sent: () => boolean) => Promise<void>;
 
 /** The keys of one print, as they go. */
 interface Press {
-  /** When the key that prints went out: from then on the print may begin; `null` before. */
+  /** When the key that prints went out: from then on the print may begin; `null` before, and where it was kept back. */
   sent: number | null;
   /** When the press was over, by its end or its failure; `null` while it is not. */
   over: number | null;
@@ -227,6 +255,13 @@ function isWhole(data: Buffer): boolean {
  *
  * A print that loads images of its own has its file only once they came
  * (F345).
+ *
+ * A window or a tab that comes as the keys go out takes them from the page
+ * (F572). One that is there before the `p` keeps it back. Where one took it,
+ * the page says that it was given none. Either way the page is put in front
+ * and the keys go out a second time, never a third. Where the `p` went out
+ * twice so, the browser prints nothing more after that: the first may print
+ * after all, and its file come in the place of a later one's.
  *
  * A print belongs to the step or request that asked for it (its input
  * grant): once that ended, the print hands nothing over, and once the
@@ -336,7 +371,11 @@ export class PdfPrinter {
     // when the print ends: keys that wait for the display are not pressed
     // later, in the page the tab shows by then.
     const keys = childGrant();
-    const press: Press = { sent: null, over: null, refused: null };
+    let press: Press = { sent: null, over: null, refused: null };
+    /** Whether the key that prints went out. */
+    let out = false;
+    /** The windows and tabs there were as the page was last seen to have the keys. */
+    let comings = 0;
     /** Whether the page said that it began to be printed. */
     let printing = false;
     /** Waits until `look` finds something, for as long as the print has. */
@@ -370,8 +409,12 @@ export class PdfPrinter {
         return answering.value;
       }).then(({ is }) => is);
     };
-    try {
+    const ready = async () => {
       await answer(this.page.ready());
+      comings = this.page.comings();
+    };
+    try {
+      await ready();
       // A page that goes just then has another in its place.
       const listens = () => this.page.listen();
       await answer(
@@ -390,69 +433,112 @@ export class PdfPrinter {
         throw new PrintUnavailable(lost);
       }
       const before = new Set(file.writing());
-      const over = () => {
-        press.over = clock.now();
-        if (press.sent !== null && press.over - press.sent > PRINT_HELD_MS) {
-          this.gone ??=
-            'the key of a print was down for so long that it may have printed twice, and the second file may still come';
-        }
+      /** Whether Firefox writes no file that may be this print's. */
+      const unwritten = () => file.writing().every((name) => before.has(name));
+      const begin = () => {
+        const going: Press = { sent: null, over: null, refused: null };
+        press = going;
+        const over = () => {
+          going.over = clock.now();
+          if (going.sent !== null && going.over - going.sent > PRINT_HELD_MS) {
+            this.gone ??=
+              'the key of a print was down for so long that it may have printed twice, and the second file may still come';
+          }
+        };
+        withInputGrant(keys, () =>
+          this.press(() => {
+            if (this.page.comings() !== comings) {
+              return false;
+            }
+            going.sent = clock.now();
+            this.awaited = true;
+            if (out) {
+              this.gone ??=
+                'the key of a print went out twice, a window having taken the first, and the file of that may still come';
+            }
+            out = true;
+            return true;
+          }),
+        ).then(over, (why: unknown) => {
+          over();
+          going.refused = { why };
+        });
       };
-      withInputGrant(keys, () =>
-        this.press(() => {
-          press.sent = clock.now();
-          this.awaited = true;
-        }),
-      ).then(over, (why: unknown) => {
-        over();
-        press.refused = { why };
-      });
       const imagesOver = Math.min(deadline - PRINT_LEAST_MS, imagesBy);
       let asking: Settled<PrintAnswer> | null = null;
       let askAt = 0;
-      await until(() => {
-        if (press.refused !== null) {
-          throw press.refused.why;
-        }
-        if (press.sent === null || press.over === null) {
-          return null;
-        }
-        if (file.there()) {
-          // It is known: nothing more is to come of these keys.
-          this.awaited = false;
-          return true;
-        }
-        if (!printing && clock.now() >= askAt) {
-          asking ??= settled(this.page.answer());
-          if (asking.value?.is === 'kept') {
-            // As it would in another browser.
+      let askedPageAt = 0;
+      /** Waits for the file; `false` where the page was not given the keys, and nothing is to come of them. */
+      const printed = () =>
+        until(() => {
+          if (press.refused !== null) {
+            throw press.refused.why;
+          }
+          if (press.over === null) {
+            return null;
+          }
+          if (press.sent === null) {
+            return false;
+          }
+          if (file.there()) {
+            // It is known: nothing more is to come of these keys.
+            this.awaited = false;
+            return true;
+          }
+          if (!printing && clock.now() >= askAt) {
+            if (asking === null) {
+              asking = settled(this.page.answer());
+              askedPageAt = clock.now();
+            }
+            if (asking.value?.is === 'kept') {
+              // As it would in another browser.
+              throw new PrintUnavailable(
+                'the page kept the keys that print it from the browser',
+                true,
+                true,
+              );
+            }
+            printing = asking.value?.is === 'printed';
+            if (
+              asking.value?.is === 'unheard' &&
+              askedPageAt >= press.over + PRINT_UNHEARD_MS &&
+              this.page.comings() !== comings &&
+              unwritten()
+            ) {
+              this.awaited = false;
+              return false;
+            }
+            if (asking.value !== null || asking.failed !== null) {
+              asking = null;
+              askAt = clock.now() + PRINT_ASK_MS;
+            }
+          }
+          // Only a page that is being printed waits for images; one whose file
+          // may be under way since the keys has them.
+          if (printing && clock.now() >= imagesOver && unwritten()) {
+            const waited = Math.round(clock.now() - press.sent);
             throw new PrintUnavailable(
-              'the page kept the keys that print it from the browser',
+              `Firefox began to print the page and made no file within ${String(waited)} ms: an image of its print may not have come`,
               true,
-              true,
+              waited + spentMs >= PRINT_IMAGES_MS,
             );
           }
-          printing = asking.value?.is === 'printed';
-          if (asking.value !== null || asking.failed !== null) {
-            asking = null;
-            askAt = clock.now() + PRINT_ASK_MS;
-          }
-        }
-        // Only a page that is being printed waits for images; one whose file
-        // may be under way since the keys has them.
-        if (
-          printing &&
-          clock.now() >= imagesOver &&
-          file.writing().every((name) => before.has(name))
-        ) {
-          const waited = Math.round(clock.now() - press.sent);
-          throw new PrintUnavailable(
-            `Firefox began to print the page and made no file within ${String(waited)} ms: an image of its print may not have come`,
-            true,
-            waited + spentMs >= PRINT_IMAGES_MS,
-          );
-        }
-        return null;
-      });
+          return null;
+        });
+      begin();
+      let came = await printed();
+      if (!came && clock.now() < deadline - PRINT_LEAST_MS) {
+        await ready();
+        asking = null;
+        askAt = 0;
+        begin();
+        came = await printed();
+      }
+      if (!came) {
+        throw new PrintUnavailable(
+          'a window that came as the page was to be printed took the keys that print it',
+        );
+      }
       const data = await answer(file.read());
       if (!isWhole(data)) {
         throw new PrintUnavailable('Firefox gave the print up', true);
