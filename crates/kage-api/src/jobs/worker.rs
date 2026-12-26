@@ -1990,6 +1990,13 @@ impl Runner {
         Ok(())
     }
 
+    /// How an item is put back that nobody asked again before the server
+    /// stopped: for its turn at once, with what it had been told it waits for
+    /// (F549). Its deadline may come before it is asked again.
+    fn its_turn<'t>(&self, told: Option<&'t String>) -> Option<(Timestamp, &'t str)> {
+        told.map(|reason| (self.now(), reason.as_str()))
+    }
+
     /// The moment that says which waits hold a site when the job is taken up:
     /// now, or the job's deadline once that is over. What stood in the way
     /// then is what the items left say they waited for, however long after it
@@ -2604,7 +2611,8 @@ impl Runner {
                         self.defer(item.id, wait).await?;
                     }
                     (Ending::Shutdown, ItemEnd::Stopped) => {
-                        self.defer(item.id, None).await?;
+                        let wait = self.its_turn(told.get(&item.id));
+                        self.defer(item.id, wait).await?;
                     }
                     (Ending::Expired, end @ (ItemEnd::Deferred { .. } | ItemEnd::Stopped)) => {
                         let said = expired_in_flight(&end, told.get(&item.id));
@@ -2867,8 +2875,9 @@ impl Runner {
         let (state, reason) = match ending {
             Ending::Lost => return Ok(()),
             Ending::Shutdown => {
+                let wait = self.its_turn(self.job.paused_reason.as_ref());
                 for item in &open {
-                    self.defer(item.id, None).await?;
+                    self.defer(item.id, wait).await?;
                 }
                 return Ok(self.release(None).await?);
             }
