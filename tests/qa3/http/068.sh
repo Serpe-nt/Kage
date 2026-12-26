@@ -162,6 +162,10 @@ keep() {
 slow() {
     local label="$1" host="$2" level="$3" url="$4" path="$5" hang="$6" after="$7"
     local skip hang_skip=0 got result id since i ends
+    # Of the three personas one is the site's scout and reads none of its
+    # pages: at level 1 a retry finds one other persona, so two attempts.
+    local n=3
+    if [ "${level}" = 1 ]; then n=2; fi
     echo "==> ${label}, level ${level}"
     skip="$(arrivals "${host}" "${path}" | jq length)"
     [ -z "${hang}" ] || hang_skip="$(arrivals "${host}" "${hang}" | jq length)"
@@ -173,28 +177,28 @@ slow() {
     note "took ${TOOK} s; attempts: $(jq --compact-output '[.attempts[]? | [.outcome, .reason, .status, .total_ms]]' <<< "${result}" 2> /dev/null)"
     note "outcome $(value .outcome "${result}"), reason $(value .reason "${result}"); gaps at the site, ms: $(jq --compact-output '[range(1; length) as $i | .[$i].at - .[$i - 1].at]' <<< "${got}")"
     equal "${label} L${level}: answered, finished, timeout" "${STATUS} $(value .state) $(value .outcome)" "200 finished timeout"
-    check "${label} L${level}: three attempts, each a timeout" '[.attempts[].outcome] == ["timeout","timeout","timeout"]' "${result}"
+    check "${label} L${level}: ${n} attempts, each a timeout" "[.attempts[].outcome] == ([range(${n})] | map(\"timeout\"))" "${result}"
     check "${label} L${level}: each attempt took 3 s, at most 5" '(.attempts | length) > 0 and all(.attempts[]; .total_ms >= 2900 and .total_ms <= 5000)' "${result}"
-    equal "${label} L${level}: the whole request took 13 to 75 s" "$(awk -v t="${TOOK}" 'BEGIN { print (t >= 13 && t <= 75) ? "yes" : "no: " t " s" }')" yes
-    equal "${label} L${level}: control, the site got three requests" "$(jq length <<< "${got}")" 3
+    equal "${label} L${level}: the whole request took 8 to 75 s" "$(awk -v t="${TOOK}" 'BEGIN { print (t >= 8 && t <= 75) ? "yes" : "no: " t " s" }')" yes
+    equal "${label} L${level}: control, the site got ${n} requests" "$(jq length <<< "${got}")" "${n}"
     check "${label} L${level}: at least 2 s of pause after each 3 s attempt" 'length >= 2 and ([range(1; length) as $i | .[$i].at - .[$i - 1].at] | all(. >= 4500))' "${got}"
     if [ "${level}" = 0 ]; then
         check "${label} L0: no persona, the pool's exit each time" 'all(.attempts[]; .persona == null and .exit == "pool")' "${result}"
         equal "${label} L0: the site saw one address three times" "$(jq '[.[].from] | unique | length' <<< "${got}")" 1
     else
-        check "${label} L1: each retry is another persona than the one before" '[.attempts[].persona] as $p | ($p | length) == 3 and all($p[]; . != null) and $p[0] != $p[1] and $p[1] != $p[2]' "${result}"
-        check "${label} L1: the site saw another address at each retry" 'length == 3 and .[0].from != .[1].from and .[1].from != .[2].from' "${got}"
+        check "${label} L1: each retry is another persona than the one before" '[.attempts[].persona] as $p | ($p | length) == 2 and all($p[]; . != null) and $p[0] != $p[1]' "${result}"
+        check "${label} L1: the site saw another address at each retry" 'length == 2 and .[0].from != .[1].from' "${got}"
     fi
     if [ -n "${hang}" ]; then
         for i in $(seq 1 10); do
             ends="$(held "${host}" "$(arrivals "${host}" "${hang}" "${hang_skip}")")"
-            jq --exit-status 'length == 3 and all(. != null)' <<< "${ends}" > /dev/null && break
+            jq --exit-status --argjson n "${n}" 'length == $n and all(. != null)' <<< "${ends}" > /dev/null && break
             sleep 1
         done
-        check "${label} L${level}: Kage ended each of the three connections within 6 s" 'length == 3 and all(. != null and . <= 6000)' "${ends}"
+        check "${label} L${level}: Kage ended each of the ${n} connections within 6 s" "length == ${n} and all(. != null and . <= 6000)" "${ends}"
     fi
     call GET "/v1/results/${id}"
-    equal "${label} L${level}: the stored result says the same" "${STATUS} $(value .outcome) $(value '.attempts | length')" "200 timeout 3"
+    equal "${label} L${level}: the stored result says the same" "${STATUS} $(value .outcome) $(value '.attempts | length')" "200 timeout ${n}"
 
     if [ "${level}" = 1 ]; then free "${label} L1, afterwards"; else keep; fi
 
@@ -212,8 +216,13 @@ slow() {
         CALL_LIMIT=170 fetch "${after}" "${level}" '"timeout_ms":10000,"max_retries":0'
     fi
     equal "${label} L${level}: after the pause the site is read" "${STATUS} $(value .outcome) $(value .reason)" "200 ok null"
-    note "read $((SECONDS - since)) s after the third timeout"
-    equal "${label} L${level}: not before 27 s, not after 75 s" "$([ $((SECONDS - since)) -ge 27 ] && [ $((SECONDS - since)) -le 75 ] && echo yes)" yes
+    note "read $((SECONDS - since)) s after the last timeout"
+    # Three timeouts in a row pause a site; the two of level 1 need not.
+    if [ "${level}" = 0 ]; then
+        equal "${label} L0: not before 27 s, not after 75 s" "$([ $((SECONDS - since)) -ge 27 ] && [ $((SECONDS - since)) -le 75 ] && echo yes)" yes
+    else
+        equal "${label} L1: not after 75 s" "$([ $((SECONDS - since)) -le 75 ] && echo yes)" yes
+    fi
     equal "${label} L${level}: control, the follow-up reached the site once" \
         "$(($(site_log "${host}" | jq '[.[] | select(.ev == "req" and (.path | startswith("/fast")))] | length') - before))" 1
 }

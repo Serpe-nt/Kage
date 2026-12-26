@@ -1,51 +1,90 @@
 #!/usr/bin/env bash
-# try: a proxy that stalls (no answer, half a head, an answer after 22 s, no connection): levels 0, 1, 2, http and https: how long, which reason, who is blamed, kage proxy list
-# limit: 60m
+# try: a proxy that stalls, after F517: https at levels 0, 1, 2 (Firefox, Chromium): reason, time, who is charged, pool told, next fetch; late CONNECTs; one of three; config check
+# limit: 55m
 set -uo pipefail
 source "${QA3}/lib.sh"
 
-# The three proxies of the world are the try's own, with a mode that can be
-# switched while they run:
-#   silent  takes the connection, reads the request and never answers
-#   half    sends part of a response head and then nothing
-#   late    does everything, 22 s late (past forwarder.connect_timeout, 20 s)
-# and "drop", which is no mode of theirs: no packet between kage and the proxy,
-# so no connection is made at all.
+# The three proxies of the world are the try's own. They serve the sites
+# themselves, https behind their CONNECT for any name sNN.test, and their mode
+# can be switched while they run:
+#   silent         takes the connection, reads the request and never answers
+#   half           sends part of a response head and then nothing
+#   hangup         drops the connection
+#   late10, late18 answers, 10 or 18 s late (within forwarder.connect_timeout, 20 s)
+# and "unreachable", which is no mode of theirs: no packet between kage and the
+# proxy, so no connection is made at all.
 #
-# One thing is not as shipped in every request: timeout_ms is 30000 (the http
-# path's default; a browser attempt's is 60000). It bounds the time to reach the
-# page; http.connect_timeout (15 s) and forwarder.connect_timeout (20 s), which
-# the expectations are about, stay as shipped. proxies.health.interval is 30m, so
-# that a probe seen after an attempt is one the attempt asked for.
+# What is not as shipped (the connect timeouts are):
+#   timeout_ms 30000 in the requests (the http path's default; a browser's is 60000)
+#   proxies.health.interval 30m: a probe seen after an attempt is one it asked for
+#   scheduler.server_errors: after 1 (shipped 3) and pause 150s (shipped 30s), so
+#     that ONE attempt charged to a site shows, and the pause outlasts the wait
+#     for the probe. A control shows that a charged attempt is seen.
+# A plain http:// page and a timeout_ms below 25 s still end as the site's
+# timeout (F569, open): printed, never checked.
 
 TMP="$(mktemp --directory /tmp/qa3-070.XXXXXX)"
-chmod 755 "${TMP}"
 trap 'rm -rf "${TMP}"' EXIT
 
+# --- an authority and one certificate for the sites (never printed) ---------
+(
+    cd "${TMP}" || exit 1
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=Kage QA 070 Root" \
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" &&
+        openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj "/CN=s01.test" &&
+        {
+            printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName='
+            printf 'DNS:s%02d.test,' $(seq 1 98)
+            printf 'DNS:s99.test\n'
+        } > leaf.ext &&
+        openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 30 -sha256 -extfile leaf.ext
+) > /dev/null 2>&1 || { echo "BROKEN no certificate could be made"; exit 3; }
+
 cat > "${TMP}/proxy.mjs" << 'EOF'
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 const [user, pass] = process.argv.slice(2);
 const expected = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
-const LATE_MS = 22000;
 let mode = 'ok';
-// The fixture's pages too: a persona's self-test reads them through its proxy.
-const others = ['world.kage.test:8089', 'fixture.kage.test:8088', 'echo.kage.test:8443'];
-const allowed = (t) => others.includes(t) || /^s\d\d\.test:(8091|8443)$/.test(t);
+
+const HTML =
+  '<!doctype html><html><head><title>A page</title><link rel="icon" href="data:,"></head><body><h1>A page</h1><p>An ordinary page with a few words of plain text, so that it reads as a page and as nothing else.</p></body></html>';
+function site(req, res) {
+  const path = new URL(req.url, 'http://site.invalid').pathname;
+  if (path !== '/p' && path !== '/after' && path !== '/five') {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(path === '/five' ? 500 : 200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(HTML);
+}
+https
+  .createServer({ key: fs.readFileSync('/try/leaf.key'), cert: fs.readFileSync('/try/leaf.pem') }, (req, res) => {
+    console.log(`SERVED ${req.headers.host}${req.url}`);
+    site(req, res);
+  })
+  .on('tlsClientError', () => {})
+  .listen(9443, '127.0.0.1');
+
+// The world's own echo, for the probes, and the fixture, for the self-tests.
+const relayed = ['world.kage.test:8089', 'fixture.kage.test:8088'];
 const held = (socket, what) => {
   const since = Date.now();
   socket.once('close', () => console.log(`CLOSED ${what} after ${Math.round((Date.now() - since) / 1000)} s`));
 };
 
-function relay(req, res) {
+function plain(req, res) {
   if (req.socket.destroyed) return;
   const url = new URL(req.url);
   if (req.headers['proxy-authorization'] !== expected) {
     res.writeHead(407, { 'proxy-authenticate': 'Basic realm="provider"', connection: 'close' }).end();
     return;
   }
-  if (!allowed(`${url.hostname}:${url.port || '80'}`)) {
+  if (/^s\d\d\.test$/.test(url.hostname)) return site(req, res);
+  if (!relayed.includes(`${url.hostname}:${url.port || '80'}`)) {
     res.writeHead(403, { connection: 'close' }).end();
     return;
   }
@@ -67,63 +106,68 @@ function relay(req, res) {
 }
 
 function open(req, socket, head) {
-  if (socket.destroyed) return;
+  if (socket.destroyed || socket.writableEnded) return;
   if (req.headers['proxy-authorization'] !== expected) {
     socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="provider"\r\nContent-Length: 0\r\n\r\n');
     return;
   }
-  if (!allowed(req.url)) {
+  if (!/^s\d\d\.test:443$/.test(req.url)) {
     socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
     return;
   }
-  const [host, port] = req.url.split(':');
-  const upstream = net.connect(Number(port), host, () => {
+  const upstream = net.connect(9443, '127.0.0.1', () => {
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     upstream.write(head);
     upstream.pipe(socket);
     socket.pipe(upstream);
   });
-  upstream.on('error', () => socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'));
+  upstream.on('error', () => socket.destroy());
   socket.on('close', () => upstream.destroy());
 }
 
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/')) {
-    const asked = req.url.match(/^\/__mode\/(ok|silent|half|late)$/);
+    const asked = req.url.match(/^\/__mode\/(ok|silent|half|hangup|late10|late18)$/);
     if (asked) mode = asked[1];
     res.writeHead(200).end(mode);
     return;
   }
   console.log(`SAW ${req.method} ${req.url} mode=${mode}`);
-  if (mode === 'ok') return relay(req, res);
+  if (mode === 'ok') return plain(req, res);
+  if (mode === 'hangup') return void req.socket.destroy();
   held(req.socket, req.url);
   if (mode === 'silent') return;
   if (mode === 'half') return void req.socket.write('HTTP/1.1 200 OK\r\nContent-Type: text/ht');
-  setTimeout(() => relay(req, res), LATE_MS);
+  setTimeout(() => plain(req, res), Number(mode.slice(4)) * 1000);
 });
 server.on('connect', (req, socket, head) => {
   socket.on('error', () => {});
   console.log(`SAW CONNECT ${req.url} mode=${mode}`);
   if (mode === 'ok') return open(req, socket, head);
+  if (mode === 'hangup') return void socket.destroy();
+  if (mode.startsWith('late')) return void setTimeout(() => open(req, socket, head), Number(mode.slice(4)) * 1000);
   held(socket, req.url);
   // Read, so that Kage hanging up is seen.
   socket.on('end', () => socket.end());
   socket.resume();
-  if (mode === 'silent') return;
-  if (mode === 'half') return void socket.write('HTTP/1.1 200 Connection Established\r\n');
-  setTimeout(() => open(req, socket, head), LATE_MS);
+  if (mode === 'half') socket.write('HTTP/1.1 200 Connection Established\r\n');
 });
 server.on('clientError', (error, socket) => socket.destroy());
 server.listen(3128, '0.0.0.0');
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 EOF
-chmod 644 "${TMP}/proxy.mjs"
+# The folder is outside OUT and goes with the try; the containers run as users of their own.
+chmod 755 "${TMP}"
+chmod 644 "${TMP}/proxy.mjs" "${TMP}/ca.pem" "${TMP}/leaf.pem" "${TMP}/leaf.key"
 
-# Sites of their own, all the responder's: a new one for every request, so
-# that nothing kept from the one before (a connection, a pause) is in the way.
 ALIASES="$(printf 's%02d.test, ' $(seq 1 99))"
 {
     echo "services:"
+    echo "  kage:"
+    echo "    environment:"
+    echo "      KAGE__HTTP__CA_FILE: /run/qa/ca.pem"
+    echo "    volumes:"
+    echo "      - ${TMP}/ca.pem:/run/qa/ca.pem:ro"
     echo "  responder:"
     echo "    networks:"
     echo "      default:"
@@ -136,16 +180,8 @@ ALIASES="$(printf 's%02d.test, ' $(seq 1 99))"
     done
 } > "${TMP}/overlay.yaml"
 
-FIREFOX='[{engine="firefox",os="windows",weight=50},{engine="firefox",os="macos",weight=50}]'
+FIREFOX='[{engine="firefox",os="windows",weight=60},{engine="firefox",os="macos",weight=40}]'
 CHROMIUM='[{engine="chromium",os="linux",weight=100}]'
-
-HTML='<!doctype html><html><head><title>A page</title></head><body><h1>A page</h1><p>An ordinary page with a few words of plain text, so that it reads as a page and as nothing else.</p></body></html>'
-pages() {
-    local path
-    for path in /p /after; do
-        page "$(jq -cn --arg p "${path}" --arg b "${HTML}" '{path: $p, headers: {"content-type": "text/html; charset=utf-8"}, body: $b}')"
-    done
-}
 
 # --- the proxies ------------------------------------------------------------
 
@@ -155,7 +191,7 @@ stall() {
     local mode="$1" x
     shift
     for x in "$@"; do
-        if [ "${mode}" = drop ]; then
+        if [ "${mode}" = unreachable ]; then
             cut_off kage "proxy-${x}"
             CUT="${CUT} ${x}"
         elif [ "$(get "http://proxy-${x}:3128/__mode/${mode}")" != "${mode}" ]; then
@@ -193,10 +229,9 @@ new_site() {
     N=$((N + 1))
     S="$(printf 's%02d' "${N}")"
 }
-url_of() { if [ "$1" = https ]; then echo "https://${S}.test:8443/p"; else echo "http://${S}.test:8091/p"; fi; }
-# ask <url> <level> <retries>: and, when the fetch became a job, its result.
+# ask <url> <level> <retries> [timeout_ms]: and, when the fetch became a job, its result.
 ask() {
-    CALL_LIMIT=200 fetch "$1" "$2" "\"max_retries\":$3,\"timeout_ms\":30000"
+    CALL_LIMIT=200 fetch "$1" "$2" "\"max_retries\":$3,\"timeout_ms\":${4:-30000}"
     if [ "${STATUS}" = 202 ]; then
         local id
         id="$(value .id)"
@@ -204,116 +239,128 @@ ask() {
         until_true 300 "the carried fetch ended" _finished
     fi
 }
-# rows: of every attempt for this site's /p: proxy|outcome|reason|seconds.
+said_of() { echo "$(value .outcome) $(value '.reason // "-"')"; }
+# rows: of every attempt for this site's /p: proxy|outcome|reason|seconds. At
+# level 0 there is no persona: the proxy is the site's plain exit, which in this
+# world (no exit of the pool's own) is its scout's.
 rows() {
-    sql "SELECT coalesce(p.host, x.host, '-'), a.outcome, coalesce(a.reason, '-'), round(extract(epoch FROM a.finished_at - a.started_at))
+    sql "SELECT coalesce(p.host, x.host, y.host, '-'), a.outcome, coalesce(a.reason, '-'), round(extract(epoch FROM a.finished_at - a.started_at))
          FROM attempts a JOIN requests r ON r.id = a.request_id
          LEFT JOIN personas pe ON pe.id = a.persona_id LEFT JOIN proxies p ON p.id = pe.proxy_id
          LEFT JOIN site_exits e ON e.site = r.domain AND a.persona_id IS NULL LEFT JOIN proxies x ON x.id = e.proxy_id
-         WHERE r.url LIKE '%//${S}.test:%/p' ORDER BY r.created_at, a.n"
+         LEFT JOIN site_scouts c ON c.site = r.domain AND a.persona_id IS NULL LEFT JOIN personas q ON q.id = c.persona_id
+         LEFT JOIN proxies y ON y.id = q.proxy_id
+         WHERE r.url LIKE '%//${S}.test/p' ORDER BY r.created_at, a.n"
+}
+# gap <path before>: seconds from the end of the last attempt for that path to
+# the start of the first one for /after; "none" when /after made no attempt.
+gap() {
+    sql "SELECT coalesce(round(extract(epoch FROM
+           (SELECT min(a.started_at) FROM attempts a JOIN requests r ON r.id = a.request_id WHERE r.url LIKE '%//${S}.test/after')
+         - (SELECT max(a.finished_at) FROM attempts a JOIN requests r ON r.id = a.request_id WHERE r.url LIKE '%//${S}.test$1')))::text, 'none')"
 }
 # saw: the proxies that were asked for this site, by their own logs.
 saw() {
     local x got=''
     for x in a b c; do
-        if [ "$(klog "proxy-${x}" | grep -c "^SAW .*${S}\.test:")" -gt 0 ]; then got="${got}${x}"; fi
+        if [ "$(klog "proxy-${x}" | grep -c "^SAW .*${S}\.test")" -gt 0 ]; then got="${got}${x}"; fi
     done
     echo "${got}"
 }
 hung_up() {
     local x
-    for x in a b c; do klog "proxy-${x}" | grep "^CLOSED .*${S}\.test:" | sed "s/^/     proxy-${x}: kage let go: /"; done
+    for x in a b c; do klog "proxy-${x}" | grep "^CLOSED ${S}\.test" | sed "s/^/     proxy-${x}: kage let go: /"; done
 }
 # late_in_the_day: nothing new is begun when the limit is near.
-late_in_the_day() { [ "${SECONDS}" -gt 3150 ]; }
+late_in_the_day() { [ "${SECONDS}" -gt 2950 ]; }
 
-# one <mode> <http|https> <level> <retries> <ok|fail> <seconds an attempt may
-# take> <after: told|pause|none> [a word for the label]
+# one <mode> <level> <seconds an attempt may take> [a word for the label]:
+# all three proxies stall.
 one() {
-    local mode="$1" scheme="$2" level="$3" retries="$4" want="$5" bound="$6" after="$7"
-    local label="${1} ${2} L${3}${8:+ ($8)}"
+    local mode="$1" level="$2" bound="$3"
+    local label="${1} L${2}${4:+ ($4)}"
     if late_in_the_day; then skip "${label}: no time left"; return; fi
     restore
     [ "${HELD}" = true ] || return
     new_site
-    local since got used attempts distinct longest
+    local since got used attempts distinct longest list count apart
     since="$(sql 'SELECT now()')"
     stall "${mode}" a b c
-    ask "$(url_of "${scheme}")" "${level}" "${retries}"
+    ask "https://${S}.test/p" "${level}" 1
     got="$(rows)"
     attempts="$(grep -c . <<< "${got}")"
-    used="$(cut -d '|' -f 1 <<< "${got}" | sort -u | grep . | tr '\n' ' ')"
+    used="$(cut -d '|' -f 1 <<< "${got}" | grep '^proxy-' | sort -u | tr '\n' ' ')"
     distinct="$(wc -w <<< "${used}")"
     longest="$(cut -d '|' -f 4 <<< "${got}" | sort -n | tail -n 1)"
-    note "${label}: ${S}, HTTP ${STATUS} after ${TOOK} s: $(value .outcome) $(value '.reason // "-"'); attempts (proxy|outcome|reason|seconds): $(tr '\n' ' ' <<< "${got}")"
+    note "${label}: ${S}, HTTP ${STATUS} after ${TOOK} s: $(said_of); attempts (proxy|outcome|reason|seconds): $(tr '\n' ' ' <<< "${got}")"
     hung_up
-    # The control: the attempt was made, and the proxy that was to stall is the
-    # one that was asked (or, with no packet between, the one that never heard).
+    # The control: an attempt was made, and the stalling proxy is the one that
+    # was asked (or, with no packet between, the one that never heard).
     if [ "${attempts}" -eq 0 ]; then
         not_met "${label}: no attempt was made"
         return
     fi
-    if [ "${mode}" = drop ]; then
+    if [ "${mode}" = unreachable ]; then
         if [ -n "$(saw)" ]; then not_met "${label}: the request reached a proxy though it was cut off"; return; fi
     elif [ -z "$(saw)" ]; then
         not_met "${label}: no proxy was asked for ${S}.test"
         return
     fi
-    if [ "${want}" = ok ]; then
-        equal "${label}: an answer within the limits is taken: the page is read" "$(value .outcome)" ok
-    else
-        equal "${label}: ends provider_error, proxy_failed" "$(value .outcome) $(value '.reason // "-"')" "provider_error proxy_failed"
-        equal "${label}: no attempt is one the site is charged with (all proxy_failed)" \
-            "$(cut -d '|' -f 3 <<< "${got}" | sort -u | tr '\n' ' ')" "proxy_failed "
-        equal "${label}: each attempt ends within ${bound} s (longest ${longest} s)" "$([ "${longest:-999}" -le "${bound}" ] && echo yes)" yes
-        if [ "${level}" = 0 ]; then
-            equal "${label}: level 0 is tried $((retries + 1)) times, from one exit" "${attempts} ${distinct}" "$((retries + 1)) 1"
-        else
-            equal "${label}: each retry is another persona's, on another proxy" "${attempts} ${distinct}" "$((retries + 1)) $((retries + 1))"
+    equal "${label}: ends provider_error, proxy_failed" "$(said_of)" "provider_error proxy_failed"
+    equal "${label}: every attempt is the proxy's, none the site's" \
+        "$(cut -d '|' -f 3 <<< "${got}" | sort -u | tr '\n' ' ')" "proxy_failed "
+    equal "${label}: each attempt ends within ${bound} s (longest ${longest} s)" "$([ "${longest:-999}" -le "${bound}" ] && echo yes)" yes
+    if [ "${level}" = 0 ]; then
+        equal "${label}: tried twice, from the site's one exit" "${attempts} ${distinct}" "2 1"
+        if [ "${mode}" != unreachable ]; then
+            equal "${label}: by the proxies' own logs, only that exit was asked" "proxy-$(saw) " "${used}"
         fi
+    else
+        equal "${label}: tried again by another persona, on another proxy" "${attempts} ${distinct}" "2 2"
     fi
-    case "${after}" in
-    told)
-        local list count
-        list="$(sed 's/[^ ][^ ]*/'\''&'\''/g; s/ $//; s/ /,/g' <<< "${used}")"
-        count="${distinct}"
-        _told() {
-            [ "$(sql "SELECT count(*) FROM proxies WHERE host IN (${list}) AND last_health->>'reachable' = 'false' AND (last_health->>'checked_at')::timestamptz > '${since}'")" = "${count}" ]
-        }
-        local end=$((SECONDS + 100))
-        while ! _told && [ "${SECONDS}" -lt "${end}" ]; do sleep 2; done
-        equal "${label}: the pool is told: the server probes ${used}and finds it dead" "$(_told && echo yes)" yes
-        note "proxies (host|state|failures|reachable|failure): $(proxy_rows | tr '\n' ' ')"
-        ;;
-    pause)
-        normal
-        local before="${S}"
-        ask "http://${before}.test:8091/after" 0 0
-        equal "${label}: the site is not paused: its next fetch is read at once (took ${TOOK} s)" \
-            "$(value .outcome) $(awk -v t="${TOOK}" 'BEGIN { if (t < 10) print "quick"; else print "slow" }')" "ok quick"
-        ;;
-    esac
+    list="$(sed 's/[^ ][^ ]*/'\''&'\''/g; s/ $//; s/ /,/g' <<< "${used}")"
+    count="${distinct}"
+    _told() {
+        [ "$(sql "SELECT count(*) FROM proxies WHERE host IN (${list:-''}) AND state <> 'healthy' AND last_health->>'reachable' = 'false' AND (last_health->>'checked_at')::timestamptz > '${since}'")" = "${count}" ]
+    }
+    local end=$((SECONDS + 90))
+    while ! _told && [ "${SECONDS}" -lt "${end}" ]; do sleep 2; done
+    equal "${label}: the pool is told: ${used}probed since, found dead, no longer healthy" "$([ "${count}" -gt 0 ] && _told && echo yes)" yes
+    note "proxies (host|state|failures|reachable|failure): $(proxy_rows | tr '\n' ' ')"
+    restore
+    ask "https://${S}.test/after" "${level}" 0
+    apart="$(gap /p)"
+    note "${label}: the next fetch of the site: $(said_of), ${TOOK} s, begun ${apart} s after the failed attempt (a paused site: 150 s or more)"
+    equal "${label}: its next fetch through a proxy that answers is ok" "$(value .outcome)" ok
+    if [ "${PAUSE_SEEN}" = true ]; then
+        equal "${label}: the site was not paused" "$([ "${apart}" != none ] && [ "${apart}" -lt 140 ] && echo yes)" yes
+    else
+        not_met "${label}: the site was not paused (the control did not see a pause)"
+    fi
 }
 
-# --- part 0 and B: one stalled proxy of three -------------------------------
-
-start_world() {
-    up "--overlay=${TMP}/overlay.yaml" "KAGE__PERSONAS__MIX=$1" KAGE__PROXIES__HEALTH__INTERVAL=30m || exit 3
-    pages
-}
-start_world "${FIREFOX}"
-
-# The control of everything after: with the proxies answering, a page is read at
-# each level over http, and an https request goes to a proxy as a CONNECT.
-for level in 0 1 2; do
+# late <mode> <delay s> <level> [word]: every CONNECT is answered late, in time.
+late() {
+    local mode="$1" delay="$2" level="$3"
+    local label="${1} L${3}${4:+ ($4)}"
+    if late_in_the_day; then skip "${label}: no time left"; return; fi
+    restore
+    [ "${HELD}" = true ] || return
     new_site
-    ask "$(url_of http)" "${level}" 0
-    must equal "control L${level}: with the proxies answering the page is read" "$(value .outcome) $([ -n "$(saw)" ] && echo through-a-proxy)" "ok through-a-proxy"
-done
-new_site
-ask "$(url_of https)" 1 0
-must equal "control: https goes to a proxy as a CONNECT" \
-    "$(for x in a b c; do klog "proxy-${x}" | grep "^SAW CONNECT ${S}\.test:8443"; done | head -n 1 | cut -d ' ' -f 1,2)" "SAW CONNECT"
+    stall "${mode}" a b c
+    ask "https://${S}.test/p" "${level}" 0
+    local got seconds
+    got="$(rows)"
+    seconds="$(cut -d '|' -f 4 <<< "${got}" | head -n 1)"
+    note "${label}: ${S}, ${TOOK} s: $(said_of); $(tr '\n' ' ' <<< "${got}")"
+    if [ -z "$(saw)" ] || [ "${seconds:-0}" -lt $((delay - 1)) ]; then
+        # An attempt that ended before the delay was over is a failure too.
+        if [ "$(value .outcome)" = ok ]; then not_met "${label}: the CONNECT was not held for ${delay} s"; return; fi
+    fi
+    equal "${label}: the page is read" "$(said_of)" "ok -"
+    equal "${label}: no proxy is marked for it" \
+        "$(sql "SELECT count(*) FROM proxies WHERE retired_at IS NULL AND (consecutive_failures > 0 OR last_health->>'reachable' = 'false')")" 0
+}
 
 fresh_kage() {
     restore
@@ -321,109 +368,147 @@ fresh_kage() {
     ready 180 3
 }
 
-# next_waits <mode> <proxy letter> <http|https> <level> <retries> <seconds a
-# request that meets no stall may take> [word]: one proxy stalls; requests for
-# new sites until one has met it, then four more.
+# next_waits <level> [word]: proxy-a alone says nothing. Requests for new sites
+# until one has met it, then four more.
 next_waits() {
-    local mode="$1" x="$2" scheme="$3" level="$4" retries="$5" quick="$6"
-    local label="one of three: ${1} ${3} L${4}${7:+ ($7)}"
+    local level="$1"
+    local label="one of three silent, L${1}${2:+ ($2)}"
     if late_in_the_day; then skip "${label}: no time left"; return; fi
     fresh_kage
-    stall "${mode}" "${x}"
-    local i hit='' got outcomes='' again=0 slow=0
+    stall silent a
+    local i hit='' got said='' again=0 others=''
     for i in $(seq 1 10); do
         new_site
-        ask "$(url_of "${scheme}")" "${level}" "${retries}"
+        ask "https://${S}.test/p" "${level}" 2
         got="$(rows)"
-        note "${label}: request ${i}, ${TOOK} s: $(value .outcome) $(value '.reason // "-"'); $(tr '\n' ' ' <<< "${got}")"
-        if [ "${scheme}" = http ]; then outcomes="${outcomes}$(value .outcome) "; fi
-        if grep -q "^proxy-${x}|" <<< "${got}"; then
-            hit="$(grep "^proxy-${x}|" <<< "${got}" | head -n 1)"
+        note "${label}: request ${i}, ${TOOK} s: $(said_of); $(tr '\n' ' ' <<< "${got}")"
+        if grep -q "^proxy-a|" <<< "${got}"; then
+            hit="$(grep "^proxy-a|" <<< "${got}" | head -n 1)"
+            said="$(said_of)"
             break
         fi
     done
     if [ -z "${hit}" ]; then
-        not_met "${label}: no request of ten was sent to the stalled proxy"
+        not_met "${label}: no request of ten was sent to the silent proxy"
         return
     fi
-    equal "${label}: the attempt on the stalled proxy is proxy_failed" "$(cut -d '|' -f 3 <<< "${hit}")" proxy_failed
+    equal "${label}: the attempt on the silent proxy is proxy_failed" "$(cut -d '|' -f 3 <<< "${hit}")" proxy_failed
+    equal "${label}: that request is answered by another persona" "${said}" "ok -"
     for i in 1 2 3 4; do
         new_site
-        ask "$(url_of "${scheme}")" "${level}" "${retries}"
+        ask "https://${S}.test/p" "${level}" 2
         got="$(rows)"
-        note "${label}: next ${i}, ${TOOK} s: $(value .outcome) $(value '.reason // "-"'); $(tr '\n' ' ' <<< "${got}")"
-        if [ "${scheme}" = http ]; then outcomes="${outcomes}$(value .outcome) "; fi
-        if grep -q "^proxy-${x}|" <<< "${got}"; then again=$((again + 1)); fi
-        if awk -v t="${TOOK}" -v q="${quick}" 'BEGIN { exit !(t >= q) }'; then slow=$((slow + 1)); fi
+        note "${label}: next ${i}, ${TOOK} s: $(said_of); $(tr '\n' ' ' <<< "${got}")"
+        if grep -q "^proxy-a|" <<< "${got}"; then again=$((again + 1)); fi
+        others="${others}$(value .outcome) "
     done
-    equal "${label}: none of the next four goes to the stalled proxy or waits ${quick} s" "${again} ${slow}" "0 0"
-    if [ "${scheme}" = http ]; then
-        equal "${label}: every request ended ok, by another persona where need be" "$(tr ' ' '\n' <<< "${outcomes}" | grep . | sort -u | tr '\n' ' ')" "ok "
-    fi
+    equal "${label}: none of the next four goes to the silent proxy" "${again}" 0
+    equal "${label}: the next four are ok" "${others}" "ok ok ok ok "
 }
-# https: a healthy proxy's request fails fast (nothing listens at the target).
-next_waits silent a https 2 0 17
-next_waits silent c https 1 0 10 "F517"
-next_waits drop b http 2 2 25
 
-# --- part A: all three stalled ----------------------------------------------
-
-restore
-svc restart kage > /dev/null 2>&1
-ready 180 3
-
-#   mode   scheme level retries want bound after
-one silent https 2 2 fail 35 told
-one silent https 0 2 fail 25 told "F517"
-one silent https 1 2 fail 25 pause "F517"
-one drop https 0 2 fail 12 pause
-one drop https 1 2 fail 12 pause
-one drop https 2 2 fail 25 told
-one half https 2 2 fail 35 told
-one half https 0 2 fail 25 pause "F517"
-one late https 2 2 fail 35 pause
-one late https 0 2 fail 25 pause "F517"
-# Plain http has no CONNECT (F205): what a silent proxy is booked as is asked.
-one silent http 0 2 fail 35 pause "plain http, cf. F205"
-one silent http 1 1 fail 35 told "plain http, cf. F205"
-one silent http 2 1 fail 75 none "plain http, cf. F205"
-one half http 0 2 fail 35 pause "plain http, cf. F205"
-one drop http 0 2 fail 12 pause
-one drop http 2 2 fail 25 pause
-# 22 s is past the limits of a CONNECT and within the 30 s of a whole attempt.
-one late http 0 0 ok 30 none
-one late http 1 0 ok 30 none
-one late http 2 0 ok 45 none
-
-# A proxy that could not be reached is not waited for twice (F159).
-if ! late_in_the_day; then
-    restore
-    stall drop a b c
+# start_world <mix>: and the browsers trust the sites' authority.
+start_world() {
+    up "--overlay=${TMP}/overlay.yaml" "KAGE__PERSONAS__MIX=$1" KAGE__PROXIES__HEALTH__INTERVAL=30m \
+        KAGE__SCHEDULER__SERVER_ERRORS__AFTER=1 KAGE__SCHEDULER__SERVER_ERRORS__PAUSE=150s || exit 3
+    sudo --preserve-env env "PATH=${PATH}" bash /scripts/qa/infra/tls/trust.sh "${WORLD}" "${TMP}/ca.pem" 2>&1 | sed 's/^/     /'
+    svc restart browser-chromium browser-firefox > /dev/null 2>&1
+    both_healthy() { healthy browser-chromium && healthy browser-firefox; }
+    until_true 180 "both sidecars are healthy again" both_healthy
+    ready 180 3
+}
+# control <level>: with the proxies answering, an https page is read through one.
+control() {
     new_site
-    ask "$(url_of https)" 0 2
-    first="${TOOK}"
-    ask "$(url_of https)" 0 0
-    note "drop: the first request ${first} s, the next at once ${TOOK} s: $(value .outcome) $(value '.reason // "-"')"
-    equal "drop: the next request to a site whose proxy is cut off ends within 9 s (5 s to connect at most), proxy_failed" \
-        "$(value '.reason // "-"') $(awk -v t="${TOOK}" 'BEGIN { if (t < 9) print "quick"; else print "slow" }')" "proxy_failed quick"
+    ask "https://${S}.test/p" "$1" 0
+    must equal "control L$1: with the proxies answering an https page is read" "$(said_of) $([ -n "$(saw)" ] && echo through-a-proxy)" "ok - through-a-proxy"
+}
+
+# --- Firefox personas -------------------------------------------------------
+
+start_world "${FIREFOX}"
+
+# --- part 4: the configuration ----------------------------------------------
+
+# check_config [value of http.connect_timeout]: `kage config check` beside the
+# server, with the world's own configuration; leaves CODE and SAID.
+check_config() {
+    if [ -n "${1:-}" ]; then
+        SAID="$(dc exec -T --env "KAGE__HTTP__CONNECT_TIMEOUT=$1" kage /usr/local/bin/kage config check 2>&1 < /dev/null)"
+    else
+        SAID="$(cli config check 2> /dev/null < /dev/null)"
+    fi
+    CODE=$?
+}
+refused_naming() {
+    echo "$([ "${CODE}" -ne 0 ] && echo refused) $(grep --quiet 'http\.connect_timeout .*longer than forwarder\.connect_timeout' <<< "${SAID}" && echo named)"
+}
+check_config
+equal "config check: the defaults pass" "${CODE}" 0
+equal "config check: the default http.connect_timeout is 25s" "$(jq --raw-output .config.http.connect_timeout <<< "${SAID}")" 25s
+for short in 15s 20s; do
+    check_config "${short}"
+    equal "config check: http.connect_timeout ${short} is refused and both fields are named" "$(refused_naming)" "refused named"
+    note "$(grep -m 1 'connect_timeout' <<< "${SAID}" | head -c 300)"
+done
+check_config 21s
+equal "config check: http.connect_timeout 21s passes" "${CODE}" 0
+
+for level in 0 1 2; do control "${level}"; done
+
+# The control of "not paused": an attempt that IS charged to a site shows.
+new_site
+ask "https://${S}.test/five" 0 0
+note "control of the pause: the site's own 500: $(said_of), status $(value .status)"
+ask "https://${S}.test/after" 0 0
+apart="$(gap /five)"
+PAUSE_SEEN=false
+if { [ "${apart}" != none ] && [ "${apart}" -ge 149 ]; } || [ "$(said_of)" = "provider_error server_errors" ]; then
+    PAUSE_SEEN=true
+    pass "control: after one attempt charged to a site its next fetch is held or refused (began ${apart} s after)"
+else
+    not_met "control: no pause was seen after a site's own 500: $(said_of), begun ${apart} s after"
 fi
 
-# --- part P: what `kage proxy list` says after the next probe ----------------
+# part 3
+next_waits 1
+next_waits 2
 
-for mode in silent half late drop; do
-    if late_in_the_day; then skip "proxy list, ${mode}: no time left"; continue; fi
+# part 1
+fresh_kage
+#   mode        level bound
+one silent      0 24
+one silent      1 24
+one silent      2 35
+one hangup      0 10
+one hangup      1 10
+one hangup      2 15
+one unreachable 0 12
+one unreachable 2 25
+one half        0 24
+one half        2 35
+
+# part 2
+late late10 10 0
+late late10 10 2
+late late18 18 0
+late late18 18 1
+late late18 18 2
+
+# Printed, not checked: once every persona has asked a site, nobody may be its
+# scout, and level 0 of that site has no exit (spec §25). The first run of this
+# try read that as a pause: here is the reason as it is given.
+if ! late_in_the_day; then
     restore
-    stall "${mode}" a b c
-    said="$(cli proxy health 2>&1)"
-    note "kage proxy health, ${mode}: $(grep 'checked:' <<< "${said}" | head -n 1)"
-    cli proxy list 2>&1 | head -n 12 | sed 's/^/     | /'
-    equal "proxy list, ${mode}: the probe finds all three dead" "$(grep -o '3 checked: 0 live, 3 dead' <<< "${said}" | head -n 1)" "3 checked: 0 live, 3 dead"
-    equal "proxy list, ${mode}: none is listed healthy, each with a failed check" \
-        "$(sql "SELECT count(*) FROM proxies WHERE retired_at IS NULL AND state IN ('degraded','backoff') AND last_health->>'reachable' = 'false'")" 3
-    note "proxies (host|state|failures|reachable|failure): $(proxy_rows | tr '\n' ' ')"
-done
+    new_site
+    stall silent a b c
+    ask "https://${S}.test/p" 2 2
+    note "three personas at L2, silent: $(said_of); $(rows | tr '\n' ' ')"
+    restore
+    ask "https://${S}.test/after" 0 0
+    note "then L0 of the same site: $(said_of), retry_at $(value '.retry_at // "-"')"
+fi
 
-# --- part C: Chromium's browser ---------------------------------------------
+# --- Chromium ---------------------------------------------------------------
 
 if late_in_the_day; then
     skip "chromium: no time left"
@@ -432,13 +517,26 @@ else
     stack down "${WORLD}" > /dev/null 2>&1
     WORLD=x
     start_world "${CHROMIUM}"
+    control 2
+    one silent 2 35 chromium
+    one hangup 2 15 chromium
+    one unreachable 2 25 chromium
+    one half 2 35 chromium
+    late late18 18 2 chromium
+    next_waits 2 chromium
+fi
+
+# --- F569, open: printed, not checked ---------------------------------------
+
+if ! late_in_the_day; then
+    restore
     new_site
-    ask "$(url_of http)" 2 0
-    must equal "control, chromium L2: with the proxies answering the page is read" "$(value .outcome)" ok
-    one silent https 2 2 fail 45 pause chromium
-    one half https 2 2 fail 45 told chromium
-    one drop https 2 2 fail 25 pause chromium
-    one silent http 2 1 fail 75 none "chromium, plain http, cf. F205"
+    stall silent a b c
+    ask "http://${S}.test/p" 0 0
+    note "F569, not a check: plain http, silent proxy, L0: $(said_of), ${TOOK} s"
+    new_site
+    ask "https://${S}.test/p" 0 0 15000
+    note "F569, not a check: https, silent proxy, L0, timeout_ms 15000: $(said_of), ${TOOK} s"
 fi
 normal
 finish

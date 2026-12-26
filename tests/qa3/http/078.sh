@@ -31,6 +31,14 @@ services:
   kage:
     volumes:
       - ${TMP}/list:/etc/kage/list:ro
+  # A container whose health check is disabled ends \`up --wait\` on the runner.
+  webshare:
+    healthcheck:
+      disable: false
+      test: [CMD, node, -e, "require('node:net').connect(9480, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
   proxy-d:
     image: \${KAGE_BROWSER_CHROMIUM_IMAGE:-kage-browser-chromium:dev}
     entrypoint: [node]

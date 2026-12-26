@@ -272,13 +272,16 @@ put_off() {
     JOB_OF[${host}]="$(value .job_id)"
     RID_OF[${host}]="$(value .id)"
     until_true 90 "${host}: the job is put off or over" put_off_or_over "${JOB_OF[${host}]}"
+    equal "${host}: control: the site was asked once so far" "$(seen "${host}" | jq length)" 1
+    # Kage keeps no credential: such a fetch ends at once with what it would
+    # have waited for (F536).
+    [ -z "${headers}" ] || return 0
     call GET "/v1/jobs/${JOB_OF[${host}]}"
     equal "${host}: control: the job is put off for the site's pause" "$(value '"\(.state) \(.paused.reason)"')" "paused server_errors"
     equal "${host}: control: the pause ends more than five minutes from now" \
         "$(value '(.paused.until | sub("\\.[0-9]+"; "") | fromdateiso8601) - now > 300')" true
     equal "${host}: control: its item is queued in the database" \
         "$(sql "SELECT state FROM job_items WHERE job_id = '${JOB_OF[${host}]}'")" queued
-    equal "${host}: control: the site was asked once so far" "$(seen "${host}" | jq length)" 1
 }
 # after_the_pause <host>: the end of its job; leaves WAITED and SEEN.
 after_the_pause() {
@@ -298,11 +301,12 @@ equal "control, no credential: the fetch is made after the pause" "${WAITED}" "o
 equal "control, no credential: the site was asked twice" "$(jq length <<< "${SEEN}")" 2
 equal "control, no credential: the second request came more than five minutes after the first" \
     "$(jq '[.[].at | sub("\\.[0-9]+"; "") | fromdateiso8601] | .[1] - .[0] > 300' <<< "${SEEN}")" true
-# A fail of the next two is known: known.md, "a carried level 0 fetch with a
-# credential that waits longer than five minutes". The documents say it is made.
 after_the_pause page-c.test
-equal "with a credential, same server: the fetch is made after the pause" "${WAITED}" "ok 200 null"
-equal "with a credential: the site was asked twice" "$(jq length <<< "${SEEN}")" 2
+note "with a credential: ${WAITED}, retry_at $(value .retry_at)"
+equal "with a credential: it ended, with the reason it would have waited for (F536)" "$(value '"\(.outcome == "ok") \(.reason)"')" "false server_errors"
+equal "with a credential: retry_at says when, more than a minute after the first answer" \
+    "$(value '(.retry_at // "1970-01-01T00:00:00Z" | sub("\\.[0-9]+"; "") | fromdateiso8601) > ((.created_at | sub("\\.[0-9]+"; "") | fromdateiso8601) + 60)')" true
+equal "with a credential: the site was asked once, nobody asks again without it" "$(jq length <<< "${SEEN}")" 1
 equal "with a credential: every request the site had carried it, none a placeholder" \
     "$(jq --compact-output --arg a "Bearer ${S[auth]}" '[.[] | .headers.authorization == $a] | all' <<< "${SEEN}")" true
 

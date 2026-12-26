@@ -186,7 +186,10 @@ one() {
     esac
     host="$(host_of "$c" "${side}")"
     before="$(asked_n "${host}" "${method}" "$c")"
-    body="${more},\"include\":[\"raw\",\"dom\",\"headers\",\"extract\"]"
+    # Levels 0 and 1 have no DOM and refuse to be asked for one.
+    local parts='"raw","headers","extract"'
+    if [ "${level}" = 2 ]; then parts="${parts},\"dom\""; fi
+    body="${more},\"include\":[${parts}]"
     if [ -n "${engine}" ]; then body="${body},\"persona\":{\"engines\":[\"${engine}\"]}"; fi
     if [ "${method}" != GET ]; then body="${body},\"method\":\"${method}\""; fi
     fetch "https://${host}/c/$c" "${level}" "${body}"

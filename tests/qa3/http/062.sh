@@ -7,7 +7,7 @@ source "${QA3}/lib.sh"
 CERTS=/scripts/qa/infra/tls/certs
 HAD_CERTS=no
 [ -d "${CERTS}" ] && HAD_CERTS=yes
-cleanup() { [ "${HAD_CERTS}" = yes ] || rm -rf "${CERTS}"; }
+cleanup() { rm -f /tmp/qa3-062-health.yaml; [ "${HAD_CERTS}" = yes ] || rm -rf "${CERTS}"; }
 trap cleanup EXIT
 
 # Firefox personas only: level 1 has no other. MAX_BYTES_EACH is shipped as
@@ -237,7 +237,9 @@ equal "kage's log has no panic" "$(klog kage | grep --count 'panicked')" 0
 echo "==> 8. https: the proxy refuses the CONNECT to an asset's host"
 bash /scripts/qa/infra/tls/mkcerts.sh > /dev/null || { not_met "the https world's certificates were made"; finish; }
 WORLD=tls
-up "--overlay=/scripts/qa/infra/tls/compose.tls.yaml" "--overlay=/scripts/qa/infra/tls/compose.tls-level0.yaml" "${SETTINGS[@]}" ||
+# A container whose health check is disabled ends `up --wait` on the runner.
+printf 'services:\n  echo-tls:\n    healthcheck:\n      disable: false\n      test: [CMD, /usr/local/bin/kage, --version]\n      interval: 2s\n      timeout: 3s\n      retries: 10\n' > "/tmp/qa3-062-health.yaml"
+up "--overlay=/scripts/qa/infra/tls/compose.tls.yaml" "--overlay=/scripts/qa/infra/tls/compose.tls-level0.yaml" --overlay=/tmp/qa3-062-health.yaml "${SETTINGS[@]}" ||
     { rm -f "${OUT}/.bench"; not_met "the https world came up"; finish; }
 # tls_route <path> <more members as json>: the https world's own responder.
 tls_route() {
