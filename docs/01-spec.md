@@ -3033,9 +3033,9 @@ And the document that was open just before them must be open still as its file
 is there (the engine leaves a mark in the driver's own world of it): else
 another one came, and there is no PDF. Nothing is asked of a page before, of
 another tab or of a frame, and no tab or process is ended for a PDF. A page
-that keeps the keys from the browser (`preventDefault` on `Ctrl+P`, after a
-click into it) has none, whatever it prints itself; it is kept without it, and
-`capture_notes` says why.
+that keeps the keys from the browser (`preventDefault` on `Ctrl+P`, or a
+Mac's `Cmd+P`, after a click into it) has none, whatever it prints itself; it
+is kept without it, and `capture_notes` says why.
 
 A window or a tab that comes as the keys go out takes them from the page
 (F572). Where one came before the `p`, that is not pressed. Where one took

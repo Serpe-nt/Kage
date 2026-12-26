@@ -284,6 +284,12 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "onclick = () => { document.body.dataset.opened = ''; }; addEventListener('keydown', (event) => { if (event.key !== 'p') return; event.preventDefault(); const how = location.search; if (how === '?then') Promise.resolve().then(() => call()); else if (how === '?later') setTimeout(() => call(), 0); else call(); });",
   ),
+  // Keeps a Mac's print keys from the browser, and no others.
+  '/keeps-command': page(
+    2,
+    4,
+    "addEventListener('keydown', (event) => { if (event.metaKey && event.key === 'p') event.preventDefault(); });",
+  ),
   // What each key finds: the next number of every kind the window counts out.
   '/counts': `<!doctype html><body>counts<script>
     const found = [];
@@ -675,6 +681,41 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
       // The PDF asked for is an A4 one.
       expect(result.capture_notes.map((note) => note.kind)).toEqual(
         noted ? ['options_ignored'] : [],
+      );
+      // The keys are those of its system (F564).
+      const { page: tab } = context as unknown as { page: Page };
+      expect(
+        await tab.evaluate<boolean[]>(
+          '[window.kagePrint.key?.metaKey, window.kagePrint.key?.ctrlKey]',
+        ),
+      ).toEqual([os === 'macos', os !== 'macos']);
+    }, fingerprint as FingerprintDocument);
+  });
+
+  it('is none, where the page of a persona with a Mac keeps Command and p from the browser (F564)', async () => {
+    const { fingerprint } = await engine.generatePersona({
+      seed: 'ab'.repeat(32),
+      claimed_os: 'macos',
+      languages: ['de-DE', 'de', 'en'],
+      generator: 'camoufox-js',
+    });
+    await withContext(async (context) => {
+      const events: FlowEvent[] = [];
+      await context.flow(
+        {
+          actions: [
+            { action: 'goto', url: 'http://print.localhost/keeps-command' },
+            { action: 'click', selector: 'h1' },
+          ],
+          capture: capture(true),
+        },
+        env(),
+        (event) => events.push(event),
+      );
+      const last = events.at(-1);
+      expect(last).toMatchObject({ type: 'final', result: { pdf: null } });
+      expect(JSON.stringify(last)).toContain(
+        'the page kept the keys that print it from the browser',
       );
     }, fingerprint as FingerprintDocument);
   });

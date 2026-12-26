@@ -60,6 +60,15 @@ describe('the print shortcut of a Firefox page (QA round four input-01, review o
     expect(acts).toEqual(['down Control', 'down p', 'up p', 'up Control', 'flush']);
   });
 
+  it('holds Command in its place where it is told so, and lets it up (F564)', async () => {
+    const { acts, device } = recording();
+    await withInputGrant(new InputGrant(), () =>
+      pressPrint(new GatedInput(device), quick, () => true, 'Meta'),
+    );
+    // Of Command the hand lets go first.
+    expect(acts).toEqual(['down Meta', 'down p', 'up Meta', 'up p', 'flush']);
+  });
+
   it('presses nothing for a pdf step whose grant was revoked, nor outside any request', async () => {
     const { acts, device } = recording();
     const grant = new InputGrant();
