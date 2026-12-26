@@ -4793,8 +4793,8 @@ minute like any call.
   cannot be read (an escape that is no UTF-8, `%ff`) is `400
   invalid_request`. The one exception is what the HTTP layer answers
   before the API sees a request: a head that is no HTTP (`400`) and a head
-  beyond twice the limits of §19 (`431`) get an empty answer without
-  `X-Request-Id`, and the connection is closed (F134).
+  beyond what that layer reads (`431`, the bound is in §19) get an empty
+  answer without `X-Request-Id`, and the connection is closed (F134).
 - A fetch that was made answers `200` whatever the site did: a block is
   the result's `outcome`, not an HTTP error. Only a request that cannot be
   made as asked, or that the API cannot serve, is a problem. A fetch that
@@ -6630,9 +6630,14 @@ text bodies are gzip-compressed on disk.
   endpoint that takes no body does not read one, F134)
   that arrives within `server.body_read_timeout` (`408`); headers of at
   most `server.max_header_bytes` and at most `server.max_headers` in
-  number (`431 headers_too_large` as a problem; the HTTP layer reads
-  twice that, and answers a longer head itself with an empty `431`, §16.1)
-  that arrive within
+  number (`431 headers_too_large` as a problem). The HTTP layer reads a
+  head, its request line included, of up to twice `server.max_header_bytes`
+  plus `server.max_uri_bytes` (40 KiB by default) with up to twice
+  `server.max_headers`, and answers one beyond either itself with an empty
+  `431` (§16.1). The number is exact. The bytes are what it reads for
+  certain: a head somewhat longer may still reach the API and get the
+  problem, as the bound is looked at between two reads. The headers have to
+  arrive within
   `server.header_read_timeout`, which runs from the moment a connection is
   accepted and so also ends one that sends nothing or trickles its headers
   (slowloris); a request target of at most
