@@ -73,6 +73,7 @@
 #                      apart, so this stays false unless the site is known
 #                      not to look.
 #   retries            retries after the first attempt, each on another persona
+#                      (never of a POST: its request says how many)
 #   breaker_threshold  blocks per hour, over all personas, that pause the domain
 #   breaker_pause      how long the domain stays paused
 #   cooldowns          how long a blocked persona stays away, per outcome:

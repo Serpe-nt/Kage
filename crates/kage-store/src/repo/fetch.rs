@@ -241,8 +241,40 @@ impl RequestRepo<'_> {
         }
     }
 
+    /// Writes down that a `POST` is about to be sent, at `at`, before any of
+    /// it is (F628). `known` is the mark its caller knows of, `None` for none:
+    /// of two workers that have the same request only one marks it, whichever
+    /// holds its job, and only that one may send it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::SentElsewhere`], and nothing is written, when the request
+    /// has another mark by now, has ended or does not exist; fails when the
+    /// query fails.
+    pub async fn mark_sent(
+        &self,
+        id: RequestId,
+        known: Option<Timestamp>,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let marked = sqlx::query!(
+            "UPDATE requests SET acted_at = $2
+             WHERE id = $1 AND acted_at IS NOT DISTINCT FROM $3 AND finished_at IS NULL",
+            id.as_uuid(),
+            at.to_sqlx(),
+            known.map(Timestamp::to_sqlx),
+        )
+        .execute(self.pool)
+        .await?;
+        if marked.rows_affected() == 0 {
+            return Err(StoreError::SentElsewhere { request: id });
+        }
+        Ok(())
+    }
+
     /// Since when the flow of a request may have acted
-    /// ([`Self::mark_acted`]); `None` for one that has not.
+    /// ([`Self::mark_acted`]), or when a `POST` was last about to be sent
+    /// ([`Self::mark_sent`]); `None` for one that has not and was not.
     ///
     /// # Errors
     ///

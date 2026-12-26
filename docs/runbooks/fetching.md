@@ -266,7 +266,9 @@ while one is open and no time when none is.
   typed, pressed a key or selected is not run again: it ends with the reason
   `flow_acted`. A flow in a session has no retries: cut so, it ends with
   `interrupted`, whether it had acted or not. A fetch whose caller still
-  waited ends with it.
+  waited ends with it. A `POST` is not sent again unless its request gave
+  `max_retries`: it ends with `post_not_repeated`
+  ([api.md](api.md#what-only-the-http-path-sends)).
 - `jobs.wind_down: 0s` is a stop that waits for nothing: every page under
   way is cut and written down.
 - Docker kills a container that has not stopped after
@@ -275,7 +277,8 @@ while one is open and no time when none is.
   nothing: its pages are fetched again when `jobs.lease` (1 min) has run
   out, and nothing says they had been asked for. A flow starts again at its
   first step, unless it had acted: that was written down before it did, and
-  it ends with `flow_acted`. A job this happens to five times with none of its
+  it ends with `flow_acted`. The same is written down of a `POST`, which ends
+  with `post_not_repeated`. A job this happens to five times with none of its
   items ended in between is ended as `worker_lost` ([api.md](api.md), "A job
   that waits").
 
@@ -506,6 +509,10 @@ What was fetched after the upgrade is not in the backup, and what was still
 to do when it was taken is done again. A job that was open then goes on from
 there, though the newer release has ended it since: its sites are asked again
 for the pages read after the upgrade, and its webhook is sent again.
+
+A `POST` of such a job is sent again too. Where it must not arrive twice,
+cancel the job once the release is up (`POST /v1/jobs/{id}/cancel`); it may
+have been sent by then.
 
 A flow would click and send its forms again. From release 3.0.0 on, end such
 flows after every restore of a backup, whatever it was for, between

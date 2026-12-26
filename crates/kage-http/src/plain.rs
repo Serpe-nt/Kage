@@ -519,9 +519,7 @@ impl PlainClient {
             .map_err(|_| HttpError::InvalidUrl(url.to_string()))?;
         let mut request = wreq::Request::new(method.clone(), uri);
         *request.headers_mut() = headers;
-        if let Some(body) = body {
-            *request.body_mut() = Some(wreq::Body::from(body));
-        }
+        *request.body_mut() = crate::fetch::body_of(method, body);
         let mut carrier = http::Request::new(());
         wreq_proto::ext::on_preserve_header(&mut carrier, PlainOrder { caller: order });
         request

@@ -120,7 +120,9 @@ pub struct Attempt {
     /// configuration says by then. `None` on the http path and for a flow.
     pub patience_ms: Option<u64>,
     /// Whether no attempt was to follow it: a request taken up again whose
-    /// result was never written goes by it (F455).
+    /// result was never written goes by it (F455). Not of one that only a rule
+    /// kept from being made again: its flow had acted (D63), or it was a `POST`
+    /// (F628).
     pub is_final: bool,
 }
 

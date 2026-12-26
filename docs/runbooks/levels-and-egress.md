@@ -188,8 +188,9 @@ site must not get `kage/<version>` from an address that may read it as a
 person. When the other site's exit cannot carry traffic the hop is not
 asked for at all: the attempt ends `provider_error` with the reason
 `hop_exit_unavailable` (a fetch is tried again after a pause, a job's page
-as any failed attempt). Each such hop marks one more address for that
-site only if it is that site's own exit, which it already is.
+as any failed attempt, a `POST` only where its request gives
+`max_retries`). Each such hop marks one more address for that site only if it
+is that site's own exit, which it already is.
 
 When that exit cannot carry traffic, level 0 waits or is refused and is
 never sent from another address: a fetch is answered `provider_error` with

@@ -1259,6 +1259,21 @@ persona, after a seeded pause (shifted log-normal, at least 2 s, median
 429, a captcha, a challenge, a soft block) is reported at once and never
 retried from another address; a network failure, a timeout or a 5xx is
 tried again from the same exit after the same pause at the middle pace.
+**A `POST` is sent once** (F628): where its request gives no `max_retries` it
+has none, at level 0 and at level 1, whatever the site's policy says; a number
+given, also in a batch's `defaults`, is obeyed as it is. What a `POST` does at
+its site is done again by the next, and nobody can tell from a timeout whether
+the first arrived. Before any of it is sent Kage writes down that it is about
+to be (`requests.acted_at`, in one statement that also makes sure that no other
+worker of its job has), and one it cannot write that of is not sent. One whose
+end nobody wrote (a killed server, a lost database) counts as an attempt when
+its job is taken up again (several in a row as one), and is not sent again
+without a retry left. Where a
+`GET` would have been tried again, the result keeps the outcome that stopped it
+and has the reason `post_not_repeated`; the attempt keeps its own reason. Kage's
+HTTP client does not send it again by itself either, not even after the site
+turned it away unread (`REFUSED_STREAM`, `GOAWAY`; §9). A `307` and a `308`
+are the site's word and repeat it (§9).
 Cooldown = `Cooldowns::resolve(outcome, class)` × confidence, at least
 5 min, ±10 % seeded per persona. Non-retryable: `ssrf_denied`,
 4xx other than 403/429 (returned as `ok` with the
@@ -1599,7 +1614,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   two the first counts. `final_url` has no fragment here; a browser's has. A
   redirect whose own body breaks off is followed all the same.
 - **A kept connection** the site closed or sent away (`GOAWAY`) since: the
-  next request goes out on a new one, and the caller sees nothing of it.
+  next request goes out on a new one, and the caller sees nothing of it. So
+  does one the site turned away unread (`REFUSED_STREAM`, `GOAWAY`) once it was
+  under way, but for a `POST`: that ends its attempt (§8.3, F628).
 - **Cookies.** One jar per persona (§6.4; per proxy for a client without a persona), with
   the rules browsers apply (RFC 6265bis): `SameSite` with `Lax` as the
   default, `Secure`, the prefixes `__Secure-`, `__Host-`, `__Http-` and
@@ -5471,7 +5488,8 @@ that is not known or was a success, and the reason `flow_acted`. Any other
 request without its result, a page's as a flow's, ends as its last attempt
 did where that attempt said that none was to follow (`attempts.is_final`,
 F455), whatever is left of its retries. After a success whose result was lost
-it is asked for again: nobody has what was read. The steps of a flow that
+it is asked for again: nobody has what was read; a `POST` is not without a
+retry its caller gave it (`post_not_repeated`, §8.3). The steps of a flow that
 ends so say no more than that: what they did is not known any more, and what
 they captured is named by none of them. A flow's attempt is written before
 anything else it leads to, and the write of such a one is tried again three
@@ -6182,8 +6200,9 @@ workers in a row it lost (`lost_leases`; §16.6); an item its
 site, the time before which it is not to be taken up, how often it was
 taken up, its outcome and what a flow's step reported. `job_items.request_id`
 is not a foreign key: an item names its request before the request is
-written (§16.6). A request says since when its flow may have acted
-(`acted_at`; §10.5). An attempt says whether none was to follow it
+written (§16.6). A request says since when its flow may have acted, or when
+its `POST` was last about to be sent (`acted_at`; §10.5, §8.3). An attempt
+says whether none was to follow it
 (`is_final`, F455). It stores its seed (`attempts.seed`: the persona's, the request's id and the
 attempt's number, from which its behavior and its pauses are drawn), the
 patience it had with its page (`patience_ms`, so that a visit replays

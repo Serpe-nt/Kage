@@ -78,6 +78,13 @@ pub enum StoreError {
         /// The job the write was made for.
         job: kage_core::ids::JobId,
     },
+    /// A `POST` was not marked as about to be sent, and is not sent: another
+    /// worker of its job has marked it since, or it has ended (F628).
+    #[error("request {request} was sent or ended by another worker meanwhile")]
+    SentElsewhere {
+        /// The request.
+        request: kage_core::ids::RequestId,
+    },
 }
 
 /// The first three of `names`, and how many more there are.
@@ -124,13 +131,14 @@ impl StoreError {
     /// itself, its attempt of one number or its result, which exist
     /// already. A request of a job that two of its workers ran at once (a
     /// claim that took the job over while the other's attempt was under
-    /// way) is refused so (QA round four F249, review of #113).
+    /// way) is refused so (QA round four F249, review of #113), and so is a
+    /// `POST` that the other has sent ([`StoreError::SentElsewhere`]).
     pub fn is_record_conflict(&self) -> bool {
-        matches!(
-            self,
-            Self::Conflict { constraint }
-                if RECORD_CONSTRAINTS.contains(&constraint.as_str())
-        )
+        match self {
+            Self::Conflict { constraint } => RECORD_CONSTRAINTS.contains(&constraint.as_str()),
+            Self::SentElsewhere { .. } => true,
+            _ => false,
+        }
     }
 
     /// Whether the error is an attempt whose number the request has

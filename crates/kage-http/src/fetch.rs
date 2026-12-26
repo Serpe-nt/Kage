@@ -896,6 +896,19 @@ pub(crate) fn continues_as_get(status: StatusCode, method: &Method) -> bool {
         )
 }
 
+/// The body a request goes out with. The client under this one sends a
+/// request again by itself, on a new connection, when the site turned its
+/// stream away or closed the connection on it, if it has a copy of the
+/// request. A `POST` is sent once (F628), so its body, or that it has none, is
+/// one that cannot be copied; its length is told as any body's is.
+pub(crate) fn body_of(method: &Method, body: Option<Bytes>) -> Option<wreq::Body> {
+    if *method == Method::POST {
+        let once = http_body_util::Full::new(body.unwrap_or_default());
+        return Some(wreq::Body::wrap(once));
+    }
+    body.map(wreq::Body::from)
+}
+
 /// A caller's headers once a redirect turned its `POST` into a `GET`: what
 /// described the body goes with it.
 pub(crate) fn without_body_headers(caller: CallerHeaders) -> CallerHeaders {
@@ -1362,9 +1375,7 @@ impl HttpClient {
         let mut request = wreq::Request::new(method.clone(), uri_of(url)?);
         *request.headers_mut() = headers;
         self.weigh(&mut request, kind, markup);
-        if let Some(body) = body {
-            *request.body_mut() = Some(wreq::Body::from(body));
-        }
+        *request.body_mut() = body_of(method, body);
         let cookies = self.hop_cookies(url, cookies).with_credentials(credentials);
         self.transmit(url, request, order, (cookies, follows), (started, deadline))
             .await
