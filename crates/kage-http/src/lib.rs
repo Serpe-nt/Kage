@@ -43,6 +43,7 @@ pub mod asset_cache;
 mod asset_rules;
 pub mod charset;
 pub mod client;
+mod coding;
 pub mod content_type;
 pub mod cookies;
 pub mod echo;

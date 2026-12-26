@@ -16,6 +16,16 @@ workspace = true
 kage-core = { workspace = true }
 kage-store = { workspace = true }
 
+# Undoes the content codings of a body as a browser does (F643): every one
+# the emulated browsers offer.
+async-compression = { workspace = true, features = [
+    "brotli",
+    "deflate",
+    "gzip",
+    "tokio",
+    "zlib",
+    "zstd",
+] }
 async-trait = { workspace = true }
 # A refused TLS handshake is told from a failed connection by its error type
 # (F170); the version wreq links.
@@ -46,11 +56,11 @@ tower = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 webpki-root-certs = { workspace = true }
-# Fingerprint-critical; the only HTTP client in the workspace. The decoders
-# are on because a client advertises them like the browser it emulates and
-# must be able to read what it asks for. `cookies` is the per-request cookie
-# hook: wreq asks the jar once it knows whether the connection is HTTP/2.
-wreq = { workspace = true, features = ["brotli", "cookies", "deflate", "gzip", "zstd"] }
+# Fingerprint-critical; the only HTTP client in the workspace. Its decoders
+# are off: Kage undoes the codings itself (F643). `cookies` is the
+# per-request cookie hook: wreq asks the jar once it knows whether the
+# connection is HTTP/2.
+wreq = { workspace = true, features = ["cookies"] }
 # The hook that fixes the order and casing of request headers on the wire.
 wreq-proto = { workspace = true }
 # `emulation-compression` makes a profile carry the browser's

@@ -94,6 +94,8 @@ thiserror = { version = "=2.0.21" }
 anyhow = { version = "=1.0.104" }
 clap = { version = "=4.6.7", features = ["derive", "env"] }
 async-trait = { version = "=0.1.92" }
+# Undoes the content codings of a response (F643); the version wreq links.
+async-compression = { version = "=0.4.50", default-features = false }
 
 # --- Observability --------------------------------------------------------
 tracing = { version = "=0.1.44" }
