@@ -844,6 +844,12 @@ const ERROR_PAGE_UNLIKELY_MS = 300;
  * so at all (F300).
  */
 const SILENT_REDIRECT_MS = 300;
+/** How often it is looked for one while the driver clicks (F573). */
+const SILENT_LOOK_MS = 50;
+/** How long the page is asked for its clicks: one that answers does so within a few milliseconds. */
+const CLICKS_ASK_MS = 1000;
+/** How many clicks the browser gave the document, by its own count. */
+const READ_CLICKS = "performance.eventCounts?.get('click') ?? null";
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
 /**
@@ -5418,7 +5424,7 @@ export class PageSession {
   }
 
   /**
-   * {@link PageSession.firstPaint} before the driver points or clicks.
+   * {@link PageSession.firstPaint} before the driver points.
    *
    * @returns what is left of the time the driver has for it.
    */
@@ -5426,6 +5432,55 @@ export class PageSession {
     const began = performance.now();
     await this.firstPaint();
     return Math.max(1, timeout - (performance.now() - began));
+  }
+
+  /**
+   * The driver's click. It returns once the navigation the click asked for is
+   * settled, and Firefox's never is where the site redirects to an app the
+   * browser knows (`mailto:`): it would wait out its time (F573). It is over
+   * there once the tab waits for that navigation no more
+   * ({@link PageSession.silent}) and the page was given the click. Without
+   * one the driver may still be waiting for its element, and would click after the step.
+   */
+  private async clickByDriver(selector: string, timeout: number): Promise<void> {
+    const until = performance.now() + timeout;
+    await this.firstPaint();
+    // Chrome tells how such a navigation ends, and its page is asked nothing.
+    const before = this.parts.driver.readsWaitForCommit === true ? null : await this.clicksGiven();
+    const { silent } = this;
+    this.mine();
+    let over = false;
+    const clicks = async () => {
+      try {
+        await this.page.click(selector, { timeout: Math.max(1, until - performance.now()) });
+      } finally {
+        over = true;
+      }
+    };
+    const goesNowhere = async (seen: number) => {
+      for (;;) {
+        await sleep(SILENT_LOOK_MS);
+        if (this.silent !== null && this.silent !== silent) {
+          const now = await this.clicksGiven();
+          if (now !== null && now > seen) {
+            return;
+          }
+        }
+        if (over) {
+          return;
+        }
+      }
+    };
+    const clicked = clicks();
+    await (before === null ? clicked : Promise.race([clicked, goesNowhere(before)]));
+  }
+
+  /** {@link READ_CLICKS}; `null` where the page does not say, which is nothing against it. */
+  private clicksGiven(): Promise<number | null> {
+    return Promise.race([
+      this.page.evaluate<number | null>(READ_CLICKS).catch(() => null),
+      sleep(CLICKS_ASK_MS).then(() => null),
+    ]);
   }
 
   /**
@@ -7557,11 +7612,7 @@ export class PageSession {
       driver: {
         // Asked for after the step's waits: one given up on meanwhile acts
         // no more (the review of #116).
-        click: async (selector, timeout) => {
-          const left = await this.leftAfterPaint(timeout);
-          this.mine();
-          await page.click(selector, { timeout: left });
-        },
+        click: (selector, timeout) => this.clickByDriver(selector, timeout),
         hover: async (selector, timeout) => {
           const left = await this.leftAfterPaint(timeout);
           this.mine();

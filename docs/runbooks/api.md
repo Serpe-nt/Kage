@@ -938,6 +938,14 @@ A flow is a script of steps in one browser, by one persona:
 - A `wait_for` of `ms` is done only when all of it was waited: one longer
   than its step's `timeout_ms`, or than what is left of the flow's
   `timeout_ms`, fails the step at once (jobs-11).
+- Choose an option with `select`, not with a click and `press` steps. A
+  window the page opens between two of those steps closes the open list, and
+  the next key goes to the closed one: every step is `ok`, and the option is
+  not chosen. A `select` sees that the option is the one asked for, or fails.
+- Kage cannot see which field has the keys inside a closed shadow root. In a
+  Firefox persona, where the page opens a window during a `type` there and
+  moves its focus to another field meanwhile, the rest of the text goes into
+  that field, and the step is `ok`. Elsewhere such a step fails.
 - A cancel stops a flow at the step under way: Kage hangs up on the
   sidecar, which finishes that step and begins no other. Its items are
   `cancelled`, the steps it ran are not reported, and the job is

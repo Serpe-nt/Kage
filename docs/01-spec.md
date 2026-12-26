@@ -3166,7 +3166,8 @@ known to be over, may take the wheel for itself. Not noticed is a question
 that comes while a step is under way. Kage does not answer the question. It
 goes with the tab, and every flow has a tab of its own. Firefox opens nothing
 for such a link. For a `mailto:` it shows a chooser of its own, and there the
-step of the click fails by itself.
+step of the click fails by itself, also where the site redirects the link
+there and with `human: false` (F573).
 
 **A flow in Kage** is one browser attempt of one persona under one grant
 of the scheduler (`POST /v1/jobs` with `type: flow`, §16.6). It starts
