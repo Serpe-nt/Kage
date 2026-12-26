@@ -28,6 +28,7 @@ use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
 use kage_core::schedule::planner::{Coming, DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::{LevelOne, at_level_one, profile_for};
+use kage_persona::manager::{REASON_OPERATOR, REASON_REGENERATED};
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
@@ -868,9 +869,10 @@ impl Backend for StoreBackend {
 type KnownRoute = (Instant, Result<Upstream, RouteRefusal>);
 
 /// The forwarder's routes over the store and the pool: a persona's own
-/// proxy, when the persona is active and the proxy can carry traffic (the
-/// host's connection for a host persona); and a plain client's exit, as
-/// the configuration's `egress.plain` allows it.
+/// proxy, when the persona is active, or an operator let it go while a page
+/// of it was under way, and the proxy can carry traffic (the host's
+/// connection for a host persona); and a plain client's exit, as the
+/// configuration's `egress.plain` allows it.
 #[derive(Debug)]
 pub struct PoolRoutes {
     store: Store,
@@ -940,8 +942,12 @@ impl PoolRoutes {
             .map_err(|error| unavailable(&error))?
             .ok_or(RouteRefusal::UnknownPersona)?;
         // A cooling or retired persona sends nothing; one that is still
-        // warming up does: its warm-up visits.
-        if persona.state != PersonaState::Active {
+        // warming up does: its warm-up visits. One an operator let go ends
+        // the page it reads (F674): nothing new starts for it
+        // (`PersonaManager::still_lives`), and the persona after it waits
+        // for its browser.
+        let let_go = let_go_by_an_operator(&persona);
+        if persona.state != PersonaState::Active && !let_go {
             return Err(RouteRefusal::PersonaNotActive);
         }
         let proxy = self
@@ -951,8 +957,23 @@ impl PoolRoutes {
             .map_err(|error| unavailable(&error))?
             .filter(|proxy| proxy.state.is_usable() && self.mode.serves(proxy))
             .ok_or(RouteRefusal::ProxyNotUsable)?;
+        // The address is another persona's too since it went.
+        if let_go && proxy.exit_shared() {
+            return Err(RouteRefusal::PersonaNotActive);
+        }
         self.upstream_of(&proxy, &id)
     }
+}
+
+/// Whether a persona is gone because an operator retired or replaced it: its
+/// proxy is as good as before. Every other reason lies with the proxy or its
+/// address.
+fn let_go_by_an_operator(persona: &Persona) -> bool {
+    persona.state == PersonaState::Retired
+        && matches!(
+            persona.retire_reason.as_deref(),
+            Some(REASON_OPERATOR | REASON_REGENERATED)
+        )
 }
 
 #[async_trait]

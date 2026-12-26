@@ -190,7 +190,7 @@ impl PersonaManager {
     ///
     /// As [`Self::open_browser`]; [`PersonaError::Held`] with
     /// [`Held::PersonaBusy`] while the context runs another's operation or
-    /// its sidecar cannot say what it runs.
+    /// its sidecar cannot say what it runs; as [`Self::still_lives`].
     pub(crate) async fn open_own_browser(
         &self,
         persona: &Persona,
@@ -207,6 +207,11 @@ impl PersonaManager {
                 persona: persona.id,
                 held: Held::PersonaBusy,
             });
+        }
+        // It may have been retired while its browser was waited for.
+        if let Err(error) = self.still_lives(persona.id).await {
+            lease.close().await;
+            return Err(error);
         }
         Ok((lease, moved))
     }

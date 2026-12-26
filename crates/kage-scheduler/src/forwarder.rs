@@ -11,14 +11,17 @@
 //! - **Whose proxy.** The credential is the persona's id and a token made
 //!   from the master key, so it is the same after a restart and names
 //!   exactly one persona. A persona that is unknown, retired or cooling,
-//!   or whose proxy cannot carry traffic, is refused. A context that
-//!   outlived its persona can never leave through another one's address.
-//!   Nor does the browser of a persona whose context this process does
-//!   not own ([`ForwarderEgress::own_browser`]): a browser that a process
-//!   killed while it read a page left open in a sidecar holds a
-//!   credential still good after the restart, and its navigation would
-//!   leave through the new process's forwarder (QA round four's lock-05,
-//!   F241). A browser's token differs from its http client's, which is
+//!   or whose proxy cannot carry traffic, is refused, and an attempt that
+//!   ended at it is told so ([`Meter::note_persona_gone`]). One that an
+//!   operator retired or replaced ends the page it reads: it is relayed
+//!   still, its browser until that is closed ([`Egress::disown_browser`],
+//!   F674). A context that outlived its persona can never leave through
+//!   another one's address. Nor does the browser of a persona whose
+//!   context this process does not own ([`ForwarderEgress::own_browser`]):
+//!   a browser that a process killed while it read a page left open in a
+//!   sidecar holds a credential still good after the restart, and its
+//!   navigation would leave through the new process's forwarder (QA round
+//!   four's lock-05, F241). A browser's token differs from its http client's, which is
 //!   relayed always: an http client lives in this process only.
 //! - **Where to.** `CONNECT host:port` and absolute-form `http://`
 //!   requests only, and never to a target the SSRF guard refuses:
@@ -491,6 +494,10 @@ impl Egress for ForwarderEgress {
         Self::own_browser(self, persona);
     }
 
+    fn disown_browser(&self, persona: PersonaId) {
+        self.owned.disown(persona);
+    }
+
     fn owns_browser(&self, persona: PersonaId) -> bool {
         Self::owns_browser(self, persona)
     }
@@ -517,9 +524,8 @@ impl Loud {
 }
 
 /// The personas whose browser context this process owns: the only
-/// browsers the forwarder relays (F241). Never pruned: one entry per
-/// persona the process ever opened a context of, as many as the pool's
-/// personas over its life, and a retired persona is refused by its route.
+/// browsers the forwarder relays (F241). A persona leaves it when it is
+/// gone and its browser was closed or given up (F674).
 #[derive(Debug, Default)]
 struct Owned(Mutex<HashSet<PersonaId>>);
 
@@ -529,6 +535,13 @@ impl Owned {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(persona);
+    }
+
+    fn disown(&self, persona: PersonaId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&persona);
     }
 
     fn contains(&self, persona: PersonaId) -> bool {
@@ -550,7 +563,8 @@ pub enum RouteRefusal {
     /// of the host under `egress.mode: proxies`, or of the pool under
     /// `direct`.
     NotConfigured,
-    /// The persona is cooling or retired.
+    /// The persona is cooling, or retired for a reason that lies with its
+    /// proxy or its address.
     PersonaNotActive,
     /// Its proxy is in backoff, being replaced, or gone.
     ProxyNotUsable,
@@ -745,6 +759,9 @@ struct MeterState {
     /// When the forwarder last refused a credential that names each caller
     /// for a connection to each target (F211).
     credential_refused: HashMap<Unrelayed, Instant>,
+    /// When the forwarder last refused each persona a connection to each
+    /// target because the persona may send nothing any more (F674).
+    persona_gone: HashMap<Unrelayed, Instant>,
     /// When each caller's proxy last answered a tunnel to each target with
     /// a `5xx`: its exit could not reach the target (QA round four's
     /// guard-03).
@@ -1211,6 +1228,39 @@ impl Meter {
         targets.into_iter().any(|(host, port)| {
             state
                 .credential_refused
+                .get(&(caller, host.to_ascii_lowercase(), port))
+                .is_some_and(|at| *at >= since)
+        })
+    }
+
+    /// Notes that the forwarder refused `caller`, a persona that is cooling
+    /// or gone, a connection to `host`:`port`: a page of that target that
+    /// fails meanwhile without an answer failed at Kage, neither at the
+    /// proxy nor at the site (F674).
+    pub fn note_persona_gone(&self, caller: Caller, host: &str, port: u16) {
+        let now = Instant::now();
+        let mut state = self.state();
+        state
+            .persona_gone
+            .retain(|_, at| now.duration_since(*at) < UNRELAYED_KEPT);
+        state
+            .persona_gone
+            .insert((caller, host.to_ascii_lowercase(), port), now);
+    }
+
+    /// Whether the forwarder refused `caller` a connection to one of
+    /// `targets` at `since` or later as a persona that may send nothing
+    /// ([`Meter::note_persona_gone`]).
+    pub fn persona_gone_since<'a>(
+        &self,
+        caller: Caller,
+        targets: impl IntoIterator<Item = (&'a str, u16)>,
+        since: Instant,
+    ) -> bool {
+        let state = self.state();
+        targets.into_iter().any(|(host, port)| {
+            state
+                .persona_gone
                 .get(&(caller, host.to_ascii_lowercase(), port))
                 .is_some_and(|at| *at >= since)
         })
@@ -2186,9 +2236,7 @@ impl Forwarder {
         let upstream = match route {
             Ok(upstream) => upstream,
             Err(refusal) => {
-                if refusal == RouteRefusal::ProxyNotUsable {
-                    self.note_unasked(by, tunnel, (&host, port));
-                }
+                self.note_no_route(refusal, by, tunnel, (&host, port));
                 return refuse(client, tunnel, Refused::Route(refusal)).await;
             }
         };
@@ -2249,6 +2297,24 @@ impl Forwarder {
             self.plain(client, server, head, buffer, by, &payer, Some(&upstream))
                 .await;
             Ok(())
+        }
+    }
+
+    /// Notes a connection that got no route, where the executor has to know
+    /// why: its proxy may not be used, or its persona may send nothing (F674).
+    fn note_no_route(
+        &self,
+        refusal: RouteRefusal,
+        by: Asker<'_>,
+        tunnel: bool,
+        (host, port): (&str, u16),
+    ) {
+        match refusal {
+            RouteRefusal::ProxyNotUsable => self.note_unasked(by, tunnel, (host, port)),
+            RouteRefusal::PersonaNotActive => {
+                self.meter.note_persona_gone(by.caller, host, port);
+            }
+            _ => {}
         }
     }
 

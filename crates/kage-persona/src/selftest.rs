@@ -267,7 +267,7 @@ impl PersonaManager {
     ///
     /// [`PersonaError::HttpPathOff`] for a persona without an http path,
     /// [`PersonaError::Selftest`] when no fingerprint is recorded for its
-    /// profile, and whatever [`Self::for_level_one`] and [`Self::route`]
+    /// profile, and whatever [`Self::for_level_one`] and [`Self::egress`]
     /// refuse with. An echo that
     /// could not be read is not an error: the run is inconclusive.
     pub async fn selftest_http(&self, id: PersonaId, echo: &Url) -> Result<HttpRun, PersonaError> {
@@ -280,6 +280,7 @@ impl PersonaManager {
             .into());
         }
         let (_, endpoint) = self.egress(&persona, Via::Http).await?;
+        let _sending = self.contexts().sends(id)?;
         let client = self.selftest_http.ephemeral(&spec, &endpoint)?;
         let started_at = self.now();
         let outcome =

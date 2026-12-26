@@ -2074,13 +2074,20 @@ fn blame_the_site(mut output: AttemptOutput, at_the_site: Option<AtTheSite>) -> 
 /// (F211).
 const FORWARDER_REFUSED: &str = "forwarder_refused";
 
+/// The reason of an attempt whose persona may send nothing any more: it was
+/// gone before the attempt asked for anything, or it went, or began to cool,
+/// while the attempt ran and Kage's own forwarder refused it a connection
+/// (F674).
+const PERSONA_GONE: &str = "persona_gone";
+
 /// An attempt that got no answer from the site (a server error's courtesy,
 /// or a failed proxy as the client names it) while Kage's own forwarder
-/// refused a credential naming its caller for one of its own targets ended
-/// at that refusal: `provider_error`, `forwarder_refused`, retried, nothing
-/// against the site and nothing against the proxy, which was never asked
-/// (F211). Anything that has the site's answer is as it was.
-fn blame_the_forwarder(mut output: AttemptOutput) -> AttemptOutput {
+/// refused its caller a connection to one of its own targets ended at that
+/// refusal: `provider_error` with `reason` ([`FORWARDER_REFUSED`] for a
+/// credential, F211; [`PERSONA_GONE`] for the persona, F674), retried,
+/// nothing against the site and nothing against the proxy, which was never
+/// asked. Anything that has the site's answer is as it was.
+fn blame_the_forwarder(mut output: AttemptOutput, reason: &str) -> AttemptOutput {
     let unanswered_by_the_site =
         output.courtesy == Courtesy::ServerError || output.reason.as_deref() == Some(PROXY_FAILED);
     if output.status.is_some() || !unanswered_by_the_site {
@@ -2090,10 +2097,10 @@ fn blame_the_forwarder(mut output: AttemptOutput) -> AttemptOutput {
     if let Some(reason) = &output.reason {
         evidence.push(format!("site_saw_nothing:{reason}"));
     }
-    output.classification = unanswered(Outcome::ProviderError, FORWARDER_REFUSED);
+    output.classification = unanswered(Outcome::ProviderError, reason);
     output.classification.evidence.extend(evidence);
     output.courtesy = Courtesy::NotTheSite;
-    output.reason = Some(FORWARDER_REFUSED.to_owned());
+    output.reason = Some(reason.to_owned());
     output
 }
 
@@ -2150,7 +2157,13 @@ fn whose_failure(
         .iter()
         .any(|caller| meter.credential_refused_since(*caller, targets(), started))
     {
-        return blame_the_forwarder(output);
+        return blame_the_forwarder(output, FORWARDER_REFUSED);
+    }
+    if callers
+        .iter()
+        .any(|caller| meter.persona_gone_since(*caller, targets(), started))
+    {
+        return blame_the_forwarder(output, PERSONA_GONE);
     }
     if callers
         .iter()
@@ -2287,10 +2300,10 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::ProxyNotUsable { .. } | PersonaError::ProxyNotFound(_) => {
             ("proxy_not_usable", true)
         }
-        PersonaError::Retired(_) | PersonaError::NotFound(_) => ("persona_gone", true),
+        PersonaError::Retired(_) | PersonaError::NotFound(_) => (PERSONA_GONE, true),
         PersonaError::Browser(browser) if browser.is_context_conflict() => (CONTEXT_CONFLICT, true),
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
-        // The persona before it on its proxy still reads a page (F649).
+        // The persona before it on its proxy still reads a page (F649, F674).
         PersonaError::Held {
             held: Held::PersonaBusy,
             ..
@@ -2652,6 +2665,11 @@ impl PathExecutor {
         let persona = &persona;
         let (proxy, endpoint) = match self.manager.egress(persona, Via::Http).await {
             Ok(route) => route,
+            Err(error) => return Self::unopened(&error),
+        };
+        // Until this returns, the persona after it on its proxy waits (F674).
+        let _sending = match self.manager.contexts().sends(persona.id) {
+            Ok(sending) => sending,
             Err(error) => return Self::unopened(&error),
         };
         let client = match self.manager.http().client(&spec, &endpoint).await {
@@ -3071,6 +3089,12 @@ impl PathExecutor {
                     tracing::warn!(persona = %persona.id, %error, "cookies could not be handed to the browser");
                 }
             }
+        }
+        // It may have been retired while its browser was waited for: a page
+        // that is under way ends, and no new one starts (F674).
+        if let Err(error) = self.manager.still_lives(persona.id).await {
+            lease.keep(false);
+            return Self::unopened(&error);
         }
 
         let loaded = match &job.flow {
@@ -3901,6 +3925,67 @@ mod tests {
             assert_eq!(output.reason.as_deref(), Some("proxy_failed"));
             // A user name that names nobody is noted for nobody.
             assert_eq!(Tokens::claimed("someone"), None);
+            serving.abort();
+        }
+
+        /// Nobody here may send anything any more.
+        #[derive(Debug)]
+        struct Gone;
+
+        #[async_trait]
+        impl Routes for Gone {
+            async fn upstream(&self, _: PersonaId) -> Result<Upstream, RouteRefusal> {
+                Err(RouteRefusal::PersonaNotActive)
+            }
+
+            async fn plain(&self, _: PlainRoute) -> Result<Upstream, RouteRefusal> {
+                Err(RouteRefusal::NotConfigured)
+            }
+        }
+
+        /// F674: a page whose persona began to cool, or went, while it was
+        /// under way counted against the site, for which the forwarder had
+        /// refused it the connection.
+        #[tokio::test]
+        async fn a_page_whose_persona_may_send_nothing_any_more_is_not_the_sites_failure() {
+            let persona = PersonaId::new();
+            let (forwarder, serving) = forwarder(Arc::new(Gone)).await;
+            let meter = Arc::clone(forwarder.meter());
+            let page = Url::parse("https://shop.kage.test/a").unwrap();
+            let started = tokio::time::Instant::now();
+            let connect = "CONNECT other.kage.test:443 HTTP/1.1\r\nHost: other.kage.test\r\n\r\n";
+            let answer = ask(&forwarder, persona, connect).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+
+            let ended = |persona, output| {
+                let caller = Caller::Persona(persona);
+                whose_failure(Some(&meter), output, caller, &page, started)
+            };
+            let led = |mut output: AttemptOutput| {
+                output.final_url = Some("https://other.kage.test/b".to_owned());
+                output
+            };
+            // As a browser and the http client name it, or as a failed proxy.
+            for reason in ["navigation_failed", "connection_failed", "proxy_failed"] {
+                let failed = led(unanswered(Outcome::ProviderError, reason));
+                let output = ended(persona, failed.clone());
+                assert_eq!(output.reason.as_deref(), Some("persona_gone"), "{reason}");
+                assert_eq!(output.outcome(), Outcome::ProviderError);
+                assert_eq!(output.courtesy, Courtesy::NotTheSite);
+                assert!(output.classification.retryable);
+                // Another persona's page is as it was.
+                let other = ended(PersonaId::new(), failed);
+                assert_eq!(other.reason.as_deref(), Some(reason));
+            }
+            // So are a page that was refused nothing of its own, and one
+            // that has the site's answer.
+            let own = ended(persona, unanswered(Outcome::Timeout, "timeout"));
+            assert_eq!(own.reason.as_deref(), Some("timeout"));
+            let mut answered = led(unanswered(Outcome::ProviderError, "navigation_failed"));
+            answered.status = Some(503);
+            let answered = ended(persona, answered);
+            assert_eq!(answered.reason.as_deref(), Some("navigation_failed"));
+            assert_eq!(answered.courtesy, Courtesy::ServerError);
             serving.abort();
         }
 

@@ -32,7 +32,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -80,6 +80,11 @@ pub trait Egress: Send + Sync + fmt::Debug {
     /// round four's lock-05, F241). An egress without a forwarder has
     /// nothing to hold back and does nothing here.
     fn own_browser(&self, persona: PersonaId);
+
+    /// `persona` is gone, and its browser was closed or given up: whatever
+    /// that browser still sends is nobody's, and a forwarder relays it no
+    /// more. Its address may be the next persona's from here on (F674).
+    fn disown_browser(&self, persona: PersonaId);
 
     /// Whether this process owns `persona`'s browser context
     /// ([`Self::own_browser`]). An egress without a forwarder holds nothing
@@ -163,6 +168,8 @@ impl Egress for DirectEgress {
 
     /// Nothing to hold back: the browser goes to the provider's proxy.
     fn own_browser(&self, _persona: PersonaId) {}
+
+    fn disown_browser(&self, _persona: PersonaId) {}
 
     /// Always: the browser goes to the provider's proxy.
     fn owns_browser(&self, _persona: PersonaId) -> bool {
@@ -300,6 +307,9 @@ struct State {
     /// The personas that are gone for good: their browsers are closed as
     /// they are free, and none is opened again (F649).
     retired: HashSet<PersonaId>,
+    /// How many requests of the http path each persona has under way
+    /// ([`Contexts::sends`]).
+    sending: HashMap<PersonaId, usize>,
 }
 
 impl State {
@@ -309,6 +319,14 @@ impl State {
         let open = self.open.get_mut(&persona).filter(|open| !open.held)?;
         open.held = true;
         Some((open.engine, open.context))
+    }
+
+    /// Whether a persona's browser is open or being opened, or the http path
+    /// asks something as it: a site may see it at its address now.
+    fn at_its_address(&self, persona: PersonaId) -> bool {
+        self.open.contains_key(&persona)
+            || self.starting.contains_key(&persona)
+            || self.sending.contains_key(&persona)
     }
 
     /// How many places of an engine are taken: by the open contexts and by
@@ -357,6 +375,28 @@ impl Drop for Place {
     }
 }
 
+/// A request of the http path that is under way as a persona
+/// ([`Contexts::sends`]). Dropping it says that it is over.
+#[derive(Debug)]
+pub struct Sending {
+    contexts: Arc<Contexts>,
+    persona: PersonaId,
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let mut state = self.contexts.state();
+        if let Some(count) = state.sending.get_mut(&self.persona) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.sending.remove(&self.persona);
+            }
+        }
+        drop(state);
+        self.contexts.freed.notify_waiters();
+    }
+}
+
 /// See the module documentation.
 #[derive(Debug)]
 pub struct Contexts {
@@ -368,6 +408,8 @@ pub struct Contexts {
     /// on, and the browser is left to the sidecar's idle limit.
     close_within: Duration,
     clock: Arc<dyn Clock>,
+    /// Who is told of the browsers of personas that are gone.
+    egress: OnceLock<Arc<dyn Egress>>,
     state: Mutex<State>,
     /// Signalled whenever a lease is given back or a context is closed.
     freed: Notify,
@@ -461,9 +503,16 @@ impl Contexts {
             capacity: usize::try_from(capacity.max(1)).unwrap_or(usize::MAX),
             close_within: call,
             clock,
+            egress: OnceLock::new(),
             state: Mutex::new(State::default()),
             freed: Notify::new(),
         }
+    }
+
+    /// Tells `egress` when the browser of a persona that is gone was closed
+    /// or given up ([`Egress::disown_browser`]). The first one stays.
+    pub(crate) fn tell(&self, egress: Arc<dyn Egress>) {
+        let _ = self.egress.set(egress);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -549,8 +598,24 @@ impl Contexts {
         {
             state.open.remove(&persona);
         }
+        // Before anybody hears that the address is free.
+        self.disown_unless_open(&state, persona);
         drop(state);
         self.freed.notify_waiters();
+    }
+
+    /// Tells the egress that the browser of a persona that is gone is
+    /// nobody's any more, once Kage has none open of it. One that was
+    /// forgotten while its persona lived may run on in its sidecar: it was
+    /// busy as it was to be closed (F674).
+    fn disown_unless_open(&self, state: &State, persona: PersonaId) {
+        let open = state.open.contains_key(&persona) || state.starting.contains_key(&persona);
+        if let Some(egress) = self.egress.get()
+            && state.retired.contains(&persona)
+            && !open
+        {
+            egress.disown_browser(persona);
+        }
     }
 
     /// The context to close for `engine` to have room: the least recently
@@ -728,6 +793,7 @@ impl Contexts {
         let free = {
             let mut state = self.state();
             state.retired.insert(persona);
+            self.disown_unless_open(&state, persona);
             state.take_free(persona)
         };
         if let Some((engine, context)) = free {
@@ -736,17 +802,37 @@ impl Contexts {
         }
     }
 
+    /// Says that the http path is about to ask something as `persona`, until
+    /// the answer is dropped: the persona after it on its proxy waits for that
+    /// as it does for a browser ([`Self::come_after`], F674).
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaError::Retired`] for a persona that is gone.
+    pub fn sends(self: &Arc<Self>, persona: PersonaId) -> Result<Sending, PersonaError> {
+        let mut state = self.state();
+        if state.retired.contains(&persona) {
+            return Err(PersonaError::Retired(persona));
+        }
+        *state.sending.entry(persona).or_default() += 1;
+        Ok(Sending {
+            contexts: Arc::clone(self),
+            persona,
+        })
+    }
+
     /// Waits until the browser of the persona that had `persona`'s proxy
-    /// before is closed, `within` at most, and has it closed as soon as it is
-    /// free: no site sees two visitors at one address at once. A proxy has
-    /// one persona at a time, so the earlier one is gone, whoever retired it
-    /// (`kage persona retire` does so in a process of its own; F649).
+    /// before is closed and what the http path asks as it is over, `within`
+    /// at most, and has the browser closed as soon as it is free: no site
+    /// sees two visitors at one address at once. A proxy has one persona at a
+    /// time, so the earlier one is gone, whoever retired it (`kage persona
+    /// retire` does so in a process of its own; F649).
     ///
     /// # Errors
     ///
     /// [`PersonaError::Retired`] when `persona` is the earlier one;
-    /// [`PersonaError::Held`] with [`Held::PersonaBusy`] when the browser is
-    /// open still after `within`.
+    /// [`PersonaError::Held`] with [`Held::PersonaBusy`] when it is not done
+    /// after `within`.
     pub async fn come_after(
         self: &Arc<Self>,
         persona: &Persona,
@@ -776,20 +862,23 @@ impl Contexts {
                     return Err(PersonaError::Retired(persona.id));
                 }
                 // From here on it opens none, so none is missed below.
-                state.retired.extend(other.map(|(id, _)| id));
-                let open = other
+                if let Some((other, _)) = other {
+                    state.retired.insert(other);
+                    self.disown_unless_open(&state, other);
+                }
+                let there = other
                     .map(|(id, _)| id)
-                    .filter(|id| state.open.contains_key(id) || state.starting.contains_key(id));
-                if open.is_none() {
+                    .filter(|id| state.at_its_address(*id));
+                if there.is_none() {
                     let tenant = (persona.id, persona.created_at);
                     state.tenants.insert(persona.proxy_id, tenant);
                 }
-                open
+                there
             };
             let Some(before) = before else {
                 return Ok(());
             };
-            tracing::debug!(persona = %persona.id, %before, "waiting for the browser of the persona before");
+            tracing::debug!(persona = %persona.id, %before, "waiting for what the persona before still does");
             self.let_go(before).await;
             freed.await;
         }

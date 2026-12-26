@@ -2528,6 +2528,52 @@ async fn a_context_a_killed_server_left_running_is_not_relayed_until_it_is_free(
     lab.shut_down().await;
 }
 
+/// F674: the forwarder relays a persona that an operator retired, for the
+/// page it reads. An attempt that was still waiting for its browser reads
+/// none, and starts none now.
+#[tokio::test]
+async fn a_persona_retired_while_its_browser_is_waited_for_starts_no_page() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let persona = lab.personas[0].clone();
+    // A killed server left its context, busy.
+    let (_, endpoint) = lab
+        .manager
+        .egress(&persona, kage_persona::Via::Browser)
+        .await
+        .unwrap();
+    let opened =
+        serde_json::to_value(kage_persona::sidecar::open_request(&persona, &endpoint).unwrap())
+            .unwrap();
+    let context = uuid::Uuid::now_v7().to_string();
+    lab.chromium.with(|sidecar| {
+        sidecar
+            .contexts
+            .insert(persona.id.to_string(), (context.clone(), opened));
+        let long = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        sidecar.busy_until.insert(context.clone(), long);
+    });
+
+    let fetching = lab.pipeline.fetch(FetchOrder {
+        level: Level::Human,
+        max_retries: Some(0),
+        ..FetchOrder::get(Lab::url("/late"), Priority::Sync)
+    });
+    let meanwhile = async {
+        until(std::time::Duration::from_secs(10), || {
+            !lab.chromium.with(|sidecar| sidecar.refused_busy.is_empty())
+        })
+        .await;
+        let gone = lab.manager.retire(persona.id, "operator").await;
+        assert!(!gone.unwrap().is_live());
+        lab.chromium.with(|sidecar| sidecar.busy_until.clear());
+    };
+    let (page, ()) = tokio::join!(fetching, meanwhile);
+    let page = page.unwrap();
+    assert_eq!(page.attempts[0].reason.as_deref(), Some("persona_gone"));
+    assert_eq!(lab.chromium.with(|sidecar| sidecar.navigated.len()), 0);
+    lab.shut_down().await;
+}
+
 /// Waits until `done`, at most `within`: a regression fails, and never
 /// hangs.
 async fn until(within: std::time::Duration, done: impl Fn() -> bool) {
