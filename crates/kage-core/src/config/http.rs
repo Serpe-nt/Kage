@@ -421,7 +421,9 @@ fn validate_browser_selftest(browser: &BrowserSelftestConfig) -> Result<(), Stri
             &browser.third_party_pages,
         ),
     ] {
-        for page in pages {
+        // A page is named by its place until its id is one, and its URL is
+        // not repeated: it may hold a password (F511).
+        for (index, page) in pages.iter().enumerate() {
             let id = page.id.as_str();
             let well_formed = !id.is_empty()
                 && id.len() <= 40
@@ -436,7 +438,7 @@ fn validate_browser_selftest(browser: &BrowserSelftestConfig) -> Result<(), Stri
                 });
             if !well_formed {
                 return Err(format!(
-                    "{key}: the id {id:?} must be 1 to 40 of a-z, 0-9, _ and -, starting with a letter or digit"
+                    "{key}[{index}]: the id must be 1 to 40 of a-z, 0-9, _ and -, starting with a letter or digit"
                 ));
             }
             if !seen.insert(id) {
@@ -444,21 +446,20 @@ fn validate_browser_selftest(browser: &BrowserSelftestConfig) -> Result<(), Stri
             }
             match url::Url::parse(&page.url) {
                 Ok(url) if !url.username().is_empty() || url.password().is_some() => {
-                    // The URL is not repeated: it holds a password.
                     return Err(format!(
                         "{key}: the page {id:?} must not carry credentials in its URL"
                     ));
                 }
                 Ok(url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() => {
                 }
-                _ => return Err(format!("{key}: {:?} is not an http(s) URL", page.url)),
+                _ => return Err(format!("{key}[{index}]: the url is not an http(s) URL")),
             }
             // The echo reads the TLS handshake; a third party is only ever
             // asked over TLS.
             let needs_tls =
                 page.kind == SelftestPageKind::Echo || key == "selftest.browser.third_party_pages";
             if needs_tls && !page.url.starts_with("https://") {
-                return Err(format!("{key}: {:?} must be an https URL", page.url));
+                return Err(format!("{key}[{index}]: the url must be an https URL"));
             }
         }
     }
@@ -737,7 +738,7 @@ mod tests {
                 }),
             ),
             (
-                "selftest.browser.pages: the id \"Probe\" must be",
+                "selftest.browser.pages[0]: the id must be",
                 Box::new(|_, selftest, _| selftest.browser.pages = vec![page("Probe")]),
             ),
             (
@@ -745,7 +746,7 @@ mod tests {
                 Box::new(|_, selftest, _| selftest.browser.pages = vec![page("sannysoft")]),
             ),
             (
-                "selftest.browser.pages: \"file:///etc/passwd\" is not an http(s) URL",
+                "selftest.browser.pages[0]: the url is not an http(s) URL",
                 Box::new(|_, selftest, _| {
                     selftest.browser.pages = vec![SelftestPageConfig {
                         url: "file:///etc/passwd".to_owned(),
@@ -754,7 +755,7 @@ mod tests {
                 }),
             ),
             (
-                "selftest.browser.pages: \"http://probe.example.org/\" must be an https URL",
+                "selftest.browser.pages[0]: the url must be an https URL",
                 Box::new(|_, selftest, _| {
                     selftest.browser.pages = vec![SelftestPageConfig {
                         kind: SelftestPageKind::Echo,
@@ -763,7 +764,7 @@ mod tests {
                 }),
             ),
             (
-                "selftest.browser.third_party_pages: \"http://probe.example.org/\" must be",
+                "selftest.browser.third_party_pages[0]: the url must be an https URL",
                 Box::new(|_, selftest, _| {
                     selftest.browser.third_party_pages = vec![page("plain")];
                 }),
