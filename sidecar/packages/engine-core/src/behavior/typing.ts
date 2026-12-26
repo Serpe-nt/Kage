@@ -9,6 +9,8 @@ export interface KeyAction {
   readonly action: 'down' | 'up';
   /** One character, or a key name (`Shift`, `AltGraph`, `Backspace`, …). */
   readonly key: string;
+  /** Whether it is a wrong key, which the next `Backspace` takes back. */
+  readonly slip?: true;
 }
 
 /** A planned stretch of typing. */
@@ -152,8 +154,8 @@ export function planTyping(
 
   const interval = () => drawKeyInterval(profile, random);
   const hold = () => clamp(random.normal(profile.typing.hold, 14), 35, 160);
-  const emit = (t: number, action: 'down' | 'up', key: string) => {
-    actions.push({ t: Math.round(t * 10) / 10, action, key });
+  const emit = (t: number, action: 'down' | 'up', key: string, slip = false) => {
+    actions.push({ t: Math.round(t * 10) / 10, action, key, ...(slip ? { slip } : {}) });
   };
   const modifier = (name: 'shift' | 'altGr', key: string, wanted: boolean) => {
     if (held[name] === wanted) {
@@ -178,7 +180,7 @@ export function planTyping(
     }
     held[name] = wanted;
   };
-  const stroke = (key: string) => {
+  const stroke = (key: string, slip = false) => {
     const levels = levelsOf(key);
     const physical = physicalKey(key, levels);
     const up = upAt.get(physical);
@@ -187,7 +189,7 @@ export function planTyping(
     }
     modifier('shift', 'Shift', levels.shift);
     modifier('altGr', 'AltGraph', levels.altGr);
-    emit(now, 'down', key);
+    emit(now, 'down', key, slip);
     const release = now + hold();
     emit(release, 'up', key);
     upAt.set(physical, release);
@@ -225,7 +227,7 @@ export function planTyping(
     if (wrong.length > 0 && random.chance(profile.typing.typoRate)) {
       const slip = wrong[random.integer(0, wrong.length - 1)] ?? character;
       typos += 1;
-      end = Math.max(end, stroke(slip));
+      end = Math.max(end, stroke(slip, true));
       now += random.uniform(profile.typing.correctionPause[0], profile.typing.correctionPause[1]);
       end = Math.max(end, stroke('Backspace'));
       now += interval();

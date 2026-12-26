@@ -126,6 +126,49 @@ async function said(
   return heard;
 }
 
+describe('whether a field took a wrong key (F532)', () => {
+  it('says so by what is in the field, and yes where nobody can tell', async () => {
+    for (const [does, took] of [
+      [
+        (page: FakeDocument) => {
+          page.types('x');
+        },
+        true,
+      ],
+      // A field that takes digits only, and one that writes its letters its own way.
+      [
+        (page: FakeDocument) => {
+          page.hears(1);
+        },
+        false,
+      ],
+      [
+        (page: FakeDocument) => {
+          page.types('X');
+        },
+        true,
+      ],
+      [
+        (page: FakeDocument) => {
+          page.goes();
+        },
+        true,
+      ],
+    ] as const) {
+      const page = new FakeDocument();
+      const hearing = await new KeyCounts(() => [page]).begin();
+      page.types('a', 'b');
+      const slipped = await hearing.slip?.();
+      does(page);
+      expect(await slipped?.()).toBe(took);
+      hearing.end();
+    }
+    const nowhere = new FakeDocument({ localName: 'body' });
+    const hearing = await new KeyCounts(() => [nowhere]).begin();
+    expect(await (await hearing.slip?.())?.()).toBe(true);
+  });
+});
+
 describe('which keys the open page was given (F282)', () => {
   it('counts the keys since it began, and says where the next one would follow them', async () => {
     const abc = list('abc');

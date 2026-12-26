@@ -1273,6 +1273,31 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     expect(never.log.filter((line) => line.startsWith('move'))).not.toEqual([]);
   });
 
+  it('takes a wrong key back only where the field took it (F532)', async () => {
+    const text = 'the quick brown fox jumps over the lazy dog '.repeat(20);
+    for (const takes of [true, false]) {
+      const keys: string[] = [];
+      const { human } = rig({
+        onKey: (key) => keys.push(key),
+        ear: {
+          begin: () =>
+            Promise.resolve({
+              heard: (sent) =>
+                Promise.resolve({ is: 'heard', count: sent.length, moved: false, changed: false }),
+              slip: () => Promise.resolve(() => Promise.resolve(takes)),
+              end: () => undefined,
+            }),
+        },
+      });
+      await human.type(text, { typos: true });
+      const letters = keys.filter((key) => key !== 'Shift');
+      const wrong = human.counts.typos;
+      expect(wrong).toBeGreaterThan(2);
+      expect(letters.filter((key) => key === 'Backspace')).toHaveLength(takes ? wrong : 0);
+      expect(letters).toHaveLength(text.length + (takes ? 2 : 1) * wrong);
+    }
+  });
+
   it('presses where a button takes a press only once the pointer is over it', async () => {
     const { human, log } = rig({
       boxes,
