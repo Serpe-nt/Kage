@@ -122,8 +122,8 @@ use crate::archive::{Archive, Archived, Keep};
 use crate::backend::Backend;
 use crate::executor::{
     Arrival, AttemptExecutor, AttemptJob, AttemptOutput, BehaviorWish, CONTEXT_BUSY,
-    CONTEXT_CONFLICT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE, SiteExits,
-    default_capture, default_wait, found_no_answer, same_page,
+    CONTEXT_CONFLICT, CONTEXT_LIMIT, FlowPlan, PlainJob, REDIRECT_SCOUT, STORE_UNAVAILABLE,
+    SiteExits, default_capture, default_wait, found_no_answer, same_page,
 };
 use crate::forwarder::PlainRoute;
 use crate::metrics;
@@ -494,6 +494,14 @@ pub struct Kept {
 /// told when.
 const PLAIN_EXIT_WAIT: Duration = Duration::from_mins(5);
 
+/// How long a job's page waits for browsers a server before this one left
+/// open, for each attempt that met one so far. A sidecar closes a browser that
+/// nobody uses after two minutes.
+const LEFT_OPEN_WAIT: Duration = Duration::from_mins(1);
+
+/// For how many of those attempts it grows.
+const LEFT_OPEN_WAITS: u32 = 10;
+
 /// How often the write of a flow's attempt is tried again while the
 /// database cannot be reached, and how long after each time. Each try may
 /// wait `database.connect_timeout` for a connection besides.
@@ -686,6 +694,23 @@ fn unmade_by(reason: Option<&str>) -> Option<Unmade> {
         Some(STORE_UNAVAILABLE) => Some(Unmade::Store),
         Some(REDIRECT_SCOUT) => Some(Unmade::Scout),
         _ => None,
+    }
+}
+
+/// Whether an attempt that ended with `reason` met a browser that a server
+/// before this one left open: the persona's own, or those that take the last
+/// places of the sidecar (F523).
+fn met_left_open(reason: Option<&str>) -> bool {
+    matches!(reason, Some(CONTEXT_CONFLICT | CONTEXT_LIMIT))
+}
+
+/// What [`RequestProgress::resumed_marked`] is told of an attempt before the
+/// request was taken up again that ended with `reason`.
+fn unmade_before(reason: Option<&str>) -> Option<Unmade> {
+    if met_left_open(reason) {
+        Some(Unmade::Conflict)
+    } else {
+        unmade_by(reason)
     }
 }
 
@@ -1014,6 +1039,9 @@ struct Course {
     fence: Option<Lease>,
     /// Since when the request's flow may have acted (F388).
     acted: Option<Timestamp>,
+    /// How many attempts of this run met a browser that a server before this
+    /// one left open, as a job's (F523).
+    left_open: u32,
     /// Whether the request was taken up again: a job's item after a wait,
     /// a pause or a restart. A refusal it meets was counted, if at all,
     /// when it first met one.
@@ -1049,6 +1077,16 @@ impl Course {
     /// synchronous fetch that outlasted its wall time.
     fn waits_like_a_job(&self) -> bool {
         self.job || self.overflowed.as_ref().is_some_and(|flag| *flag.borrow())
+    }
+
+    /// Whether the job waits now for the browsers a server before this one left
+    /// open, which its last attempt met, rather than have one more persona ask:
+    /// a session has no other, and [`MAX_UNMADE`] of them met one (F523).
+    fn waits_for_left_open(&self) -> bool {
+        let last = self.last.as_ref();
+        self.waits_like_a_job()
+            && last.is_some_and(|last| met_left_open(last.reason.as_deref()))
+            && (self.order.pin.is_some() || self.left_open >= MAX_UNMADE)
     }
 
     /// What tells a synchronous fetch that waits for its turn as one that
@@ -1445,7 +1483,7 @@ impl Pipeline {
                 (
                     attempt.persona_id,
                     attempt.outcome,
-                    unmade_by(attempt.reason.as_deref()),
+                    unmade_before(attempt.reason.as_deref()),
                 )
             }),
         );
@@ -1499,6 +1537,7 @@ impl Pipeline {
             cancel: None,
             fence: None,
             acted,
+            left_open: 0,
             resumed,
         };
         // What the attempts before this claim were led to may not have been
@@ -1828,7 +1867,30 @@ impl Pipeline {
             if let Some((outcome, reason)) = course.end_after(&ruling) {
                 return finished(self.conclude(course, outcome, reason, None).await?);
             }
+            if course.waits_for_left_open() {
+                return Ok(Ran::Deferred(self.until_closed(&course, None)));
+            }
             course.retry = Some(self.retry_pause(&course));
+        }
+    }
+
+    /// How long a job's page waits for the browsers a server before this one
+    /// left open: until a sidecar closes what nobody uses, or until `sooner`,
+    /// when another persona is back before that. The site waits with it, whose
+    /// other pages would meet the same (F523).
+    fn until_closed(&self, course: &Course, sooner: Option<Timestamp>) -> Deferred {
+        let met = course.progress.left_open().clamp(1, LEFT_OPEN_WAITS);
+        let closed = self.later_by(LEFT_OPEN_WAIT * met);
+        let retry_at = [closed, sooner].into_iter().flatten().min();
+        tracing::info!(
+            request = %course.request.id,
+            retry_at = retry_at.map(tracing::field::display),
+            "browsers that the server before left open are in the way: the page waits until they are closed"
+        );
+        Deferred {
+            reason: Refusal::NoPersona,
+            retry_at,
+            alone: false,
         }
     }
 
@@ -1842,6 +1904,9 @@ impl Pipeline {
         refused: &crate::scheduler::Refused,
     ) -> Result<Ran, SchedulerError> {
         course.count_refusal(refused.reason.as_str());
+        if course.left_open > 0 && refused.reason == Refusal::NoPersona {
+            return Ok(Ran::Deferred(self.until_closed(&course, refused.retry_at)));
+        }
         if course.waits_like_a_job() && waits(refused) {
             return Ok(Ran::Deferred(Deferred {
                 reason: refused.reason,
@@ -2541,7 +2606,11 @@ impl Pipeline {
         // sidecar refuses to close a busy context: its persona is held as a
         // cut flow's is, below, and this request goes on without it.
         let stuck = unmade == Some(Unmade::Busy) && course.progress.unmade() >= MAX_UNMADE;
-        let ruling = if let Some(why) = unmade {
+        let left_open = course.waits_like_a_job() && met_left_open(output.reason.as_deref());
+        let ruling = if left_open {
+            course.left_open = course.left_open.saturating_add(1);
+            course.progress.record_left_open(persona.id)
+        } else if let Some(why) = unmade {
             course.progress.record_unmade(Some(persona.id), why)
         } else {
             let verdict = AttemptVerdict::of(&output.classification);
@@ -2604,7 +2673,9 @@ impl Pipeline {
         // makes the next attempt, so the visits this turn was to begin are
         // none and their seats are free; a session's persona makes it itself,
         // and keeps its seats, unless its proxy failed (F108).
-        let gives_way = output.unopened && unmade.is_none() && course.order.pin.is_none();
+        // So does one whose browser a server before left open (F523).
+        let gives_way =
+            ((output.unopened && unmade.is_none()) || left_open) && course.order.pin.is_none();
         if gives_way {
             for leg in dispatch.legs.iter().filter(|leg| leg.starts_visit) {
                 grant.leaves(&leg.domain);
@@ -3098,7 +3169,10 @@ fn pick_plain_exit(site: &str, exits: &[ProxyId]) -> Option<ProxyId> {
 mod tests {
     use kage_core::schedule::retry::Unmade;
 
-    use super::{CONTEXT_BUSY, CONTEXT_CONFLICT, REDIRECT_SCOUT, STORE_UNAVAILABLE, unmade_by};
+    use super::{
+        CONTEXT_BUSY, CONTEXT_CONFLICT, CONTEXT_LIMIT, REDIRECT_SCOUT, STORE_UNAVAILABLE,
+        unmade_before, unmade_by,
+    };
 
     /// An attempt never made says why, and counts against nothing: a busy
     /// context, one open with other parameters, a cookie jar the database
@@ -3111,5 +3185,11 @@ mod tests {
         assert_eq!(unmade_by(Some(REDIRECT_SCOUT)), Some(Unmade::Scout));
         assert_eq!(unmade_by(Some("http_client")), None);
         assert_eq!(unmade_by(None), None);
+        // A full sidecar is a failure, but no reason not to ask again later.
+        assert_eq!(unmade_by(Some(CONTEXT_LIMIT)), None);
+        for left_open in [CONTEXT_CONFLICT, CONTEXT_LIMIT] {
+            assert_eq!(unmade_before(Some(left_open)), Some(Unmade::Conflict));
+        }
+        assert_eq!(unmade_before(Some(CONTEXT_BUSY)), Some(Unmade::Busy));
     }
 }
