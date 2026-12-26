@@ -81,8 +81,16 @@ try {
   };
 
   // The driver of the browsers listens for none of these (F515).
+  let stopping = false;
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.once(signal, () => {
+    // Heard to the end: one that nobody listens for any more ends the process
+    // at once, with its browsers still writing their profiles (F650).
+    process.on(signal, () => {
+      if (stopping) {
+        server.log.info({ signal }, 'already shutting down');
+        return;
+      }
+      stopping = true;
       server.log.info({ signal }, 'shutting down');
       // Closing takes no request any more, closes every context (which flushes
       // its profile and ends what runs on it), answers what still ran and
