@@ -7,6 +7,7 @@ import {
   currentGrant,
   withInputGrant,
   type InputDevice,
+  type ShortcutKey,
 } from '@kage/engine-core';
 
 import type { KeysFile } from './print-dir.js';
@@ -14,19 +15,22 @@ import type { KeysFile } from './print-dir.js';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * The keyboard shortcut a person prints a page with, `Control` and `p`, on
- * `device`: the gated device, so that it acts only for a step or request
- * whose input grant is still active (QA round four input-01, the review of
- * #96). `Control` is let up whatever happened to the `p`.
+ * The keyboard shortcut a person prints a page with, `Control` and `p`, or
+ * `Meta`, a Mac's Command (F564), on `device`: the gated device, so that it
+ * acts only for a step or request whose input grant is still active (QA round
+ * four input-01, the review of #96). That key is let up whatever happened to
+ * the `p`.
  *
+ * @param held the key held for it.
  * @param sent called right before the `p` goes out, and only where the gate lets it: from then on the browser may print. `false` keeps the `p` back.
  */
 export async function pressPrint(
   device: InputDevice,
   wait: (ms: number) => Promise<void> = sleep,
   sent: () => boolean = () => true,
+  held: ShortcutKey = 'Control',
 ): Promise<void> {
-  await device.keyDown('Control');
+  await device.keyDown(held);
   try {
     await wait(60);
     // Without a grant the gate says so itself.
@@ -37,7 +41,7 @@ export async function pressPrint(
     }
     await wait(40);
   } finally {
-    await device.keyUp('Control');
+    await device.keyUp(held);
   }
   await device.flush();
 }
@@ -160,7 +164,7 @@ export const LISTEN_TO_PRINT = `(() => {
       }
       if (event.type === 'beforeprint') {
         window.kagePrint.printed = true;
-      } else if (event.ctrlKey && event.key === 'p') {
+      } else if ((event.ctrlKey || event.metaKey) && event.key === 'p') {
         window.kagePrint.key = event;
       } else {
         window.kagePrint.others += 1;

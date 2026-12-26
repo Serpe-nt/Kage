@@ -451,7 +451,8 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 - A persona with a Mac has a Mac's keyboard: the left Windows key of its
   display is Command, and Firefox takes its shortcuts with it
   (`ui.key.accelKey` 224, Firefox's own value on a Mac), so the hand selects
-  all with Cmd+A (F529). Every other persona keeps Ctrl.
+  all with Cmd+A (F529) and prints with Cmd+P (F564). Every other persona
+  keeps Ctrl.
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,
@@ -610,7 +611,7 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | screenshot, viewport or full page, a flow's too | drawn from the browser side, as the page is: a blinking text cursor may be in the picture | nothing: no event, no change of its document or fields (F354) |
 | full-page screenshot of a page over 32,767 pixels a side, or 472,907,776 in all | refused by the driver before it draws, then taken of the first part, at most 32,767 pixels a side and 48,000,000 in all (1920 by 25,000); `capture_notes` says `cut` and both sizes (F333) | nothing beyond the row above |
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
-| PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
+| PDF | `Ctrl+P` on the display's keyboard, `Cmd+P` for a persona with a Mac (F564); the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 
 A document that did not come is stopped when its time is over: with its
 request where that is so by then (the request's own load ran out of its

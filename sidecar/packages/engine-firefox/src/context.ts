@@ -315,7 +315,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       // Through the gate, as every key of the persona's: a `pdf` step whose
       // time ran out presses nothing once its grant is revoked (review of #96).
       async (sent) => {
-        await pressPrint(new GatedInput(await this.device()), sleep, sent);
+        await pressPrint(new GatedInput(await this.device()), sleep, sent, this.shortcutKey);
       },
     );
     // From every tab, the open one and those pages opened. Firefox writes a
