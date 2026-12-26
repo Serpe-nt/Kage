@@ -3039,6 +3039,12 @@ fn take_up(
     )
 }
 
+/// The session `spec` names, a job's or a fetch's.
+fn session_of(spec: &Value) -> Option<SessionId> {
+    let session = spec.get("session_id")?.as_str()?;
+    SessionId::new(session).ok()
+}
+
 /// Works one claimed job to its end, or until it is given back. `token`
 /// is the claim's: the job is held under it (F249).
 async fn run_job(
@@ -3060,11 +3066,7 @@ async fn run_job(
         return;
     };
     let key = Arc::new(key);
-    let session = job
-        .spec
-        .get("session_id")
-        .and_then(Value::as_str)
-        .and_then(|session| SessionId::new(session).ok());
+    let session = session_of(&job.spec);
     let work = Work {
         state: state.clone(),
         engine,
@@ -3299,7 +3301,8 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
 /// (spec §8.4): a batch of one item under the fetch's own request, held
 /// by this server while the fetch runs. Returns the job's id. When the
 /// server stops meanwhile, the job is taken up again under the same
-/// request after the restart.
+/// request after the restart. The job is in the fetch's session, so that
+/// whoever takes it up sends the session's persona (F514).
 ///
 /// # Errors
 ///
@@ -3314,12 +3317,16 @@ pub(crate) async fn carry_on(
     let now = crate::stored(state.clock().now());
     let config = state.config().jobs;
     let request = running.request;
+    let mut said = json!({ "type": "batch", "item_count": 1 });
+    if let Some(session) = session_of(&spec) {
+        said["session_id"] = json!(session.as_str());
+    }
     let job = Job {
         id: JobId::new(),
         api_key_id: key.id,
         kind: JobKind::Batch,
         state: JobState::Running,
-        spec: json!({ "type": "batch", "item_count": 1 }),
+        spec: said,
         idempotency_key: None,
         idempotency_hash: None,
         idempotency_until: None,
@@ -3459,7 +3466,7 @@ async fn carried(
         job: id,
         token,
         key,
-        session: None,
+        session: session_of(&job.spec),
         under_way: Arc::default(),
         fallen: Arc::default(),
     };
