@@ -808,6 +808,21 @@ fn hours_matter(work: &Work) -> bool {
             .any(|leg| leg.active_hours != ActiveHoursMode::Ignore)
 }
 
+/// Until when a persona is kept from a site, when it is: it cools there after
+/// a block, or has reached its daily cap there.
+fn kept_from(
+    now: Timestamp,
+    view: &PersonaView,
+    known: &DomainFacts,
+    pacing: &PacingProfile,
+) -> Option<Timestamp> {
+    let state = known.states.get(&view.id)?;
+    let cools = state.cooldown_until.filter(|until| *until > now);
+    let today = place::local_day(now, &view.timezone);
+    let full = state.cap_reached(today, pacing.daily_cap_per_persona_per_domain);
+    cools.max(full.then(|| place::next_local_midnight(now, &view.timezone)))
+}
+
 /// Whether a persona that is asleep on a site of the work leaves it until the
 /// morning. A job never wakes a sleeper; a synchronous request may, except
 /// where the hour is enforced.
@@ -1062,6 +1077,7 @@ impl Planner {
             .any(|(_, queued)| hours_matter(&queued.work));
         self.note_days(now, hours);
         self.note_redirect_cools(now, facts);
+        self.end_barred_visits(now, facts);
 
         for ticket in self.queue.tickets() {
             let Some(queued) = self.queue.get(ticket) else {
@@ -1699,14 +1715,7 @@ impl Planner {
         let sites = std::iter::once(own).chain(later.map(|(known, leg)| (*known, &leg.pacing)));
         let mut barred = None;
         for (known, pacing) in sites {
-            let Some(state) = known.states.get(&view.id) else {
-                continue;
-            };
-            barred = barred.max(state.cooldown_until.filter(|until| *until > now));
-            let today = place::local_day(now, &view.timezone);
-            if state.cap_reached(today, pacing.daily_cap_per_persona_per_domain) {
-                barred = barred.max(Some(place::next_local_midnight(now, &view.timezone)));
-            }
+            barred = barred.max(kept_from(now, view, known, pacing));
         }
         // A site a fetch of the domain was redirected to holds a persona
         // that cools there, as a later site does (F219); not the site's
@@ -2235,6 +2244,42 @@ impl Planner {
             if !cools.is_empty() {
                 self.redirect_cools.insert(name.clone(), cools);
             }
+        }
+    }
+
+    /// Ends the visits of personas that are kept from a site with waiting
+    /// work: one that cools there, or on a site its fetches were redirected
+    /// to, or has read its day's pages reads no more of it, and its seat is
+    /// free for another at once instead of after `visit_idle` (F587).
+    fn end_barred_visits(&mut self, now: Timestamp, facts: &HashMap<String, DomainFacts>) {
+        let mut pacings: HashMap<&str, &PacingProfile> = HashMap::new();
+        for (_, queued) in self.queue.iter() {
+            let work = &queued.work;
+            let legs = work.legs.iter().map(|leg| (&leg.domain, &leg.pacing));
+            for (domain, pacing) in legs.chain([(&work.domain, &work.pacing)]) {
+                pacings.insert(domain, pacing);
+            }
+        }
+        let barred = |persona: PersonaId, domain: &str| {
+            let mut cools = self.redirect_cools.get(domain).into_iter().flatten();
+            cools.any(|(who, _)| *who == persona)
+                || self.personas.get(&persona).is_some_and(|view| {
+                    let site = facts.get(domain).zip(pacings.get(domain));
+                    site.is_some_and(|(known, pacing)| {
+                        kept_from(now, view, known, pacing).is_some()
+                    })
+                })
+        };
+        let over: Vec<_> = self
+            .cadences
+            .iter()
+            .filter(|((persona, domain), cadence)| {
+                cadence.visiting && !self.busy(*persona) && barred(*persona, domain)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (persona, domain) in over {
+            self.end_visit(persona, &domain);
         }
     }
 
