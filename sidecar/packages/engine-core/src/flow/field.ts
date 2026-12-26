@@ -102,11 +102,13 @@ export function dateTakenExpression(text: string): string {
 
 /**
  * Whether a window of a field's own is open that takes the keys and lies over
- * the page: Chrome's for a colour or a date.
+ * the page: Chrome's for a colour or a date. A field for a file counts as open
+ * there too, whose window is no part of the page.
  */
 export const READ_PICKER = `(() => {
+  const open = 'input:open:not([type="file" i])';
   try {
-    return document.querySelector('input:open') !== null || ${PLACE}().at?.matches('input:open') === true;
+    return document.querySelector(open) !== null || ${PLACE}().at?.matches(open) === true;
   } catch {
     return false;
   }
