@@ -32,6 +32,8 @@ const CASES = {
   beacon: three + "rec('beacon queued ' + navigator.sendBeacon('/answer?c=beacon&n=beacon', 'x=1'));",
   noicon: three,
   slow5: read('a') + read('b') + "send('c', '/slow', {}, true, '&ms=5000');",
+  // Head and first part at once, the end after 8 s, and the page reads it.
+  slowbody: read('a') + read('b') + "send('c', '/slow', {}, true, '&ms=8000&parts=1');",
   seen: left('a') + left('b') + left('c') + "send('data', '/slow', {}, true, '&ms=20000');",
   late: '',
 };
@@ -93,7 +95,11 @@ http
       if (url.pathname === '/page' && Object.hasOwn(CASES, name)) answer(200, 'text/html; charset=utf-8', page(name));
       else if (url.pathname === '/icon.png') answer(200, 'image/png', png);
       else if (url.pathname === '/answer') answer(Number(url.searchParams.get('status') ?? 200), 'application/json', '{"ok":true}');
-      else if (url.pathname === '/slow') setTimeout(() => answer(200, 'application/json', '{"total":3}'), Number(url.searchParams.get('ms')));
+      else if (url.pathname === '/slow' && url.searchParams.has('parts')) {
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.write('{"total":');
+        setTimeout(() => response.end('3}'), Number(url.searchParams.get('ms')));
+      } else if (url.pathname === '/slow') setTimeout(() => answer(200, 'application/json', '{"total":3}'), Number(url.searchParams.get('ms')));
       else if (url.pathname === '/mark') answer(200, 'application/json', '{"noted":true}');
       else answer(404, 'text/plain', 'not here');
     });
@@ -192,7 +198,7 @@ flow() {
     fi
     # kage-api jobs/request.rs, WaitForStep: "Until no request ran for half a second."
     equal "${tag}: wait_for network_idle is ok (the server answers every request)" "${ok}" true
-    if [ "${ok}" = true ] && { [ "${name}" = late ] || [ "${name}" = slow5 ] || [ "${name}" = seen ]; }; then
+    if [ "${ok}" = true ] && { [ "${name}" = late ] || [ "${name}" = slow5 ] || [ "${name}" = slowbody ] || [ "${name}" = seen ]; }; then
         # The click after the wait tells the server when the wait had ended.
         check "${tag}: the wait said ok only after the slow answer (no request ran)" \
             '([.[] | select(.u | startswith("/slow"))][0]) as $slow | ([.[] | select(.u | startswith("/mark"))][0]) as $mark
@@ -221,7 +227,7 @@ plain() {
 }
 
 for engine in chromium firefox; do
-    for name in control noicon read unread stored unreadget empty beacon slow5 late; do
+    for name in control noicon read unread stored unreadget empty beacon slow5 slowbody late; do
         flow "${engine}" "${name}" 15000
     done
     # The page as it was seen: unread posts, no icon, data after 20 s.
