@@ -1447,10 +1447,11 @@ impl Planner {
         let room = visiting < usize::try_from(work.pacing.domain_concurrency).unwrap_or(usize::MAX);
         let past_room = !room
             && work.priority == Priority::Sync
-            && possible
-                .iter()
-                .filter(|one| one.visiting)
-                .all(|one| one.on_break && one.after > now + patience);
+            && possible.iter().filter(|one| one.visiting).all(|one| {
+                // The break after a burst is booked as its last page
+                // begins: until that has ended, it is on a page (state-25).
+                one.on_break && !self.busy(one.view.id) && one.after > now + patience
+            });
         if room || past_room {
             // After a block, one whose own pause before the retry has not
             // ended yet competes as well: who takes the retry is decided by
