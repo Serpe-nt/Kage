@@ -18,7 +18,8 @@
 //! `code` is the contract: clients branch on it, and a code never changes
 //! its meaning. `title` belongs to the code, `detail` to the occurrence.
 //! Further members say what a client needs to act (`header`, `field`,
-//! `retry_after_s`, `constraint`).
+//! `retry_after_s`, `constraint`); `docs/runbooks/api.md`, "When a request is
+//! refused", names them all, and a test holds it to that.
 //!
 //! A problem never carries a proxy's address, a persona's real id or a
 //! sidecar's message: what went wrong inside is logged under the request's
@@ -221,7 +222,8 @@ pub struct Problem {
     #[schema(value_type = Option<String>, format = Uuid)]
     pub request_id: Option<RequestId>,
     /// What a client needs to act on the problem: for example `header`,
-    /// `field`, `retry_after_s`, `constraint`.
+    /// `field`, `retry_after_s`, `constraint`. The runbook
+    /// `docs/runbooks/api.md` names them all.
     #[serde(flatten)]
     #[schema(value_type = FreeForm)]
     pub extensions: BTreeMap<String, Value>,
@@ -440,6 +442,49 @@ mod tests {
         assert!(cut.detail().contains("again later"), "{}", cut.detail());
         let own = ApiError::store_ask_again(&kage_store::StoreError::Unnamed);
         assert_eq!(own.code(), ErrorCode::Internal);
+    }
+
+    /// F604: the runbook names every member a problem document can have.
+    #[test]
+    fn the_runbook_names_every_member_of_a_problem() {
+        const RUNBOOK: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/runbooks/api.md"
+        ));
+        let (_, table) = RUNBOOK.split_once("| Member | What it says |").unwrap();
+        let named: BTreeSet<&str> = table
+            .lines()
+            .filter_map(|line| line.strip_prefix("| ")?.split(" | ").next())
+            .flat_map(|names| names.split('`').skip(1).step_by(2))
+            .collect();
+
+        // A crawl's refused address goes by a name that is no literal.
+        let mut given = BTreeSet::from(["seed".to_owned(), "sitemap".to_owned()]);
+        let mut open = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(path) = open.pop() {
+            if path.is_dir() {
+                let inside = std::fs::read_dir(&path).unwrap();
+                open.extend(inside.map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            // The name is a literal, on the line of the call or the next.
+            let members = source.split(".with(").skip(1).filter_map(|rest| {
+                let (name, rest) = rest.trim_start().strip_prefix('"')?.split_once('"')?;
+                rest.starts_with(',').then(|| name.to_owned())
+            });
+            given.extend(members);
+        }
+
+        assert!(given.len() > 20, "{given:?}");
+        let unnamed: Vec<&String> = given
+            .iter()
+            .filter(|name| !named.contains(name.as_str()))
+            .collect();
+        assert!(unnamed.is_empty(), "the runbook does not name {unnamed:?}");
     }
 
     #[test]
