@@ -72,13 +72,31 @@ class TabSession {
     browser.on('Target.receivedMessageFromTarget', this.heard);
   }
 
+  /** @throws where Chrome refuses, or has not answered in time. */
   static async open(
     browser: BrowserSession,
     targetId: string,
     withinMs: number,
   ): Promise<TabSession> {
-    const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: false });
-    return new TabSession(browser, sessionId, withinMs);
+    const attached = browser.send('Target.attachToTarget', { targetId, flatten: false });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('no answer to Target.attachToTarget'));
+      }, withinMs);
+    });
+    try {
+      const { sessionId } = await Promise.race([attached, late]);
+      return new TabSession(browser, sessionId, withinMs);
+    } catch (error) {
+      // One that comes after all is nobody's.
+      attached
+        .then(({ sessionId }) => browser.send('Target.detachFromTarget', { sessionId }))
+        .catch(() => undefined);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** @throws where Chrome refuses, or has not answered in time. */
