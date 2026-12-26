@@ -263,22 +263,37 @@ async fn tables_without_the_record_of_their_migration_are_refused_as_they_are() 
     assert_eq!(applied_count(&shared.store).await, 0);
 }
 
-/// The indexes of the tables that every fetch, every page of a job or every
-/// admin call writes to, each with what it is there for: whoever adds one
-/// names the query it serves (F590).
-const INDEXES_OF_BUSY_TABLES: [(&str, &str); 20] = [
+/// The indexes of the tables that every fetch, every job or its pages, every
+/// alert or every admin call writes to, each with what it is there for:
+/// whoever adds one names the query it serves (F590).
+const INDEXES_OF_BUSY_TABLES: [(&str, &str); 29] = [
     ("attempts_pkey", "a row's name"),
     ("attempts_request_id_n_key", "the attempts of a request"),
     ("audit_events_at_idx", "the trail's retention"),
     ("audit_events_pkey", "the trail, newest first"),
+    (
+        "bandwidth_usage_hour_persona_domain_egress",
+        "an hour's count, the budget and the retention",
+    ),
     ("crawl_frontier_job_seq_key", "a crawl's entries in order"),
     ("crawl_frontier_pkey", "a row's name"),
     ("crawl_frontier_url_key_idx", "one entry per address"),
+    (
+        "health_events_at_idx",
+        "an alert of the term, the retention",
+    ),
+    ("health_events_pkey", "a row's name"),
     ("job_items_job_id_seq_key", "a job's items in order"),
     ("job_items_open_site_idx", "what is open, by site"),
     ("job_items_pkey", "a row's name"),
     ("job_items_queued_idx", "what ends with its job"),
     ("job_items_request_idx", "the item of a request"),
+    ("jobs_api_key_id_idempotency_key_key", "one job per key"),
+    ("jobs_finished_idx", "the retention of jobs"),
+    ("jobs_key_created_idx", "a key's jobs, newest first"),
+    ("jobs_key_open_carried_idx", "a key's fetches carried on"),
+    ("jobs_open_idx", "the jobs a worker may claim"),
+    ("jobs_pkey", "a row's name"),
     ("requests_created_idx", "the retention of results"),
     ("requests_job_idx", "the requests of a job that goes"),
     ("requests_key_created_idx", "a key's pages of today"),
@@ -296,8 +311,9 @@ async fn a_busy_table_has_only_the_indexes_something_uses() {
     let found: Vec<String> = sqlx::query_scalar(
         "SELECT indexname::text FROM pg_indexes
          WHERE schemaname = 'public'
-           AND tablename IN ('attempts', 'audit_events', 'crawl_frontier', 'job_items',
-                             'requests', 'results', 'selftest_runs')
+           AND tablename IN ('attempts', 'audit_events', 'bandwidth_usage', 'crawl_frontier',
+                             'health_events', 'job_items', 'jobs', 'requests', 'results',
+                             'selftest_runs')
          ORDER BY indexname COLLATE \"C\"",
     )
     .fetch_all(db.store.pool())

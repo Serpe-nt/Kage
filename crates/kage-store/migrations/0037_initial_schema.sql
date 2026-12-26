@@ -265,7 +265,6 @@ CREATE TABLE jobs (
     UNIQUE (api_key_id, idempotency_key)
 );
 
-CREATE INDEX jobs_state_created_idx ON jobs (state, created_at);
 CREATE INDEX jobs_open_idx ON jobs (created_at, id)
     WHERE state IN ('queued', 'running', 'paused');
 CREATE INDEX jobs_finished_idx ON jobs (finished_at) WHERE finished_at IS NOT NULL;
@@ -838,8 +837,6 @@ CREATE TABLE bandwidth_usage (
         UNIQUE NULLS NOT DISTINCT (hour, persona_id, domain, egress)
 );
 
-CREATE INDEX bandwidth_usage_persona_idx ON bandwidth_usage (persona_id, hour);
-
 -- ---------------------------------------------------------------------
 -- The audit trail, health events and self-tests (spec §7.4, §8.3, §19)
 -- ---------------------------------------------------------------------
@@ -875,7 +872,6 @@ CREATE TABLE health_events (
 );
 
 CREATE INDEX health_events_at_idx ON health_events (at);
-CREATE INDEX health_events_subject_idx ON health_events (subject_kind, subject_id, at);
 
 CREATE TABLE selftest_runs (
     id           uuid PRIMARY KEY,
