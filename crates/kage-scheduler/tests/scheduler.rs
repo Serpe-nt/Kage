@@ -489,6 +489,39 @@ async fn comes_back_while_the_facts_are_read(dropped: bool) {
     world.shut_down().await;
 }
 
+/// F599: a site turns an attempt away while a pass reads the facts: what was
+/// read before says nothing of it, and no other request goes there.
+#[tokio::test(start_paused = true)]
+async fn a_block_while_the_facts_are_read_is_seen() {
+    let site = "a.example";
+    let mut world = World::new(2, DEFAULT_DOMAINS);
+    let work = world.work(site, Render::Browser, Priority::Sync);
+    let mut grant = world.scheduler.acquire(work.clone()).await.unwrap();
+    grant.begins();
+    // Past the spacing of visits.
+    tokio::time::sleep(Duration::from_mins(5)).await;
+    let looking = Arc::new(Notify::new());
+    world.backend.hold_looking(Some(Arc::clone(&looking)));
+    let scheduler = Arc::clone(&world.scheduler);
+    let caller = tokio::spawn(async move { scheduler.acquire(work).await });
+    settle().await;
+    let rules = world.verdicts.breaker_rules(site);
+    for _ in 0..rules.threshold {
+        let now = world.now();
+        let blocked = world.backend.breaker_block(site, &rules, now).await;
+        blocked.unwrap();
+    }
+    grant.complete(Completion {
+        blocked: true,
+        ..ANSWERED
+    });
+    world.backend.hold_looking(None);
+    looking.notify_one();
+    let refused = caller.await.unwrap().unwrap_err();
+    assert_eq!(refused.reason, Refusal::DomainPaused);
+    world.shut_down().await;
+}
+
 /// F283: a visit that a turn nobody used was to begin holds no seat on the
 /// site: another persona reads there without waiting for its gap.
 #[tokio::test(start_paused = true)]

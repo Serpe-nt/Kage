@@ -13,7 +13,7 @@
 //! is unsafe every waiting request is refused (spec §7.3), and so it is
 //! while the bandwidth budget is used up.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +52,11 @@ const REFRESH: Duration = Duration::from_secs(5);
 /// may wait minutes for a lock (F598).
 const GIVE_BACK_WAIT: Duration = Duration::from_secs(1);
 
+/// How often a pass reads the facts of sites at most: once, and again those
+/// of the sites where an attempt ended meanwhile (F599). Where attempts end
+/// all the time it plans all the same.
+const FACT_ROUNDS: u32 = 3;
+
 /// How long the loop waits after a pass that failed.
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(1);
 
@@ -88,6 +93,9 @@ struct Inner {
     /// used, so far. What was read of the store before the latest may still
     /// count it.
     returned: u64,
+    /// The sites of the attempts that ended since a pass last looked: what
+    /// was read of them before may not know of a block.
+    ended: HashSet<String>,
 }
 
 /// What an attempt was counted as on one of its sites when it left.
@@ -195,6 +203,12 @@ impl Grant {
     /// health is that site's (F162).
     pub fn complete_on(mut self, completion: Completion, shown_by: Option<&str>) {
         self.reported = true;
+        {
+            let legs = self.dispatch.legs.iter().map(|leg| leg.domain.as_str());
+            let sites = legs.chain(shown_by).chain([self.dispatch.domain.as_str()]);
+            let mut inner = self.scheduler.inner();
+            inner.ended.extend(sites.map(str::to_owned));
+        }
         self.scheduler
             .complete_on(self.dispatch.grant, completion, shown_by);
     }
@@ -315,6 +329,7 @@ impl Scheduler {
                 unused: Vec::new(),
                 late: Vec::new(),
                 returned: 0,
+                ended: HashSet::new(),
             }),
             poke: Notify::new(),
             backend,
@@ -532,23 +547,11 @@ impl Scheduler {
         } else {
             None
         };
-        let mut facts = HashMap::new();
-        for domain in waiting_domains {
-            let known = self.backend.facts(&domain).await?;
-            facts.insert(domain, known);
-        }
-
-        let now = self.clock.now();
-        let decisions = {
-            let mut inner = self.inner();
-            if inner.returned != returned {
-                // A turn came back while the facts were read, which may
-                // still count it: the next pass, at once, reads them again.
-                self.poke.notify_one();
-                return Ok(());
-            }
-            inner.planner.set_stop(stop);
-            inner.planner.plan(now, &facts)
+        let planned = self.look_and_plan(waiting_domains, returned, stop);
+        let Some((now, decisions)) = planned.await? else {
+            // The next pass, at once, reads the facts again.
+            self.poke.notify_one();
+            return Ok(());
         };
         for decision in decisions {
             match decision {
@@ -590,6 +593,39 @@ impl Scheduler {
         );
         drop(inner);
         Ok(())
+    }
+
+    /// Reads the facts of the sites with waiting work and lets the planner
+    /// decide. `None` when a turn came back while they were read, which may
+    /// still count it: more than `returned` have by then.
+    async fn look_and_plan(
+        &self,
+        waiting: Vec<String>,
+        returned: u64,
+        stop: Option<Refusal>,
+    ) -> Result<Option<(Timestamp, Vec<Decision>)>, SchedulerError> {
+        let mut facts = HashMap::new();
+        let mut unread = waiting;
+        self.inner().ended.clear();
+        let mut round = 0;
+        loop {
+            round += 1;
+            for domain in std::mem::take(&mut unread) {
+                let known = self.backend.facts(&domain).await?;
+                facts.insert(domain, known);
+            }
+            let now = self.clock.now();
+            let mut inner = self.inner();
+            if inner.returned != returned {
+                return Ok(None);
+            }
+            let ended = std::mem::take(&mut inner.ended);
+            unread.extend(ended.into_iter().filter(|site| facts.contains_key(site)));
+            if unread.is_empty() || round >= FACT_ROUNDS {
+                inner.planner.set_stop(stop);
+                return Ok(Some((now, inner.planner.plan(now, &facts))));
+            }
+        }
     }
 
     /// Books an attempt that leaves and hands it to its caller.
