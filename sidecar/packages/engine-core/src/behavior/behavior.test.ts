@@ -1387,6 +1387,44 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     }
   });
 
+  it('lets a letter up in its time while it waits for what a busy page says of a wrong key (F664)', async () => {
+    const text = 'the quick brown fox jumps over the lazy dog '.repeat(20);
+    for (const busy of [true, false]) {
+      const down = new Set<string>();
+      /** The letters that were down as the page was asked, and as it answered. */
+      const asked: string[][] = [];
+      const answered: string[][] = [];
+      const letters = () => [...down].filter((key) => key !== 'Shift');
+      const { human } = rig({
+        onKey: (key) => down.add(key),
+        onKeyUp: (key) => down.delete(key),
+        ear: {
+          begin: () =>
+            Promise.resolve({
+              heard: (sent) =>
+                Promise.resolve({ is: 'heard', count: sent.length, moved: false, changed: false }),
+              slip: async () => {
+                asked.push(letters());
+                if (busy) {
+                  await new Promise((resolve) => setTimeout(resolve, 5));
+                }
+                answered.push(letters());
+                return () => Promise.resolve(true);
+              },
+              end: () => undefined,
+            }),
+        },
+        // A fast typist, whose keys overlap.
+        hand: SEEDS[1] ?? seed,
+      });
+      await human.type(text, { typos: true });
+      expect(asked.filter((held) => held.length > 0).length).toBeGreaterThan(0);
+      // On a page that answers at once the keys overlap as ever.
+      expect(answered).toEqual(busy ? asked.map(() => []) : asked);
+      expect(down).toEqual(new Set());
+    }
+  });
+
   it('presses where a button takes a press only once the pointer is over it', async () => {
     const { human, log } = rig({
       boxes,

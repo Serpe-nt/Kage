@@ -2717,7 +2717,8 @@ of a stream and keep the profile and its id (the review of #115 did, with
   not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A field
   that refuses the wrong key (digits only, or full) shows nothing of it, and
   then nothing is taken back: the hand looks whether the field changed before
-  its `Backspace` (F532; up to it a right letter went). A line
+  its `Backspace` (F532; up to it a right letter went). A key that is still
+  down comes up in its time while a busy page is asked for that (F664). A line
   break is one `Enter`, `\r\n` too (typing-02: two). A capital lent a key
   (below) is lent its small letter's key, which carries both, and typed
   with `Shift`, as a hand types it (F244), also where the small letter has
