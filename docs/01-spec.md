@@ -4803,13 +4803,15 @@ minute like any call.
   that was already waiting for a persona is answered `provider_error`
   with `shutting_down` (QA round three api-06). A fetch whose work failed
   inside Kage (a panic) is `500 internal`, never told as a stop (api-08).
-  A fetch whose site's scout or cached result, session, the key's
+  A fetch whose sites' scouts, the personas they know as plain exits
+  (F683), cached result, session, the key's
   carried fetches or the pages the key spent today could not be looked
   up, and a job whose `Idempotency-Key`, the key's open jobs or session's
   persona could not be looked up or checked against the sites' scouts,
   because the database could not be reached, is `503 unavailable`:
   nothing was asked of the site, no job and no result was stored, and
-  the same request may be sent again later (QA round four F258). So is
+  the same request may be sent again later (QA round four F258); a fetch
+  answered so is no page of the key's day. So is
   every request whose API key could not be looked up when it came, and a
   new session whose site's scout could not be looked up or chosen: nothing
   was done, and no session was opened (F267). A database lost while a job

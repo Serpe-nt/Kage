@@ -38,6 +38,11 @@ pub enum SchedulerError {
     /// stop (QA round three api-08).
     #[error("the fetch's task failed: {0}")]
     Panicked(String),
+    /// The database could not be reached before a new fetch was stored:
+    /// nothing was asked of a site, and the same order may be given again
+    /// later (F683). What the lookup met.
+    #[error(transparent)]
+    NothingAsked(Box<Self>),
 }
 
 impl SchedulerError {
@@ -60,14 +65,25 @@ impl SchedulerError {
     }
 
     /// What the store said, under whatever part of the scheduler met it.
-    const fn store(&self) -> Option<&StoreError> {
+    fn store(&self) -> Option<&StoreError> {
         match self {
             Self::Store(store)
             | Self::Pool(PoolError::Store(store))
             | Self::Persona(
                 PersonaError::Store(store) | PersonaError::Pool(PoolError::Store(store)),
             ) => Some(store),
+            Self::NothingAsked(met) => met.store(),
             _ => None,
+        }
+    }
+
+    /// What a lookup before a new fetch was stored met: as it is, but for a
+    /// database out of reach ([`Self::NothingAsked`]).
+    pub(crate) fn before_asking(self) -> Self {
+        if self.is_store_unreachable() {
+            Self::NothingAsked(Box::new(self))
+        } else {
+            self
         }
     }
 
