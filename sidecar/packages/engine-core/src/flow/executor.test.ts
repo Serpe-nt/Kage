@@ -1393,6 +1393,67 @@ describe('a flow that asks before it acts (F388)', () => {
     }
   });
 
+  it('leaves a step that was done as its tab went as it is, and fails the next (F632)', async () => {
+    const gone = 'tab_closed: the tab closed before the flow was done';
+    const click = { action: 'click', selector: '#a' } as const;
+    const stepsOf = async (first: FlowAction, goes: 'before' | 'as it is put in front') => {
+      const { host, events, run } = rig();
+      let closed = false;
+      let fronts = 0;
+      host.tabGone = () => Promise.resolve(closed ? gone : null);
+      host.waitForNavigation = () => {
+        closed = goes === 'before';
+        return Promise.resolve(false);
+      };
+      host.driver.fill = () => {
+        closed = goes === 'before';
+        return Promise.resolve();
+      };
+      host.keepFront = () => {
+        fronts += 1;
+        // The first is before the step.
+        closed ||= fronts > 1;
+        return closed ? Promise.reject(new Error('the page is closed')) : Promise.resolve(0);
+      };
+      expect(await run([first, click])).toBe(false);
+      const steps = events.map((event) =>
+        event.type === 'step' ? [event.action, event.ok, event.error] : [],
+      );
+      return { steps, fronts };
+    };
+    for (const step of [
+      click,
+      { action: 'press', key: 'Enter' },
+      { action: 'type', selector: '#a', text: 'x', human: false },
+    ] as const) {
+      const steps = [
+        [step.action, true, null],
+        ['click', false, gone],
+      ];
+      // Nothing is put in front of anything once it is gone, but for the next step.
+      expect(await stepsOf(step, 'before')).toEqual({ steps, fronts: 2 });
+      expect(await stepsOf(step, 'as it is put in front')).toEqual({ steps, fronts: 3 });
+    }
+    // Of a text typed by hand some may not have been heard.
+    const typed = await stepsOf(
+      { action: 'type', selector: '#a', text: 'x' },
+      'as it is put in front',
+    );
+    expect(typed.steps).toEqual([['type', false, gone]]);
+  });
+
+  it('fails a step whose page is not put in front though its tab is there (F632)', async () => {
+    const { host, events, run } = rig();
+    let fronts = 0;
+    host.tabGone = () => Promise.resolve(null);
+    host.keepFront = () => {
+      fronts += 1;
+      return fronts > 1 ? Promise.reject(new Error('it stays in front')) : Promise.resolve(0);
+    };
+    expect(await run([{ action: 'click', selector: '#a' }])).toBe(false);
+    expect(events[0]).toMatchObject({ ok: false, error: 'it stays in front' });
+  });
+
   it('clicks the option itself in a list that is open on the page (F528)', async () => {
     const { ok, calls } = await asked(
       [{ action: 'select', selector: '#a', value: 'v' }],
