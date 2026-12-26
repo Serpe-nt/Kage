@@ -4324,6 +4324,7 @@
           "state",
           "attempts",
           "created_at",
+          "last_attempt_at",
           "last_error",
           "last_status",
           "next_attempt_at"
@@ -4344,6 +4345,14 @@
             "type": "string",
             "format": "uuid",
             "description": "The event's id, which the receiver sees as `X-Kage-Delivery`."
+          },
+          "last_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last attempt began."
           },
           "last_error": {
             "type": [
