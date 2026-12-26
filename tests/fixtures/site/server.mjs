@@ -678,6 +678,9 @@ const FIELD_PAGES = {
   hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
   date: '<input id="f" type="date">',
   time: '<input id="f" type="time">',
+  // A line of an editor that may have the keys already (F672), and a tag in one that takes no text.
+  line: '<div id="own" contenteditable="true" style="width:300px"><p id="f">old text</p></div>',
+  tag: '<div id="own" contenteditable="true" style="width:300px">old text <span id="f" contenteditable="false" onmousedown="event.preventDefault()">Tag</span></div>',
   colour: '<input id="c" type="color"><input id="f" style="display:block;margin-top:40px"><button id="b" type="button" onclick="this.textContent = \'pressed\'">Go</button>',
 };
 

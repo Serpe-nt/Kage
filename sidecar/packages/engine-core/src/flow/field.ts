@@ -59,7 +59,10 @@ export function keysPlaceExpression(selector: string): string {
   const within = (node) => node !== null && (node === element || within(up(node)));
   const before = globalThis.${NAME};
   const idle = at.localName === 'body' || at.localName === 'html';
-  const own = element !== null && (within(at) || (element.closest('label')?.control ?? null) === at);
+  // A line of an editor: the click puts the caret there, and the editor has the keys, maybe since before it (F672).
+  const line = element?.isContentEditable === true && at.isContentEditable === true && at.contains(element) &&
+    element.closest('button, input, select, textarea') === null;
+  const own = element !== null && (within(at) || line || (element.closest('label')?.control ?? null) === at);
   // A click on what only looks like a field may have brought the field itself.
   const brought = before !== undefined && (before.at !== at || before.left) && !idle;
   const refuses =
