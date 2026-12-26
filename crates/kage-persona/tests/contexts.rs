@@ -244,6 +244,64 @@ async fn two_browsers_that_start_at_once_on_a_full_engine_each_make_their_own_ro
     last.unwrap().unwrap().keep(false);
 }
 
+/// F524: whoever wanted a browser may be cut off while it starts, as a
+/// cancelled job is, or while it closes. The sidecar goes on, and Kage
+/// forgot what it had opened, so nobody else had room beside it.
+#[tokio::test]
+async fn a_browser_that_starts_or_closes_for_nobody_any_more_is_still_kages() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.scheduler.max_contexts_per_engine = 1;
+    })
+    .await;
+    harness.chromium.with(|sidecar| {
+        sidecar.capacity = 1;
+        sidecar.opens_after = Duration::from_secs(1);
+        sidecar.closes_after = Duration::from_secs(1);
+    });
+    let contexts = harness.manager.contexts();
+    let (_, first) = harness.persona("DE").await;
+    let (_, second) = harness.persona("DE").await;
+    let first_endpoint = endpoint(&harness, &first).await;
+    let second_endpoint = endpoint(&harness, &second).await;
+    let soon = Duration::from_millis(500);
+    let patience = Duration::from_secs(10);
+
+    // Cut off while its browser starts: another persona waits for it and
+    // has the room.
+    let cut = tokio::time::timeout(soon, contexts.acquire(&first, &first_endpoint)).await;
+    assert!(cut.is_err());
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.contexts.len()), 1);
+    let lease = tokio::time::timeout(patience, contexts.acquire(&second, &second_endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(contexts.open(), [second.id]);
+    assert_eq!(closed(&harness).len(), 1);
+
+    // Cut off while it closes: the same.
+    let context = lease.context().to_string();
+    assert!(tokio::time::timeout(soon, lease.close()).await.is_err());
+    let lease = tokio::time::timeout(patience, contexts.acquire(&first, &first_endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(contexts.open(), [first.id]);
+    assert_eq!(closed(&harness).last(), Some(&context));
+    lease.keep(false);
+
+    // The persona itself finds the browser that started without it.
+    contexts.close_all().await;
+    let cut = tokio::time::timeout(soon, contexts.acquire(&first, &first_endpoint)).await;
+    assert!(cut.is_err());
+    let lease = tokio::time::timeout(patience, contexts.acquire(&first, &first_endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(lease.reused());
+    lease.keep(false);
+}
+
 /// #76's review: while Kage waits for what a cut attempt left running on a
 /// context, it holds the context, so that no other persona's room, no idle
 /// close and no close of a retired persona takes it. The sidecar would
