@@ -289,6 +289,15 @@ impl Site {
                 // connection that is closing.
                 text.push_str("connection: close\r\n");
             }
+            if text.contains("\r\ntransfer-encoding: chunked\r\n") {
+                // A body that never ends: one chunk, and then nothing until
+                // the client hangs up.
+                text.push_str("\r\n2\r\nok\r\n");
+                let _ = stream.write_all(text.as_bytes()).await;
+                let _ = stream.flush().await;
+                while matches!(stream.read(&mut [0; 64]).await, Ok(read) if read > 0) {}
+                return;
+            }
             text.push_str(match status {
                 204 | 304 => "\r\n",
                 _ if head_only => "content-length: 2\r\n\r\n",
@@ -703,6 +712,51 @@ async fn a_preflight_is_no_hop_but_its_connection_is_accounted_for() {
         .map(|asked| asked.method)
         .collect();
     assert_eq!(methods, ["OPTIONS", "GET"]);
+}
+
+/// F567, http 080: Firefox sends the request once it has the headers of the
+/// preflight's answer, and follows a redirect once it has the redirect's. A
+/// body that never ends took all the time the fetch had, and the request was
+/// never sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_body_never_ends_does_not_hold_up_the_next_request() {
+    let endless = |status: u16, more: &[(&str, &str)]| Reply {
+        status: Some(status),
+        headers: more
+            .iter()
+            .chain(&[("transfer-encoding", "chunked")])
+            .map(|(name, value)| ((*name).to_owned(), Values::One((*value).to_owned())))
+            .collect(),
+    };
+    let asked = Case {
+        preflight: Some(endless(200, &[])),
+        ..Case::default()
+    };
+    let moved = Case {
+        answer: Some(endless(302, &[("location", "/$landing")])),
+        ..Case::default()
+    };
+    let cases = BTreeMap::from([("asked".to_owned(), asked), ("moved".to_owned(), moved)]);
+    let world = World::start(cases, "firefox_156").await;
+    let script = scripted(
+        "https://h1.other.test/asked",
+        "https://www.kage.test/page",
+        &[("X-Requested-With", "XMLHttpRequest")],
+    );
+    let page = FetchSpec::get(
+        "https://h1.other.test/moved".parse().unwrap(),
+        SsrfPolicy::default(),
+    );
+    for (mut spec, methods) in [(script, ["OPTIONS", "GET"]), (page, ["GET", "GET"])] {
+        // Far more than it takes, and less than the test's patience.
+        spec.timeout = Some(std::time::Duration::from_secs(20));
+        let fetched = world.client.fetch(&spec).await.unwrap();
+        assert_eq!((fetched.status, fetched.body.as_ref()), (200, &b"ok"[..]));
+        let asked = world.asked(0);
+        let seen: Vec<&str> = asked.iter().map(|one| one.method.as_str()).collect();
+        assert_eq!(seen, methods, "{}", shown(&asked));
+        assert_ne!(asked[0].connection, asked[1].connection);
+    }
 }
 
 /// D50 goes before the browser here: a header that could be a caller's
