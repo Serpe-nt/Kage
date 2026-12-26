@@ -1542,6 +1542,77 @@ addEventListener('load', () => {
       ),
     ),
 
+  // What a page asks for once it has loaded (F542, F543): with `late=<ms>` it
+  // asks 900 ms after its load and marks itself when the answer came after
+  // that long, with `slow=<ms>` the same of an answer that begins at once and
+  // ends after that long; with `unread` it reports something and never reads the answer,
+  // which no cache may keep; with `stream` it reads one that never ends, with
+  // `events` it opens an event stream; with `hang` it asks for what is not
+  // answered; and with `frame=<address>` it opens that in a frame and takes
+  // the frame away again.
+  '/network': (_req, res) =>
+    html(
+      res,
+      page(
+        'Network',
+        `<h1>Network</h1><script>
+const how = new URL(location.href).searchParams;
+const ask = (query, options) => fetch('/network/answer?' + query, options);
+addEventListener('load', () => {
+  if (how.has('late') || how.has('slow')) {
+    setTimeout(() => {
+      ask(how.has('late') ? 'ms=' + how.get('late') : 'ends=' + how.get('slow')).then((answer) => answer.text()).then(() => {
+        document.body.dataset.answered = '1';
+      });
+      document.body.dataset.asked = '1';
+    }, 900);
+  }
+  if (how.has('unread')) ask('ms=0&unkept', { method: 'POST', body: 'seen' });
+  if (how.has('stream')) {
+    ask('drips').then(async (answer) => {
+      const reader = answer.body.getReader();
+      while (!(await reader.read()).done);
+    });
+  }
+  if (how.has('events')) new EventSource('/network/events');
+  if (how.has('hang')) ask('ms=120000').catch(() => undefined);
+  if (how.has('frame')) {
+    const frame = document.createElement('iframe');
+    frame.src = how.get('frame');
+    frame.onload = () => setTimeout(() => {
+      frame.remove();
+      document.body.dataset.alone = '1';
+    }, 700);
+    document.body.append(frame);
+  }
+});
+</script>`,
+      ),
+    ),
+  '/network/answer': (_req, res, url) => {
+    if (url.searchParams.has('drips')) {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      const drip = setInterval(() => res.write('.'), 200);
+      res.on('close', () => clearInterval(drip));
+      return;
+    }
+    const ends = url.searchParams.get('ends');
+    if (ends !== null) {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.write('first');
+      const last = setTimeout(() => res.end('last'), Number(ends));
+      res.on('close', () => clearTimeout(last));
+      return;
+    }
+    const headers = url.searchParams.has('unkept') ? { 'cache-control': 'no-store' } : {};
+    const timer = setTimeout(() => send(res, 200, 'text/plain', 'ok', headers), Number(url.searchParams.get('ms') ?? '0'));
+    res.on('close', () => clearTimeout(timer));
+  },
+  '/network/events': (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: 1\n\n');
+  },
+
   // The activation recorder (spec §10.2): what a page is told of user
   // activation while an engine loads and reads it.
   '/activation/': (_req, res) => html(res, ACTIVATION_PAGE),

@@ -42,7 +42,10 @@ export const artifactPrefix = (description: string) =>
 export const WaitUntilSchema = z.enum(['commit', 'domcontentloaded', 'load', 'network_idle']).meta({
   id: 'WaitUntil',
   description:
-    'When a navigation counts as arrived. `commit`: the response started. `domcontentloaded`: the document is parsed. `load`: the load event fired. `network_idle`: load, then no request for 500 ms.',
+    'When a navigation counts as arrived. `commit`: the response started. ' +
+      '`domcontentloaded`: the document is parsed. `load`: the load event fired. ' +
+      '`network_idle`: load, then no request for 500 ms, counted as for the flow step ' +
+      '`wait_for`; the visit times out where a request is never answered.',
 });
 export type WaitUntil = z.infer<typeof WaitUntilSchema>;
 
