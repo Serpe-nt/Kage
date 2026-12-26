@@ -1911,6 +1911,56 @@ describe('the keyboard focus of a display', () => {
     }
   }, 20_000);
 
+  it('takes the focus from the open tab’s window for a moment and gives it back, and only where it has it alone (F668)', async () => {
+    const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
+    const other = await X11Connection.connect(started.display.name);
+    const windows = new WindowFocus(started.display.name, silentLog);
+    const units = (window: number) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32LE(window, 0);
+      return data;
+    };
+    const has = (window: number) =>
+      vi.waitFor(async () => {
+        expect(await other.inputFocus()).toBe(window);
+      });
+    try {
+      const make = windowMaker(other);
+      const tab = make(400, 300, true);
+      await other.sync();
+      expect(await windows.activate()).toBe(tab);
+      // Nobody watches: nothing is taken.
+      expect([await windows.leave(10), await other.inputFocus()]).toEqual([false, tab]);
+      await windows.watch();
+      const from = performance.now();
+      const away = windows.leave(400);
+      await has(0);
+      expect(await windows.keys()).toBe(false);
+      expect(await away).toBe(true);
+      expect(performance.now() - from).toBeGreaterThanOrEqual(390);
+      expect(await other.inputFocus()).toBe(tab);
+      // One that opens meanwhile keeps what it is given.
+      const second = windows.leave(400);
+      await has(0);
+      const window = make(200, 100, true);
+      await has(window);
+      expect([await second, await other.inputFocus()]).toEqual([false, window]);
+      // Beside it nothing is taken either, though the open tab's has the focus.
+      expect(await windows.activate()).toBe(tab);
+      expect([await windows.leave(10), await other.inputFocus()]).toEqual([false, tab]);
+      other.send(4, 0, units(window));
+      await vi.waitFor(async () => {
+        expect(await windows.leave(10)).toBe(true);
+      });
+      expect(await other.inputFocus()).toBe(tab);
+    } finally {
+      windows.end();
+      other.close();
+      await started.display.stop();
+      pool.release(started.number);
+    }
+  }, 20_000);
+
   it('tells the browser’s window to choose a file in from any other, and gives it the keys', async () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 }, { layout: 'de' });
     const other = await X11Connection.connect(started.display.name);

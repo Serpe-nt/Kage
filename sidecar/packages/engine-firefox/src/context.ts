@@ -81,6 +81,19 @@ const SWITCH_LIMIT_MS = 700;
 const SWITCH_REST_MS = 40;
 
 /**
+ * How long a tab behind the open one is watched for a field of its page that
+ * takes the focus (F668): so long after its `load`, and so long where that
+ * does not come. A page behind another draws about once a second, and a field
+ * takes the focus as its page is drawn (some 1 s after the answer, measured).
+ */
+const TAKES_AFTER_LOAD_MS = 3000;
+const TAKES_LIMIT_MS = 20_000;
+const TAKES_REST_MS = 100;
+/** What a page behind the open one says of itself, in the driver's own world. */
+const BEHIND = `document.visibilityState !== 'hidden' ? 'shown'
+  : document.activeElement === null || document.activeElement === document.body ? 'none' : 'field'`;
+
+/**
  * How often in a row, and how far apart, the page has the focus before the
  * keys that print it go out beside a window a page opened: for longer than
  * such a window's page takes to claim it.
@@ -227,6 +240,7 @@ export interface FirefoxContextParts {
     | 'cameAt'
     | 'awaited'
     | 'keys'
+    | 'leave'
     | 'end'
   >;
   readonly selftestPages: readonly SelftestPage[];
@@ -282,6 +296,10 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   private readonly printer: PdfPrinter;
   /** When the browser told of each tab a page opened, those that are gone included (F382). */
   private readonly tabsCame: number[] = [];
+  /** The tabs behind the open one that may take the focus from it, each until when it is watched. */
+  private readonly takers = new Map<Page, number>();
+  /** The open tab's window is without the focus for a moment ({@link FirefoxContext.leave}). */
+  private leaving: Promise<boolean> | null = null;
   /** Why this browser is to be replaced, whatever its printer says. */
   private spent: string | null = null;
 
@@ -476,6 +494,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * it follows.
    */
   private async refocus(): Promise<void> {
+    await this.leaving;
     if (!this.closed) {
       await this.parts.windows.activate(500);
     }
@@ -521,6 +540,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    */
   async front(): Promise<void> {
     const tab = this.current;
+    await this.leaving;
     await this.settled();
     await this.switched(tab);
     if (this.closed || this.current !== tab) {
@@ -570,6 +590,102 @@ export class FirefoxContext implements EngineContext, SessionDriver {
 
   withheld(): Promise<boolean> {
     return this.parts.windows.withheld();
+  }
+
+  /**
+   * Whether a tab behind the open one took the focus from its page (F668):
+   * the browser gives it to a field of any page that asks for it as it
+   * loads. The open tab is the selected one still and its window has the
+   * keys, so that putting it in front again changes nothing. Not told while
+   * another window, a dialog or a message of the browser's is there. The page
+   * that took it does not say so of itself. A page whose tab gives way to
+   * another, one used again by its name included, has not the focus either
+   * and is shown until Firefox changed to that: it is looked at for as long.
+   */
+  async robbed(): Promise<boolean> {
+    const { windows } = this.parts;
+    const tab = this.current;
+    const calm = () =>
+      !this.closed &&
+      tab === this.current &&
+      windows.watched &&
+      !windows.beside &&
+      !windows.held &&
+      !windows.awaited;
+    await this.leaving;
+    const others = this.parts.context.pages().filter((page) => page !== tab && !page.isClosed());
+    if (others.length === 0 || !calm()) {
+      return false;
+    }
+    const says = async (page: Page, what: string): Promise<string | null> => {
+      const asked = page.evaluate<string>(what).catch(() => null);
+      return (await endsWithin(asked, SETTLE_LIMIT_MS)) ? await asked : null;
+    };
+    const without = async () =>
+      (await says(tab, "document.hasFocus() ? 'focused' : document.visibilityState")) ===
+        'visible' && calm();
+    const from = performance.now();
+    if (!(await without())) {
+      return false;
+    }
+    const behind = await Promise.all(others.map((page) => says(page, BEHIND)));
+    if (!behind.includes('field') || !behind.every((one) => one === 'field' || one === 'none')) {
+      return false;
+    }
+    while (performance.now() - from < SWITCH_LIMIT_MS) {
+      await sleep(SWITCH_REST_MS);
+      if (!(await without())) {
+        return false;
+      }
+    }
+    return (await windows.keys()) && !(await windows.greyed()) && (await without());
+  }
+
+  /** {@link WindowFocus.leave}, once at a time: nothing puts the page in front meanwhile. */
+  leave(ms: number): Promise<boolean> {
+    this.leaving ??= this.parts.windows
+      .leave(ms)
+      .catch(() => false)
+      .finally(() => {
+        this.leaving = null;
+      });
+    return this.leaving;
+  }
+
+  /**
+   * Watches the tabs behind the open one while they load, and counts it as
+   * something that came in front where one takes the focus: the hand holds
+   * in the middle of a text then, as for a window (F668).
+   */
+  private async watchTakers(): Promise<void> {
+    let had = false;
+    while (!this.closed && this.takers.size > 0) {
+      const taken = await this.robbed().catch(() => false);
+      if (taken && !had) {
+        this.tabsCame.push(performance.now());
+      }
+      had = taken;
+      await sleep(TAKES_REST_MS);
+      for (const [page, until] of this.takers) {
+        if (page.isClosed() || page === this.current || performance.now() >= until) {
+          this.takers.delete(page);
+        }
+      }
+    }
+  }
+
+  /** Has a tab that a page opened watched by {@link FirefoxContext.watchTakers}. */
+  private mayTake(page: Page): void {
+    const watching = this.takers.size > 0;
+    this.takers.set(page, performance.now() + TAKES_LIMIT_MS);
+    page.once('load', () => {
+      if (this.takers.has(page)) {
+        this.takers.set(page, performance.now() + TAKES_AFTER_LOAD_MS);
+      }
+    });
+    if (!watching) {
+      void this.watchTakers();
+    }
   }
 
   readonly dialog = {
@@ -741,6 +857,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         // A tab or a window a page opened: once it closes (the session
         // closes it outside a flow), the browser's window gets the focus back.
         page.once('close', () => void this.refocus());
+        this.mayTake(page);
         listener(false, page);
       }
     });

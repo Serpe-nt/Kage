@@ -9488,6 +9488,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
   const oneGo = () => Math.ceil((looksOf(1)[0] ?? 0) + 1500);
   const rig = () => {
     const { driver, tabs } = scriptedDriver();
+    const logged: unknown[][] = [];
     const at: { opened: number; fronts: number[] } = { opened: 0, fronts: [] };
     let report: (pending?: boolean) => void = () => undefined;
     const own = driver.onOpenedTab.bind(driver);
@@ -9504,7 +9505,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
       driver,
       personaSeed: PERSONA_SEED,
       selftestPages: [],
-      log: silentLog,
+      log: { ...silentLog, warn: (...line: unknown[]) => void logged.push(line) },
     });
     /** The browser shows the empty tab in front, and tells of it. */
     const opens = () => {
@@ -9527,8 +9528,69 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
       const steps = events.filter((event) => event.type === 'step').slice(1);
       return { steps, final: events.find((event) => event.type === 'final') };
     };
-    return { driver, tabs, at, opens, run };
+    return { driver, tabs, at, opens, run, logged };
   };
+
+  it('says in the log what the display and the page told of the focus, where a step ends so (F668)', async () => {
+    for (const keys of [true, false]) {
+      const { driver, tabs, run, logged } = rig();
+      tabs.frontable = false;
+      // The display's word is another only once the tab is there.
+      driver.keys = () => Promise.resolve(keys || tabs.focused);
+      const { steps } = await run([{ ...next, timeout_ms: oneGo() }]);
+      expect(steps[0]?.error).toContain('stays in front');
+      expect(logged).toEqual([
+        [
+          expect.objectContaining({ keys, focused: false, refused: false }),
+          "a flow's page is not taken for the one in front",
+        ],
+      ]);
+    }
+  }, 20_000);
+
+  it('gets its page the focus back that a tab behind it took, by a moment at another window, and only as a step asks (F668)', async () => {
+    // The site answers once the look at its tab is over, while a step rests that asks for no page in front.
+    const answers = Math.ceil((looksOf(1)[0] ?? 0) + 500);
+    const rests = answers + 2500;
+    const taken = async (gives: boolean) => {
+      const { driver, tabs, opens, run } = rig();
+      const aways: { ms: number; after: number }[] = [];
+      let lost = false;
+      let from = 0;
+      driver.robbed = () => Promise.resolve(lost);
+      driver.leave = (ms) => {
+        aways.push({ ms, after: Date.now() - from });
+        lost = !gives;
+        tabs.focused = gives;
+        return Promise.resolve(gives);
+      };
+      const selector = 'a[href="https://www.example.org/b"]';
+      const click = { action: 'click', selector, human: false } as const;
+      const { steps } = await run([{ action: 'wait_for', ms: rests }, click], () => {
+        from = Date.now();
+        opens();
+        setTimeout(() => {
+          lost = true;
+          tabs.frontable = false;
+          tabs.open(site('/late'));
+        }, answers);
+      });
+      return { aways, error: steps[1]?.error };
+    };
+    const back = await taken(true);
+    expect(back.error).toBeNull();
+    expect(back.aways).toHaveLength(1);
+    const [away] = back.aways;
+    expect(away?.ms).toBeGreaterThanOrEqual(500);
+    expect(away?.ms).toBeLessThanOrEqual(1400);
+    expect(away?.after).toBeGreaterThanOrEqual(rests - 50);
+    // The same seed, the same moment.
+    expect((await taken(true)).aways[0]?.ms).toBe(away?.ms);
+    // Where it gives nothing the step fails as with any tab in front.
+    expect((await taken(false)).error).toBe(
+      `a tab the page opened (${site('/late')}) stays in front of the flow's page`,
+    );
+  }, 60_000);
 
   it('looks at it for the moment its seed gives, and goes back before the next step acts', async () => {
     const { tabs, at, opens, run } = rig();

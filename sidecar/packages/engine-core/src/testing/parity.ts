@@ -8119,6 +8119,92 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     }, 300_000);
 
+    it.each([
+      ['with a field, as the persona types', 'keys=10&focus', 0, true],
+      ['with a field, before it types', 'ms=2500&focus', 4500, true],
+      ['with none, as it types', 'keys=10', 0, false],
+    ] as const)(
+      'types on in the flow’s page where a tab behind it is answered late: %s (F668)',
+      async (which, late, waits, takes) => {
+        const text = 'leave the parcel with the neighbour on the second floor';
+        await site.reset();
+        const run = await withContext(`taken-${which.replace(/\W/g, '-')}`, (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 150_000,
+            actions: [
+              { action: 'goto', url: named(`/late-tab?late=${encodeURIComponent(late)}`) },
+              { action: 'type', selector: '#name', text: 'ada' },
+              { action: 'click', selector: '#terms' },
+              { action: 'click', selector: '#privacy' },
+              { action: 'type', selector: '#street', text: 'lane' },
+              { action: 'click', selector: '#shipping' },
+              rest(waits),
+              { action: 'type', selector: '#q', text, timeout_ms: 60_000 },
+              rest(2500),
+              { action: 'click', selector: '#name' },
+            ],
+          }),
+        );
+        await nap(300);
+        const told = (await site.reports())
+          .filter((report) => ['opener', 'told'].includes(String(report['who'])))
+          .sort(asTold);
+        // From the way back from that tab to the last click.
+        const end = told.findLastIndex((report) => report['type'] === 'mousedown');
+        const back = told.findLastIndex(
+          (report, index) => index < end && report['type'] === 'visibilitychange',
+        );
+        const since = told.slice(back + 1, end);
+        const heard = since.filter((report) => report['at'] === 'window');
+        const [, left, again] = heard;
+        const between =
+          left === undefined || again === undefined
+            ? []
+            : since.slice(since.indexOf(left), since.indexOf(again));
+        const away = Number(again?.['when']) - Number(left?.['when']);
+        const typed = (reports: Record<string, unknown>[]) =>
+          reports.filter((report) => report['type'] === 'keydown').length;
+        const after = again === undefined ? 0 : typed(since.slice(since.indexOf(again)));
+        // Up to the last click: the tab may be hidden once more as the flow ends.
+        const shown = told
+          .slice(0, end)
+          .filter((report) => report['type'] === 'visibilitychange').length;
+        measured('a tab that is answered late behind the page', {
+          which,
+          steps: run.steps.map((step) => [step.action, step.duration_ms, step.error]),
+          heard: heard.map((report) => report['type']),
+          away,
+          // The keys that went out before the hand noticed, and those of the text after that.
+          keys: typed(between),
+          after,
+          shown,
+        });
+        expect(run.steps.map((step) => step.error)).toEqual(Array(10).fill(null));
+        const keys = (reports: Record<string, unknown>[], who: string) =>
+          reports
+            .filter((report) => report['who'] === who && report['type'] === 'keydown')
+            .map((report) => report['key'])
+            .join('');
+        expect(keys(told, 'opener')).toBe(`adalane${text}`);
+        expect(keys(await site.reports(), 'opened')).toBe('');
+        // Chrome's page hears nothing of a tab.
+        if (subject.name === 'firefox') {
+          expect(heard.map((report) => report['type'])).toEqual(
+            takes ? ['focus', 'blur', 'focus'] : ['focus'],
+          );
+          // Hidden and shown again for each of the three tabs as it opened, and for nothing since.
+          expect(shown).toBe(6);
+          if (takes) {
+            expect(away).toBeGreaterThanOrEqual(450);
+            // It is back in the middle of the text, or before it, and not only for the click after it.
+            expect(after).toBeGreaterThan(0);
+          }
+        }
+      },
+      200_000,
+    );
+
     it('goes back to the flow’s page after a moment, and clicks and types there (F280)', async () => {
       const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
       for (const how of ['window', 'noopener', 'link']) {

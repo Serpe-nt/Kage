@@ -766,7 +766,14 @@ site answered gives the same: the context puts the page in front once
 Firefox has hidden it, or after 700 ms (F533). A flow that did not look at
 such a tab was back after some 50 ms, with no `visibilitychange`, and in 5
 of 30 goes the page was then shown without the focus, which putting it in
-front again did not give it; only another tab in front and back did. The step that waits for the look fails
+front again did not give it; only another tab in front and back did. A tab
+behind the page, whose site answers late with a field that asks for the
+focus, can take it from the page as well; the context then gives the window
+no focus for 0.5 to 1.4 s and gives it back, which does it (F668). A step
+that still ends with `… stays in front of the flow's page` logs the warning
+`a flow's page is not taken for the one in front`: `keys` says whether the
+display's keys are the page's window's, `focused` and `shown` what the page
+says of itself. The step that waits for the look fails
 where `bringToFront` fails, and where the page then has no focus. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.

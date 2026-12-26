@@ -226,6 +226,12 @@ ${openerRecorder('opened')}
 <script>setInterval(() => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'opened', type: 'alive', at: Date.now() })), 250);</script>`,
 );
 
+/** A page with a field that takes the focus as it loads. */
+const HELP_PAGE = page(
+  'Help',
+  `<input id="other" autofocus style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('opened')}`,
+);
+
 // What a page reads of how its browser was started (the Chrome switch
 // audit, ADR 0014): the automation flag, how much of the window the
 // browser's own bars take (a bar over the page makes it more), and what the
@@ -1212,12 +1218,23 @@ ${
   '/prerenders': (_req, res, url) =>
     html(res, page('Prerenders', `<p><a id="next" href="/landing?ahead">Next</a></p><script type="speculationrules">{"prerender":[{"urls":["/landing?ahead"],"eagerness":"immediate"}]}</script>${url.searchParams.has('go') ? "<script>setTimeout(() => { location.href = '/landing?ahead'; }, 1500);</script>" : ''}`)),
   // The page such a tab opens, whose answer comes after `ms` milliseconds,
-  // or never. It says when the browser waits for it no more.
+  // or once the page that opened it heard so many `keys` in its field `q`,
+  // or never. With `focus` it has a field that takes the focus as it loads.
+  // It says when the browser waits for it no more.
   '/held': (_req, res, url) => {
     const ms = url.searchParams.get('ms');
-    const timer = ms === null ? undefined : setTimeout(() => html(res, OPENER_NEW_PAGE), Number(ms));
+    const keys = url.searchParams.get('keys');
+    const answers = () => html(res, url.searchParams.has('focus') ? HELP_PAGE : OPENER_NEW_PAGE);
+    const timer = ms === null ? undefined : setTimeout(answers, Number(ms));
+    const heard = () => reports.filter((report) => report.who === 'opener' && report.type === 'keydown' && report.into === 'q').length;
+    const looks = keys === null ? undefined : setInterval(() => {
+      if (heard() < Number(keys)) return;
+      clearInterval(looks);
+      answers();
+    }, 20);
     res.on('close', () => {
       clearTimeout(timer);
+      clearInterval(looks);
       if (!res.writableFinished) reports.push({ page: 'held', what: 'let go', at: Date.now() });
     });
   },
@@ -1747,20 +1764,25 @@ addEventListener('mousedown', (event) => {
   '/late-sheet/css': (_req, res, url) => {
     setTimeout(() => send(res, 200, 'text/css', 'p { color: #333 }', { 'cache-control': 'no-store' }), Number(url.searchParams.get('ms') ?? '4000'));
   },
-  // A form with links into new tabs between its fields, the last of them to a page that answers late (F533).
-  '/late-tab': (_req, res) =>
+  // A form with links into new tabs between its fields, the last of them to a page that answers late (F533),
+  // as `late` says: after so many `ms`, or `keys` typed into the last field (F668).
+  '/late-tab': (_req, res, url) =>
     html(
       res,
       page(
         'Order',
         `<style>a,input{display:block;width:420px;height:44px;margin:14px 0;background:#ddd}</style>
 <input id="name"><a id="terms" target="_blank" rel="noopener" href="/named-tab/help">Terms</a><a id="privacy" target="_blank" rel="noopener" href="/named-tab/help">Privacy</a>
-<input id="street"><a id="shipping" target="_blank" rel="noopener" href="/held?ms=15000">Delivery</a><input id="q">${openerRecorder('opener')}`,
+<input id="street"><a id="shipping" target="_blank" rel="noopener" href="/held?${(url.searchParams.get('late') ?? 'ms=15000').replaceAll('&', '&amp;')}">Delivery</a><input id="q">${openerRecorder('opener')}<script>
+// What the page is told of the focus and of being shown, in one order with its keys.
+const tell = (type, at) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'told', type, at, when: Date.now(), nth: ++reported }));
+for (const type of ['blur', 'focus']) addEventListener(type, () => tell(type, 'window'));
+document.addEventListener('visibilitychange', () => tell('visibilitychange', document.visibilityState));
+</script>`,
       ),
     ),
   // The same layout, so that a press meant for the other page meets something here.
-  '/named-tab/help': (_req, res) =>
-    html(res, page('Help', `<input id="other" autofocus style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('opened')}`)),
+  '/named-tab/help': (_req, res) => html(res, HELP_PAGE),
   '/named-tab/frame': (_req, res) =>
     html(res, page('Frame', `<input id="inner" style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('frame')}`)),
   // A frame of another site in which one of the pages above is, to be pressed as a whole.
