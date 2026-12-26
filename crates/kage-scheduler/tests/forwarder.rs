@@ -333,7 +333,7 @@ async fn a_tunnel_goes_through_the_personas_own_proxy_and_every_byte_is_counted(
 
     let (mut client, head) = rig.tunnel(id(0), "shop.kage.test:443").await;
 
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     client
         .send("GET /page HTTP/1.1\r\nHost: shop.kage.test\r\nConnection: close\r\n\r\n")
         .await;
@@ -487,7 +487,7 @@ async fn a_browser_whose_context_this_process_does_not_own_is_not_relayed() {
     let http = rig.credential(id(0));
     assert_ne!(http, left_open);
     let (_client, head) = rig.tunnel_with(&http, "shop.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     let (_client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
     assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
     // Nothing of the browser reached the provider, and nothing was noted
@@ -507,7 +507,7 @@ async fn a_browser_whose_context_this_process_does_not_own_is_not_relayed() {
     egress.own_browser(id(0));
     assert!(egress.owns_browser(id(0)));
     let (_client, head) = rig.tunnel_with(&left_open, "shop.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     // Owning one persona's context owns no other's.
     rig.table.set(id(1), Ok(rig.provider.endpoint()));
     let other = basic(&id(1).to_string(), &rig.tokens.token(id(1)));
@@ -607,7 +607,7 @@ async fn what_the_guard_refuses_is_not_relayed() {
     let shop = shop().await;
     rig.provider.route("93.184.216.34:443", *shop.address());
     let (_client, head) = rig.tunnel(id(0), "93.184.216.34:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     rig.stop().await;
 }
 
@@ -624,10 +624,10 @@ async fn the_operators_own_self_test_hosts_pass_the_guard_by_name_and_port() {
     }
 
     let (_client, head) = rig.tunnel(id(0), "echo:8443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     // In any spelling of the name.
     let (_client, head) = rig.tunnel(id(0), "ECHO:8443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
 
     // Only that port.
     let (_client, head) = rig.tunnel(id(0), "echo:9000").await;
@@ -778,6 +778,44 @@ async fn breaks_off() -> SocketAddr {
     address
 }
 
+/// A proxy that opens every tunnel in words of its own, and goes on in the
+/// same breath with what the target said first.
+async fn wordy_proxy() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !asked.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk).await {
+                    Ok(read) if read > 0 => asked.extend_from_slice(&chunk[..read]),
+                    _ => break,
+                }
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nProxy-Agent: wordy\r\n\r\nhello")
+                .await;
+        }
+    });
+    address
+}
+
+/// The Firefox sidecar counts the bytes of the tunnel's answer: they are the
+/// same whatever the proxy said, and nothing behind them is lost (F645).
+#[tokio::test]
+async fn a_tunnel_is_open_in_the_forwarders_own_words_whatever_the_proxys_were() {
+    let mut rig = Rig::start(settings()).await;
+    let mut endpoint = rig.provider.endpoint();
+    endpoint.port = wordy_proxy().await.port();
+    rig.table.set(id(0), Ok(endpoint));
+
+    let (mut client, head) = rig.tunnel(id(0), "shop.kage.test:443").await;
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
+    assert_eq!(client.rest().await, "hello");
+    rig.stop().await;
+}
+
 /// The browser must hear that a site hung up: it would wait for the rest of
 /// a file for as long as its connection stands (F389).
 #[tokio::test]
@@ -788,7 +826,7 @@ async fn a_site_that_hangs_up_in_the_middle_of_its_answer_ends_the_clients_conne
     rig.provider.route("shop.kage.test:80", site);
 
     let (mut tunnel, head) = rig.tunnel(id(0), "shop.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     tunnel
         .send("GET /file HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n")
         .await;
@@ -1787,7 +1825,7 @@ async fn a_plain_clients_credential_names_its_exit_and_nothing_else() {
     // credentials, counted toward the host for nobody.
     let credential = rig.plain_credential(PlainRoute::Pool(exit));
     let (mut client, head) = rig.tunnel_with(&credential, "shop.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     client
         .send("GET /page HTTP/1.1\r\nHost: shop.kage.test\r\nConnection: close\r\n\r\n")
         .await;
@@ -1941,10 +1979,10 @@ async fn with_resolve_on_host_every_name_relayed_through_a_proxy_is_judged_by_it
         rig.tunnel(id(0), "public.kage.test:443"),
     );
     for (_client, head) in [at_once.0, at_once.1, at_once.2] {
-        assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+        assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     }
     let (_client, head) = rig.tunnel(id(0), "public.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     let looked_up = |name: &str| {
         resolver
             .lookups
@@ -1959,7 +1997,7 @@ async fn with_resolve_on_host_every_name_relayed_through_a_proxy_is_judged_by_it
     // A literal address is judged by the guard as it is: nothing to look up.
     rig.provider.route("93.184.216.34:443", *shop.address());
     let (_client, head) = rig.tunnel(id(0), "93.184.216.34:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     assert_eq!(resolver.lookups.lock().unwrap().len(), 5);
 
     // A later request of a kept plain connection is judged the same way.
@@ -2046,7 +2084,7 @@ async fn a_lookup_that_failed_is_asked_again_by_the_next_connection() {
     // answer is kept for the one after it.
     for _ in 0..2 {
         let (_client, head) = rig.tunnel(id(0), "flaky.kage.test:443").await;
-        assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+        assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     }
     assert_eq!(resolver.asked.lock().unwrap().len(), 2);
     rig.stop().await;
@@ -2065,7 +2103,7 @@ async fn without_resolve_on_host_the_pool_looks_up_no_name() {
     let shop = shop().await;
     rig.provider.route("lan.kage.test:443", *shop.address());
     let (_client, head) = rig.tunnel(id(0), "lan.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     assert_eq!(resolver.lookups.lock().unwrap().len(), 0);
     rig.stop().await;
 }
@@ -2188,7 +2226,7 @@ async fn a_proxy_that_cannot_be_reached_fails_within_seconds_and_once() {
     by_name.host = "proxy.kage.test".to_owned();
     rig.table.set(id(2), Ok(by_name));
     let (_client, head) = rig.tunnel(id(2), "shop.kage.test:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     assert_eq!(
         *names.asked.lock().unwrap(),
         ["stopped-proxy.kage.test", "proxy.kage.test"]
@@ -2209,7 +2247,7 @@ async fn the_proxy_is_asked_for_the_target_the_guard_checked() {
     rig.provider.route("shop.kage.test:80", *shop.address());
 
     let (_client, head) = rig.tunnel(id(0), "Shop.Kage.Test.:443").await;
-    assert_eq!(head, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    assert_eq!(head, "HTTP/1.1 200 Connection established\r\n\r\n");
     let tunnels = rig.provider.tunnels();
     assert_eq!(tunnels.len(), 1);
     assert_eq!(tunnels[0].target, "shop.kage.test:443");

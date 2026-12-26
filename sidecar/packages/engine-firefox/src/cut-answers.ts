@@ -19,10 +19,10 @@ const CUT_SHORT = 'NS_ERROR_NET_PARTIAL_TRANSFER';
 const KEPT = 256;
 
 /**
- * How long the forwarder's word is that a tunnel is open (`HTTP/1.1 200
- * Connection established`, kage-scheduler's `forwarder.rs`). Firefox counts it
- * with the first answer that comes through the tunnel. A page over plain
- * `http` comes through none.
+ * How long the forwarder's word is that a tunnel is open (`TUNNEL_OPENED` in
+ * kage-scheduler's `forwarder.rs`), which is the same whatever the proxy behind
+ * it said (F645). Firefox counts it with the first answer that comes through
+ * the tunnel. A page over plain `http` comes through none.
  */
 const TUNNEL_OPENED = 39;
 
