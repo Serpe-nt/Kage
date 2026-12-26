@@ -1125,7 +1125,7 @@ mod tests {
                 .map(|hop| (hop, format!("https://example.org/{hop}")))
                 .collect();
             assert_eq!(numbered, asked);
-            assert!(document_hops(&page).is_empty());
+            assert_eq!(document_hops(&page), [] as [(usize, url::Url); 0]);
         }
         // Nor is it one where a script moved the page on behind them, or
         // where the tab still shows the page before; it is judged all the
