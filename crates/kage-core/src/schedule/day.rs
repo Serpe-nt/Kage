@@ -177,6 +177,19 @@ impl DayBook {
             .any(|date| self.day(seed, date).contains(local))
     }
 
+    /// When a persona that is awake at an instant goes to bed; `None` when it
+    /// is asleep.
+    pub fn to_bed(&mut self, seed: &Seed, now: Timestamp, timezone: &str) -> Option<Timestamp> {
+        let local = place::local_time(now, timezone);
+        let today = local.date();
+        [today.yesterday().ok(), Some(today)]
+            .into_iter()
+            .flatten()
+            .map(|date| self.day(seed, date))
+            .find(|day| day.contains(local))
+            .map(|day| place::instant_of(day.to_bed, timezone))
+    }
+
     /// When a persona is next awake: `now` when it is, else the moment it
     /// gets up.
     pub fn next_up(&mut self, seed: &Seed, now: Timestamp, timezone: &str) -> Timestamp {

@@ -22,7 +22,7 @@ use crate::pacing::{Distribution, IntRange, Lognormal, PacingProfile, PacingProf
 use crate::persona::{pacing_factor, place};
 use crate::policy::{ActiveHoursMode, Cooldowns};
 use crate::schedule::breaker::BreakerRules;
-use crate::schedule::day::{self, DayRules};
+use crate::schedule::day::{self, DayBook, DayRules};
 use crate::schedule::politeness::{Courtesy, ServerErrorRules};
 use crate::schedule::queue::{Priority, Ticket};
 use crate::schedule::retry::{AttemptVerdict, CooldownRules, cooldown_for, cooldown_seed};
@@ -4246,6 +4246,49 @@ fn flow_to(first: &str, later: &str) -> Work {
     Work {
         legs: vec![leg(later)],
         ..sync(first)
+    }
+}
+
+/// F589: a persona whose gap ends after its bedtime reads in the morning, and
+/// that is the moment named, not one at which it is asleep.
+#[test]
+fn the_moment_to_ask_again_is_never_one_in_bed() {
+    let rules = day_rules();
+    for (priority, active_hours) in [
+        (Priority::Job, ActiveHoursMode::Prefer),
+        (Priority::Sync, ActiveHoursMode::Enforce),
+    ] {
+        let mut sim = Sim::new(personas(1));
+        let seed = Seed::from_u64(0);
+        let to_bed = DayBook::new(rules).to_bed(&seed, noon(), "Europe/Berlin");
+        let to_bed = to_bed.unwrap();
+        sim.now = to_bed - SignedDuration::from_mins(5);
+        let page = Work {
+            priority,
+            active_hours,
+            pacing: PacingProfile {
+                gap_ms: Distribution::Uniform(Uniform {
+                    min: 600_000.0,
+                    max: 600_000.0,
+                }),
+                ..brisk()
+            },
+            ..work("example.org")
+        };
+        sim.submit(page.clone());
+        sim.settle();
+        assert_eq!(sim.log.len(), 1);
+        sim.run_until(sim.now + secs(30));
+        let second = sim.submit(Work {
+            give_up_at: Some(sim.now + secs(60)),
+            ..page
+        });
+        sim.settle();
+        let morning = day::next_up(&seed, to_bed, "Europe/Berlin", &rules);
+        assert!(morning > to_bed);
+        let refused = sim.refused.last().copied().unwrap();
+        let expected = (sim.now, second, Refusal::NoPersona, Some(morning));
+        assert_eq!(refused, expected);
     }
 }
 

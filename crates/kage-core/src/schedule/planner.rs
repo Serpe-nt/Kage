@@ -675,9 +675,10 @@ pub struct Planner {
     stop: Option<Refusal>,
     wake: Option<Timestamp>,
     next_grant: u64,
-    /// Who is awake at the moment being planned, and when the others get
-    /// up; filled once per plan, and only when some waiting work asks.
-    awake: HashMap<PersonaId, (bool, Timestamp)>,
+    /// Until when who is awake at the moment being planned stays up, and when
+    /// the others get up; filled once per plan, and only when some waiting
+    /// work asks.
+    awake: HashMap<PersonaId, (Option<Timestamp>, Timestamp)>,
     /// Per domain, the personas that cool on a site a fetch of the domain
     /// was redirected to, and until when (F219); filled once per plan.
     redirect_cools: HashMap<String, Vec<(PersonaId, Timestamp)>>,
@@ -805,6 +806,18 @@ fn hours_matter(work: &Work) -> bool {
             .legs
             .iter()
             .any(|leg| leg.active_hours != ActiveHoursMode::Ignore)
+}
+
+/// Whether a persona that is asleep on a site of the work leaves it until the
+/// morning. A job never wakes a sleeper; a synchronous request may, except
+/// where the hour is enforced.
+fn kept_by_night(work: &Work) -> bool {
+    let legs = work.legs.iter().map(|leg| leg.active_hours);
+    legs.chain([work.active_hours]).any(|mode| match mode {
+        ActiveHoursMode::Ignore => false,
+        ActiveHoursMode::Enforce => true,
+        ActiveHoursMode::Prefer => work.priority != Priority::Sync,
+    })
 }
 
 fn prune(times: &mut VecDeque<Timestamp>, now: Timestamp, window: SignedDuration) {
@@ -1133,9 +1146,9 @@ impl Planner {
             return;
         }
         for view in self.personas.values() {
-            let awake = self.days.awake(&view.seed, now, &view.timezone);
+            let to_bed = self.days.to_bed(&view.seed, now, &view.timezone);
             let up = self.days.next_up(&view.seed, now, &view.timezone);
-            self.awake.insert(view.id, (awake, up));
+            self.awake.insert(view.id, (to_bed, up));
         }
     }
 
@@ -1178,12 +1191,7 @@ impl Planner {
     /// it is woken for a synchronous fetch, except where the hour is enforced,
     /// and never for a job.
     fn reads_from(&self, view: &PersonaView, work: &Work, free: Timestamp) -> Timestamp {
-        let legs = work.legs.iter().map(|leg| leg.active_hours);
-        if legs.chain([work.active_hours]).any(|mode| match mode {
-            ActiveHoursMode::Ignore => false,
-            ActiveHoursMode::Enforce => true,
-            ActiveHoursMode::Prefer => work.priority != Priority::Sync,
-        }) {
+        if kept_by_night(work) {
             day::next_up(&view.seed, free, &view.timezone, self.days.rules())
         } else {
             free
@@ -1732,19 +1740,14 @@ impl Planner {
             let barred = self.barred_until(now, view, work, (facts, legs));
             let mut at = barred.unwrap_or(now);
             // Where the hour is not looked at, everyone counts as awake.
-            let (awake, up) = if hours_matter(work) {
-                self.awake.get(&view.id).copied().unwrap_or((true, now))
+            let always_up = (Some(Timestamp::MAX), now);
+            let (to_bed, up) = if hours_matter(work) {
+                self.awake.get(&view.id).copied().unwrap_or(always_up)
             } else {
-                (true, now)
+                always_up
             };
-            let sleeps = |mode: ActiveHoursMode| match mode {
-                ActiveHoursMode::Ignore => false,
-                ActiveHoursMode::Enforce => !awake,
-                // A job never wakes a sleeper; a synchronous request may.
-                ActiveHoursMode::Prefer => !awake && work.priority != Priority::Sync,
-            };
-            let sleeps_through =
-                sleeps(work.active_hours) || work.legs.iter().any(|leg| sleeps(leg.active_hours));
+            let awake = to_bed.is_some();
+            let sleeps_through = !awake && kept_by_night(work);
             if sleeps_through {
                 at = at.max(up);
             }
@@ -1778,6 +1781,11 @@ impl Planner {
             if let Some(cadence) = cadence {
                 at = at.max(cadence.next_at);
             }
+            // By then it may have gone to bed, and reads in the morning (F589).
+            let in_bed = kept_by_night(work) && at > up && to_bed.is_none_or(|to_bed| at >= to_bed);
+            if in_bed {
+                at = day::next_up(&view.seed, at, &view.timezone, self.days.rules());
+            }
             let in_use = self.busy(view.id)
                 || seat_unknown
                 || (work.render == Render::Browser
@@ -1789,6 +1797,7 @@ impl Planner {
                 awake,
                 woken: !awake && !sleeps_through,
                 visiting: !held_back
+                    && !in_bed
                     && cadence.is_some_and(|cadence| self.is_visiting(view.id, cadence, now)),
                 on_break: cadence.is_some_and(|cadence| cadence.on_break),
                 paced: cadence.is_some_and(|cadence| {
