@@ -1,0 +1,165 @@
+name: measure
+
+# Never merged. Which address a click to an error answer with nothing in it is
+# named by (F582), what a flow step's result says its capture fired (F583) and
+# logged (F610), without the fixes and with them, and the API's documents (F611). Against the fixture site only.
+
+on:
+  push:
+    branches: [claude/measure-failed-click]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-failed-click
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  new:
+    name: new (${{ matrix.engine }}, ${{ matrix.fix }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+        fix: [without, with]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.fix == 'without'
+        run: git checkout de7e8ea58ebbc785ef00dbd3588f1910ec7d392c -- sidecar/packages/engine-core/src/session.ts
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      # Without the fix Chrome's is to fail; Firefox named the address before.
+      - name: The new parity test, three times
+        working-directory: sidecar
+        run: |
+          result=0
+          for _ in 1 2 3; do
+            pnpm exec vitest run \
+              --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3 \
+              -t 'F582' || result=1
+          done
+          exit "$result"
+
+  neighbours:
+    name: neighbours (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: What a capture fires (F583), and what reads where the tab was sent
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run
+          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+          -t 'known to fire|follows redirects|F53\)|F189|F200|F225|F260|F273|F280|F300|F352|F516|b85-01|flow-01|flows-04|sched-01|#95|#119|goes back'
+
+  words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node
+      - name: Format, and what it would change
+        working-directory: sidecar
+        run: pnpm run format > /dev/null; git diff --exit-code -- packages
+      - name: Types and lint
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: pnpm run build && pnpm run typecheck && pnpm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: pnpm exec vitest run --project rest packages/engine-core/src/session.test.ts packages/engine-core/src/flow/executor.test.ts
+      - name: The new unit test fails without the fix
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: |
+          git checkout de7e8ea58ebbc785ef00dbd3588f1910ec7d392c -- packages/engine-core/src/session.ts
+          pnpm exec vitest run --project rest packages/engine-core/src/session.test.ts -t 'F582' > out.log 2>&1 && { cat out.log; echo 'nothing failed'; exit 1; }
+          cat out.log
+          grep -qE 'Tests +1 failed' out.log
+
+  results:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - name: The scheduler's flows, and what a cached page keeps
+        if: ${{ !cancelled() }}
+        run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast --lib --test flows --test cache
+      - run: cargo clippy --package kage-scheduler --all-targets --all-features --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - name: The API's flows and documents
+        if: ${{ !cancelled() }}
+        run: cargo test --package kage-api --all-features --locked --no-fail-fast --test jobs --test extract --test openapi
+      - name: The flows' test fails with either line taken out
+        if: ${{ !cancelled() }}
+        run: |
+          file=crates/kage-scheduler/src/pipeline.rs
+          test=a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_step
+          result=0
+          for line in 'side_effects: visit::side_effects(page),' 'console: visit::asked_console(page),'; do
+            sed -i "/^                ${line}\$/d" "$file"
+            if git diff --quiet -- "$file"; then echo "nothing was taken out: $line"; result=1; continue; fi
+            git diff -- "$file"
+            cargo test --package kage-scheduler --all-features --locked --test flows -- "$test" > out.log 2>&1 || true
+            tail -30 out.log
+            if ! grep -qE "^test $test \.\.\. FAILED" out.log; then echo "did not fail without: $line"; result=1; fi
+            git checkout -- "$file"
+          done
+          exit "$result"
+
+  documents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - name: The API's documents, and what they change
+        run: |
+          just openapi
+          git diff --exit-code -- crates sidecar/packages/contract tests/api-client
