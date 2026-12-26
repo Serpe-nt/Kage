@@ -4494,6 +4494,42 @@ fn retry_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> Work {
     }
 }
 
+/// F600: a pause, or a spacing of visits, drawn past the last moment there
+/// is ends there, and the planner goes on with other work.
+#[test]
+fn a_wait_drawn_past_the_end_of_time_stops_no_planning() {
+    let endless = Lognormal {
+        median: 1e30,
+        p95: 1e31,
+        min: None,
+        max: None,
+    };
+    let views = personas(3);
+    let mut sim = Sim::new(views.clone());
+    let mut retry = retry_after(&views, &[0], 1);
+    retry.retry_pause = Some(RetryPause {
+        pause: endless,
+        seed: Seed::from_u64(1),
+    });
+    sim.submit(retry);
+    let other = sim.submit(sync("example.net"));
+    sim.settle();
+    let left: Vec<Ticket> = sim.log.iter().map(|(_, dispatch)| dispatch.work).collect();
+    assert_eq!(left, [other]);
+
+    let mut planner = Planner::new(
+        PlannerRules {
+            visit_start_spacing: endless,
+            ..rules()
+        },
+        Seed::from_u64(1),
+    );
+    planner.set_personas(personas(1));
+    planner.submit(sync("example.org"), noon());
+    let decisions = planner.plan(noon(), &facts_for(&["example.org"]));
+    assert_eq!(dispatched(&decisions).len(), 1);
+}
+
 /// Who takes the retry of a request blocked on every persona of `blocked`,
 /// and when it leaves.
 fn retried_after(views: &[PersonaView], blocked: &[u8], seed: u64) -> (PersonaId, Timestamp) {
