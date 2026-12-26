@@ -23,12 +23,34 @@ import { createEngine } from './index.js';
 
 const PAGE = '<!doctype html><title>Whole</title><p>whole</p>';
 
-/** What is sent for each address, before the connection ends in good order. */
-const ANSWERS: Readonly<Record<string, string>> = {
-  '/in-a-line': 'HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 00:00:00 GMT\r\nContent-Ty',
+const HEAD = 'HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 00:00:00 GMT\r\nServer: a\r\n';
+
+/** What is sent for each address, before the connection ends in good order: the head breaks off. */
+const CUT: Readonly<Record<string, string>> = {
+  '/in-a-name': `${HEAD}Content-Ty`,
+  '/in-a-value': `${HEAD}Content-Type: text/ht`,
+  '/in-a-value-after-cookies': `${HEAD}Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Type: text/ht`,
   '/after-a-line': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n',
-  // An empty page: its head is whole.
+};
+
+/** Empty pages: their heads are whole, in whatever way they are written (F612). */
+const EMPTY: Readonly<Record<string, string>> = {
   '/empty': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n',
+  '/two-cookies': `${HEAD}Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nConnection: close\r\n\r\n`,
+  '/two-of-vary': `${HEAD}Vary: Accept\r\nVary: Cookie\r\nConnection: close\r\n\r\n`,
+  '/two-types': `${HEAD}Content-Type: text/html\r\nContent-Type: text/html\r\n\r\n`,
+  '/a-line-without-the-space': `${HEAD}X-Page:none\r\nConnection: close\r\n\r\n`,
+  '/no-spaces': 'HTTP/1.1 200 OK\r\nServer:a\r\nConnection:close\r\n\r\n',
+  '/line-feeds': `${HEAD}Connection: close\r\n\r\n`.replaceAll('\r', ''),
+  '/line-feeds-and-two-lines': 'HTTP/1.1 200 OK\nServer: a\nConnection: close\n\n',
+  '/line-feeds-and-a-length': 'HTTP/1.1 200 OK\nServer: a\nContent-Length: 0\n\n',
+  '/no-reason': 'HTTP/1.1 200\r\nServer: a\r\nConnection: close\r\n\r\n',
+  '/a-blank-at-the-end': `${HEAD}X-Page: none \r\nConnection: close\r\n\r\n`,
+};
+
+const ANSWERS: Readonly<Record<string, string>> = {
+  ...CUT,
+  ...EMPTY,
   // Its end is its connection's, and it came.
   '/whole': `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n${PAGE}`,
 };
@@ -113,14 +135,18 @@ describe('an answer whose head broke off (F516)', { timeout: 180_000 }, () => {
         },
       );
     try {
-      for (const at of ['/in-a-line', '/after-a-line']) {
-        expect(await visit(at), at).toMatchObject({
-          dom_html: null,
-          raw_body: null,
-          error: { code: 'navigation_failed' },
-        });
+      const became: Record<string, string> = {};
+      for (const at of [...Object.keys(CUT), ...Object.keys(EMPTY)]) {
+        const { status, error, dom_html, raw_body } = await visit(at);
+        became[at] = error?.code ?? `ok ${String(status)}`;
+        if (error !== null) {
+          expect({ dom_html, raw_body }, at).toEqual({ dom_html: null, raw_body: null });
+        }
       }
-      expect(await visit('/empty')).toMatchObject({ status: 200, error: null });
+      expect(became).toEqual({
+        ...Object.fromEntries(Object.keys(CUT).map((at) => [at, 'navigation_failed'])),
+        ...Object.fromEntries(Object.keys(EMPTY).map((at) => [at, 'ok 200'])),
+      });
       const whole = await visit('/whole');
       expect(whole.error).toBeNull();
       expect(whole.dom_html).toContain('<p>whole</p>');

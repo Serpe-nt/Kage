@@ -1911,8 +1911,12 @@ neither how long it is nor comes in chunks ends with its connection: what
 came is the page. A connection that ended inside the head is
 `navigation_failed` too. Firefox shows an empty page there, and so does
 Chrome over plain `http`: how many bytes came is held against the head the
-browser read. An empty page is one only where its head is whole and written
-as servers write it. A
+browser read, and the page fails where as many are missing as a break leaves
+out. Where a head written in another way explains the number as well (lines
+that end with a bare line feed, no space after the colon), and where more
+came than Firefox shows (it joins repeated lines and leaves some out, one that
+broke off in its name among them), nobody can tell, and the empty page is `ok`
+(F612). A
 navigation the browser broke off because the site's answer holds no page
 is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is

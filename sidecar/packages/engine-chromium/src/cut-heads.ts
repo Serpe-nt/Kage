@@ -36,8 +36,11 @@ interface Told {
 
 /** What is known of the answer to one request for a page. */
 interface Answer {
-  /** The status and the size of the latest head from the network, its empty line included. */
-  head: { readonly status: number; readonly size: number } | null;
+  /**
+   * The status of the latest head from the network, its size and how many
+   * line ends it has, its empty line's included.
+   */
+  head: { readonly status: number; readonly size: number; readonly ends: number } | null;
   /** The status of the page, where the network gave it just now. */
   status: number | null;
 }
@@ -81,7 +84,11 @@ export class CutHeads {
       answer.head =
         told.headersText === undefined
           ? null
-          : { status: told.statusCode ?? 0, size: Buffer.byteLength(told.headersText, 'latin1') };
+          : {
+              status: told.statusCode ?? 0,
+              size: Buffer.byteLength(told.headersText, 'latin1'),
+              ends: told.headersText.split('\r\n').length - 1,
+            };
     } else if (method === 'Network.responseReceived') {
       const { status, fromDiskCache, fromServiceWorker } = told.response ?? {};
       answer.status =
@@ -109,8 +116,22 @@ export class CutHeads {
   }
 }
 
-/** Whether less came of an answer than the head that Chrome read of it. */
+/**
+ * How many bytes at most a head lacks that broke off, against the one Chrome
+ * makes of it: the end of its last line and the empty line.
+ */
+const LACKING = 4;
+
+/**
+ * Whether less came of an answer than the head that Chrome read of it. One
+ * whose lines end with a bare line feed is whole, a byte shorter for each: no
+ * break leaves so many out, or nobody can tell (F612).
+ */
 function isCut({ head, status }: Answer, came: number): boolean {
   // The head may be of another answer than the page: of the `304` to a kept one.
-  return head !== null && head.status === status && came > 0 && came < head.size;
+  if (head === null || head.status !== status || came === 0) {
+    return false;
+  }
+  const lacking = head.size - came;
+  return lacking > 0 && lacking <= LACKING && lacking !== head.ends;
 }

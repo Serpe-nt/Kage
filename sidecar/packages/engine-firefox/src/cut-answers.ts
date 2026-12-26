@@ -6,7 +6,7 @@
  * says that it failed; of one that came short of its `Content-Length` it
  * says that it ended well, and only the bytes that came tell (F516). A head
  * that broke off it takes as far as it came, and shows an empty page: there
- * too only their number tells.
+ * too only their number tells, where it tells anything (F612).
  */
 import type { DriverMessage } from '@kage/engine-core';
 
@@ -19,9 +19,17 @@ const KEPT = 256;
 /**
  * How long the forwarder's word is that a tunnel is open (`HTTP/1.1 200
  * Connection established`, kage-scheduler's `forwarder.rs`). Firefox counts it
- * with the first answer that comes through the tunnel.
+ * with the first answer that comes through the tunnel. A page over plain
+ * `http` comes through none.
  */
 const TUNNEL_OPENED = 39;
+
+/**
+ * How many bytes a head lacks that broke off, against the one Firefox makes of
+ * it: the end of its last line and the empty line where that came to a stop
+ * inside a value, the empty line alone where it stopped after a line.
+ */
+const LACKING = [4, 2];
 
 /** One header line. */
 interface Line {
@@ -32,6 +40,7 @@ interface Line {
 /** What the messages about a request say, as far as it is read here. */
 interface Told {
   readonly requestId?: string;
+  readonly url?: string;
   readonly cause?: string;
   readonly fromCache?: boolean;
   readonly fromServiceWorker?: boolean;
@@ -43,17 +52,44 @@ interface Told {
   readonly protocolVersion?: string;
 }
 
+/** The head Firefox read, written as servers write one. */
+interface Head {
+  /** Its bytes, to its empty line. */
+  readonly size: number;
+  /** How many header lines it has. */
+  readonly lines: number;
+}
+
 /**
  * How many bytes the site said that its page has, as sent; where the page ends
- * with its connection, how many its head has. `null` where what came is not to
- * be held against anything.
+ * with its connection, its head. `null` where what came is not to be held
+ * against anything.
  */
-type Length = number | { readonly head: number } | null;
+type Length = number | Head | null;
 
-/** How many bytes the head has that Firefox read, written as servers write one, to its empty line. */
-function headSize({ status = 0, statusText = '', headers = [] }: Told): number {
-  const lines = headers.map(({ name, value }) => `${name}: ${value}`);
-  return [`HTTP/1.1 ${status} ${statusText}`, ...lines, '', ''].join('\r\n').length;
+/**
+ * The head Firefox read. It holds one value per name: lines it joined with a
+ * line feed (`Set-Cookie`) are lines again here. Those it joined with a comma
+ * look like one, so that a head may have had more bytes than this says.
+ */
+function headOf({ status = 0, statusText = '', headers = [] }: Told): Head {
+  const lines = headers.flatMap(({ name, value }) =>
+    value.split('\n').map((each) => `${name}: ${each}`),
+  );
+  const written = [`HTTP/1.1 ${status} ${statusText}`, ...lines, '', ''].join('\r\n');
+  return { size: written.length, lines: lines.length };
+}
+
+/**
+ * Whether so many bytes are those of a head that broke off. Only what a break
+ * leaves counts: more bytes say nothing (lines Firefox joined or left out),
+ * and so do as many fewer as there are lines that a server wrote without the
+ * space after the colon, or ended with a bare line feed (F612).
+ */
+function brokeOff({ size, lines }: Head, came: number): boolean {
+  return LACKING.some(
+    (lacking) => came === size - lacking && ![lines, lines + 2].includes(lacking),
+  );
 }
 
 /**
@@ -75,13 +111,21 @@ function lengthOf(told: Told): Length {
   const length = valueOf('content-length')?.trim();
   if (length === undefined) {
     // Of an empty error answer Firefox shows a page of its own (F189).
-    return status < 400 ? { head: headSize(told) } : null;
+    return status < 400 ? headOf(told) : null;
   }
   return /^\d+$/.test(length) ? Number(length) : null;
 }
 
+/** What is known of the answer to one request for a page. */
+interface Answer {
+  /** Whether it may come through a tunnel. */
+  readonly tunnelled: boolean;
+  /** The length it has by its head; `null` until it is known, or for good. */
+  length: Length;
+}
+
 /** Whether less came of an answer than its head said, or only a head, and that not whole. */
-function cameShort(length: Length, end: Told): boolean {
+function cameShort({ length, tunnelled }: Answer, end: Told): boolean {
   const { transferSize = 0, encodedBodySize, protocolVersion = '' } = end;
   // Nothing at all came over the network of one it had already.
   if (length === null || encodedBodySize === undefined || transferSize === 0) {
@@ -90,19 +134,19 @@ function cameShort(length: Length, end: Told): boolean {
   if (typeof length === 'number') {
     return encodedBodySize < length;
   }
-  // HTTP/2 and later have no head that breaks off. One written in a way no
-  // server is known to write it counts as broken off: its page is empty.
+  // HTTP/2 and later have no head that breaks off.
   return (
     encodedBodySize === 0 &&
     /^http\/1/i.test(protocolVersion) &&
-    ![length.head, length.head + TUNNEL_OPENED].includes(transferSize)
+    (brokeOff(length, transferSize) ||
+      (tunnelled && brokeOff(length, transferSize - TUNNEL_OPENED)))
   );
 }
 
 /** The answers to the tabs' own requests for a page, of one browser. */
 export class CutAnswers {
-  /** The length each has by its head, by the driver's id; `null` until it is known, or for good. */
-  private readonly lengths = new Map<string, Length>();
+  /** By the driver's id of the request. */
+  private readonly answers = new Map<string, Answer>();
 
   /**
    * Hears a message of the browser before the driver does. The one that says
@@ -120,20 +164,21 @@ export class CutAnswers {
     }
     if (method === 'Network.requestWillBeSent') {
       if (told.cause === 'TYPE_DOCUMENT') {
-        this.lengths.set(id, null);
-        const [oldest] = this.lengths.keys();
-        if (this.lengths.size > KEPT && oldest !== undefined) {
-          this.lengths.delete(oldest);
+        this.answers.set(id, { tunnelled: !/^http:/i.test(told.url ?? ''), length: null });
+        const [oldest] = this.answers.keys();
+        if (this.answers.size > KEPT && oldest !== undefined) {
+          this.answers.delete(oldest);
         }
       }
     } else if (method === 'Network.responseReceived') {
-      if (this.lengths.has(id)) {
-        this.lengths.set(id, lengthOf(told));
+      const answer = this.answers.get(id);
+      if (answer !== undefined) {
+        answer.length = lengthOf(told);
       }
     } else if (method === 'Network.requestFinished' || method === 'Network.requestFailed') {
-      const length = this.lengths.get(id) ?? null;
-      this.lengths.delete(id);
-      if (method === 'Network.requestFinished' && cameShort(length, told)) {
+      const answer = this.answers.get(id);
+      this.answers.delete(id);
+      if (method === 'Network.requestFinished' && answer !== undefined && cameShort(answer, told)) {
         Object.assign(message, {
           method: 'Network.requestFailed',
           params: { requestId: id, errorCode: CUT_SHORT },
