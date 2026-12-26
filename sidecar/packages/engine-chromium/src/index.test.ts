@@ -9,6 +9,8 @@ import type { OpenContextRequest } from '@kage/contract';
 import {
   EngineError,
   FingerprintDocumentSchema,
+  PrintUnavailable,
+  ScreenshotUnavailable,
   checkBodies,
   silentLog,
   type FingerprintDocument,
@@ -616,6 +618,53 @@ describe('profile preferences', () => {
     await writeFile(paths.preferences, '{ not json');
     await prepareProfile(root, preferences);
     expect(JSON.parse(await readFile(paths.preferences, 'utf8'))).toEqual(preferences);
+  });
+});
+
+describe('a picture or a print Chrome refuses (F634)', () => {
+  const contextOf = async (send: () => Promise<never>) => {
+    const session = { on: () => undefined, send };
+    const browserSession = { ...session, send: () => Promise.resolve({}) };
+    const targets = await TabTargets.of(browserSession as never);
+    const page = { url: () => '/first', on: () => undefined, isClosed: () => false };
+    return new ChromiumContext({
+      downloadDir: savedInto(),
+      context: { pages: () => [page], on: () => undefined },
+      tab: { page, targetId: 'first', session, reader: {} },
+      browserSession,
+      targets,
+      applied: { screen: { width: 1920, height: 1080, dpr: 1 } },
+      windowOrigin: { x: 0, y: 32 },
+      personaSeed: SEED,
+      selftestPages: [],
+      log: { warn: () => undefined },
+    } as never);
+  };
+
+  it('is named as one, with what Chrome said', async () => {
+    const refusing = (method: string) =>
+      contextOf(() => Promise.reject(new Error(`Protocol error (${method}): Not now`)));
+    const shot = (await refusing('Page.captureScreenshot')).screenshot({
+      format: 'png',
+      full_page: false,
+    });
+    await expect(shot).rejects.toThrow(ScreenshotUnavailable);
+    await expect(shot).rejects.toThrow('Not now');
+    const whole = (await refusing('Page.getLayoutMetrics')).screenshot({
+      format: 'png',
+      full_page: true,
+    });
+    await expect(whole).rejects.toThrow(ScreenshotUnavailable);
+    const print = (await refusing('Page.printToPDF')).pdf({});
+    await expect(print).rejects.toThrow(PrintUnavailable);
+    await expect(print).rejects.toMatchObject({ sent: true, began: false });
+  });
+
+  it('is not what a tab that closed or crashed is taken for', async () => {
+    const closed = new Error('Target page, context or browser has been closed');
+    const context = await contextOf(() => Promise.reject(closed));
+    await expect(context.screenshot({ format: 'png', full_page: false })).rejects.toBe(closed);
+    await expect(context.pdf({})).rejects.toBe(closed);
   });
 });
 

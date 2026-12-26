@@ -27,6 +27,8 @@ import {
   Downloads,
   KeyCounts,
   PageSession,
+  PrintUnavailable,
+  ScreenshotUnavailable,
   X11Input,
   FileWindow,
   InputBesideFileWindow,
@@ -104,6 +106,25 @@ export async function errorPageCame(
     await wait(ERROR_PAGE_LOOK_MS);
   }
   return false;
+}
+
+/** Chrome's own answer that it did not do what it was asked. A tab that closed or crashed gives none. */
+const REFUSED = /Protocol error \(Page\.(?:getLayoutMetrics|captureScreenshot|printToPDF)\): .+/;
+
+/** The answer of `asked`; Chrome's refusal is thrown as `unavailable` names it (F634). */
+async function unlessRefused<T>(
+  asked: () => Promise<T>,
+  unavailable: (why: string) => Error,
+): Promise<T> {
+  try {
+    return await asked();
+  } catch (error) {
+    const refusal = error instanceof Error ? REFUSED.exec(error.message) : null;
+    if (refusal === null) {
+      throw error;
+    }
+    throw unavailable(refusal[0]);
+  }
 }
 
 /** What Chrome answers for a screenshot of a page that has no frame to give. */
@@ -625,7 +646,15 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     }
   }
 
-  async screenshot(options: ScreenshotOptions): Promise<{
+  /** @throws ScreenshotUnavailable where Chrome refuses. */
+  screenshot(options: ScreenshotOptions): ReturnType<SessionDriver['screenshot']> {
+    return unlessRefused(
+      () => this.picture(options),
+      (why) => new ScreenshotUnavailable(why),
+    );
+  }
+
+  private async picture(options: ScreenshotOptions): Promise<{
     data: Buffer;
     sideEffects: SideEffect[];
     format: ScreenshotFormat;
@@ -676,13 +705,17 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     const paper = PAPER[options.format ?? 'a4'];
     // The tab open as the print is asked for (the review of #116).
     const { session } = this.tab;
-    const printed = await session.send('Page.printToPDF', {
-      landscape: options.landscape ?? false,
-      printBackground: options.print_background ?? true,
-      paperWidth: paper.width,
-      paperHeight: paper.height,
-      transferMode: 'ReturnAsBase64',
-    });
+    const printed = await unlessRefused(
+      () =>
+        session.send('Page.printToPDF', {
+          landscape: options.landscape ?? false,
+          printBackground: options.print_background ?? true,
+          paperWidth: paper.width,
+          paperHeight: paper.height,
+          transferMode: 'ReturnAsBase64',
+        }),
+      (why) => new PrintUnavailable(why, true),
+    );
     return {
       data: Buffer.from(printed.data, 'base64'),
       sideEffects: ['beforeprint', 'afterprint'],
