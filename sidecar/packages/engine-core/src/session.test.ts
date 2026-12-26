@@ -391,7 +391,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
   const driven: Driven = { loaded: [], input: [], opened: 0 };
   // When the whole of an answer that stalls is there (F261).
   const wholes = new WeakMap<DriverResponse, Promise<void>>();
-  let reportTab: () => void = () => undefined;
+  let reportTab: (pending?: boolean, tab?: DriverTab) => void = () => undefined;
   const tabs: Tabs = {
     fresh: 0,
     opened: [],
@@ -442,7 +442,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       };
       tabs.opened.push(entry);
       tabs.focused = false;
-      reportTab();
+      reportTab(false, entry.tab);
     },
   };
   // What only the browser's debugger saw of the latest navigation (F167).
@@ -3698,6 +3698,75 @@ describe('a tab a flow’s page opens (F184)', () => {
     }
     return { steps, final };
   };
+
+  it('names a tab that closed itself before the step ended, once, and none of a request before (F553)', async () => {
+    const { driver, tabs } = scriptedDriver();
+    let report: Parameters<typeof driver.onOpenedTab>[0] = () => undefined;
+    const listens = driver.onOpenedTab.bind(driver);
+    driver.onOpenedTab = (listener) => {
+      report = listener;
+      listens(listener);
+    };
+    const own = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    const opens: (() => void)[] = [
+      // It loads, is reported and closes.
+      () => {
+        report(true);
+        tabs.open(site('/closes'));
+        for (const entry of tabs.opened) {
+          entry.closed = true;
+        }
+      },
+      // The browser begins to open it, and reports it only as it closes.
+      () => {
+        report(true);
+        report(false, { url: () => site('/closed') });
+      },
+      // It closed before any document came.
+      () => {
+        report(true);
+        report(false, { url: () => '' });
+      },
+      // More than a step can name.
+      () => {
+        for (let nth = 0; nth < 101; nth += 1) {
+          report(true);
+          report(false, { url: () => site('/many') });
+        }
+      },
+      // Closed, and this flow began to open none for it: of the request before.
+      () => {
+        report(false, { url: () => site('/before') });
+      },
+      () => undefined,
+    ];
+    Object.assign(driver.page.keyboard, {
+      press: () => {
+        opens.shift()?.();
+        return Promise.resolve();
+      },
+    });
+    const press = { action: 'press', key: 'Enter', human: false } as const;
+    const { steps } = await flow(own, [
+      { action: 'goto', url: site('/a') },
+      ...opens.map(() => press),
+    ]);
+    expect(steps.map((step) => step.error)).toEqual(steps.map(() => null));
+    expect(steps.map((step) => [step.opened_tabs[0], step.opened_tabs.length])).toEqual([
+      [undefined, 0],
+      [site('/closes'), 1],
+      [site('/closed'), 1],
+      [undefined, 0],
+      [site('/many'), 100],
+      [undefined, 0],
+      [undefined, 0],
+    ]);
+  }, 20_000);
 
   it('fails a key sent as the browser ended, and no other (F541)', async () => {
     for (const ends of [true, false]) {
