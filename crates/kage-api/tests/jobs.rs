@@ -2301,6 +2301,84 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     api.shut_down().await;
 }
 
+/// F514: a session's fetch that outlasted its wall time was read by any
+/// persona once another worker took its job up, also after the session was
+/// ended. The job is the session's as the fetch was.
+#[tokio::test]
+async fn a_carried_fetch_of_a_session_stays_the_sessions_after_a_restart() {
+    let rules = "defaults: { pacing: fast, active_hours: ignore, \
+                 breaker_threshold: 1, breaker_pause: 10s, retries: 0 }\ndomains: {}\n";
+    let mut api = Api::start_with(4, 149, rules, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    pages(&api, "/s", page("A page")).await;
+    Mock::given(method("GET"))
+        .and(path("/wall"))
+        .respond_with(ResponseTemplate::new(403).set_body_raw(
+            "<html><head><title>Attention Required! | Cloudflare</title></head>\
+             <body><h1>Sorry, you have been blocked</h1>\
+             <p>You are unable to access this site. Cloudflare Ray ID: 8f1</p></body></html>",
+            "text/html; charset=utf-8",
+        ))
+        .mount(&api.lab.site)
+        .await;
+    for id in ["wall", "kept", "over"] {
+        let opened = api.post(&token, "/v1/sessions", &json!({ "id": id })).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+    let persona: uuid::Uuid =
+        sqlx::query_scalar("SELECT persona_id FROM sessions WHERE id = 'kept'")
+            .fetch_one(api.lab.store().pool())
+            .await
+            .unwrap();
+    // Another persona met the site's wall: the site is paused, and both
+    // sessions wait longer than the wall time.
+    let wall = json!({ "url": Api::url("/wall"), "level": 1, "session_id": "wall" });
+    let walled = api.post(&token, "/v1/fetch", &wall).await;
+    assert_ne!(walled.json()["outcome"], "ok", "{:?}", walled.json());
+    let mut carried = Vec::new();
+    for (id, page) in [("kept", "/s/1"), ("over", "/s/2")] {
+        let order = json!({ "url": Api::url(page), "level": 1, "session_id": id });
+        let reply = api.post(&token, "/v1/fetch", &order).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        let job = reply.json()["job_id"].as_str().unwrap().to_owned();
+        let seen = api
+            .job_until(&token, &job, |job| job["state"] == "paused")
+            .await;
+        assert_eq!(seen["session_id"], id);
+        carried.push(job);
+    }
+    let over = api.delete(&token, "/v1/sessions/over").await;
+    assert_eq!(over.status, StatusCode::NO_CONTENT);
+
+    let restarted = api.restarted_state();
+    let work = Background::start(&restarted, Arc::new(DirectTransport::system()));
+    let kept = api.job_until(&token, &carried[0], ended).await;
+    let lost = api.job_until(&token, &carried[1], ended).await;
+
+    assert_eq!(kept["state"], "succeeded", "{kept}");
+    let items = api.job_items(&token, &carried[0]).await;
+    let request = items[0]["request_id"].as_str().unwrap();
+    let attempts = api
+        .lab
+        .store()
+        .attempts()
+        .list_for_request(request.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(attempts[0].persona_id.unwrap().as_uuid(), persona);
+    assert_eq!(lost["state"], "failed", "{lost}");
+    let items = api.job_items(&token, &carried[1]).await;
+    assert_eq!(items[0]["error"], "session_not_found", "{items:?}");
+    assert_eq!(asked(&api, "/s/2").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_job_in_a_session_is_read_by_the_sessions_persona() {
     let mut api = Api::start_with(3, 149, FAST, quick).await;
