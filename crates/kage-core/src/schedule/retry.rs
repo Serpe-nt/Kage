@@ -399,7 +399,8 @@ pub fn cooldown_for(
 /// persona's own pace.
 pub fn retry_pause(pause: &Lognormal, factor: f64, seed: &Seed) -> Duration {
     let millis = pause.scaled(factor).sample(&mut seed.rng());
-    Duration::from_secs_f64(millis.max(0.0) / 1000.0)
+    // A draw beyond what a duration holds is the longest there is.
+    Duration::try_from_secs_f64(millis.max(0.0) / 1000.0).unwrap_or(Duration::MAX)
 }
 
 #[cfg(test)]
