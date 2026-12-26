@@ -4781,6 +4781,13 @@ As built (the OpenAPI document is the contract):
   debugger quotes only the 304's own lines from the wire, so the order the
   site once sent the page in is nowhere to be read. Firefox's come in the
   order it kept them (QA round four, b85-02).
+- `status` is the site's as it came, any from 100 to 999 (some sites
+  answer `999`), of the page, of an attempt and of a webhook's receiver. A
+  zero character (U+0000) in what a page holds is U+FFFD in the stored
+  result, in every string of it and in what a flow's step says, as a
+  browser shows one in HTML: the store holds none, and the write failed
+  with the whole request (F521). Bodies kept as artifacts are the bytes
+  that came.
 - `status` and `headers` of a browser's page are those of the response the
   tab shows. For a page the browser revalidated (it asked with its
   validators and was answered `304 Not Modified`) that is the page it

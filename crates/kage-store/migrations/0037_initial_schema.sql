@@ -316,7 +316,7 @@ CREATE TABLE attempts (
     render       text NOT NULL CHECK (render IN ('http', 'browser')),
     started_at   timestamptz NOT NULL,
     finished_at  timestamptz NOT NULL,
-    status       integer CHECK (status BETWEEN 100 AND 599),
+    status       integer CHECK (status BETWEEN 100 AND 999),
     final_url    text,
     outcome      text NOT NULL CHECK (outcome IN (
         'ok', 'challenge_passed', 'challenge_failed', 'captcha', 'rate_limited', 'forbidden',
@@ -365,7 +365,7 @@ CREATE TABLE results (
     outcome     text NOT NULL CHECK (outcome IN (
         'ok', 'challenge_passed', 'challenge_failed', 'captcha', 'rate_limited', 'forbidden',
         'soft_block', 'provider_error', 'timeout', 'ssrf_denied')),
-    status      integer CHECK (status BETWEEN 100 AND 599),
+    status      integer CHECK (status BETWEEN 100 AND 999),
     headers     jsonb NOT NULL,
     final_url   text,
     redirects   text[] NOT NULL,
@@ -587,7 +587,7 @@ CREATE TABLE webhook_attempts (
     n            integer NOT NULL CHECK (n >= 1),
     started_at   timestamptz NOT NULL,
     duration_ms  integer NOT NULL CHECK (duration_ms >= 0),
-    status       integer CHECK (status BETWEEN 100 AND 599),
+    status       integer CHECK (status BETWEEN 100 AND 999),
     -- Why the attempt failed when the receiver did not answer.
     error        text,
     PRIMARY KEY (delivery_id, n)

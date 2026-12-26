@@ -1517,6 +1517,17 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
         error: Some("timeout".to_owned()),
     };
     hooks.record(&refused, AttemptEnd::Failed).await.unwrap();
+    // A receiver may answer with any status there is (F521).
+    let odd = WebhookAttempt {
+        delivery_id: second.id,
+        n: 1,
+        started_at: at,
+        duration_ms: 10,
+        status: Some(999),
+        error: None,
+    };
+    hooks.record(&odd, AttemptEnd::Failed).await.unwrap();
+    assert_eq!(hooks.attempts(second.id).await.unwrap(), [odd]);
     assert_eq!(
         hooks.get(elsewhere.id).await.unwrap().unwrap().state,
         DeliveryState::Failed
@@ -1535,6 +1546,39 @@ async fn deliveries_are_claimed_one_per_receiver_and_logged_attempt_by_attempt()
         [WebhookEvent::JobCompleted, WebhookEvent::JobFailed]
     );
     assert_eq!(hooks.events_of(JobId::new()).await.unwrap(), []);
+}
+
+/// F521: what a step of a flow says may quote the page, a zero character
+/// with it; the step ends all the same.
+#[tokio::test]
+async fn an_item_that_ends_with_a_zero_character_in_its_words_ends() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 1);
+    let all = items(&parent, &["a.example"]);
+    db.store.jobs().create(&parent, &all, start).await.unwrap();
+    let held = common::hold(&db.store, parent.id, start).await;
+    let mut end = all[0].clone();
+    end.state = JobItemState::Failed;
+    end.output = Some(serde_json::json!({ "error": "no a\0b" }));
+    end.error = Some("no a\0b".to_owned());
+    end.finished_at = Some(start);
+
+    let repo = db.store.job_items();
+    let after = repo
+        .finish_all(held, std::slice::from_ref(&end), Some("no a\0b"))
+        .await
+        .unwrap();
+
+    assert_eq!(after.items_failed, 1);
+    assert_eq!(after.error.as_deref(), Some("no a\u{FFFD}b"));
+    let kept = repo.list(parent.id, None, 1).await.unwrap().remove(0);
+    assert_eq!(kept.error.as_deref(), Some("no a\u{FFFD}b"));
+    assert_eq!(
+        kept.output,
+        Some(serde_json::json!({ "error": "no a\u{FFFD}b" }))
+    );
 }
 
 /// F364: a job does not end without the event that reports it.

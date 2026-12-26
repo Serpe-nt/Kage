@@ -2061,3 +2061,73 @@ async fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
     assert_eq!(reply.json()["outcome"], "ok");
     api.shut_down().await;
 }
+
+/// F521: a site may answer with any status, and its page may hold a zero
+/// character where it holds text. Neither is a failure of Kage's: the
+/// request ends with a result, whose status is the site's.
+#[tokio::test]
+async fn an_odd_status_and_a_zero_character_in_a_page_end_with_a_result() {
+    let mut api = Api::start(2, 149, BROWSER_FAST).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    // The escape of the character in a script, as a site may write it.
+    let named = article("The shop").replace(
+        "</head>",
+        "<script type=\"application/ld+json\">{\"name\":\"a\\u0000b\"}</script></head>",
+    );
+    assert!(named.contains("a\\u0000b"));
+    for status in [600, 799, 999] {
+        serve(
+            &api,
+            &format!("/odd/{status}"),
+            ResponseTemplate::new(status).set_body_raw(named.clone(), "text/html; charset=utf-8"),
+        )
+        .await;
+        let url = Api::url(&format!("/odd/{status}"));
+        let ask = json!({ "url": url, "level": 0, "include": ["extract"] });
+        let reply = api.post(&token, "/v1/fetch", &ask).await;
+        assert_eq!(reply.status, StatusCode::OK, "{status}: {:?}", reply.json());
+        let result = reply.json();
+        assert_eq!(result["status"], status, "{result}");
+        assert_eq!(result["attempts"][0]["status"], status);
+
+        let id = result["id"].as_str().unwrap();
+        let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+        assert_eq!(stored["state"], "finished", "{stored}");
+        assert_eq!(stored["status"], status);
+        assert_eq!(stored["extract"]["jsonld"][0]["name"], "a\u{FFFD}b");
+    }
+
+    // A browser's page: what its scripts were answered and what it logged.
+    let url = Api::url("/listing");
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(
+            url.clone(),
+            json!({
+                "title": "Listing",
+                "dom_html": article("Listing"),
+                "xhr": [{
+                    "url": format!("{url}/api/items"),
+                    "method": "GET",
+                    "kind": "fetch",
+                    "status": 200,
+                    "content_type": "text/plain",
+                    "body": { "bytes": 3, "truncated": false, "encoding": "utf8", "data": "a\0b" },
+                }],
+                "console": [{ "level": "log", "source": "console", "text": "a\0b", "url": null }],
+            }),
+        );
+    });
+    let ask = json!({ "url": url, "level": 3, "include": ["xhr", "console"] });
+    let reply = api.post(&token, "/v1/fetch", &ask).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+    assert_eq!(stored["xhr"]["responses"][0]["body"], "a\u{FFFD}b");
+    assert_eq!(stored["console"][0]["text"], "a\u{FFFD}b");
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM requests WHERE finished_at IS NULL")
+        .fetch_one(api.lab.store().pool())
+        .await
+        .unwrap();
+    assert_eq!(open, 0);
+    api.shut_down().await;
+}
