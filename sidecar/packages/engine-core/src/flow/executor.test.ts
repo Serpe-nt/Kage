@@ -942,7 +942,7 @@ describe('the flow executor', () => {
     expect(events.at(-1)).toMatchObject({
       action: 'click',
       error:
-        "a tab the page opened, whose site has not answered, or a window or a message of the browser's was still in front of the flow's page after the 4000 ms the step had",
+        "a tab or a window the page opened, or a message of the browser's, was still in front of the flow's page after the 4000 ms the step had",
     });
     // A step that only reads waits for no look, and one that acted is done
     // though the look after it is not over.

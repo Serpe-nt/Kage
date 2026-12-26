@@ -8191,11 +8191,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('goes back at once where the tab is answered meanwhile, and reports it (F280)', async () => {
-      await withContext('empty-answers', async (context) => {
-        const run = await typesOn(context, opens('noopener', '/held?ms=300'));
-        expect(run).toMatchObject({ ...all, tabs: [named('/held?ms=300')] });
-        expect(run.away).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[0]);
+    it('stays as long at a tab that shows its page, and reports it (F533)', async () => {
+      await withContext('tab-answers', async (context) => {
+        const empty = await typesOn(context, opens('noopener', '/held'));
+        expect(empty).toMatchObject(all);
+        for (const [how, to] of [
+          ['noopener', '/held?ms=300'],
+          ['noopener', '/held?ms=0'],
+          ['window', '/held?ms=0'],
+          ['sized', '/held?ms=0'],
+        ] as const) {
+          const run = await typesOn(context, opens(how, to));
+          measured('a look at a tab that shows its page', { how, to, away: run.away });
+          // A window's own page may take the focus once more as the persona is back (F282).
+          const fronts: unknown = how === 'sized' ? expect.any(Number) : once;
+          expect([how, to, run]).toEqual([
+            how,
+            to,
+            expect.objectContaining({ ...all, fronts, tabs: [named(to)] }),
+          ]);
+          // The same seed gives the same moment, whatever the tab shows.
+          expect(Math.abs(run.away - empty.away)).toBeLessThan(150);
+        }
       });
     });
 
@@ -10114,10 +10131,11 @@ export function defineParitySuite(subject: ParitySubject): void {
             // The tab is there until the persona goes back, and gone by the end.
             expect(fronts[0]?.tabs, which).toBe(2);
             expect(await tabsOf(context)).toEqual([page]);
+            // A tab that shows its page is looked at as long as an empty one (F533).
+            expect(away).toBeGreaterThanOrEqual(shortest - 100);
+            expect(away).toBeLessThan(longest + 200);
             if (to === '/held') {
               expect(fronts).toHaveLength(1);
-              expect(away).toBeGreaterThanOrEqual(shortest - 100);
-              expect(away).toBeLessThan(longest + 200);
               // As a flow's page hears of such a tab (F280, F282), but for the
               // button, which had the focus and went with its dialog.
               const shown = 'visibilitychange';
@@ -10126,8 +10144,6 @@ export function defineParitySuite(subject: ParitySubject): void {
                   ? ['focus', 'blur', 'blur', shown, shown, 'focus', 'focus']
                   : ['focus', 'blur'],
               );
-            } else {
-              expect(away).toBeLessThan(shortest);
             }
             // The wheel turns the page, and only once the persona is back at it.
             expect(turned).toHaveLength(1);

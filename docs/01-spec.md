@@ -3077,8 +3077,9 @@ click opened; a window opened with nobody's click before it is refused by
 the browser, T3) is the flow's and nobody else's. The browser shows such a
 tab in front of the page, where the persona's hand and keys would reach it;
 the sidecar puts the flow's page in front of it again, as a person who
-goes back to it does, as soon as the browser reports the tab, before every
-step that acts, and between a `type` or `select`'s click and its keys. A
+goes back to it does, once the persona has looked at the tab for a moment
+(F533, below), before every step that acts, and between a `type` or
+`select`'s click and its keys. A
 page can show a tab again that it opened before under a name, and Chrome
 tells of that neither the sidecar nor the page: while a flow's page has a
 tab open, the page is put in front before every step that acts and before
@@ -3122,17 +3123,17 @@ and a site sees a tab close, as when a person closes it. Where such a tab
 does not close, or the engine cannot tell the browser's tabs, the browser is
 one to replace, and on Firefox no PDF is printed in it any more.
 
-While such a tab is in front of a flow's page, it shows nothing, and the
-persona goes back as a person does who looked at an empty tab for a moment
-(F280; the owner's decision, for both browsers): the flow's page is put in
+A persona goes back from a tab as a person does who looked at it for a
+moment, whether it is empty still (F280) or shows its page (F533; the
+owner's decision both times, for both browsers): the flow's page is put in
 front again 0.7 to 2 s after the tab opened. The time is log-normal, its
 median 1.8 times the persona's own thinking time (0.76 to 1.62 s), drawn
 anew while it is out of those bounds, from a stream of its own of the flow's
 seed, so that the same seed gives the same time and the hand's other draws
 stay what they were; what the hand draws because it was away (its rest
 before the next press, its way back to the keyboard) comes from that stream
-too. Tabs that open during the look are part of it; one that is answered
-meanwhile is put behind the page at once, as above. No step that acts begins
+too. Tabs that open during the look are part of it, and one that is answered
+meanwhile does not end it. No step that acts begins
 before the page is in front again, and the hand waits too where the tab
 opens in the middle of its step: no key stays down meanwhile, and the next
 press comes after the time a hand takes to the keyboard. A step that only
@@ -3142,9 +3143,9 @@ that acted it is waited for in what is left of that step's time, and
 otherwise before the next one, which fails when its time is over first. A
 step fails as well where the browser does not put the page in front (`a tab
 the page opened, whose site has not answered, stays in front of the flow's
-page`), and where the page has opened the next such tab each of the three
+page`, or with the addresses of those that answered, as above), and where the page has opened the next such tab each of the three
 times the persona came back to it. What a site can see of it is what a
-person shows who looks at an empty tab and goes back by the keyboard: its
+person shows who looks at a tab and goes back by the keyboard: its
 page has the focus back after that time, and the pointer, which did not
 move, is over the page again (measured on Chrome 155 and Camoufox 156, for
 tabs opened by a link and by `window.open`, with and without `noopener`).
@@ -3174,10 +3175,10 @@ whose site has not answered, and one answered after 300 ms; Camoufox heard
 exactly that once the two statements were out, driven and not. Up to
 ADR 0021 Juggler kept the page focused and shown: one `focus`, at the
 document, as it was put in front, no `blur` and no `visibilitychange`. A tab
-answered at once gives the same in Chrome (F184). In Firefox the persona goes
-back from it once the browser has hidden the page for it, after some 300 ms
-and 700 ms at most, so that the page hears the same as of the others: a page
-put in front before that could be left shown and without the focus (F533).
+answered at once gives the same (F184, F533). Firefox puts the page in front
+only once it has hidden it for the tab, some 300 ms after the press, or 700 ms
+after it was asked to: a page put in front before that could be left shown and
+without the focus (F533).
 
 A window of its own size (`window.open` with a `width` or a `height`) is
 put behind the page in the same way (F281). Such a window opens at the

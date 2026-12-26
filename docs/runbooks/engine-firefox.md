@@ -734,7 +734,7 @@ its first document began is no page's then.
 The engine hears of such a tab as Firefox opens it: Firefox tells the
 driver (`Browser.attachedToTarget` on its root session, behind the
 context), and the engine listens there too, after the driver's own
-listener, for tabs of its context. A flow then looks at the empty tab
+listener, for tabs of its context. A flow then looks at the tab
 and goes back as in Chrome (spec §10.5): `bringToFront` puts its page in
 front again. Measured on 156 with a page that reports, as they pass its
 window (with `capture`), every `blur`, `focus`, `visibilitychange`,
@@ -755,10 +755,10 @@ and the element, and the pointer come back at the same point
 Before F280 no `focus` came (0 of 4 in review), and the keys typed after
 the look went into the empty tab; they reach the page now. A tab whose
 site answered gives the same: the context puts the page in front once
-Firefox has hidden it, or after 700 ms (F533). Before that it was back after
-some 50 ms, with no `visibilitychange`, and in 5 of 30 goes the page was then
-shown without the focus, which putting it in front again did not give it;
-only another tab in front and back did. The step that waits for the look fails
+Firefox has hidden it, or after 700 ms (F533). A flow that did not look at
+such a tab was back after some 50 ms, with no `visibilitychange`, and in 5
+of 30 goes the page was then shown without the focus, which putting it in
+front again did not give it; only another tab in front and back did. The step that waits for the look fails
 where `bringToFront` fails, and where the page then has no focus. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.

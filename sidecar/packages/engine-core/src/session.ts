@@ -919,8 +919,8 @@ const COMINGS_LOOKS = 5;
 /** How long it may take to put the flow's page in front of a tab that was reported, the times more included (F282). */
 const FRONT_LIMIT_MS = 5000;
 /**
- * How often in a row the persona goes back to a flow's page from a tab
- * whose site has not answered: a page may open the next one the moment it
+ * How often in a row the persona goes back to a flow's page from a tab it
+ * looked at: a page may open the next one the moment it
  * has the focus again (F280).
  */
 const EMPTY_TAB_LOOKS = 3;
@@ -1903,7 +1903,7 @@ const noInput = (): BehaviorCounts => ({
  * {@link SessionDriver}; everything here is the same code for both, which
  * is what keeps the engines' results comparable.
  */
-/** The persona's look at a tab whose site has not answered (F280). */
+/** The persona's look at a tab the page opened (F280, F533). */
 interface EmptyTabLook {
   /** Whether the persona is on its way back: the browser was told to put the page in front. */
   over: boolean;
@@ -1926,7 +1926,7 @@ interface FlowTabs {
   readonly told: Set<DriverTab>;
   /** How many the browser began to open for the flow. */
   begun: number;
-  /** Whether one whose site has not answered is in front of the page, as far as anybody asked the page since (F280). */
+  /** Whether one the persona looks at is in front of the page, as far as anybody asked the page since (F280). */
   covered: boolean;
   /** How many windows the browser had begun to open when the page was last seen to have the keys (F282). */
   comings: number;
@@ -2245,7 +2245,7 @@ export class PageSession {
       void this.closeOtherTabs();
     } else if (pending) {
       tabs.begun += 1;
-      this.lookAtEmptyTab(tabs);
+      this.lookAtTab(tabs);
     } else {
       // One that is reported as it closes may be the request's before, whose
       // end closed it: the flow's own began to open in it.
@@ -2253,7 +2253,13 @@ export class PageSession {
       if (tab !== undefined && (open || tabs.told.size < tabs.begun)) {
         tabs.told.add(tab);
       }
-      this.keepFront().catch(() => undefined);
+      if (open && tabs.told.size > tabs.begun) {
+        // Nobody said that it began to open.
+        this.lookAtTab(tabs);
+      }
+      if (tabs.look === null) {
+        this.keepFront().catch(() => undefined);
+      }
     }
   }
 
@@ -2387,13 +2393,13 @@ export class PageSession {
   }
 
   /**
-   * A page of a flow opened a tab whose site has not answered (F280). The
-   * browser shows it, empty, in front of the flow's page: the persona looks
-   * at it for a moment and goes back. Tabs that open during that look are
-   * part of it. One that answers meanwhile is put behind the page at once,
-   * as ever, and ends the look.
+   * A page of a flow opened a tab, which the browser shows in front of the
+   * flow's page: the persona looks at it for a moment and goes back, whether
+   * its site has answered (F533) or it is empty still (F280). Tabs that open
+   * during that look are part of it, and what one shows meanwhile does not
+   * end it.
    */
-  private lookAtEmptyTab(tabs: FlowTabs): void {
+  private lookAtTab(tabs: FlowTabs): void {
     tabs.covered = true;
     if (tabs.look?.over === false) {
       return;
@@ -2412,6 +2418,10 @@ export class PageSession {
       look.over = true;
       let refused = false;
       if (this.flowTabs === tabs) {
+        // The page is put in front of all there are.
+        for (const tab of this.parts.driver.otherTabs()) {
+          tabs.fronted.add(tab);
+        }
         // The browser's word for it: the page's own answer below tells
         // nothing here in Chrome, whose pages say that they have the focus
         // whatever is in front of them (the driver has it emulated).
@@ -2441,13 +2451,13 @@ export class PageSession {
   }
 
   /**
-   * Waits until the persona is back from a tab whose site has not answered,
-   * and its page has the focus (F280).
+   * Waits until the persona is back from the tab it looks at, and its page
+   * has the focus (F280, F533).
    *
    * @returns as {@link FlowHost.keepFront}.
    * @throws FlowStepError when the page does not get the focus.
    */
-  private async backFromEmptyTab(tabs: FlowTabs, withinMs: number): Promise<number | null> {
+  private async backFromTab(tabs: FlowTabs, withinMs: number): Promise<number | null> {
     const began = Date.now();
     const left = () => withinMs - (Date.now() - began);
     const looking = () => tabs.look !== null;
@@ -2486,12 +2496,13 @@ export class PageSession {
         return null;
       }
       if (!closed) {
+        const others = this.parts.driver.otherTabs();
         throw again
           ? new FlowStepError(
               `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`,
             )
           : new TabStays(
-              "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+              `a tab the page opened${others.length === 0 ? ', whose site has not answered,' : ` (${others.map((tab) => tab.url()).join(', ')})`} stays in front of the flow's page`,
             );
       }
       if (looking()) {
@@ -2517,7 +2528,7 @@ export class PageSession {
    * late, is gone back from again, as a person clicks their own tab again,
    * for as long as there is time (F533).
    *
-   * @param withinMs how long a look at a tab whose site has not answered is
+   * @param withinMs how long a look at a tab is
    *   waited for (F280), the closing of a window or a message (F292, F390),
    *   and a tab that stays; without it, and in a visit, the page is gone back to once.
    * @returns as {@link FlowHost.keepFront}.
@@ -2588,14 +2599,19 @@ export class PageSession {
       waited += closed;
       const comings = this.parts.driver.comings?.() ?? 0;
       const others = this.parts.driver.otherTabs();
-      if (!tabs.covered || others.some((tab) => !tabs.fronted.has(tab))) {
+      if (
+        !tabs.covered ||
+        (tabs.look === null &&
+          tabs.looks <= EMPTY_TAB_LOOKS &&
+          others.some((tab) => !tabs.fronted.has(tab)))
+      ) {
         const message = await this.behindThePage(tabs, withinMs - waited);
         if (message === null) {
           return null;
         }
         waited += message;
       }
-      const back = tabs.covered ? await this.backFromEmptyTab(tabs, withinMs - waited) : 0;
+      const back = tabs.covered ? await this.backFromTab(tabs, withinMs - waited) : 0;
       if (back === null) {
         return null;
       }
@@ -2855,12 +2871,14 @@ export class PageSession {
         return 0;
       }
     }
+    if (tabs.look !== null) {
+      // One came meanwhile: the persona goes back once it has looked at it.
+      return 0;
+    }
     for (const tab of others) {
       tabs.fronted.add(tab);
     }
     this.ofFlow(tabs);
-    // The look at an empty tab is over too: the page comes in front of all.
-    tabs.look?.end();
     // A browser that never answers ends the step as one that refuses does.
     const until = Date.now() + FRONT_LIMIT_MS;
     const answered = await Promise.race([
