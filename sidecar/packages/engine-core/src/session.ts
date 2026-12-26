@@ -2789,7 +2789,7 @@ export class PageSession {
     if (before === null) {
       return null;
     }
-    const { keys, notches } = hand();
+    const { keys, notches, clicks } = hand();
     return async (thrown) => {
       if (
         (action.action === 'back' && hand().keys === keys) ||
@@ -2797,10 +2797,15 @@ export class PageSession {
       ) {
         return null;
       }
+      // Once it clicked, what a step misses may be missing for that click: a field without the keys,
+      // a list without the option.
+      const clicked =
+        (action.action === 'type' || action.action === 'select') && hand().clicks !== clicks;
+      const failed = clicked ? undefined : thrown;
       const until = Date.now() + INPUT_SEEN_MS;
       for (;;) {
         const after = await this.inputSeen(selector);
-        if (after === null || !inputLost(action, before, after, thrown)) {
+        if (after === null || !inputLost(action, before, after, failed)) {
           return null;
         }
         if (Date.now() >= until) {
@@ -7811,7 +7816,9 @@ export class PageSession {
       selectState: (selector, value) =>
         this.read<SelectState | null>(selectExpression(selector, value)),
       otherChoice: (selector, value) => this.otherChoice(selector, value),
-      noteKeys: () => this.handRead<void>(NOTE_FOCUS),
+      noteKeys: async () => {
+        await this.handRead<undefined>(NOTE_FOCUS);
+      },
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
       allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
       dateTaken: async (text) => {
