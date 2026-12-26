@@ -6069,6 +6069,44 @@ export function defineParitySuite(subject: ParitySubject): void {
         }
       }, 180_000);
 
+      it('puts a text in the place of the one a field holds, and selects nothing in an empty one', async () => {
+        const all = ['Control', 'a'];
+        const letters = Array.from('new');
+        for (const [name, text, has, downs] of [
+          ['filled', 'new', 'new|', [...all, ...letters]],
+          ['mail', 'new', 'new|', [...all, ...letters]],
+          ['lines', 'new', 'new|', [...all, ...letters]],
+          ['editor', 'new', 'new|', [...all, ...letters]],
+          ['filled', '', '|', [...all, 'Backspace']],
+          ['plain', 'new', 'new|', letters],
+          ['emptyarea', 'new', 'new|', letters],
+          ['plain', '', '|', []],
+        ] as const) {
+          const did = await fill(name, [type(text)]);
+          const heard = /<pre id="downs">([^<]*)</.exec(did.html)?.[1]?.trim() ?? null;
+          expect([name, text, did.errors, did.has, heard]).toEqual([
+            name,
+            text,
+            [null],
+            has,
+            downs.join(' '),
+          ]);
+        }
+        // The driver's way ends the same.
+        for (const name of ['filled', 'lines', 'plain'] as const) {
+          const did = await fill(name, [{ ...type('new'), human: false }]);
+          expect([name, did.errors, did.has]).toEqual([name, [null], 'new|']);
+        }
+      }, 400_000);
+
+      it('types nothing beside a text the page does not let be selected', async () => {
+        const did = await fill('keepsall', [type('new')]);
+        expect(did.errors).toEqual([
+          'the page does not let the text that is in #f already be selected',
+        ]);
+        expect(did.has).toBe('old text|');
+      }, 120_000);
+
       it('takes no right letter back for a wrong one the field refused', async () => {
         const text = 'abc0def1'.repeat(50);
         // Without a wrong key that the field refused this would say nothing: not every hand makes one.

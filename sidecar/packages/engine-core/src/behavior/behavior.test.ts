@@ -1314,6 +1314,39 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await expect(human.press('Escape')).rejects.toMatchObject({ reason: 'unheard' });
   });
 
+  it('asks for no letter of a key pressed as a command (F529)', async () => {
+    const asked: (string | null)[][] = [];
+    const cover: Cover = {
+      on: () => false,
+      lifted: () => Promise.resolve(),
+      random: () => stream('empty-tab:command'),
+    };
+    const { human } = rig({
+      cover,
+      ear: {
+        begin: () =>
+          Promise.resolve({
+            heard: (sent) => {
+              asked.push([...sent]);
+              return Promise.resolve({
+                is: 'heard',
+                count: sent.length,
+                moved: false,
+                changed: false,
+              });
+            },
+            end: () => undefined,
+          }),
+      },
+    });
+    await human.chord(['Control'], 'a');
+    await human.chord(['Shift'], 'a');
+    expect(asked).toEqual([
+      ['Control', 'Control+a'],
+      ['Shift', null],
+    ]);
+  });
+
   it('takes a wrong key back only where the field took it (F532)', async () => {
     const text = 'the quick brown fox jumps over the lazy dog '.repeat(20);
     for (const takes of [true, false]) {
