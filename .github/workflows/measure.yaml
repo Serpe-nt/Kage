@@ -1,0 +1,39 @@
+name: measure
+
+# Never merged: F558 on GitHub's own checkout, which has one commit and no tag.
+on:
+  push:
+    branches: ["claude/measure-contract-version"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - run: just fmt-check-node
+      - run: just lint-node
+      - run: just test-scripts
+      - name: The contract as it is passes
+        run: just contract-check
+      - name: With the version of 2.2.1 it is refused, by the new check alone
+        run: |
+          sed -i "s/CONTRACT_SEMVER = '2.0.0'/CONTRACT_SEMVER = '1.11.0'/" sidecar/packages/contract/src/common.ts
+          (cd sidecar && pnpm --filter @kage/contract run build && pnpm --filter @kage/contract run emit && pnpm --filter @kage/contract run check:openapi)
+          if just contract-check > said.txt 2>&1; then cat said.txt; echo "::error::it passed"; exit 1; fi
+          cat said.txt
+          grep --quiet 'not the one of v2.2.0, v2.2.1, and its version is still 1.11.0' said.txt
+      - name: Without the fix the same change passes
+        run: |
+          sed -i '/check-contract-version/d' justfile
+          just contract-check
