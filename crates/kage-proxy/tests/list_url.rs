@@ -209,13 +209,18 @@ async fn a_list_that_may_be_cut_is_no_list() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        for list in ["h.example:1:user:pa", "h.example:1:user:pass\n"] {
+        for (coding, list) in [
+            ("", "h.example:1:user:pa"),
+            // A coding that is not `chunked` tells no end either (F639).
+            ("Transfer-Encoding: identity\r\n", "h.example:1:user:pa"),
+            ("", "h.example:1:user:pass\n"),
+        ] {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut asked = Vec::new();
             while !asked.ends_with(b"\r\n\r\n") {
                 asked.push(stream.read_u8().await.unwrap());
             }
-            let answer = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{list}");
+            let answer = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n{coding}\r\n{list}");
             stream.write_all(answer.as_bytes()).await.unwrap();
             stream.shutdown().await.unwrap();
         }
@@ -228,12 +233,14 @@ async fn a_list_that_may_be_cut_is_no_list() {
         timezone: None,
         city: None,
     }]);
-    let error = provider.list().await.unwrap_err();
-    assert!(matches!(error, ProviderError::Decode(_)), "{error:?}");
-    assert!(
-        error.to_string().contains("the list cut may be cut"),
-        "{error}"
-    );
+    for _ in 0..2 {
+        let error = provider.list().await.unwrap_err();
+        assert!(matches!(error, ProviderError::Decode(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("the list cut may be cut"),
+            "{error}"
+        );
+    }
     let listed = provider.list().await.unwrap();
     assert_eq!(listed[0].password.expose(), "pass");
     server.await.unwrap();

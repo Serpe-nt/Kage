@@ -106,13 +106,15 @@ impl TokenBucket {
         }
     }
 
-    /// Blocks the bucket for `duration`: the server said to stay away. A
+    /// Blocks the bucket for `duration`, and for no less than one refill
+    /// period: the server said to stay away. A
     /// longer block already in force is kept. When the block ends exactly
     /// one request may go, and the bucket refills from there: the time
     /// spent blocked earns no burst.
     pub fn block_for(&self, duration: Duration) {
+        let one = Duration::try_from_secs_f64(self.refill_per_second.recip()).unwrap_or_default();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let until = Instant::now() + duration;
+        let until = Instant::now() + duration.max(one);
         let until = state
             .blocked_until
             .map_or(until, |current| current.max(until));
@@ -247,6 +249,18 @@ mod tests {
         bucket.block_for(Duration::from_secs(10));
         bucket.block_for(Duration::from_secs(30));
         assert_eq!(bucket.try_acquire().unwrap_err(), Duration::from_secs(30));
+    }
+
+    /// F639: "ask again at once" (`Retry-After: 0`) is no leave to go faster
+    /// than the bucket's own rate.
+    #[tokio::test(start_paused = true)]
+    async fn a_block_is_never_shorter_than_the_rate_allows() {
+        let bucket = TokenBucket::for_rate(6);
+        bucket.try_acquire().unwrap();
+        for asked_for in [Duration::ZERO, Duration::from_secs(1)] {
+            bucket.block_for(asked_for);
+            assert_eq!(bucket.try_acquire().unwrap_err(), Duration::from_secs(10));
+        }
     }
 
     #[tokio::test(start_paused = true)]
