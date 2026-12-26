@@ -39,6 +39,12 @@ use crate::{Store, StoreError};
 /// Rows deleted per statement by the retention job.
 const SWEEP_BATCH: i64 = 500;
 
+/// Where below the artifacts directory the sidecars write their files
+/// (`sidecar/<id>/...`), until Kage takes them into the store. The store
+/// keeps its own blobs below the same directory, under two hexadecimal
+/// digits.
+pub const SIDECAR_AREA: &str = "sidecar";
+
 /// Suffix of a blob that is being written.
 const TEMP_SUFFIX: &str = ".tmp";
 
@@ -93,7 +99,8 @@ pub struct NewArtifact<'a> {
 pub struct SweepReport {
     /// Expired rows deleted.
     pub artifacts_deleted: u64,
-    /// Blobs removed because no row points at them any more.
+    /// Files removed: blobs no row points at any more, and what the
+    /// sidecars wrote and nobody took.
     pub blobs_deleted: u64,
     /// Bytes freed on disk.
     pub bytes_freed: u64,
@@ -316,6 +323,12 @@ impl ArtifactStore {
     /// committing its row leaves behind, and temporary files of writes that
     /// never finished. The age limit keeps it away from writes in progress.
     ///
+    /// With them go the files of that age that a sidecar wrote and Kage did
+    /// not take (F571): the screenshot or PDF of a page that was refused, of
+    /// an attempt that was made again, of a call nobody waited for any more.
+    /// `older_than` must therefore lie further back than an attempt or a
+    /// flow may last, whose files are taken when it has ended.
+    ///
     /// # Errors
     ///
     /// Fails when the directory cannot be read or a query fails.
@@ -340,6 +353,12 @@ impl ArtifactStore {
                 report.bytes_freed += freed;
             }
         }
+        // Last, so that nothing a sidecar did there keeps the store's own
+        // files from being swept.
+        let root = self.root.clone();
+        let left = run_blocking(move || sweep_sidecar_area(&root, cutoff)).await?;
+        report.blobs_deleted += left.blobs_deleted;
+        report.bytes_freed += left.bytes_freed;
         Ok(report)
     }
 
@@ -519,10 +538,14 @@ struct BlobFile {
 }
 
 /// Lists blobs and temporary files last modified before `cutoff`. Files
-/// with any other name are left alone: they are not ours.
+/// with any other name are left alone: they are not ours. Nor is the
+/// sidecars' part looked at ([`sweep_sidecar_area`]).
 fn list_blobs(root: &Path, cutoff: std::time::SystemTime) -> Result<Vec<BlobFile>, ArtifactError> {
     let mut found = Vec::new();
     for first in subdirectories(root)? {
+        if first.ends_with(SIDECAR_AREA) {
+            continue;
+        }
         for second in subdirectories(&first)? {
             let entries = std::fs::read_dir(&second).map_err(io_error(&second))?;
             for entry in entries {
@@ -554,6 +577,47 @@ fn list_blobs(root: &Path, cutoff: std::time::SystemTime) -> Result<Vec<BlobFile
         }
     }
     Ok(found)
+}
+
+/// Removes the plain files below the sidecars' part of the artifacts
+/// directory that were last modified before `cutoff`. The directories stay:
+/// a sidecar may be about to write into one. A link is neither followed nor
+/// removed, so that nothing outside that part is touched.
+fn sweep_sidecar_area(
+    root: &Path,
+    cutoff: std::time::SystemTime,
+) -> Result<SweepReport, ArtifactError> {
+    let mut report = SweepReport::default();
+    let area = root.join(SIDECAR_AREA);
+    let mut left = match std::fs::symlink_metadata(&area) {
+        Ok(metadata) if metadata.is_dir() => vec![area],
+        // No sidecar has written anything.
+        _ => Vec::new(),
+    };
+    while let Some(directory) = left.pop() {
+        for entry in std::fs::read_dir(&directory).map_err(io_error(&directory))? {
+            let entry = entry.map_err(io_error(&directory))?;
+            let path = entry.path();
+            // Of the entry itself, not of what a link leads to. One that is
+            // gone by now was taken into the store, or renamed when it was
+            // whole.
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(io_error(&path)(source)),
+            };
+            if metadata.is_dir() {
+                left.push(path);
+            } else if metadata.is_file()
+                && metadata.modified().map_err(io_error(&path))? < cutoff
+                && let Some(freed) = remove_file(&path)?
+            {
+                report.blobs_deleted += 1;
+                report.bytes_freed += freed;
+            }
+        }
+    }
+    Ok(report)
 }
 
 fn subdirectories(directory: &Path) -> Result<Vec<PathBuf>, ArtifactError> {

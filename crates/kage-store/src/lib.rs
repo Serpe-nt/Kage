@@ -20,7 +20,7 @@ pub mod repo;
 mod server_lock;
 mod store;
 
-pub use artifact_store::{ArtifactError, ArtifactStore, NewArtifact, SweepReport};
+pub use artifact_store::{ArtifactError, ArtifactStore, NewArtifact, SIDECAR_AREA, SweepReport};
 pub use error::StoreError;
 pub use server_lock::{KEEPALIVES, SERVER_LOCK, ServerLock};
 pub use store::{APPLICATION_NAME_PREFIX, MigrationState, MigrationStatus, Store};

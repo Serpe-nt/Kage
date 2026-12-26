@@ -34,7 +34,7 @@ use kage_core::domain::{ArtifactKind, ArtifactRef, ContentHash, Header};
 use kage_core::ids::RequestId;
 use kage_core::outcome::Outcome;
 use kage_http::Fetched;
-use kage_store::{ArtifactStore, NewArtifact};
+use kage_store::{ArtifactStore, NewArtifact, SIDECAR_AREA};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -48,11 +48,6 @@ pub const INLINE_XHR_BYTES: usize = 256 * 1024;
 /// The largest file a sidecar hands over: a full-page screenshot or the PDF
 /// of a long page is a few tens of MiB.
 pub const MAX_SIDECAR_FILE_BYTES: u64 = 128 * 1024 * 1024;
-
-/// Where below the artifacts directory the sidecars write their files
-/// (`sidecar/<id>/...`). The store keeps its own blobs below the same
-/// directory, under two hexadecimal digits.
-const SIDECAR_AREA: &str = "sidecar";
 
 /// Which parts of a page a request asked to keep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

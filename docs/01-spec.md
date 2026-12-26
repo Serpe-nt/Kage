@@ -1884,7 +1884,10 @@ returns their paths, sizes and SHA-256). Kage takes such a file only as it
 is described: below `sidecar/`, with a real path that stays there, a plain
 file (no link at its last step, no pipe, device or directory), at most
 128 MiB, of the size and the SHA-256 the sidecar named; anything else is
-a warning in the log and no artifact. A sidecar that was taken over
+a warning in the log and no artifact. A file it does not take (of a page
+that was refused, of an attempt that was made again, of a call that was
+given up) is removed by the artifact retention job (§18) once it is an hour
+old. A sidecar that was taken over
 cannot make Kage read a file of its own host into a result, since it does
 not know the content of Kage's environment or secrets (security review
 S1). Half a character pair, which a script can write into any text of a
@@ -5960,8 +5963,9 @@ retention job (`artifacts.retention_days`, default 14), which runs at start and
 every `artifacts.sweep_interval`. A file goes with the last row that names it
 when that row expires; where the rows went with their request or job (its
 retention, a purge), with the first run that finds the file an hour old, since
-a younger one may be one whose row is about to be written. Large text bodies
-are gzip-compressed on disk.
+a younger one may be one whose row is about to be written. That run also removes
+what the sidecars wrote (§10.2) and Kage did not take, at the same age. Large
+text bodies are gzip-compressed on disk.
 
 ---
 

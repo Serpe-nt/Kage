@@ -49,7 +49,9 @@ use crate::engine::Engine;
 use crate::{alerts, migrate};
 
 /// Blobs younger than this are never treated as orphans: a write in
-/// progress has a blob on disk before its row is committed.
+/// progress has a blob on disk before its row is committed. Nor is a file a
+/// sidecar wrote (F571): it is taken when its attempt or flow has ended,
+/// some five minutes after it began at most (`MAX_ATTEMPT_TIMEOUT`).
 const ORPHAN_GRACE: Duration = Duration::from_hours(1);
 
 /// How often the proxy pool ends backoffs that ran out and follows
