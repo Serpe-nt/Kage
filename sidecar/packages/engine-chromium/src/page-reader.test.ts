@@ -593,7 +593,7 @@ describe('pageWithReader', () => {
     expect(page.frames()).toEqual([driver.mainFrame]);
     await page.goto('http://fixture.kage.test/a', { waitUntil: 'load', timeout: 1000 });
     await page.goBack({ waitUntil: 'commit', timeout: 2000 });
-    await page.waitForLoadState('networkidle', { timeout: 3000 });
+    await page.waitForLoadState('load', { timeout: 3000 });
     await page.click('#a', { timeout: 5 });
     await page.hover('#b', { timeout: 6 });
     await page.fill('#c', 'text', { timeout: 7 });
@@ -603,7 +603,7 @@ describe('pageWithReader', () => {
     expect(driver.asked).toEqual([
       ['goto', 'http://fixture.kage.test/a', { waitUntil: 'load', timeout: 1000 }],
       ['goBack', { waitUntil: 'commit', timeout: 2000 }],
-      ['waitForLoadState', 'networkidle', { timeout: 3000 }],
+      ['waitForLoadState', 'load', { timeout: 3000 }],
       ['click', '#a', { timeout: 5 }],
       ['hover', '#b', { timeout: 6 }],
       ['fill', '#c', 'text', { timeout: 7 }],
