@@ -787,7 +787,9 @@ export const PageResultSchema = z
     http_version: z
       .string()
       .nullable()
-      .describe('Protocol of the main response as the browser names it, for example `h2`.'),
+      .describe(
+        'Protocol of the main response as the browser names it, for example `h2`. Null where the browser has not told it yet: Firefox tells it only once the answer has ended.',
+      ),
     headers: z
       .array(HeaderSchema)
       .describe('Headers of the main response, in order, names in lower case.'),

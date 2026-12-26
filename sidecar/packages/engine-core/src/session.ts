@@ -2136,6 +2136,8 @@ export class PageSession {
    * requests.
    */
   private waitEndsBy: number | null = null;
+  /** The requests whose answers were read to their end (F620). */
+  private readonly finished = new WeakSet<DriverRequest>();
   /**
    * The address a failed step of the flow that runs was reported as a
    * timeout of, whether a read of it was refused or its own words follow
@@ -3463,6 +3465,7 @@ export class PageSession {
     page.on(
       'requestfinished',
       heard((finished: DriverRequest) => {
+        this.finished.add(finished);
         // Its answer was read to the end, whether or not a response was
         // reported for it: the tab waits for it no more (review of #112).
         // A redirect's hop is reported finished too, before its next hop is
@@ -3937,7 +3940,7 @@ export class PageSession {
 
   /**
    * What the driver tells of an answer only once its whole body is there
-   * (Camoufox's protocol and body, F276), waited for until `until` and a
+   * (Camoufox's body, F276), waited for until `until` and a
    * moment more ({@link WHOLE_GRACE_MS}). A body that stalls is no page
    * that stopped answering: nothing is marked for it.
    *
@@ -3965,6 +3968,28 @@ export class PageSession {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * The protocol of an answer, where the driver tells it by now. Firefox's
+   * knows it only once the answer has ended, and no capture waits for it
+   * alone: of a page that goes on loading it is `null` (F620).
+   *
+   * @param ended whether the answer is known to have ended.
+   * @param hold as {@link PageSession.waitsFor}.
+   */
+  private async toldProtocol(
+    response: DriverResponse,
+    ended: boolean,
+    hold: boolean,
+  ): Promise<string | null> {
+    if (this.refusal(hold) !== null) {
+      return null;
+    }
+    const told = this.parts.driver.protocolOf(response).catch(() => null);
+    // One that has ended is told in a moment.
+    const moment = ended || this.finished.has(response.request()) ? WHOLE_GRACE_MS : 0;
+    return Promise.race([told, sleep(moment).then(() => null)]);
   }
 
   /**
@@ -7047,7 +7072,7 @@ export class PageSession {
     const httpVersion =
       response === null || unanswering !== null
         ? null
-        : await this.wholeBy(() => driver.protocolOf(response), until, hold).catch(() => null);
+        : await this.toldProtocol(response, told, hold);
     this.mine();
     return {
       url,

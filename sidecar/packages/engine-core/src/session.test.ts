@@ -846,6 +846,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
               whole = resolve;
             });
             wholes.set(there, ended);
+            const body = there.body.bind(there);
+            Object.assign(there, { body: () => ended.then(body) });
           }
           emit('request', there.request());
           polled();
@@ -7171,6 +7173,34 @@ describe('a page that stops answering (F103)', () => {
     expect(Number(waited)).toBeGreaterThanOrEqual(1400);
   }, 20_000);
 
+  it('waits for no answer to end only to say its protocol: a page that goes on loading is read at once (F620)', async () => {
+    const { driver } = scriptedDriver();
+    // Told only once the whole answer is there, which it never is.
+    driver.protocolOf = () => new Promise<never>(() => undefined);
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const events: FlowEvent[] = [];
+    const began = Date.now();
+    await new PageSession(parts).flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'extract', capture },
+          { action: 'extract', capture },
+        ],
+        capture,
+      },
+      env,
+      (event) => events.push(event),
+    );
+    // Not the read limit's 10 s, three times.
+    expect(Date.now() - began).toBeLessThan(READ_LIMIT_MS / 2);
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    expect(steps.map(({ ok }) => ok)).toEqual([true, true, true]);
+    for (const { capture: read } of steps.slice(1)) {
+      expect(read).toMatchObject({ status: 200, http_version: null, error: null, missing: [] });
+    }
+  }, 40_000);
+
   it('gives a page with no consent dialog none of that time: a stalled body costs what it does without the look (F89, F276)', async () => {
     const { driver } = scriptedDriver();
     driver.protocolOf = () => new Promise<never>(() => undefined);
@@ -7908,7 +7938,16 @@ describe('the load a request leaves behind in its tab (F261)', () => {
   it('is left alone where all of its page is there, though it is shown only after the request', async () => {
     const { on, tabs } = session(2000);
     tabs.readsWait = false;
-    const result = await navigate(on, site('/b?stays=stalls&wholeafter=50'));
+    // Its body is waited for, and there as the request ends.
+    const result = await on.navigate(
+      {
+        url: site('/b?stays=stalls&wholeafter=50'),
+        wait: { until: 'load' },
+        capture: { ...capture, raw: true },
+        tab: 'job',
+      },
+      env,
+    );
     expect(result).toMatchObject({ status: 200, error: { code: 'timeout' } });
     expect(tabs.stops).toEqual([]);
   });

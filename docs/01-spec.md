@@ -3654,9 +3654,12 @@ what the site sees does not change; Chrome's hand waits for the document
 as its reads do. A step after such a read acts later on Firefox than it
 did before: as late as on Chrome. A navigation's capture
 (`/navigate`) on Firefox is still of the page the tab shows when that
-page sent the tab on by itself (a follow-up). What the driver tells only
-once the whole body of an answer is there (Camoufox's `http_version`, and
-a `raw_body`) is waited for until the request's own time is over, a
+page sent the tab on by itself (a follow-up). Camoufox tells an answer's
+`http_version` only once that answer has ended, and no capture waits for it
+alone: it is `null` for a page that goes on loading, or a file whose bytes
+nobody asked for (F620: each capture of such a page took the read limit).
+What the driver tells only once the whole body of an answer is there (a
+`raw_body`) is waited for until the request's own time is over, a
 quarter of a second more, and never past the read limit: a body that
 stalls then gives `null`, marks no page as one that does not answer, and
 costs the request no more (F276). Kage judges no soft block on a page of
