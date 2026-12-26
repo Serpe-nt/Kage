@@ -119,6 +119,8 @@ export interface FlowHost {
    * then, and where the page was left (F528).
    */
   otherChoice(selector: string, value: string): Promise<string | null>;
+  /** That the browser ended, in the words of {@link FlowHost.tabGone}; `null` while it runs (F541). */
+  browserEnded(): Promise<string | null>;
   /** The same actions done by the driver: fast, and visible to a page as not a person's. */
   readonly driver: {
     click(selector: string, timeoutMs: number): Promise<void>;
@@ -854,7 +856,9 @@ export async function runFlow(
             ? thrown
             : new FlowStepError(`${wordsOf(thrown)}; ${why}`, { cause: thrown });
         });
-        const why = await lost();
+        // The display takes keys whether or not a browser is there to hear them (F541).
+        const keys = action.action === 'type' || action.action === 'press';
+        const why = (await lost()) ?? (keys ? await host.browserEnded() : null);
         if (why !== null) {
           throw new FlowStepError(why);
         }

@@ -3350,7 +3350,9 @@ tried again: the page would do the same. (Firefox quits with its last tab, a
 moment later; a sidecar held up just then takes it for the next case.)
 `browser_ended`: the browser ended and the tab with it; it is tried again
 unless the flow had acted. The step that was cut short says in its error what
-went (`tab_closed: …`, `browser_ended: …`), not the time it had. A step that
+went (`tab_closed: …`, `browser_ended: …`), not the time it had. The end
+of a `type` and of a `press` asks for that too: their keys go to the display,
+which takes them whether or not a browser hears them (F541). A step that
 was done as its tab went (a click that closes it) stays `ok`.
 
 **A flow that has acted is never run again by itself** (D63, ADR 0026),
