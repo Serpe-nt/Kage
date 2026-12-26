@@ -65,7 +65,7 @@ describe('a page whose answer ended inside its head (F516)', () => {
       ['Network.requestWillBeSent', { type: 'Document' }],
       ['Network.responseReceivedExtraInfo', { statusCode: 200, headersText: HEAD }],
       ['Network.responseReceived', { response: { status: 200 } }],
-      ['Network.loadingFinished', { encodedDataLength: 10 }],
+      ['Network.loadingFinished', { encodedDataLength: HEAD.length - 4 }],
     ] as const) {
       const told = ['one', 'other'].map((sessionId) => tell(sessionId, method, params).method);
       if (method === 'Network.loadingFinished') {
@@ -77,6 +77,11 @@ describe('a page whose answer ended inside its head (F516)', () => {
   it.each<[string, Case]>([
     ['an empty page', { came: HEAD.length }],
     ['one after a proxy asked for credentials, which counts too', { came: HEAD.length + 200 }],
+    ['one whose lines end with a bare line feed (F612)', { came: HEAD.length - 3 }],
+    [
+      'one of more lines that end so (F612)',
+      { headersText: HEAD.replace('\r\n\r\n', '\r\nA: b\r\nC: d\r\n\r\n'), came: HEAD.length + 7 },
+    ],
     ['one with a body, however its lines end', { dataLength: 1 }],
     ['one of HTTP/2, of which there is no text', { headersText: undefined }],
     ['a kept page the site said is current', { statusCode: 304 }],
