@@ -1813,6 +1813,45 @@ async fn a_plain_clients_hop_to_another_site_leaves_from_that_sites_own_exit() {
     lab.shut_down().await;
 }
 
+/// F644: where the exit of a hop to another site fails, the pool is told of
+/// that exit, not of the one the first site had already answered through.
+#[tokio::test]
+async fn a_hops_failed_exit_is_told_to_the_pool_and_not_the_first_hops() {
+    const OTHER: &str = "shop.other.test";
+    let mut lab = Lab::start(2, 149, FAST).await;
+    serve(
+        &lab,
+        "/leave",
+        ResponseTemplate::new(302).insert_header("location", format!("http://{OTHER}/land")),
+    )
+    .await;
+    let (first, second) = (lab.personas[0].clone(), lab.personas[1].clone());
+    let now = jiff::Timestamp::now();
+    for (site, scout) in [(SITE, &first), (OTHER, &second)] {
+        lab.backend
+            .set_scout(&kage_crawl::site::of_host(site), scout.id, now)
+            .await
+            .unwrap();
+    }
+    // The other site's exit no longer takes the provider's login.
+    lab.proxy_of(&second).refuse_login(true);
+
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..at(Level::Plain, "/leave")
+    };
+    let report = lab.pipeline.fetch(order).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::ProviderError);
+    assert_eq!(report.reason.as_deref(), Some("proxy_failed"));
+    assert_eq!(lab.proxy_of(&first).plain().len(), 1);
+    assert_eq!(lab.proxy_of(&second).refused(), 1);
+    let told = |persona: &Persona| lab.pool.last_traffic_failure(persona.proxy_id).is_some();
+    assert!(told(&second), "the exit that failed is probed");
+    assert!(!told(&first), "the exit that answered is not");
+    lab.shut_down().await;
+}
+
 /// F74: a client of level 1 does not follow a redirect to a site that knows
 /// its persona's address as a plain exit: nothing is asked of it, and a
 /// session, which never moves, ends there.
