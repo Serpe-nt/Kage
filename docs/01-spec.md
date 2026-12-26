@@ -2296,8 +2296,9 @@ after any other end. Everything else is Chrome's default: third-party storage is
 partitioned, an `http` address of a public host is tried over https first
 and falls back by itself (Chrome's internal `307` from the https address is
 then the one hop of the chain), PaintHolding, Translate and the timer
-throttling of a hidden tab are on; only its offer to translate a page is
-off, by the setting a person has in the profile (F585). A unit test checks the driver's own
+throttling of a hidden tab are on; only its offers to translate a page
+and to save a password, and the bubble of a finished download, are off, by
+the settings a person has in the profile (F585, F635). A unit test checks the driver's own
 default list against the two lists, and an integration test the browser
 process's command line. The known tells that remain (the built-in AI APIs
 `unavailable`, no variations seed and no `X-Client-Data` for Google, WebGL

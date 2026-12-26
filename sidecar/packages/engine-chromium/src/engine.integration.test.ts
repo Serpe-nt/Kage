@@ -1326,6 +1326,38 @@ describe('the browser stays inside its limits', () => {
     });
   }, 90_000);
 
+  it.each<[string, string, FlowRequest['actions']]>([
+    [
+      'a form with a password was sent',
+      'form',
+      [
+        { action: 'type', selector: '#user', text: 'lena' },
+        { action: 'type', selector: '#password', text: 'a made-up word' },
+        { action: 'click', selector: '#send' },
+      ],
+    ],
+    ['a file was downloaded', 'file', [{ action: 'click', selector: '#file' }]],
+  ])(
+    'gives a page what is done at its top right after %s (F635)',
+    async (_after, name, steps) => {
+      await withContext(`corner-${name}`, async (context) => {
+        const events: FlowEvent[] = [];
+        const actions: FlowRequest['actions'] = [
+          { action: 'goto', url: named(`/input/corner?with=${name}`) },
+          ...steps,
+          { action: 'wait_for', ms: 1500 },
+          { action: 'type', selector: '#find', text: 'lamp' },
+        ];
+        const request = { capture: { ...NO_CAPTURE, dom: true }, timeout_ms: 60_000, actions };
+        await context.flow(request, env, (event) => events.push(event));
+        const last = events.at(-1);
+        const html = last?.type === 'final' ? (last.result.dom_html ?? '') : '';
+        expect(/ data-typed="([^"]*)"/.exec(html)?.[1]).toBe('lamp');
+      });
+    },
+    90_000,
+  );
+
   it('asks for no pages to be restored over the page after a Chrome that did not end by itself (F580)', async () => {
     const heard = () =>
       withContext('restored', async (context) => {

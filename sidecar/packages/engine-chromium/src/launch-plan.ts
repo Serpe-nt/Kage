@@ -76,6 +76,22 @@ export interface ProfilePreferences {
      */
     readonly profile_enabled: boolean;
   };
+  /**
+   * Off: Chrome does not ask whether to save a password. It asks once a form
+   * with one was sent, in a bubble over the top right of the next page that
+   * takes the clicks and keys there (F635). A person has the same switch in
+   * Chrome's password settings, and no page can read it.
+   */
+  readonly credentials_enable_service: boolean;
+  readonly download_bubble: {
+    /**
+     * Off: a finished download shows at its icon alone, not in a bubble over
+     * the top right of the page, which takes the clicks and keys there for
+     * seconds (F635). A person has the same switch in Chrome's download
+     * settings, and no page can read it.
+     */
+    readonly partial_view_enabled: boolean;
+  };
   readonly translate: {
     /**
      * Off: Chrome does not offer to translate a page. The bubble it does that
@@ -329,6 +345,8 @@ export function launchPlan(
       intl: { accept_languages: languages, selected_languages: languages },
       webrtc: { ip_handling_policy: WEBRTC_POLICY },
       autofill: { profile_enabled: false },
+      credentials_enable_service: false,
+      download_bubble: { partial_view_enabled: false },
       translate: { enabled: false },
       browser: {
         window_placement: {
