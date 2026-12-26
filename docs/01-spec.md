@@ -2976,6 +2976,9 @@ tells of that neither the sidecar nor the page: while a flow's page has a
 tab open, the page is put in front before every step that acts and before
 every press of the button, whether or not something came in front of it, and
 a `type` or a `press` whose keys the page did not all hear fails (F531). A
+tab that is in front still after that, as one can be in Firefox whose site
+answers late, is gone back from again, a moment later each time, for as long
+as the step has time (F533). A
 step after which the flow's page does not have the focus again (the tab
 stays in front) fails with `a tab the page opened (<address>) stays in
 front of the flow's page`, and the flow ends there: no input of the

@@ -4504,7 +4504,7 @@ describe('a tab a flow’s page opens (F184)', () => {
       const began = Date.now();
       const run = await flow(on, [
         { action: 'goto', url: site('/a') },
-        { action: 'click', selector: '#blank-ad', human: false },
+        { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
       ]);
       return { fronts: tabs.fronts, step: run.steps[1], took: Date.now() - began };
     };
@@ -4570,7 +4570,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     const began = Date.now();
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
     ]);
     expect(run.steps[1]?.error).toBe(
       `a tab the page opened (${site('/ad')}) stays in front of the flow's page`,
@@ -4584,7 +4584,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     tabs.frontable = false;
     const run = await flow(on, [
       { action: 'goto', url: site('/a') },
-      { action: 'click', selector: '#blank-ad', human: false },
+      { action: 'click', selector: '#blank-ad', human: false, timeout_ms: 1000 },
       { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
     ]);
     expect(run.steps.map((step) => [step.action, step.ok])).toEqual([
@@ -8563,6 +8563,8 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     const random = new SeededRandom(PERSONA_SEED, `${EMPTY_TAB_LABEL}:${seed}`);
     return Array.from({ length: count }, () => drawEmptyTabLook(tempo(PERSONA_SEED), random));
   };
+  /** Time for the first look and for one go back to the page, not for another (F533). */
+  const oneGo = () => Math.ceil((looksOf(1)[0] ?? 0) + 1500);
   const rig = () => {
     const { driver, tabs } = scriptedDriver();
     const at: { opened: number; fronts: number[] } = { opened: 0, fronts: [] };
@@ -8628,7 +8630,10 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
   it('reads on meanwhile, and fails the next step that acts where the page does not get the focus', async () => {
     const { tabs, run } = rig();
     tabs.frontable = false;
-    const { steps } = await run([{ action: 'wait_for', ms: 5 }, next]);
+    const { steps } = await run([
+      { action: 'wait_for', ms: 5 },
+      { ...next, timeout_ms: oneGo() },
+    ]);
     expect(steps.map((step) => [step.action, step.ok, step.error])).toEqual([
       ['wait_for', true, null],
       [
@@ -8657,7 +8662,12 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
         return front();
       };
       const { steps } = await run([
-        { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+        {
+          action: 'click',
+          selector: 'a[href="https://www.example.org/b"]',
+          human: false,
+          timeout_ms: oneGo(),
+        },
       ]);
       expect([gets, calls, steps[0]?.ok, steps[0]?.error]).toEqual([
         gets,
@@ -8702,6 +8712,27 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(acted - second).toBeGreaterThan(690);
   }, 20_000);
 
+  it('goes back to its page again and again while the step has time, and acts then (F533)', async () => {
+    for (const refuses of [false, true]) {
+      const { driver, tabs, run } = rig();
+      const front = driver.front.bind(driver);
+      let calls = 0;
+      driver.front = () => {
+        calls += 1;
+        // Firefox puts it in front and the page has no focus; Chrome does not say that it did.
+        tabs.frontable = calls >= 7;
+        return refuses && calls < 3 ? Promise.reject(new Error('no answer')) : front();
+      };
+      if (refuses) {
+        tabs.frontable = true;
+      }
+      const { steps } = await run([{ ...next, timeout_ms: 20_000 }]);
+      expect(steps.map((step) => step.error)).toEqual([null]);
+      expect(calls).toBeGreaterThanOrEqual(refuses ? 3 : 7);
+      expect(steps[0]?.duration_ms).toBeLessThan(15_000);
+    }
+  }, 40_000);
+
   it('fails a step whose time is over before the look is', async () => {
     const { tabs, run } = rig();
     const { steps } = await run([{ ...next, timeout_ms: 200 }]);
@@ -8744,7 +8775,7 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
     expect(slow.steps).toMatchObject([{ ok: true }]);
     expect(slow.steps[0]?.duration_ms).toBeGreaterThanOrEqual(look + 250);
     takes = 5000;
-    const never = await run([follow], opened);
+    const never = await run([{ ...follow, timeout_ms: oneGo() }], opened);
     expect(never.steps).toMatchObject([{ ok: false }]);
     expect(never.steps[0]?.error).toContain('stays in front');
   });

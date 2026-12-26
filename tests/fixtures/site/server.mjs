@@ -1411,6 +1411,17 @@ addEventListener('mousedown', (event) => {
     );
   },
   '/named-tab': (_req, res) => html(res, NAMED_TAB_PAGE),
+  // A form with links into new tabs between its fields, the last of them to a page that answers late (F533).
+  '/late-tab': (_req, res) =>
+    html(
+      res,
+      page(
+        'Order',
+        `<style>a,input{display:block;width:420px;height:44px;margin:14px 0;background:#ddd}</style>
+<input id="name"><a id="terms" target="_blank" rel="noopener" href="/named-tab/help">Terms</a><a id="privacy" target="_blank" rel="noopener" href="/named-tab/help">Privacy</a>
+<input id="street"><a id="shipping" target="_blank" rel="noopener" href="/held?ms=15000">Delivery</a><input id="q">${openerRecorder('opener')}`,
+      ),
+    ),
   // The same layout, so that a press meant for the other page meets something here.
   '/named-tab/help': (_req, res) =>
     html(res, page('Help', `<input id="other" autofocus style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('opened')}`)),
