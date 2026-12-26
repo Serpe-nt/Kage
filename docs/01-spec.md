@@ -1850,6 +1850,19 @@ was captured of its own page until then: where none came (an answer with
 no page, a file, none in time, or too little of one for the browser to
 show it), nothing is reported of the page a tab used again still shows
 (an earlier load of the address that answered is taken for this one). A
+page whose connection ends before all of it came (short of its
+`Content-Length`, or chunks without the last one) is `navigation_failed`
+in either engine, typed, clicked or a flow's, soon after the connection
+ended: its status, head and address are the result's and no part of the
+page is, as level 1 returns no part of such a body, and a step of a flow
+that arrived there or waits there fails (F516: Firefox shows what came as
+if it were whole and gave it as `ok`, and Chrome never ends the load and
+gave `timeout` once the request's time was over). An answer that says
+neither how long it is nor comes in chunks ends with its connection: what
+came is the page. A connection that ended inside the head is
+`navigation_failed` in Firefox too, which shows an empty page there: how many
+bytes came is held against the head it read. An empty page is one only where
+its head is whole and written as servers write it. A
 navigation the browser broke off because the site's answer holds no page
 is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is
