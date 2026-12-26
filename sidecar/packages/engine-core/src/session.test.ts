@@ -5188,6 +5188,31 @@ describe('a page the browser could not load (F102)', () => {
     expect(failed.status).toBeNull();
   });
 
+  it('names what was asked for of an empty error answer of the site, in either engine (F615)', async () => {
+    const on = session();
+    const asks = { ...capture, dom: true, raw: true };
+    const visit = (url: string) =>
+      on.navigate({ url, wait: { until: 'load' }, capture: asks }, env);
+    for (const at of ['/chrome403/x', '/ffrefused/x']) {
+      const tunnel = await visit(site(at));
+      expect(PageResultSchema.parse(tunnel)).toEqual(tunnel);
+      expect(tunnel, at).toMatchObject({
+        status: 403,
+        error: { code: 'navigation_failed' },
+        dom_html: null,
+        raw_body: null,
+        missing: [
+          { what: 'dom_html', reason: 'no_document' },
+          { what: 'raw_body', reason: 'no_document' },
+        ],
+      });
+      // Whose answer a plain one was is unknown: the navigation failed, no more.
+      const open = await visit(`http://www.example.org${at}`);
+      expect(open, at).toMatchObject({ status: 403, missing: [] });
+    }
+    expect((await visit(site('/fail/x'))).missing).toEqual([]);
+  });
+
   it('names a redirect the browser refused to follow and told only its debugger of (F167)', async () => {
     const on = session();
     for (const target of ['file:///etc/passwd', 'data:text/html,<b>x</b>', 'javascript:alert(1)']) {

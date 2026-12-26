@@ -6990,15 +6990,24 @@ export class PageSession {
         : null);
     const fileBody = saved === null ? null : bodyOfFile(saved);
     // What was asked for and is not there though the site answered (F266).
-    // A navigation that failed says why itself.
-    const withoutPage = saved !== null || empty || unshown !== null || pageless !== null;
+    // A navigation that failed says why itself. An empty `4xx` the browser
+    // replaced with its own page is the site's answer, with no document,
+    // where only the site can have sent it (`https`, F615).
+    const emptyAnswer =
+      failure?.code === 'navigation_failed' &&
+      replacedStatus !== null &&
+      replacedStatus >= 400 &&
+      replacedStatus < 500 &&
+      /^https:/i.test(finalUrl);
+    const withoutPage =
+      saved !== null || empty || unshown !== null || pageless !== null || emptyAnswer;
     const missing: MissingPart[] = [];
     const lacks = (what: MissingPart['what'], there: boolean, reason: MissingPart['reason']) => {
       if (!there) {
         missing.push({ what, reason: withoutPage && what !== 'raw_body' ? 'no_document' : reason });
       }
     };
-    if (failure === null || (failure.code === 'aborted' && withoutPage)) {
+    if (failure === null || (failure.code === 'aborted' && withoutPage) || emptyAnswer) {
       if (options.dom) {
         lacks('dom_html', domHtml !== null && domRead, 'unreadable');
       }
