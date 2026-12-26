@@ -9,7 +9,7 @@
 //!   browser work asks ([`SchedulerGate`], follow-up F27).
 //! - [`pipeline`]: the [`Pipeline`], one fetch from the request to its
 //!   stored result: the render decision, retries with a persona switch,
-//!   escalation from the http path to the browser, the wall-time hook.
+//!   the wall-time hook.
 //! - [`executor`]: one attempt on the http path or in the persona's
 //!   browser, with the behavior the domain policy asks for and the cookie
 //!   handoff around it.

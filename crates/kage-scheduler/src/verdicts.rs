@@ -354,9 +354,9 @@ impl Verdicts {
     }
 
     /// Applies what an attempt means. `outcome` is how it ended; `penalty`
-    /// is the block the persona answers for, when it does (spec §8.3; an
-    /// http block that its own escalation cured is none). `trial` says
-    /// that the attempt was the one trial of a half-open breaker.
+    /// is the block the persona answers for, when it does (spec §8.3).
+    /// `trial` says that the attempt was the one trial of a half-open
+    /// breaker.
     ///
     /// # Errors
     ///
@@ -412,14 +412,19 @@ impl Verdicts {
         let change = if turned_away {
             let change = self.backend.breaker_block(domain, breaker, at).await?;
             if let BreakerChange::Opened { until } = change {
+                let why = if trial {
+                    "turned away the one request let through after its pause".to_owned()
+                } else {
+                    let threshold = breaker.threshold;
+                    format!("turned {threshold} attempts away within an hour")
+                };
                 self.alerts.raise(
                     Alert::new(
                         AlertKind::DomainPaused,
                         AlertSeverity::Warning,
                         format!(
-                            "{domain} turned {} attempts away within an hour: it is paused \
-                             until {until} and every request for it is answered at once",
-                            breaker.threshold
+                            "{domain} {why}: it is paused until {until} and every request \
+                             for it is answered at once"
                         ),
                         serde_json::json!({
                             "domain": domain,

@@ -842,6 +842,11 @@ async fn a_domain_that_blocks_is_paused_and_one_trial_decides_whether_it_stays_p
     );
     assert_eq!(trial.retry_at, breaker.paused_until);
     assert_eq!(world.alerts.kinds(), [AlertKind::DomainPaused; 2]);
+    // Each says what happened (F597).
+    let told = world.alerts.alerts();
+    assert!(told[0].message.contains(" turned 2 attempts away within"));
+    let trial = " turned away the one request let through after its pause:";
+    assert!(told[1].message.contains(trial), "{}", told[1].message);
 
     // After that pause two requests arrive together: one is the trial, the
     // other is answered at once. The trial is served and the domain flows.
