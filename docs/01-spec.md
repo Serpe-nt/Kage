@@ -3315,6 +3315,8 @@ used for `scheduler.context_idle` (default 5 min), when another persona
 needs the engine's slot and none is free (the least recently used context
 that is not held, one whose persona is not in the middle of a visit before
 one whose persona is), and at a stop (leak, bandwidth cap) and at shutdown.
+A browser that starts has its place from the moment the sidecar is asked
+for it (F525).
 The sidecar's own `SIDECAR_CONTEXT_IDLE_MS` (compose default 6 min) is the
 backstop for a context Kage lost track of; a context it closed is reopened
 on demand (profile persists). The manager's warm-up visits and scheduled
