@@ -905,7 +905,10 @@ A flow is a script of steps in one browser, by one persona:
   elements the selector matches is the hidden one); `#go lies out of sight to
   the left` (or right) wants the page's own arrow or menu button (F526, F527);
   `#go is disabled` wants what the page asks for first, a field or a box
-  that is not filled in (F545).
+  that is not filled in (F545). A `select` takes one option by its value,
+  also of a list where several can be chosen; one that is disabled or hidden
+  fails the step, and so does a list that has another option afterwards
+  (F528).
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
   persona from the first step, unless the flow had acted by then (below); a

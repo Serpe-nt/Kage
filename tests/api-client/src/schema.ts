@@ -3214,7 +3214,10 @@ export interface components {
              */
             reached: number | null;
         };
-        /** @description Choose an option of a select element. */
+        /**
+         * @description Choose an option of a select element. The step fails where the option is
+         *     disabled or hidden, and where the select has another one afterwards.
+         */
         SelectStep: {
             /** @description See `click`. */
             human?: boolean | null;
@@ -3225,7 +3228,10 @@ export interface components {
              * @description The step's own budget in milliseconds; 30000 unless said.
              */
             timeout_ms?: number | null;
-            /** @description The value of the option. */
+            /**
+             * @description The value of the option. Of a list where several can be chosen it is
+             *     the only one chosen afterwards.
+             */
             value: string;
         };
         /** @description One path of a self-test. */

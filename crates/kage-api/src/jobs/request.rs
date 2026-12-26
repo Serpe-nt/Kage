@@ -317,14 +317,16 @@ pub(crate) struct WaitForStep {
     pub(crate) timeout_ms: Option<u64>,
 }
 
-/// Choose an option of a select element.
+/// Choose an option of a select element. The step fails where the option is
+/// disabled or hidden, and where the select has another one afterwards.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelectStep {
     /// The CSS selector of the select element.
     #[schema(min_length = 1, max_length = 1000)]
     pub(crate) selector: String,
-    /// The value of the option.
+    /// The value of the option. Of a list where several can be chosen it is
+    /// the only one chosen afterwards.
     #[schema(max_length = 1000)]
     pub(crate) value: String,
     /// See `click`.

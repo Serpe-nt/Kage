@@ -134,6 +134,13 @@ import {
   inputSeenExpression,
   type InputSeen,
 } from './flow/input-reached.js';
+import {
+  CHOICE_LIMIT_MS,
+  CHOICE_LOOK_MS,
+  choiceExpression,
+  selectExpression,
+  type SelectState,
+} from './flow/select.js';
 import { urlMatcher } from './flow/url-glob.js';
 import {
   ADDRESS_LIMIT,
@@ -5538,6 +5545,37 @@ export class PageSession {
     clearTimeout(timer);
   }
 
+  /** {@link FlowHost.otherChoice}. A choice that sends the tab to another page was made: that page is not waited for. */
+  private async otherChoice(selector: string, value: string): Promise<string | null> {
+    const until = performance.now() + CHOICE_LIMIT_MS;
+    let over = false;
+    const sent = async () => {
+      while (!over && this.sending === null) {
+        await sleep(CHOICE_LOOK_MS);
+      }
+      return null;
+    };
+    const look = () =>
+      this.handRead<string | null>(choiceExpression(selector, value)).catch((thrown: unknown) => {
+        if (thrown instanceof PageMoved) {
+          return null;
+        }
+        throw thrown;
+      });
+    try {
+      for (;;) {
+        this.mine();
+        const other = await Promise.race([sent(), look()]);
+        if (other === null || performance.now() >= until) {
+          return this.sending === null ? other : null;
+        }
+        await sleep(CHOICE_LOOK_MS);
+      }
+    } finally {
+      over = true;
+    }
+  }
+
   /**
    * {@link PageSession.firstPaint} before the driver points or clicks.
    *
@@ -7675,12 +7713,8 @@ export class PageSession {
         this.read<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`, true),
       text: () => this.read<string>(READ_TEXT, true),
       selectState: (selector, value) =>
-        this.read<{ index: number; wanted: number } | null>(`(() => {
-          const select = document.querySelector(${JSON.stringify(selector)});
-          if (!select || !select.options) return null;
-          const wanted = Array.from(select.options).findIndex((option) => option.value === ${JSON.stringify(value)});
-          return { index: select.selectedIndex, wanted };
-        })()`),
+        this.read<SelectState | null>(selectExpression(selector, value)),
+      otherChoice: (selector, value) => this.otherChoice(selector, value),
       driver: {
         // Asked for after the step's waits: one given up on meanwhile acts
         // no more (the review of #116).

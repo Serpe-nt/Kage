@@ -597,6 +597,32 @@ for (const type of ['blur', 'focus', 'visibilitychange', 'mousedown']) addEventL
 // Pages with one element to go to, `#t`, that shows in a way of its own, or
 // not (F526, F527). `#other` is what a press must not reach.
 const VEIL = 'position:fixed;inset:0;background:#0009';
+/**
+ * Selects of every kind a form has, for a flow's `select` (F528). Each is
+ * `#s`, in a form of its own whose button sends it to `/chosen`.
+ */
+const optionsOf = (list) => list.map(([value, more = '']) => `<option value="${value}" ${more}>${value || 'Choose'}</option>`).join('');
+const eightOptions = optionsOf([...'abcdefgh'].map((value) => [value]));
+const SELECT_PAGES = {
+  separator: `<select id="s" name="s">${optionsOf([[''], ['us'], ['gb'], ['-', 'disabled'], ['at'], ['be'], ['de']])}</select>`,
+  holder: `<select id="s" name="s">${optionsOf([['', 'disabled selected'], ['x'], ['y']])}</select>`,
+  hidden: `<select id="s" name="s">${optionsOf([[''], ['at'], ['be', 'hidden'], ['dk'], ['fr'], ['it']])}</select>`,
+  group: `<select id="s" name="s">${optionsOf([['']])}<optgroup label="This week" disabled>${optionsOf([['mon'], ['tue']])}</optgroup><optgroup label="Next week">${optionsOf([['wed'], ['thu'], ['fri']])}</optgroup></select>`,
+  up: `<select id="s" name="s">${optionsOf([['a'], ['b', 'disabled'], ['c'], ['d', 'selected']])}</select>`,
+  multiple: `<select id="s" name="s" multiple>${eightOptions}</select>`,
+  sized: `<select id="s" name="s" size="3">${eightOptions}</select>`,
+  // Off until the page filled it.
+  later: `<select id="s" name="s" disabled><option value="">Choose a country first</option></select>
+<script>setTimeout(() => { s.innerHTML = '<option value="">Choose</option><option value="vie">Vienna</option><option value="gra">Graz</option>'; s.disabled = false; }, 4000);</script>`,
+  off: `<select id="s" name="s" disabled>${optionsOf([[''], ['a']])}</select>`,
+  // The page has the choice, and takes it away again.
+  back: `<select id="s" name="s" onchange="had.textContent += this.value; this.value = ''">${optionsOf([[''], ['a'], ['b']])}</select>`,
+  anew: `<div id="w"><select id="s" name="s" onchange="had.textContent += this.value; w.innerHTML = '<select id=s><option value=other>other</select>'">${optionsOf([[''], ['a'], ['b']])}</select></div>`,
+  leaves: `<select id="s" name="s" onchange="location.href = '/chosen?s=' + this.value">${optionsOf([[''], ['a'], ['b']])}</select>`,
+  // An entry comes before the wanted one as the list opens.
+  grows: `<select id="s" name="s" onmousedown="this.options[0].after(new Option('new', 'new'))">${optionsOf([[''], ['a'], ['b'], ['c']])}</select>`,
+};
+
 const SEEN_PAGES = {
   // What a person can press, and what lies over it is no obstacle.
   plain: '<button id="t">Go</button>',
@@ -1467,6 +1493,9 @@ addEventListener('mousedown', (event) => {
       ),
     );
   },
+  '/input/selects': (_req, res, url) =>
+    html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
+  '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[a-z]*$/.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
   // `focus=1` gives its input the focus, so that a stray Enter submits the

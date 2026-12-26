@@ -2880,7 +2880,14 @@ either: it fires `focus`, `document.hasFocus()` stays `false`, and no key
 comes. There the hand does not go back, and the page hears the `blur` alone.
 The tab ends with the flow, as every flow's does. A human
 step is done by the behavior engine through the display: a `select` is
-opened with a click and chosen with the arrow keys and `Enter`, `back` is
+opened with a click and chosen with the arrow keys and `Enter`, counted over
+the options the open list stops at; in a list that is open on the page
+(`multiple`, or a `size` above one) the option itself is clicked, which
+leaves it the only one chosen. An option that is disabled, by itself or with
+its group, or hidden fails the step before anything is pressed, and so does a
+select that has another option after it (`#country did not take the option
+with the value "at": it has "be"`), unless the page heard the choice and set
+the select back itself, or was left (F528). `back` is
 `Alt` and the left arrow. A step with `human: false` is done by the
 driver and is visible to a page as such. The first step that fails ends
 the flow; a flow's `behavior` gives the seed and whether typing makes
