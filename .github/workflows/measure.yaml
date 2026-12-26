@@ -1,0 +1,50 @@
+name: measure
+
+# Never merged. The unit tests of a print whose keys a new window takes (F572), without the fix and with it.
+
+on:
+  push:
+    branches: [claude/measure-lost-print]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-lost-print
+  cancel-in-progress: true
+
+jobs:
+  words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Format, and what it would change
+        working-directory: sidecar
+        run: pnpm run format > /dev/null; git diff --exit-code -- packages
+      - name: Types and lint
+        if: always()
+        working-directory: sidecar
+        run: pnpm run build && pnpm run typecheck && pnpm run lint
+      - name: Unit tests, with the fix
+        if: always()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-firefox/src/print.test.ts
+          packages/engine-firefox/src/print-dir.test.ts
+      - name: Unit tests, without it, those of F572 fail and the others pass
+        if: always()
+        working-directory: sidecar
+        run: |
+          git fetch -q --depth=1 origin a9de849685c0acd6860cbe3d9a0663811d880ca1
+          git checkout FETCH_HEAD -- packages/engine-firefox/src/pdf-printer.ts
+          test=packages/engine-firefox/src/print.test.ts
+          # The printer before the fix says nothing as its keys go out: that is a yes.
+          sed -i 's/if (!sent()) {/if (sent() === false) {/' "$test"
+          if git diff --quiet -- "$test"; then echo 'the test was not changed'; exit 1; fi
+          pnpm exec vitest run --project rest "$test" -t '^(?!.*F572)'
+          if pnpm exec vitest run --project rest "$test" -t 'F572'; then echo 'nothing failed'; exit 1; fi
