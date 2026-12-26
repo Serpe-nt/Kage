@@ -4628,7 +4628,9 @@ command whose event cannot be written shows what it did and ends
 non-zero, saying so (F135). An admin call that the key's own limits
 refuse (`429 rate_limited`, `concurrency_limited`) is on the trail too,
 `denied` with its status, its code and the `limit`, at `/metrics` and
-`/docs` as well (QA round three api-04); a request refused before its
+`/docs` as well (QA round three api-04). An admin call goes on to its end
+when its caller hangs up or is answered `408 request_timeout`, and its
+event says how it ended (F574); a request refused before its
 key is known (no key, a wrong one, the API's own limit) has no key to
 be written under. So is every cancel of a job and every read
 of another key's job (`job.cancel`, `job.show`, `job.items`, with the

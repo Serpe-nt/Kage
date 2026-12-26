@@ -99,7 +99,14 @@ The scheduled runs are unchanged: an inconclusive run cools nobody down.
 
 - **retire.** The persona is gone for good: its sessions end and its http
   cookies are deleted at once. Its proxy gets a new persona at the server's
-  next sweep (one minute), which inherits nothing.
+  next sweep (one minute), which inherits nothing. A `kage persona retire`
+  or `regenerate` stopped half way (Ctrl-C), or a server that died in the
+  middle, can leave some of that in the store: the persona is `retired` but
+  has no `persona_retired` event, and `kage persona show <id>` may still
+  count open sessions. None of it is used again. Sessions go when they
+  expire; http cookies go with the first jar the next persona behind the
+  proxy stores, or with `kage cookies clear --proxy <id>` while no server
+  runs, which also deletes what that persona has stored by then.
 - **regenerate.** Retire plus a new persona at once. When the new one
   cannot be generated, the command fails and the old one stays. Use it for a
   persona whose fingerprint you do not trust any more; never to "freshen" one

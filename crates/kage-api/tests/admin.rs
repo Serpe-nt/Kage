@@ -11,14 +11,17 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::sched::lab::FAST;
-use common::{Api, ECHO_PATH};
+use common::{Api, ECHO_PATH, read_all};
 use kage_core::config::{SelftestPageConfig, SelftestPageKind};
 use kage_core::domain::{KeyLimits, Scope};
+use kage_core::duration::HumanDuration;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
+use tokio::io::AsyncWriteExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
@@ -234,6 +237,102 @@ async fn personas_are_listed_shown_retired_and_made_again() {
         .filter(|event| event["action"] == "admin.persona.list")
         .collect();
     assert!(listed.len() >= 5, "{listed:?}");
+    api.shut_down().await;
+}
+
+/// F574: a call whose caller hung up, or that was answered `408`, was
+/// dropped where it waited. The persona was retired, its sessions stayed in
+/// the store, and the trail did not say who had asked for it.
+#[tokio::test]
+async fn an_admin_call_goes_on_to_its_end_without_its_caller() {
+    let mut api = Api::start_with(3, 149, FAST, |config| {
+        config.server.request_timeout = HumanDuration::from_secs(4);
+    })
+    .await;
+    let (key, admin) = api.key_with(&[Scope::Admin], common::ROOMY).await;
+    let served = api.listen().await;
+    let personas = api.lab.personas.clone();
+    for (persona, action, waits) in [
+        (&personas[0], "retire", false),
+        (&personas[1], "regenerate", false),
+        (&personas[2], "regenerate", true),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessions (api_key_id, id, persona_id, created_at, last_used_at, expires_at)
+             VALUES ($1, 'kept', $2, now(), now(), now() + interval '1 day')",
+        )
+        .bind(key.as_uuid())
+        .bind(persona.id.as_uuid())
+        .execute(api.lab.store().pool())
+        .await
+        .unwrap();
+        // The call gets as far as the persona's sessions, and no further.
+        let mut holder = PgConnection::connect(&api.lab.db.url).await.unwrap();
+        sqlx::raw_sql("BEGIN; LOCK TABLE sessions IN SHARE MODE")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        let mut caller = served.connect().await;
+        let head = format!(
+            "POST /v1/admin/personas/{}/{action} HTTP/1.1\r\nHost: kage\r\n\
+             Authorization: Bearer {admin}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            persona.id
+        );
+        caller.write_all(head.as_bytes()).await.unwrap();
+        let mut stands = false;
+        for _ in 0..150 {
+            stands = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks
+                 WHERE NOT granted AND relation = 'sessions'::regclass)",
+            )
+            .fetch_one(&mut holder)
+            .await
+            .unwrap();
+            if stands {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(stands, "{action} never came to the sessions");
+        if waits {
+            let answer = read_all(&mut caller, Duration::from_secs(20)).await;
+            assert!(answer.starts_with("HTTP/1.1 408"), "{answer}");
+        }
+        drop(caller);
+        // Time for the server to see that nobody is there any more.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::raw_sql("ROLLBACK")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+
+        let mut event = Value::Null;
+        for _ in 0..100 {
+            let found = trail(&api, &admin).await.into_iter().find(|event| {
+                event["action"] == format!("admin.persona.{action}")
+                    && event["target"] == json!(persona.id)
+            });
+            if let Some(found) = found {
+                event = found;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(event["outcome"], "success", "{action}: {event}");
+        let sessions: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM sessions WHERE persona_id = $1")
+                .bind(persona.id.as_uuid())
+                .fetch_one(api.lab.store().pool())
+                .await
+                .unwrap();
+        assert_eq!(sessions, 0, "{action}");
+        if action == "regenerate" {
+            let new = event["details"]["result"]["new_persona"].as_str().unwrap();
+            let shown = api.get(&admin, &format!("/v1/admin/personas/{new}")).await;
+            assert_eq!(shown.json()["state"], "active", "{:?}", shown.json());
+        }
+    }
+    served.stop().await;
     api.shut_down().await;
 }
 
