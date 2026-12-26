@@ -94,6 +94,9 @@ interface Entry extends ManagedContext {
   /** Settles once the replacement of its browser that runs now ended; `null` while none does. */
   replacing: Promise<void> | null;
   navigations: number;
+  /** The addresses its proxy's host had as its browser was started, and the last ones known; empty while none ever were (F560). */
+  proxyAtStart: readonly string[];
+  proxyNow: readonly string[];
   /** The last one a flow of the context asked with; kept once the flow is over, for a caller whose answer was lost. */
   permit: Permit | null;
 }
@@ -132,9 +135,11 @@ const hashRequest = (request: OpenContextRequest): string =>
  *   when the context is opened next, before anything is handed to it, with
  *   the same profile and under the same id; the context counts as opened
  *   then, not as reused. So is one its engine says must be replaced
- *   ({@link EngineContext.worn}). A context that was busy as it was opened
- *   gets its new browser as soon as that operation ends, and stays busy
- *   until then. One that is used on without being opened again gets it
+ *   ({@link EngineContext.worn}), and one whose proxy's host has none of the
+ *   addresses left that it had as the browser was started: the browser goes
+ *   on asking at the old one for a while (F560). A context that was busy as
+ *   it was opened gets its new browser as soon as that operation ends, and
+ *   stays busy until then. One that is used on without being opened again gets it
  *   before the next operation that loads pages or sets state, which is
  *   refused as busy.
  * - No browser is started on a profile while the one before it has not
@@ -156,6 +161,8 @@ export class ContextManager {
     private readonly events: ContextEvents,
     private readonly log: EngineLog,
     private readonly now: () => number = Date.now,
+    /** The addresses a proxy's host has now, none where nobody knows; without it none is looked up. */
+    private readonly proxyAddresses?: (server: string) => Promise<readonly string[]>,
   ) {}
 
   /** Contexts open or being opened. */
@@ -181,6 +188,8 @@ export class ContextManager {
    */
   async open(request: OpenContextRequest): Promise<{ managed: ManagedContext; reused: boolean }> {
     const requestHash = hashRequest(request);
+    const proxyNow =
+      this.proxyAddresses === undefined ? [] : await this.proxyAddresses(request.proxy.server);
     // An open for the same persona whose browser another call is starting
     // waits for that one instead of starting another, and looks again: of
     // several that waited for one that failed, the first starts the next.
@@ -202,6 +211,13 @@ export class ContextManager {
         );
       }
       existing.lastUsed = this.now();
+      if (proxyNow.length > 0) {
+        existing.proxyNow = proxyNow;
+        // The first ones known are what later ones are compared with.
+        if (existing.proxyAtStart.length === 0) {
+          existing.proxyAtStart = proxyNow;
+        }
+      }
       // A busy browser is its operation's: it is replaced once that ended.
       existing.wanted = existing.busy;
       const due = existing.busy ? null : this.due(existing);
@@ -256,6 +272,8 @@ export class ContextManager {
         wanted: false,
         replacing: null,
         navigations: 0,
+        proxyAtStart: proxyNow,
+        proxyNow,
         permit: null,
       };
       this.entries.set(entry.id, entry);
@@ -291,6 +309,10 @@ export class ContextManager {
     if (worn !== null) {
       return worn;
     }
+    const { proxyAtStart, proxyNow } = entry;
+    if (proxyAtStart.length > 0 && !proxyNow.some((address) => proxyAtStart.includes(address))) {
+      return 'its proxy has another address';
+    }
     return entry.navigations >= this.limits.maxPagesPerBrowser
       ? `it ran ${entry.navigations} navigations`
       : null;
@@ -321,6 +343,7 @@ export class ContextManager {
         entry.context = await this.engine.openContext(entry.request);
         entry.openedAt = new Date(this.now());
         entry.navigations = 0;
+        entry.proxyAtStart = entry.proxyNow;
         this.events.recycled();
         this.log.info({ context_id: id, persona: personaId }, 'browser recycled');
       } catch (error) {

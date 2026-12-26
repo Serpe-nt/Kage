@@ -98,6 +98,8 @@ export interface AppOptions {
   readonly abandonedGraceMs?: number;
   /** What is done with an engine that stopped answering; the entry point ends the process. */
   readonly onStalled?: (reason: string) => void;
+  /** The addresses a proxy's host has now (F560): a browser started while it had others is replaced as its context is opened. Absent, none is looked up. */
+  readonly proxyAddresses?: (server: string) => Promise<readonly string[]>;
   /** One bound for every navigation and flow in place of the ones their requests make; for tests. */
   readonly operationBoundMs?: number;
 }
@@ -296,6 +298,7 @@ export function buildApp(options: AppOptions): App {
     metrics,
     log,
     now,
+    options.proxyAddresses,
   );
   const manager = contexts;
   manager.start();

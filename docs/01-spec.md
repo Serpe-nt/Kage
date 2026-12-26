@@ -1008,8 +1008,9 @@ context and http client is given the forwarder as its proxy, under a
 credential that only names the persona: its id as the user name and a
 token derived from the master key (HMAC-SHA-256, 128 bits) as the password,
 the same after a restart, so that a sidecar's context outlives a restart
-and the new process takes it up again. A persona's browser and its http
-client have tokens of their own (two HMAC labels); the browser's is the
+and the new process takes it up again (with a new browser when the
+forwarder's name has another address by then, §10.6). A persona's browser
+and its http client have tokens of their own (two HMAC labels); the browser's is the
 one it always had, part of what its context was opened with, so a context
 opened before an upgrade is still taken up after it. A forwarder relays a
 persona's browser only once its own process owns the persona's context:
@@ -3364,9 +3365,13 @@ a context only when they opened it. A browser process is recycled after
 its engine can no longer trust: Firefox, while a print's file is not
 certain, or once its pages printed more than 256 MB that nobody asked
 for (§10.5), and Chrome, once a tab did not close (F261, below) or the
-browser ended of itself (F146, below). It is replaced as its context is
-opened next, from the
-same request, on the same profile and under the same id, before
+browser ended of itself (F146, below). So is one whose proxy's name has none
+of the addresses left that it had as the browser was started (F560): a
+server that was killed and comes back at another address would find its
+pages end `proxy_failed` for as long as the browser asks at the old one. The
+sidecar looks the name up at every open, for 2 s at most, and replaces
+nothing where it finds nothing. The browser is replaced as its context is
+opened next, from the same request, on the same profile and under the same id, before
 anything is handed to it: the cookies of the persona's http path (§6.4)
 go into the browser that loads the page. The open answers `reused:
 false`, for the session the browser had is over and only what its

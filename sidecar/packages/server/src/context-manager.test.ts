@@ -12,6 +12,7 @@ function setup(
     maxPagesPerBrowser?: number;
     closeBoundMs?: number;
   } = {},
+  proxyAddresses?: (server: string) => Promise<readonly string[]>,
 ) {
   const engine = createFakeEngine();
   const clock = { now: 0 };
@@ -31,6 +32,7 @@ function setup(
     },
     silentLog,
     () => clock.now,
+    proxyAddresses,
   );
   return { engine, clock, events, manager };
 }
@@ -234,6 +236,94 @@ describe('ContextManager', () => {
     }
     expect(engine.contexts).toHaveLength(2);
     expect(events).toEqual(['opened:opened', 'opened:reused', 'recycled', 'opened:reused']);
+  });
+
+  /** A manager for whom the proxy's name has the addresses set last. */
+  const movable = (first: readonly string[]) => {
+    const name = { has: first };
+    return { name, ...setup({}, () => Promise.resolve(name.has)) };
+  };
+
+  it('replaces a browser as its context is opened once its proxy has another address (F560)', async () => {
+    const { engine, manager, events, name } = movable(['172.18.0.4']);
+    const { managed } = await manager.open(request());
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: true });
+    // A server that was killed is there again, at another address.
+    name.has = ['172.18.0.5'];
+    await expect(manager.open(request())).resolves.toMatchObject({
+      reused: false,
+      managed: { id: managed.id },
+    });
+    expect(browser(engine, 0).closes).toBe(1);
+    // Once: the new browser is used, and kept at the next open.
+    await manager.run(managed.id, 'loads', (context) => {
+      expect(context).toBe(browser(engine, 1));
+      return Promise.resolve();
+    });
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: true });
+    expect(engine.contexts).toHaveLength(2);
+    expect(events).toEqual([
+      'opened:opened',
+      'opened:reused',
+      'recycled',
+      'opened:opened',
+      'opened:reused',
+    ]);
+  });
+
+  it('keeps a browser whose proxy still has one of its addresses, or none that is known (F560)', async () => {
+    const { engine, manager, name } = movable(['172.18.0.4', 'fd00::4']);
+    await manager.open(request());
+    for (const has of [['172.18.0.9', 'fd00::4'], [], ['172.18.0.4']]) {
+      name.has = has;
+      await expect(manager.open(request())).resolves.toMatchObject({ reused: true });
+    }
+    expect(engine.contexts).toHaveLength(1);
+    // Nor one that was started while nobody knew them: the first that are
+    // known are what the next are compared with.
+    name.has = [];
+    await manager.open(request(2));
+    name.has = ['172.18.0.5'];
+    await expect(manager.open(request(2))).resolves.toMatchObject({ reused: true });
+    expect(engine.contexts).toHaveLength(2);
+    name.has = ['172.18.0.6'];
+    await expect(manager.open(request(2))).resolves.toMatchObject({ reused: false });
+    expect(engine.contexts).toHaveLength(3);
+  });
+
+  it('forgets no address of a proxy over a lookup that finds nothing (F560)', async () => {
+    const { engine, manager, name } = movable(['172.18.0.4']);
+    await manager.open(request());
+    // Replaced for another reason while nobody knows where the proxy is.
+    name.has = [];
+    browser(engine, 0).worn = WORN;
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: false });
+    name.has = ['172.18.0.5'];
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: false });
+    expect(engine.contexts).toHaveLength(3);
+  });
+
+  it('replaces a browser that an operation still runs on once that ended, when its proxy has moved (F560)', async () => {
+    const { engine, manager, name } = movable(['172.18.0.4']);
+    const { managed } = await manager.open(request());
+    let finish: () => void = () => undefined;
+    const running = manager.run(
+      managed.id,
+      'loads',
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    name.has = ['172.18.0.5'];
+    await expect(manager.open(request())).resolves.toMatchObject({ reused: true });
+    expect(browser(engine, 0).closes).toBe(0);
+    finish();
+    await running;
+    // Whoever waits for the context asks again once the new one is there.
+    await manager.open(request());
+    await manager.run(managed.id, 'loads', (context) => {
+      expect(context).toBe(browser(engine, 1));
+      return Promise.resolve();
+    });
+    expect(engine.contexts).toHaveLength(2);
   });
 
   it('refuses what would use a worn browser without opening its context again, and takes none of a page’s time to replace it (the fourth review of #116)', async () => {

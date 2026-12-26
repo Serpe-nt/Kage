@@ -652,9 +652,11 @@ It also refuses a persona's browser whose context its own process does
 not own: the browser of a server that was killed while it read a page,
 still open in its sidecar under a credential as good after the restart
 (F241). The new server takes that context up again at the persona's next
-page, and while the killed server's operation still runs on it, or the
-sidecar cannot say what it runs, the attempt waits (`context_busy` if
-that never ends) and nothing of that browser is relayed. A sidecar that
+page (when the server came back at another address, the sidecar starts the
+browser anew first, on the same profile: its session cookies are gone, as
+after an ordinary stop, F560), and while the killed server's operation
+still runs on it, or the sidecar cannot say what it runs, the attempt waits
+(`context_busy` if that never ends) and nothing of that browser is relayed. A sidecar that
 cannot say is logged at `warn`, `the sidecar could not say what the
 persona's context runs`, with why (each probe takes at most 5 s): an
 attempt that gives up `context_busy` after such lines met a sidecar that
