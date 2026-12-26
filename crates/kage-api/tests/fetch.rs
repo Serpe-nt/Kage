@@ -2023,6 +2023,56 @@ async fn heal(api: &Api, table: &str) {
     }
 }
 
+/// F606: a fetch that failed inside Kage and was answered `500` has ended,
+/// also when the database was away: it is ended once that is back. Before, it
+/// was `202` "running" for an hour.
+#[tokio::test]
+async fn a_fetch_that_was_answered_500_is_not_running_any_more() {
+    let mut api = Api::start(2, 149, FAST).await;
+    serve(&api, "/page", page("A page")).await;
+    let token = api.key(&[Scope::Fetch]).await;
+    // The database takes neither the page's result nor the first word that
+    // the request has ended.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE tried;
+         CREATE FUNCTION away() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('tried') <= 2 THEN
+                 RAISE EXCEPTION 'the test is away' USING ERRCODE = '57P03';
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER away BEFORE INSERT ON results
+         FOR EACH ROW EXECUTE FUNCTION away()",
+    )
+    .execute(api.lab.store().pool())
+    .await
+    .unwrap();
+
+    let fetch = json!({ "url": Api::url("/page"), "level": 1 });
+    let problem = api
+        .post(&token, "/v1/fetch", &fetch)
+        .await
+        .problem(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    let result = format!("/v1/results/{}", problem["request_id"].as_str().unwrap());
+    let mut reply = api.get(&token, &result).await;
+    for _ in 0..100 {
+        if reply.status != StatusCode::ACCEPTED {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        reply = api.get(&token, &result).await;
+    }
+
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let ended = reply.json();
+    assert_eq!(ended["outcome"], "provider_error", "{ended}");
+    assert_eq!(ended["reason"], "internal", "{ended}");
+    // What was asked of the site is still told.
+    assert_eq!(ended["attempts"].as_array().unwrap().len(), 1, "{ended}");
+    api.shut_down().await;
+}
+
 /// F267: the key looked up when a request comes, and the scout of a
 /// session's site looked up when the session is opened, answer `503
 /// unavailable` when the database cannot be reached, as F258's lookups

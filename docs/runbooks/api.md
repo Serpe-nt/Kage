@@ -863,6 +863,11 @@ after the request had ended (`expired: …`) and the job was cancelled before it
 was taken up again, the item is `cancelled`. The item says how the job ended,
 the result what ended the request first (F418).
 
+A `POST /v1/fetch` that was answered `500 internal` has ended as well: its
+`request_id` answers `200` with `provider_error` and `internal`, with the
+attempts that were made (F606). If the database was away it answers `202`
+until that is written, a moment after the database is back.
+
 ### Flows
 
 A flow is a script of steps in one browser, by one persona:
