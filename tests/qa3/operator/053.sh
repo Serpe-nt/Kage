@@ -125,7 +125,7 @@ stack down "${WORLD}" > /dev/null
 
 WORLD=w
 mkdir -p "${TMPD}/mock"
-sed -e "s/if (![^)]*) return json(res, 401/if (auth !== 'Token ' + process.env.WS_KEY) return json(res, 401/" \
+sed -e "s/if (!.*) return json(res, 401/if (auth !== 'Token ' + process.env.WS_KEY) return json(res, 401/" \
     -e "/path === '\/__fail'/i\\      if (path === '/__add') { const more = reserve.shift(); active.push(more); return json(res, 200, { added: more.name }); }" \
     "${QA_REPO}/tests/qa/infra/pool/webshare.mjs" > "${TMPD}/mock/webshare.mjs"
 if [ "$(grep -c -e 'process.env.WS_KEY' -e "'/__add'" "${TMPD}/mock/webshare.mjs")" != 2 ]; then
