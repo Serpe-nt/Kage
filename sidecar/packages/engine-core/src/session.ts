@@ -3197,6 +3197,11 @@ export class PageSession {
     return this.stale()?.page ?? this.parts.driver.page;
   }
 
+  /** The key the persona holds for the browser's shortcuts. */
+  private get shortcutKey(): ShortcutKey {
+    return this.parts.driver.shortcutKey ?? 'Control';
+  }
+
   /**
    * The state of the document the request is on; for work of a request
    * that is over, the one that request left (F252): what such work still
@@ -6290,7 +6295,7 @@ export class PageSession {
       const reach = wanted === null ? 0 : await this.entriesBack(wanted, entry.max_backs);
       let found = false;
       while (!found && backs < reach) {
-        const went = await this.goBack(left(), () => human.chord(['Alt'], 'ArrowLeft'));
+        const went = await this.goBack(left(), () => human.goBack(this.shortcutKey));
         if (went === 'nowhere') {
           break;
         }
@@ -7842,7 +7847,7 @@ export class PageSession {
       },
       keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
       allSelected: () => this.handRead<boolean>(READ_ALL_SELECTED),
-      shortcutKey: this.parts.driver.shortcutKey ?? 'Control',
+      shortcutKey: this.shortcutKey,
       dateTaken: async (text) => {
         if (this.sending !== null) {
           return true;

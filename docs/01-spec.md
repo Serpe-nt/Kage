@@ -2981,7 +2981,10 @@ median.
 
 **Going back (F21, F38).** `back` waits for the address, the response or
 the document to change, whoever went back: the driver, after its commit,
-or the persona's keys. The page itself says which document it shows, so a
+or the persona's keys, which are Alt and the left arrow, or Cmd+[ for a
+Firefox persona with a Mac whose layout has the `[` without another key (F576;
+with a layout that has not, such as the German one, it is the first pair
+there too). The page itself says which document it shows, so a
 way back to an entry with the address of the page that was left is seen as
 one. With no history the step fails after a second ("there is no page to
 go back to") instead of reporting success; keys that made the browser ask

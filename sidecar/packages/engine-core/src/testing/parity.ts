@@ -6167,6 +6167,41 @@ export function defineParitySuite(subject: ParitySubject): void {
         120_000,
       );
 
+      it.runIf(subject.name === 'firefox')(
+        'goes back with Command and the bracket where the persona has a Mac and the layout has it (F576)',
+        async () => {
+          const generated = await engine.generatePersona({
+            seed: SEEDS.other,
+            claimed_os: 'macos',
+            languages: ['en-US', 'en'],
+            generator: GENERATOR[subject.name],
+            screen: SCREEN,
+          });
+          await withContext(
+            'back-by-command',
+            async (context) => {
+              const first = named('/input/fields?name=filled');
+              const run = await flow(context, {
+                timeout_ms: 60_000,
+                actions: [
+                  { action: 'goto', url: first },
+                  { action: 'goto', url: named('/input/fields?name=mail') },
+                  { action: 'click', selector: '#f' },
+                  { action: 'back', timeout_ms: 20_000 },
+                ],
+              });
+              expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null]);
+              expect(run.final.result.final_url).toBe(first);
+            },
+            {
+              document: generated.fingerprint as FingerprintDocument,
+              change: { locale: 'en-US' },
+            },
+          );
+        },
+        120_000,
+      );
+
       it('asks what has the keys as the button goes down, not before the page gave them away', async () => {
         for (let nth = 0; nth < 3; nth += 1) {
           const did = await fill('keepslate', [type('hello', 4000)]);

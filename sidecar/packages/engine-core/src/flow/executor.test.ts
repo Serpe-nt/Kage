@@ -132,6 +132,7 @@ function rig(
     press: note('human.press'),
     shutPicker: note('human.shutPicker'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
+    goBack: note('human.goBack'),
     scrollTo: (depth: number, deadline?: number) => {
       scrollDeadlines.push(deadline ?? Number.POSITIVE_INFINITY);
       return note('human.scroll')(depth);
@@ -329,7 +330,7 @@ describe('the flow executor', () => {
       'human.press ArrowDown',
       'human.press Enter',
       // The keyboard's way back is watched by the host like the driver's.
-      'human.chord Alt ArrowLeft',
+      'human.goBack Control',
       `back ${DEFAULT_STEP_TIMEOUT_MS}`,
     ]);
     expect(
@@ -1835,8 +1836,8 @@ describe('a flow that paces itself', () => {
     expect(calls.filter((call) => call.startsWith('waitForNavigation'))).toEqual([
       `waitForNavigation ${NAVIGATION_WATCH_MS}`,
     ]);
-    expect(calls.filter((call) => /^back|chord/.test(call))).toEqual([
-      'human.chord Alt ArrowLeft',
+    expect(calls.filter((call) => /^back|goBack/.test(call))).toEqual([
+      'human.goBack Control',
       `back ${DEFAULT_STEP_TIMEOUT_MS}`,
       `back ${DEFAULT_STEP_TIMEOUT_MS}`,
     ]);
