@@ -1356,7 +1356,10 @@ that time its job is `paused` with the reason and the moment (F130), and a
 server that stops
 gives the job back: after a restart the job worker takes the request up
 again under the same id, with the attempts that were made in its record
-and counted against its retries. The result is at `GET /v1/results/{id}`
+and counted against its retries. The job of a session's fetch is in that
+session (`session_id`): the session's persona makes it and no other, and once
+the session has ended it fails with `session_not_found` when it is taken up
+again (F514). The result is at `GET /v1/results/{id}`
 either way (F35). The job's cancel reaches the fetch at once: what waits
 for a persona is taken out of the scheduler's queue and the request ends
 `provider_error` with the reason `cancelled`; an attempt under way is

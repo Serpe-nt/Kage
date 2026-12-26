@@ -2301,6 +2301,100 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     api.shut_down().await;
 }
 
+/// F514: a session's fetch that outlasted its wall time was read by any
+/// persona once another worker took its job up, also after the session was
+/// ended. The job is the session's as the fetch was.
+#[tokio::test]
+async fn a_carried_fetch_of_a_session_stays_the_sessions_after_a_restart() {
+    let mut api = Api::start_with(4, 149, FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Sessions]).await;
+    let pool = api.lab.store().pool().clone();
+    pages(&api, "/s", page("A page")).await;
+    for id in ["kept", "over"] {
+        let opened = api.post(&token, "/v1/sessions", &json!({ "id": id })).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+    }
+    let persona: uuid::Uuid =
+        sqlx::query_scalar("SELECT persona_id FROM sessions WHERE id = 'kept'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    // Each session read a page a moment ago, so that its next one outlasts the
+    // wall time in its persona's gap.
+    let mut pacing = one_seat(20_000);
+    pacing["custom"]["domain_concurrency"] = json!(4);
+    let fetch = |id: &str, number: u32| {
+        json!({ "url": Api::url(&format!("/s/{number}")), "level": 1,
+                "session_id": id, "pacing": pacing })
+    };
+    let mut carried = Vec::new();
+    for (id, number) in [("kept", 1), ("over", 2)] {
+        let first = api.post(&token, "/v1/fetch", &fetch(id, number + 10)).await;
+        if first.status == StatusCode::ACCEPTED {
+            // The host was too slow for the wall time.
+            let job = first.json()["job_id"].as_str().unwrap().to_owned();
+            api.job_until(&token, &job, ended).await;
+        } else {
+            assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+        }
+        let reply = api.post(&token, "/v1/fetch", &fetch(id, number)).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+        carried.push(reply.json()["job_id"].as_str().unwrap().to_owned());
+    }
+    // Then nobody is ready any more, and nobody knows until when: both jobs
+    // wait in the store.
+    sqlx::query("UPDATE personas SET state = 'cooling', cooling_reason = 'selftest_failed'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for job in &carried {
+        let seen = api
+            .job_until(&token, job, |job| ended(job) || job["state"] == "paused")
+            .await;
+        assert_eq!(seen["paused"]["reason"], "no_persona", "{seen}");
+    }
+    let over = api.delete(&token, "/v1/sessions/over").await;
+    assert_eq!(over.status, StatusCode::NO_CONTENT);
+
+    // Everybody is back, and what the jobs waited for is over.
+    for change in [
+        "UPDATE personas SET state = 'active', cooling_reason = NULL",
+        "UPDATE job_items SET not_before = now() - interval '1 second' WHERE finished_at IS NULL",
+        "UPDATE jobs SET paused_until = now() - interval '1 second' WHERE finished_at IS NULL",
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+    }
+    let restarted = api.restarted_state();
+    let work = Background::start(&restarted, Arc::new(DirectTransport::system()));
+    let kept = api.job_until(&token, &carried[0], ended).await;
+    let lost = api.job_until(&token, &carried[1], ended).await;
+
+    assert_eq!(lost["state"], "failed", "{lost}");
+    assert_eq!(kept["state"], "succeeded", "{kept}");
+    assert_eq!(kept["session_id"], "kept");
+    let items = api.job_items(&token, &carried[0]).await;
+    let request = items[0]["request_id"].as_str().unwrap();
+    let attempts = api
+        .lab
+        .store()
+        .attempts()
+        .list_for_request(request.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(attempts[0].persona_id.unwrap().as_uuid(), persona);
+    let items = api.job_items(&token, &carried[1]).await;
+    assert_eq!(items[0]["error"], "session_not_found", "{items:?}");
+    let read = asked(&api, "/s/").await;
+    assert!(!read.contains(&"/s/2".to_owned()), "{read:?}");
+    work.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_job_in_a_session_is_read_by_the_sessions_persona() {
     let mut api = Api::start_with(3, 149, FAST, quick).await;
