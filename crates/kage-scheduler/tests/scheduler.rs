@@ -391,6 +391,41 @@ async fn a_turn_whose_give_back_fails_goes_back_once() {
     world.shut_down().await;
 }
 
+/// F598: a give-back that waits, for a lock say, holds up no other site's
+/// work, and is finished when it can be, also as the server stops.
+#[tokio::test(start_paused = true)]
+async fn a_give_back_that_waits_holds_up_no_other_site() {
+    for stops in [false, true] {
+        let mut world = World::new(2, DEFAULT_DOMAINS);
+        let work = |site| world.work(site, Render::Browser, Priority::Sync);
+        let (first, other) = (work("a.example"), work("b.example"));
+        let grant = world.scheduler.acquire(first).await.unwrap();
+        let persona = grant.dispatch().persona;
+        let giving = Arc::new(Notify::new());
+        world.backend.hold_giving_back(Some(Arc::clone(&giving)));
+        drop(grant);
+        settle().await;
+        let other = world.scheduler.acquire(other);
+        let other = tokio::time::timeout(Duration::from_secs(10), other).await;
+        let mut other = other.expect("the other site got its turn").unwrap();
+        other.begins();
+        other.complete(ANSWERED);
+        let read = |world: &World| {
+            let state = world.backend.domain_state(persona, "a.example");
+            state.map_or(0, |state| state.requests_today)
+        };
+        assert_eq!(read(&world), 1);
+        world.backend.hold_giving_back(None);
+        giving.notify_one();
+        if !stops {
+            settle().await;
+            assert_eq!(read(&world), 0);
+        }
+        world.shut_down().await;
+        assert_eq!(read(&world), 0);
+    }
+}
+
 /// F283: a turn whose taking back is cut short goes back all the same.
 #[tokio::test(start_paused = true)]
 async fn a_give_back_that_is_cut_short_is_finished() {
