@@ -1202,6 +1202,22 @@ impl Work {
         }
     }
 
+    /// Gives the page back that was counted for a request once an equal one
+    /// that was under way answered it: that was no visit (F660). It was
+    /// counted as the request began.
+    async fn give_page_back(&self, request: RequestId) {
+        match self.state.store().requests().get(request).await {
+            Ok(Some(record)) => {
+                let limits = self.state.limits();
+                limits.give_page_back(self.key.id, record.created_at);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(job = %self.job, %request, %error, "a page the cache answered stays counted against its key's day until the server starts again");
+            }
+        }
+    }
+
     /// Runs an order for the job under a request id, new or taken up
     /// again. `taken_up` says the request id was stored before this run
     /// began (an item or a flow taken up again): only then may another
@@ -1367,8 +1383,9 @@ impl Work {
         }
         // A page counts against the key's day when its request begins,
         // unless the response cache holds it: that is no visit.
+        let mut held = false;
         if earlier.is_none() {
-            let held = self
+            held = self
                 .engine
                 .pipeline
                 .has_cached(&planned.order)
@@ -1414,14 +1431,19 @@ impl Work {
         }
         // A plain client's requests are nobody's day.
         let counts_on = Vec::from_iter(site_of(&order.url).filter(|_| order.level != Level::Plain));
-        self.fetch(
-            (request, taken_up),
-            order,
-            earlier,
-            (stop, None),
-            &counts_on,
-        )
-        .await
+        let end = self
+            .fetch(
+                (request, taken_up),
+                order,
+                earlier,
+                (stop, None),
+                &counts_on,
+            )
+            .await;
+        if !held && matches!(&end, ItemEnd::Finished(report) if report.cached.is_some()) {
+            self.give_page_back(request).await;
+        }
+        end
     }
 
     /// Ends the request of an item nobody will attempt any more, so that
@@ -3652,6 +3674,10 @@ async fn carried(
     let cancel = *runner.signal.borrow() == Signal::Cancel;
     let written: Result<(), WorkError> = match fetched {
         Ok(JobFetch::Finished(report)) => {
+            // One the cache held already was answered at once.
+            if report.cached.is_some() {
+                runner.work.give_page_back(report.request).await;
+            }
             let state = if report.outcome.is_success() {
                 JobItemState::Succeeded
             } else {
