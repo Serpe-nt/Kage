@@ -1,0 +1,116 @@
+name: measure
+
+# Never merged. What a wait for an idle network does (F542, F543), in both engines, without the fix and with it.
+
+on:
+  push:
+    branches: [claude/measure-network-idle]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-network-idle
+  cancel-in-progress: true
+
+jobs:
+  idle:
+    name: idle (${{ matrix.engine }}, ${{ matrix.fix }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+        fix: [without, with]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.fix == 'without'
+        run: git checkout a9de849685c0acd6860cbe3d9a0663811d880ca1 -- sidecar/packages/engine-core/src/session.ts
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: What the browser tells of a request, by method, caching, length and whether it is read
+        if: matrix.fix == 'with'
+        working-directory: sidecar
+        run: pnpm exec vitest run --project rest packages/engine-${{ matrix.engine }}/src/idle-measure.integration.test.ts --silent=false
+      - name: The new parity tests
+        if: always()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run
+          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+          -t 'F542|F543'
+
+  neighbours:
+    name: neighbours (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: What waited for an idle network, a load or a page before
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run
+          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+          -t 'captures a page through|holds to the page where|where a download begins|reports failures|keeps what it has|runs the other steps|goes back to a page|F120|F189|F200|F252|F290|F300|input-01'
+      - name: Chrome's own tests that wait for an idle network
+        if: matrix.engine == 'chromium' && !cancelled()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-chromium/src/engine.integration.test.ts
+          packages/server/src/e2e.integration.test.ts
+
+  words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Without the measuring files
+        run: rm sidecar/packages/engine-*/src/idle-measure.integration.test.ts sidecar/packages/engine-core/src/testing/idle-measure.ts
+      - name: Format, and what it would change
+        working-directory: sidecar
+        run: pnpm run format > /dev/null; git diff --exit-code --diff-filter=M -- packages
+      - name: Types and lint
+        if: always()
+        working-directory: sidecar
+        run: pnpm run build && pnpm run typecheck && pnpm run lint
+      - name: Unit tests
+        if: always()
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-core/src/running-requests.test.ts
+          packages/engine-core/src/session.test.ts
+          packages/engine-core/src/flow/executor.test.ts
+          packages/engine-chromium/src/page-reader.test.ts
+          packages/contract
+      - uses: ./.github/actions/setup-rust
+        if: always()
+        timeout-minutes: 15
+      - name: The API's documents, and what they change
+        if: always()
+        run: |
+          cargo fmt --all --check
+          git checkout -- sidecar/packages && just openapi
+          git diff --exit-code -- crates sidecar/packages/contract tests/api-client
