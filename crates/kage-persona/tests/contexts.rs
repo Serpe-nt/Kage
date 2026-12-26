@@ -393,6 +393,73 @@ async fn idle_contexts_are_closed_and_held_ones_never() {
     assert_eq!(closed(&harness).len(), 2);
 }
 
+/// F623: idle contexts are closed one after the other, and each close takes
+/// its time. One that a request takes before its turn is idle no more; it
+/// was closed under the request.
+#[tokio::test]
+async fn a_context_taken_while_another_idle_one_closes_stays_open() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.scheduler.max_contexts_per_engine = 3;
+    })
+    .await;
+    let contexts = Arc::clone(harness.manager.contexts());
+    let mut personas = Vec::new();
+    for _ in 0..3 {
+        let (_, persona) = harness.persona("DE").await;
+        let endpoint = endpoint(&harness, &persona).await;
+        let lease = contexts.acquire(&persona, &endpoint).await.unwrap();
+        let context = lease.context().to_string();
+        lease.keep(false);
+        personas.push((persona, endpoint, context));
+    }
+    harness.clock.advance(SignedDuration::from_mins(6));
+    let limit = harness.clock.now() - SignedDuration::from_mins(5);
+    harness
+        .chromium
+        .with(|sidecar| sidecar.closes_after = Duration::from_secs(2));
+
+    let closing = tokio::spawn({
+        let contexts = Arc::clone(&contexts);
+        async move { contexts.close_idle(limit).await }
+    });
+    let patience = Duration::from_secs(10);
+    let first = tokio::time::timeout(patience, async {
+        loop {
+            if let Some(context) = closed(&harness).first() {
+                break context.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The first one is closing: of the others a request takes one, and
+    // another is done with the last.
+    let (gone, others): (Vec<_>, Vec<_>) = personas
+        .iter()
+        .partition(|(_, _, context)| *context == first);
+    let held = contexts.acquire(&others[0].0, &others[0].1).await.unwrap();
+    contexts
+        .acquire(&others[1].0, &others[1].1)
+        .await
+        .unwrap()
+        .keep(false);
+    assert!(!closing.is_finished());
+    // Whoever wants the one that is closing waits, and gets a new browser.
+    let again = tokio::time::timeout(patience, contexts.acquire(&gone[0].0, &gone[0].1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!again.reused());
+    again.keep(false);
+
+    assert_eq!(closing.await.unwrap(), 1);
+    assert_eq!(closed(&harness), [first]);
+    assert_eq!(contexts.open().len(), 3);
+    held.keep(false);
+}
+
 #[tokio::test]
 async fn a_context_open_with_other_parameters_is_closed_and_opened_with_these() {
     let harness = Harness::start_with(chromium_only).await;

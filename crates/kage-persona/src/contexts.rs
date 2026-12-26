@@ -642,41 +642,52 @@ impl Contexts {
         })
     }
 
+    /// Closes the persona's context, unless somebody holds it, is about to,
+    /// or used it since `before`. Returns whether it was closed.
+    async fn shut_unused(&self, persona: PersonaId, before: Timestamp) -> bool {
+        // Whoever has the persona's lock has its context, or is just taking
+        // it. Kept until the context is closed, so that nobody takes it
+        // meanwhile (F623).
+        let lock = Arc::clone(self.state().locks.entry(persona).or_default());
+        let Ok(_alone) = lock.try_lock() else {
+            return false;
+        };
+        let unused = self
+            .state()
+            .open
+            .get(&persona)
+            .filter(|open| !open.held && open.last_used <= before)
+            .map(|open| (open.engine, open.context));
+        let Some((engine, context)) = unused else {
+            return false;
+        };
+        self.shut(persona, engine, context).await;
+        true
+    }
+
     /// Closes the context of a persona when it is open and nobody holds
     /// it: for a persona that was retired or blocked. Returns whether one
     /// was closed.
     pub async fn close_of(&self, persona: PersonaId) -> bool {
-        let found = {
-            let state = self.state();
-            state
-                .open
-                .get(&persona)
-                .filter(|open| !open.held)
-                .map(|open| (open.engine, open.context))
-        };
-        match found {
-            Some((engine, context)) => {
-                self.shut(persona, engine, context).await;
-                true
-            }
-            None => false,
-        }
+        self.shut_unused(persona, Timestamp::MAX).await
     }
 
-    /// Closes every context nobody holds that was not used since `before`.
-    /// Returns how many.
+    /// Closes every context nobody holds that was not used since `before`,
+    /// one after the other: one that is taken before its turn stays open.
+    /// Returns how many were closed.
     pub async fn close_idle(&self, before: Timestamp) -> usize {
-        let idle: Vec<(PersonaId, Engine, Uuid)> = self
+        let idle: Vec<PersonaId> = self
             .state()
             .open
             .iter()
             .filter(|(_, open)| !open.held && open.last_used <= before)
-            .map(|(persona, open)| (*persona, open.engine, open.context))
+            .map(|(persona, _)| *persona)
             .collect();
-        for (persona, engine, context) in &idle {
-            self.shut(*persona, *engine, *context).await;
+        let mut closed = 0;
+        for persona in idle {
+            closed += usize::from(self.shut_unused(persona, before).await);
         }
-        idle.len()
+        closed
     }
 
     /// Closes every context nobody holds: at the hard stop and at
