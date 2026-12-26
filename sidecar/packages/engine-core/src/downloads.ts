@@ -113,8 +113,8 @@ interface Kept {
   passing: boolean;
   /** Whether it is the one a request waits for. */
   answer: boolean;
-  /** Whether the browser said that it broke off once no request waited for it (F581). */
-  brokeOff: boolean;
+  /** Whether the tab it began in is gone, and with it what the browser says of it there (F581). */
+  tabGone: boolean;
   /** How much of it was there at the last look, and since when. */
   bytes: number;
   grew: number;
@@ -362,6 +362,17 @@ export class Downloads {
     return whole === null ? { data: null, why: 'not_kept', name } : { ...whole, name };
   }
 
+  /**
+   * The open tab was replaced, and is closed. Firefox's driver may have a
+   * file that broke off under way for good; the message of the fresh tab is
+   * none of its (F581).
+   */
+  tabReplaced(): void {
+    for (const kept of this.kept) {
+      kept.tabGone = true;
+    }
+  }
+
   /** The request is over: its answer is given up, and what else is whole goes. */
   async end(): Promise<void> {
     this.limit = null;
@@ -403,7 +414,7 @@ export class Downloads {
       state: 'under_way',
       passing,
       answer: false,
-      brokeOff: false,
+      tabGone: false,
       bytes: 0,
       grew: now,
       head: null,
@@ -505,21 +516,15 @@ export class Downloads {
    * not tell: Firefox tells its driver only once a person closed the message
    * it shows of it, and the request would wait until its time is over
    * (F389). A file that only stands still is no broken one. Nothing is said
-   * while any other file is under way, which the message may be of, nor
-   * where the message is one an earlier file left in the same tab.
-   *
-   * Between requests the same is looked for of a file nobody waits for: the
-   * driver has it under way for good, and no later message would be told
-   * from its (F581). It is only marked: what closes the message goes by the
-   * files under way.
+   * while any other file of the tab is under way, which the message may be
+   * of, nor where the message is one an earlier file left in the same tab.
    */
   private async seeBroken(): Promise<void> {
     const only = (): Kept | null => {
       const [kept, ...others] = [...this.kept].filter(
-        ({ state, brokeOff }) => state === 'under_way' && !brokeOff,
+        ({ state, tabGone }) => state === 'under_way' && !tabGone,
       );
-      const wanted = kept?.answer === true || this.limit === null;
-      return kept !== undefined && wanted && others.length === 0 && this.unreported.size === 0
+      return kept?.answer === true && others.length === 0 && this.unreported.size === 0
         ? kept
         : null;
     };
@@ -536,10 +541,6 @@ export class Downloads {
     }
     this.broken = 0;
     this.leftIn = tab;
-    if (!kept.answer) {
-      kept.brokeOff = true;
-      return;
-    }
     kept.state = 'failed';
     void this.giveUp(kept);
   }

@@ -3731,17 +3731,30 @@ export function defineParitySuite(subject: ParitySubject): void {
           code: 'navigation_failed',
         });
         expect((await go(context, named('/landing'))).error).toBeNull();
-        // Nor is it where one that was only named broke off after its visit (F581).
-        const unread = await go(context, named('/download?breaks=2000&named'), {
-          capture: { ...NO_CAPTURE, file: false },
-          timeout_ms: 20_000,
-        });
-        expect(unread.error).toMatchObject({ code: 'aborted' });
-        await sleep(3500);
-        expect((await go(context, named('/landing'))).error).toBeNull();
+        // Nor is it after one that was only named, whether that broke off
+        // right before the next visit or in it (F581).
+        const onlyNamed = async (path: string) => {
+          const began = Date.now();
+          const unread = await go(context, named(path), {
+            capture: { ...NO_CAPTURE, file: false },
+            timeout_ms: 20_000,
+          });
+          expect(unread.error, path).toMatchObject({ code: 'aborted' });
+          return () => Date.now() - began;
+        };
+        const since = await onlyNamed('/download?breaks=2000&named');
+        await sleep(Math.max(2100 - since(), 0));
         expect((await visit('/download?breaks=300&later')).error).toMatchObject({
           code: 'navigation_failed',
         });
+        const age = await onlyNamed('/download?breaks=14000&named');
+        const pauses = Math.max(16_500 - age(), 1500);
+        const meanwhile = await visit(`/download?pauses=${pauses}&meanwhile`);
+        expect(meanwhile.error).toMatchObject({ code: 'aborted' });
+        expect(meanwhile.raw_body?.data).toBe('a'.repeat(2000));
+        for (const path of ['/download?breaks=300&last', '/download?breaks=300&again']) {
+          expect((await visit(path)).error, path).toMatchObject({ code: 'navigation_failed' });
+        }
         // In a tab that is kept, as a crawl's: what Firefox shows of the
         // first file stays, and says nothing of the next one.
         const kept = (path: string) =>
