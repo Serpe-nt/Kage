@@ -3045,6 +3045,11 @@ tab in front of the page, where the persona's hand and keys would reach it;
 the sidecar puts the flow's page in front of it again, as a person who
 goes back to it does, as soon as the browser reports the tab, before every
 step that acts, and between a `type` or `select`'s click and its keys. A
+page can show a tab again that it opened before under a name, and Chrome
+tells of that neither the sidecar nor the page: while a flow's page has a
+tab open, the page is put in front before every step that acts and before
+every press of the button, whether or not something came in front of it, and
+a `type` or a `press` whose keys the page did not all hear fails (F531). A
 step after which the flow's page does not have the focus again (the tab
 stays in front) fails with `a tab the page opened (<address>) stays in
 front of the flow's page`, and the flow ends there: no input of the

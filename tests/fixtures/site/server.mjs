@@ -576,6 +576,24 @@ const queryPage = () =>
     'latin1',
   );
 
+// A page whose link, or whose button by its script, shows one tab by its name
+// each time (F531), `after` milliseconds later by `#late`, and the page that
+// tab shows. Both tell which input reached them, and the first what it is told
+// of its focus and of being shown.
+const NAMED_TAB_PAGE = page(
+  'Named',
+  `<style>a,button{display:block;width:420px;height:60px;margin:12px 0;background:#ddd}</style>
+<a id="link" target="help" href="/named-tab/help">Help</a><button id="script">Help</button><button id="late">Help, later</button>
+<button id="count">Count</button><input id="q" style="width:520px;height:48px;font-size:24px"><input id="own" style="display:block;width:520px;height:48px;font-size:24px">
+<iframe id="frame" src="http://qa.kage.test/named-tab/frame" style="display:block;width:420px;height:60px"></iframe>${openerRecorder('opener')}<script>
+const help = () => window.open('/named-tab/help', 'help');
+script.addEventListener('click', help);
+late.addEventListener('click', () => setTimeout(help, 700));
+own.addEventListener('keydown', help, { once: true });
+for (const type of ['blur', 'focus', 'visibilitychange', 'mousedown']) addEventListener(type, (event) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'opener', who: 'seen', type, at: Date.now(), target: event.target === window ? 'window' : event.target.id || event.target.nodeName })), true);
+</script>`,
+);
+
 // Pages with one element to go to, `#t`, that shows in a way of its own, or
 // not (F526, F527). `#other` is what a press must not reach.
 const VEIL = 'position:fixed;inset:0;background:#0009';
@@ -1406,6 +1424,12 @@ addEventListener('mousedown', (event) => {
       ),
     );
   },
+  '/named-tab': (_req, res) => html(res, NAMED_TAB_PAGE),
+  // The same layout, so that a press meant for the other page meets something here.
+  '/named-tab/help': (_req, res) =>
+    html(res, page('Help', `<input id="other" autofocus style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('opened')}`)),
+  '/named-tab/frame': (_req, res) =>
+    html(res, page('Frame', `<input id="inner" style="position:fixed;inset:0;width:100%;height:100%">${openerRecorder('frame')}`)),
   // A frame of another site in which one of the pages above is, to be pressed as a whole.
   '/framed-by-another': (_req, res) =>
     html(res, page('Framed', '<iframe id="frame" src="http://qa.kage.test/input/seen?name=plain" style="position:absolute;left:300px;top:200px;width:120px;height:80px"></iframe>')),

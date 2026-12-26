@@ -145,6 +145,8 @@ export interface Cover {
   cleared?(): Promise<boolean>;
   /** Whether another window has the keys, also one that was there before and came to the front again. */
   elsewhere?(): Promise<boolean>;
+  /** Whether a tab that nobody would tell of may have come in front again: a page that hears not all of its keys may be behind it (F531). */
+  mayBe?(): boolean;
   /** Whether `Shift+Tab` gives the page the keys again that a `Tab` took; absent: it does. */
   readonly tabReturns?: boolean;
 }
@@ -1461,7 +1463,20 @@ export class Human {
     const now = () => this.clock.now();
     let told = false;
     const calm = () => told && !interrupted();
-    const asked = this.heardOf(hearing, sent, now, () => interrupted() || calm());
+    const lacks = (said: HeardKeys | null) =>
+      cover.mayBe?.() === true && said?.is === 'heard' && said.count < sent.length && !said.moved;
+    /** Fails where the page lacks keys that a tab nobody tells of may have had (F531). */
+    const elsewhere = (said: HeardKeys | null) => {
+      if (lacks(said)) {
+        throw unheard('a tab the page opened may have had the keys');
+      }
+    };
+    let latest: HeardKeys | null = null;
+    const noting: Hearing = {
+      heard: async (...asking) => (latest = await hearing.heard(...asking)),
+      end: () => undefined,
+    };
+    const asked = this.heardOf(noting, sent, now, () => interrupted() || calm());
     const within = watched.behind ? undefined : this.parts.ear?.toldWithinMs;
     let heard: HeardKeys | null;
     if (within === undefined) {
@@ -1477,7 +1492,15 @@ export class Human {
         }),
       ]);
     }
-    if (whole(heard) || calm()) {
+    if (whole(heard)) {
+      return null;
+    }
+    if (calm()) {
+      if (lacks(latest)) {
+        // It may have been busy since it said so: asked once more, and not waited for either.
+        const rest = this.clock.sleep(KEYS_HEARD_MS).then(() => null);
+        elsewhere(await Promise.race([this.ask(hearing, sent, now()), rest]));
+      }
       return null;
     }
     const then = text ? 'end of a text' : 'no text';
@@ -1506,6 +1529,7 @@ export class Human {
       said = await this.ask(hearing, sent, now());
     }
     if (!interrupted()) {
+      elsewhere(said);
       return null;
     }
     const since = cover.cameAt?.(watched.seen);

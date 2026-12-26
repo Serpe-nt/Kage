@@ -1902,6 +1902,28 @@ describe('a page that is not given every key (F282)', () => {
     }
   });
 
+  it('fails where a tab nobody tells of may have had the keys the page did not hear (F531)', async () => {
+    for (const [loses, may, fails] of [
+      [[3, 4], true, true],
+      [[3, 4], false, false],
+      [[], true, false],
+    ] as const) {
+      const { human, ear, cover } = losing([...loses], undefined, undefined, 1e9);
+      Object.assign(ear, { toldWithinMs: 250 });
+      Object.assign(cover, { mayBe: () => may });
+      const typed = human.type('abcd', { typos: false }).then(
+        () => null,
+        (thrown: unknown) => String(thrown),
+      );
+      const said = await typed;
+      expect([loses.length, may, said !== null]).toEqual([loses.length, may, fails]);
+      if (fails) {
+        expect(said).toContain('a tab the page opened may have had the keys');
+        expect(said).not.toContain('abcd');
+      }
+    }
+  });
+
   it('types on from the first key it was not given, whichever that is', async () => {
     const { keys, dead, waits } = await keysOf();
     expect(keys).toContain('AltGraph');
