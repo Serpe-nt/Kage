@@ -33,6 +33,7 @@ import {
   type PageMark,
 } from './executor.js';
 import { addressWalker, urlMatcher } from './url-glob.js';
+import type { SelectState } from './select.js';
 
 const pageResult = structuredClone(EXAMPLES['PageResult']?.[0]) as PageResult;
 const capture: CaptureOptions = {
@@ -79,7 +80,9 @@ function rig(
   options: {
     missing?: string[];
     text?: string;
-    select?: { index: number; wanted: number } | null;
+    select?: Partial<SelectState> | null;
+    /** The value a select has after the choice in place of the one asked for. */
+    other?: string;
     /** An element that is there and shows nothing. */
     unshown?: string;
     /** The tab has no page to go back to. */
@@ -150,7 +153,12 @@ function rig(
     exists: (selector) => Promise.resolve(!missing.has(selector)),
     text: () => Promise.resolve(options.text ?? 'Listing, page 2'),
     selectState: () =>
-      Promise.resolve(options.select === undefined ? { index: 0, wanted: 2 } : options.select),
+      Promise.resolve(
+        options.select === null
+          ? null
+          : { is: 'offered', steps: 2, open: false, option: '#s > option', ...options.select },
+      ),
+    otherChoice: () => Promise.resolve(options.other ?? null),
     driver: {
       click: note('driver.click'),
       hover: note('driver.hover'),
@@ -357,7 +365,7 @@ describe('the flow executor', () => {
   });
 
   it('uses the driver for a step that says human: false', async () => {
-    const { calls, run } = rig({ select: { index: 2, wanted: 0 } });
+    const { calls, run } = rig({ select: { steps: -2 } });
     expect(
       await run([
         { action: 'click', selector: '#a', human: false, timeout_ms: 900 },
@@ -683,7 +691,7 @@ describe('the flow executor', () => {
       'an option that is not there',
       { action: 'select', selector: '#s', value: 'v' },
       '#s has no option with the value "v"',
-      { select: { index: 0, wanted: -1 } },
+      { select: { is: 'missing' } },
     ],
     // Keys that led nowhere are a failed step like the driver's (F38): a
     // way back that reports success moved nothing and says it did.
@@ -1194,7 +1202,7 @@ describe('a flow that asks before it acts (F388)', () => {
     [
       'for an option there is not',
       { action: 'select', selector: '#a', value: 'v' },
-      { select: { index: 0, wanted: -1 } },
+      { select: { is: 'missing' } },
     ],
   ] as [string, FlowAction, Parameters<typeof rig>[0]][])(
     'does not ask for a step %s',
@@ -1204,6 +1212,43 @@ describe('a flow that asks before it acts (F388)', () => {
       expect(calls.filter((call) => call.startsWith('ask'))).toEqual([]);
     },
   );
+
+  it.each([
+    ['disabled', { is: 'disabled' }, 'the option with the value "v" of #a is disabled'],
+    ['hidden', { is: 'hidden' }, 'the option with the value "v" of #a is hidden'],
+  ] as const)('presses nothing for an option that is %s (F528)', async (_what, select, why) => {
+    const { ok, calls, error } = await asked(
+      [{ action: 'select', selector: '#a', value: 'v' }],
+      yes,
+      rig({ select }),
+    );
+    expect([ok, error]).toEqual([false, why]);
+    expect(calls.filter((call) => /^(ask|human\.(click|press))/.test(call))).toEqual([]);
+  });
+
+  it('clicks the option itself in a list that is open on the page (F528)', async () => {
+    const { ok, calls } = await asked(
+      [{ action: 'select', selector: '#a', value: 'v' }],
+      yes,
+      rig({ select: { open: true } }),
+    );
+    expect(ok).toBe(true);
+    expect(calls.filter((call) => /^human\.(click|press)/.test(call))).toEqual([
+      'human.click #s > option',
+    ]);
+  });
+
+  it('fails a select that has another option after the choice (F528)', async () => {
+    const { ok, error } = await asked(
+      [{ action: 'select', selector: '#a', value: 'v' }],
+      yes,
+      rig({ other: 'w' }),
+    );
+    expect([ok, error]).toEqual([
+      false,
+      '#a did not take the option with the value "v": it has "w"',
+    ]);
+  });
 
   it('sends nothing and says so when it is not let act in the time of its step', async () => {
     let gaveUp: AbortSignal | undefined;
@@ -1492,7 +1537,7 @@ describe('the input of a step whose budget ran out (QA round four, input-01)', (
       clock: systemClock,
     });
     const host: FlowHost = {
-      ...rig({ select: { index: 0, wanted: 300 } }).host,
+      ...rig({ select: { steps: 300 } }).host,
       human: () => Promise.resolve(human),
     };
     const events: FlowEvent[] = [];

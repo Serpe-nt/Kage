@@ -3699,6 +3699,46 @@ describe('a tab a flow’s page opens (F184)', () => {
     return { steps, final };
   };
 
+  it('gives the page a moment to have a choice, and takes one that sends the tab on for made (F528)', async () => {
+    const { session: on, driver, tabs } = session();
+    await flow(on, [{ action: 'goto', url: site('/a') }]);
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    let says = (): Promise<string | null> => Promise.resolve(null);
+    let looks = 0;
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        if (!expression.includes('kageChoice')) {
+          return evaluate(expression);
+        }
+        looks += 1;
+        return says();
+      },
+    });
+    const other = () =>
+      (
+        on as unknown as { otherChoice(selector: string, value: string): Promise<string | null> }
+      ).otherChoice('#s', 'v');
+    // Another process of the browser's has the list: the page has the choice a little later.
+    says = () => Promise.resolve(looks < 4 ? 'w' : null);
+    expect([await other(), looks]).toEqual([null, 4]);
+    says = () => Promise.resolve('w');
+    const began = Date.now();
+    expect(await other()).toBe('w');
+    expect(Date.now() - began).toBeGreaterThanOrEqual(990);
+    // A page that is busy with it is waited for.
+    says = () => sleep(1300).then(() => null);
+    expect(await other()).toBeNull();
+    // The document goes, or the read waits for the next one.
+    says = () => new Promise(() => undefined);
+    setTimeout(() => {
+      tabs.sendOn(site('/b'), false, true);
+    }, 100);
+    const sent = Date.now();
+    expect(await other()).toBeNull();
+    expect(Date.now() - sent).toBeLessThan(900);
+  }, 20_000);
+
   it('is none where a Tab of the driver’s left the page: the hand goes back, and the step says so', async () => {
     for (const [key, back] of [
       ['Tab', ['Shift', 'Tab']],
