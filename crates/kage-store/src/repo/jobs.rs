@@ -1099,14 +1099,20 @@ impl JobRepo<'_> {
 
     /// Asks a job to stop (spec §16.3, cooperative cancel). Returns the job
     /// as it stands afterwards, or `None` when there is no such job. A job
-    /// that has ended is returned unchanged.
+    /// that has ended is returned unchanged. One that waits because its last run
+    /// failed inside is free to be claimed at once, and once only: where the
+    /// cancel fails as well, it waits its time like any other (F520).
     ///
     /// # Errors
     ///
     /// Fails when the query fails or the row does not parse.
     pub async fn request_cancel(&self, id: JobId) -> Result<Option<Job>, StoreError> {
         sqlx::query!(
-            "UPDATE jobs SET cancel_requested = true WHERE id = $1 AND finished_at IS NULL",
+            "UPDATE jobs
+             SET paused_until = CASE WHEN paused_reason = 'error' AND NOT cancel_requested
+                                     THEN NULL ELSE paused_until END,
+                 cancel_requested = true
+             WHERE id = $1 AND finished_at IS NULL",
             id.as_uuid(),
         )
         .execute(self.pool)
