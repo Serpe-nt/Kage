@@ -1437,6 +1437,33 @@ async fn a_later_site_named_with_its_root_dot_is_the_same_site() {
     lab.shut_down().await;
 }
 
+/// F596: so does one that failed on the half-open site's own page without
+/// being turned away.
+#[tokio::test]
+async fn a_flow_that_failed_on_a_half_open_sites_page_gives_its_trial_back() {
+    let mut lab = Lab::start(2, 149, BROWSER_FAST).await;
+    half_open_pay(&lab).await;
+    let steps = json!([
+        { "action": "goto", "url": site("/start") },
+        { "action": "goto", "url": pay("/checkout") },
+        { "action": "click", "selector": "a.missing" },
+    ]);
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 2, "error": "selector_not_found: a.missing" },
+        }));
+    });
+
+    let report = lab.pipeline.fetch(flow(&steps)).await.unwrap();
+
+    assert_eq!(report.reason.as_deref(), Some("flow_step_failed"));
+    let breaker = lab.backend.facts(PAY).await.unwrap().breaker.unwrap();
+    assert_eq!(breaker.state, BreakerState::Open);
+    assert_eq!(breaker.trial_started_at, None);
+    assert_eq!(breaker.trips, 1);
+    lab.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_flow_that_ended_before_a_half_open_site_answered_gives_its_trial_back() {
     let mut lab = Lab::start(2, 149, BROWSER_FAST).await;

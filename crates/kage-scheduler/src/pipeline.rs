@@ -2520,6 +2520,13 @@ impl Pipeline {
         metrics::breaker_threshold(other, rules.threshold);
         self.settle_site(steps, persona, other, (outcome, penalty), (trial, &rules))
             .await?;
+        // A flow that failed there without being turned away says nothing of
+        // the site's health either: the trial goes back (F596).
+        if trial && penalty.is_none() && !outcome.is_success() {
+            steps
+                .once(self.verdicts.end_trial(other, dispatch.at, false))
+                .await?;
+        }
         self.settle_site(steps, persona, &course.domain, (Outcome::Ok, None), own)
             .await
     }
