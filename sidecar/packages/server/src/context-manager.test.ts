@@ -307,9 +307,11 @@ describe('ContextManager', () => {
     // Refused as busy, which costs Kage's request no attempt (F266).
     await expect(manager.open(request())).rejects.toMatchObject({ code: 'context_busy' });
     expect(worn.closes).toBe(1);
-    expect(events).toEqual(['opened:opened', 'closed:failed', 'opened:failed']);
+    // And counted as refused, not as failed (F556).
+    expect(events).toEqual(['opened:opened', 'closed:failed', 'opened:refused']);
     // Its profile is still its own: no browser is started on it.
     await expect(manager.open(request())).rejects.toMatchObject({ code: 'context_busy' });
+    expect(events.slice(3)).toEqual(['opened:refused']);
     expect(engine.contexts).toHaveLength(1);
     // Another persona's is.
     await expect(manager.open(request(2))).resolves.toMatchObject({ reused: false });
