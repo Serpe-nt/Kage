@@ -87,7 +87,7 @@ use super::queue::{Priority, Ticket, WorkQueue};
 use super::retry::retry_pause;
 use super::selection::{self, Candidate, Network};
 use crate::domain::{CountryCode, DomainBreaker, Engine, PersonaDomainState, Render};
-use crate::duration::signed;
+use crate::duration::{after, signed};
 use crate::ids::PersonaId;
 use crate::macros::string_enum;
 use crate::pacing::{Lognormal, PacingProfile, PacingSampler};
@@ -975,6 +975,14 @@ impl Planner {
         }
     }
 
+    /// What a request is told whose site's trial was chosen in this very
+    /// pass, at `now`: the same as one that asks a moment later, when the
+    /// trial is under way ([`DomainBreaker::admission`], F561).
+    fn beside_the_trial(&self, now: Timestamp) -> Looked {
+        let ends = after(now, self.rules.breaker_trial_timeout);
+        Looked::Refuse(Refusal::DomainPaused, Some(ends))
+    }
+
     fn leg_breaker_rules(&self, leg: &Leg) -> BreakerRules {
         BreakerRules {
             threshold: leg.breaker_threshold,
@@ -1193,7 +1201,7 @@ impl Planner {
                 match breaker.admission(now, &self.leg_breaker_rules(leg)) {
                     Admission::Flow => {}
                     Admission::Trial if !trials.contains(&leg.domain) => tried = true,
-                    Admission::Trial => return Looked::Refuse(Refusal::DomainPaused, None),
+                    Admission::Trial => return self.beside_the_trial(now),
                     Admission::Paused { until } => {
                         return Looked::Refuse(Refusal::DomainPaused, until);
                     }
@@ -1216,7 +1224,7 @@ impl Planner {
             match breaker.admission(now, &self.breaker_rules(work)) {
                 Admission::Flow => {}
                 Admission::Trial if !trials.contains(&work.domain) => trial = true,
-                Admission::Trial => return Looked::Refuse(Refusal::DomainPaused, None),
+                Admission::Trial => return self.beside_the_trial(now),
                 Admission::Paused { until } => {
                     return Looked::Refuse(Refusal::DomainPaused, until);
                 }

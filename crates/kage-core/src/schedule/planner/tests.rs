@@ -792,7 +792,9 @@ fn an_open_breaker_refuses_at_once_and_lets_one_trial_through_afterwards() {
     assert!(!sim.log[0].1.trial);
 
     // The pause is over: the first request is the trial, the second is
-    // still refused, and so is a third while the trial is under way.
+    // still refused, and so is a third while the trial is under way. Both
+    // are told the same moment, though the second was looked at before the
+    // trial was booked (F561).
     sim.now = until;
     sim.takes = Box::new(|_| secs(20));
     let trial = sim.submit(sync("example.org"));
@@ -803,16 +805,12 @@ fn an_open_breaker_refuses_at_once_and_lets_one_trial_through_afterwards() {
     assert_eq!(sim.log.len(), 2);
     assert_eq!(sim.log[1].1.work, trial);
     assert!(sim.log[1].1.trial);
+    let trial_over = Some(until + SignedDuration::from_mins(10));
     assert_eq!(
         sim.refused[1..],
         [
-            (until, second, Refusal::DomainPaused, None),
-            (
-                until,
-                third,
-                Refusal::DomainPaused,
-                Some(until + SignedDuration::from_mins(10))
-            ),
+            (until, second, Refusal::DomainPaused, trial_over),
+            (until, third, Refusal::DomainPaused, trial_over),
         ]
     );
 
@@ -4196,10 +4194,18 @@ fn a_flows_later_site_that_is_paused_refuses_the_flow_and_a_half_open_one_takes_
     );
     assert_eq!(sim.log.len(), 0);
 
-    // After the pause the flow is the later site's one trial.
+    // After the pause the flow is the later site's one trial. Another that
+    // is looked at beside it is told when the trial is over at the latest
+    // (F561).
     sim.now = until + secs(1);
     sim.submit(flow_to("shop.example", "pay.example"));
+    let beside = sim.submit(flow_to("shop.example", "pay.example"));
     sim.settle();
+    let trial_over = Some(sim.now + SignedDuration::from_mins(10));
+    assert_eq!(
+        sim.refused[1..],
+        [(sim.now, beside, Refusal::DomainPaused, trial_over)]
+    );
     let [(_, dispatch)] = sim.log.as_slice() else {
         panic!("one flow, not {:?}", sim.log);
     };

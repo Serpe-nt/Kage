@@ -1342,7 +1342,8 @@ client was not made or whose tunnel to an `https` page certainly went no
 further than its proxy (§10.1 says when) goes back, and the next request is
 the trial (F422, F439, F450, F459). A trial given back after its time
 (`breaker_trial_timeout`) leaves the one another request has begun since
-(F440). Servers that share a
+(F440). Whoever is refused beside a trial, in the very moment it is chosen
+too, is told when its time is over (`retry_at`, F561). Servers that share a
 database share the breaker: a request chosen as the trial that finds
 another server's request to be it when it takes the trial does not leave,
 and is refused `domain_paused` like any other (F451). The trial and the
