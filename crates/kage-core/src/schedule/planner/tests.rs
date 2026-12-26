@@ -3980,6 +3980,45 @@ fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
 }
 
 #[test]
+fn a_visitor_on_the_last_page_of_its_burst_is_waited_for() {
+    // F538: two seats on the domain and every page the end of a burst. One
+    // visitor is on its break, the other is reading its page: a synchronous
+    // request waits for that one. Once both are on a break it goes past them.
+    let one_page = PacingProfile {
+        burst_pages: IntRange { min: 1, max: 1 },
+        burst_break_ms: Distribution::Uniform(Uniform {
+            min: 600_000.0,
+            max: 600_000.0,
+        }),
+        domain_concurrency: 2,
+        ..brisk()
+    };
+    let order = || Work {
+        pacing: one_page,
+        ..sync("example.org")
+    };
+    let mut sim = Sim::new(personas(3));
+    let mut long = false;
+    sim.takes = Box::new(move |_| {
+        let takes = if long { secs(60) } else { secs(1) };
+        long = true;
+        takes
+    });
+    sim.submit(order());
+    sim.submit(order());
+    sim.run_until(noon() + secs(20));
+    assert_eq!((sim.log.len(), sim.ended.len()), (2, 1));
+    sim.submit(order());
+    sim.run_until(noon() + secs(120));
+    assert_eq!(sim.log.len(), 3);
+    let (page_ends, reader, _) = &sim.ended[1];
+    assert_eq!(reader.persona, sim.log[1].1.persona);
+    assert!(sim.log[2].0 >= *page_ends, "{} {page_ends}", sim.log[2].0);
+    let readers: BTreeSet<PersonaId> = sim.log.iter().map(|(_, one)| one.persona).collect();
+    assert_eq!(readers.len(), 3);
+}
+
+#[test]
 fn a_synchronous_request_no_visitor_could_take_starts_a_visit_of_its_own() {
     // F106, review: with one seat on the domain and its visitor in a gap,
     // a synchronous request that excludes the visitor has nobody to wait
