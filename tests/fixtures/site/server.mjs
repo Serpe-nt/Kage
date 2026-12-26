@@ -576,6 +576,43 @@ const queryPage = () =>
     'latin1',
   );
 
+// Pages with one element to go to, `#t`, that shows in a way of its own, or
+// not (F526, F527). `#other` is what a press must not reach.
+const VEIL = 'position:fixed;inset:0;background:#0009';
+const SEEN_PAGES = {
+  // What a person can press, and what lies over it is no obstacle.
+  plain: '<button id="t">Go</button>',
+  label: '<div style="position:relative"><input id="t" style="width:240px;height:40px"><label for="t" style="position:absolute;left:0;top:0;width:240px;height:46px">Your name</label></div>',
+  words: '<div style="position:relative;width:246px"><input id="t" style="width:240px;height:40px"><span class="words" style="position:absolute;left:5px;top:12px" onclick="t.focus()">Search for what you like</span></div>',
+  through: '<div style="position:relative;width:246px"><input id="t" style="width:240px;height:40px"><span style="position:absolute;inset:0;pointer-events:none">Search</span></div>',
+  icon: '<button id="hit" style="padding:30px"><span id="t" style="pointer-events:none">Go</span></button>',
+  card: '<div style="position:relative;width:300px;height:120px;border:1px solid"><h2 id="t">A card</h2><a id="hit" href="#read" style="position:absolute;inset:0"></a></div>',
+  open: '<x-button><span id="t">Go</span></x-button><script>document.querySelector("x-button").attachShadow({ mode: "open" }).innerHTML = "<button style=\'position:relative;padding:20px\'><slot></slot><i style=\'position:absolute;inset:0;background:#0001\'></i></button>";</script>',
+  closed: '<x-button><span id="t">Go</span></x-button><script>document.querySelector("x-button").attachShadow({ mode: "closed" }).innerHTML = "<button style=\'position:relative;padding:20px\'><slot></slot><i style=\'position:absolute;inset:0;background:#0001\'></i></button>";</script>',
+  lines: '<p style="width:220px">Some words that stand before it, and <a id="t" href="#read">a link that goes over the end of its line</a>, and some after it.</p>',
+  tall: '<div id="t" style="height:300vh;width:300px;background:#cde"></div>',
+  // A menu that opens as the pointer comes to its place, and a button drawn only then.
+  hover: '<style>#t{visibility:hidden}#row:hover #t{visibility:visible}</style><div id="row" style="padding:30px;background:#eee;width:300px"><button id="t">Remove</button></div>',
+  // Another window over a part of it: the rest is pressed.
+  part: '<button id="t" style="width:300px;height:140px">Go</button><div id="other" style="position:fixed;left:400px;top:0;width:400px;height:280px;background:#ccc"></div>',
+  // What the wheel brings: from under a head, out of a list, out of a page that scrolls in a box.
+  head: '<div id="other" style="position:fixed;z-index:2;left:0;right:0;top:0;height:140px;background:#ccc"></div><div style="height:1200px"></div><button id="t">Go</button><div style="height:3000px"></div><script>addEventListener("load", () => scrollTo(0, t.getBoundingClientRect().top + scrollY - 60));</script>',
+  list: '<div style="height:240px;width:300px;overflow:auto;border:1px solid"><div style="height:1500px"></div><button id="t">Go</button><div style="height:400px"></div></div><button id="other" style="display:block;height:2400px;width:300px">Other</button>',
+  app: '<style>body{margin:0;overflow:hidden}#at{position:static!important}</style><main style="height:100vh;overflow:auto"><div style="height:6000px"></div><button id="t">Go</button><div style="height:900px"></div></main>',
+  // What time brings: a veil that goes once the pointer was there a while, a button that comes, an advert that moves it.
+  veil: `<button id="t">Go</button><div id="other" style="${VEIL}"></div><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (Math.hypot(clientX - 417, clientY - 210) < 60) setTimeout(() => other.remove(), 1500); });</script>`,
+  late: '<button id="t" style="display:none">Go</button><script>setTimeout(() => { t.style.display = ""; }, 5000);</script>',
+  moved: '<button id="t" style="margin-top:150px">Go</button><script>addEventListener("mousemove", ({ clientX, clientY }) => { if (window.other || Math.hypot(clientX - 420, clientY - 370) > 200) return; const advert = document.createElement("a"); advert.id = "other"; advert.href = "#advert"; advert.style = "display:block;width:500px;height:260px;background:#fc9"; t.before(advert); });</script>',
+  // What nobody could press.
+  covered: `<button id="t">Go</button><div id="other" style="${VEIL}"></div>`,
+  dialog: '<button id="t">Go</button><dialog id="other"><p>Shall we?</p></dialog><script>addEventListener("load", () => other.showModal());</script>',
+  hidden: '<button id="t" style="visibility:hidden">Go</button>',
+  folded: '<div style="height:0;overflow:hidden"><button id="t">Go</button></div>',
+  left: '<nav style="position:fixed;left:-320px;top:200px;width:300px"><button id="t">Go</button></nav>',
+  right: '<div style="width:6000px"><button id="t" style="margin-left:5000px">Go</button></div>',
+  foot: '<div style="height:900px"></div><button id="t">Go</button><div id="other" style="position:fixed;left:0;right:0;bottom:0;height:400px;background:#ccc"></div>',
+};
+
 const routes = {
   '/legacy/scripted': (_req, res) => send(res, 200, 'text/html', scriptedPage()),
   '/legacy/late-meta': (_req, res) => send(res, 200, 'text/html', lateMetaPage()),
@@ -1352,6 +1389,29 @@ addEventListener('mousedown', (event) => {
   document.getElementById('pressed').textContent += (event.target.id || 'beside') + ' ';
 }, true);
 </script>`,
+      ),
+    );
+  },
+  // A frame of another site in which one of the pages above is, to be pressed as a whole.
+  '/framed-by-another': (_req, res) =>
+    html(res, page('Framed', '<iframe id="frame" src="http://qa.kage.test/input/seen?name=plain" style="position:absolute;left:300px;top:200px;width:120px;height:80px"></iframe>')),
+  // One of the pages above, which tells of every press what it met: `#t` or
+  // the button or link that stands for it, `other`, or the page.
+  '/input/seen': (_req, res, url) => {
+    const name = url.searchParams.get('name') ?? 'plain';
+    html(
+      res,
+      page(
+        'Seen',
+        `<script>
+addEventListener('mousedown', (event) => {
+  const met = event.composedPath().map((node) => node.id).find((id) => ['t', 'hit', 'other'].includes(id));
+  const label = event.target.control?.id === 't' || event.target.className === 'words';
+  const around = event.composedPath().some((node) => node.localName === 'x-button');
+  navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'seen', name: ${JSON.stringify(name)}, met: met ?? (label || around ? 't' : 'page') }));
+}, true);
+</script>
+<div id="at" style="position:absolute;left:400px;top:200px">${SEEN_PAGES[name] ?? ''}</div>`,
       ),
     );
   },

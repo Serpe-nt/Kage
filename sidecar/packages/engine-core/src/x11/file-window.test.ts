@@ -5,6 +5,7 @@ import { BehaviorError, Human } from '../behavior/human.js';
 import { GatedInput, InputGrant, withInputGrant } from '../behavior/input-gate.js';
 import { motorProfile } from '../behavior/profile.js';
 import { SeededRandom } from '../seeded-random.js';
+import { seenLook } from '../testing/seen-look.js';
 import { InputBesideFileWindow } from './file-window.js';
 
 const SEED = 'ab'.repeat(32);
@@ -92,6 +93,10 @@ function scene(
       }),
     visibleWords: () => Promise.resolve(50),
     boxOf: () => Promise.resolve({ x: 100, y: 100, width: 80, height: 30 }),
+    look: (_selector, at) =>
+      Promise.resolve(
+        seenLook({ x: 100, y: 100, width: 80, height: 30 }, at, { width: 1000, height: 600 }),
+      ),
     painted: () => Promise.resolve(true),
   };
   const human = new Human({

@@ -226,6 +226,9 @@ const wordsOf = (thrown: unknown): string =>
  */
 const STOP_GRACE_MS = 1000;
 
+/** How long before the end of its step the hand stops waiting for an element: its last look is a few answers of the page. */
+const LAST_LOOK_MS = 250;
+
 /**
  * Ends work that outlives its budget. The grace lets a step report its
  * own, better worded, timeout first. Once the budget is over the work's
@@ -380,6 +383,7 @@ async function inStepTime(what: string, timeout: number, act: () => Promise<void
  * before the next key once `signal` is aborted, the `Enter` included (QA
  * round four, input-01): a long list is many keys.
  *
+ * @param until until when the element is waited for, as {@link Human.click} has it.
  * @param mayAct waits until the flow may act; asked once the option was found.
  */
 async function selectByKeyboard(
@@ -388,6 +392,7 @@ async function selectByKeyboard(
   selector: string,
   value: string,
   signal: AbortSignal,
+  until: number,
   mayAct: () => Promise<void>,
 ): Promise<void> {
   const stopIfOver = () => {
@@ -402,9 +407,10 @@ async function selectByKeyboard(
   if (state.wanted < 0) {
     throw new FlowStepError(`${selector} has no option with the value ${JSON.stringify(value)}`);
   }
+  await human.shows(selector, until);
   await mayAct();
   stopIfOver();
-  await human.click(selector);
+  await human.click(selector, until);
   // The click may have opened a tab: the keys are for the flow's page (F184).
   await host.keepFront();
   const steps = state.wanted - state.index;
@@ -463,6 +469,11 @@ async function perform(
   const until = Date.now() + timeout;
   const left = () => Math.max(1, until - Date.now());
   const mayAct = () => letAct(left, signal);
+  // Until when the hand waits for its element, on the hand's own clock: one
+  // that does not show yet, or that something lies over, gets the rest of
+  // the step's time as one that is not there yet does (F526, F527), but for
+  // what the hand needs to say why it did not press.
+  const shownBy = performance.now() + timeout - LAST_LOOK_MS;
   switch (action.action) {
     case 'goto':
       await host.goto(action.url, timeout);
@@ -471,9 +482,10 @@ async function perform(
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
         const human = await host.human();
+        await human.shows(action.selector, shownBy);
         await mayAct();
         // A click may leave the page; the next step must not run into the old one.
-        return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector));
+        return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector, shownBy));
       }
       await mayAct();
       const click = () =>
@@ -487,7 +499,7 @@ async function perform(
     case 'hover':
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
-        await (await host.human()).hover(action.selector);
+        await (await host.human()).hover(action.selector, shownBy);
       } else {
         await inStepTime(action.action, timeout, () => host.driver.hover(action.selector, left()));
       }
@@ -496,8 +508,9 @@ async function perform(
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
         const human = await host.human();
+        await human.shows(action.selector, shownBy);
         await mayAct();
-        await human.click(action.selector);
+        await human.click(action.selector, shownBy);
         // The click may have opened a tab, which the browser shows in
         // front: the keys are for the flow's page (F184).
         await host.keepFront();
@@ -548,7 +561,7 @@ async function perform(
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
         const human = await host.human();
-        await selectByKeyboard(host, human, action.selector, action.value, signal, mayAct);
+        await selectByKeyboard(host, human, action.selector, action.value, signal, shownBy, mayAct);
       } else {
         await mayAct();
         await inStepTime(action.action, timeout, () =>

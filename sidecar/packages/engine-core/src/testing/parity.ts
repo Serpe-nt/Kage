@@ -5968,6 +5968,109 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(pressed).toEqual(thin);
     });
 
+    describe('goes to what a person sees of an element (F526, F527)', () => {
+      const seen = (name: string) => named(`/input/seen?name=${name}`);
+      /** Clicks the element of each page, and says of each what its step said and what the page heard pressed. */
+      const clicksOn = async (names: readonly string[], timeout?: number) =>
+        withContext(`seen-${names[0] ?? ''}`, async (context) => {
+          const found: Record<string, { error: string | null; met: unknown[] }> = {};
+          for (const name of names) {
+            await site.reset();
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: seen(name) },
+                {
+                  action: 'click',
+                  selector: '#t',
+                  ...(timeout === undefined ? {} : { timeout_ms: timeout }),
+                },
+                { action: 'wait_for', ms: 200 },
+              ],
+            });
+            const step = run.steps[1];
+            const met = (await site.reports())
+              .filter((report) => report['page'] === 'seen')
+              .map((report) => report['met']);
+            found[name] = { error: step?.error ?? null, met };
+            measured('a click on what a person sees', {
+              name,
+              error: step?.error ?? null,
+              met,
+              ms: step?.duration_ms,
+            });
+          }
+          return found;
+        });
+      const all = (names: readonly string[], met: string) =>
+        Object.fromEntries(names.map((name) => [name, { error: null, met: [met] }]));
+
+      it('presses what is there to be pressed, whatever is drawn on it, around it or over it', async () => {
+        const own = [
+          ...['plain', 'label', 'words', 'through', 'open', 'closed'],
+          ...['lines', 'tall', 'hover', 'part'],
+        ];
+        // The button and the link that take the press for what is seen in them.
+        const stands = ['icon', 'card'];
+        expect(await clicksOn([...own, ...stands])).toEqual({
+          ...all(own, 't'),
+          ...all(stands, 'hit'),
+        });
+      }, 240_000);
+
+      it('brings an element out from under a head, out of a list, and out of a page in a box', async () => {
+        const names = ['head', 'list', 'app'];
+        expect(await clicksOn(names)).toEqual(all(names, 't'));
+      }, 180_000);
+
+      it('waits for a veil to go and for a button to come, and follows one that moved', async () => {
+        const names = ['moved', 'veil', 'late'];
+        expect(await clicksOn(names)).toEqual(all(names, 't'));
+      }, 180_000);
+
+      it('presses nothing where nobody could press the element, and says why', async () => {
+        const why = {
+          covered: '#t is covered by <div#other>',
+          dialog: '#t is covered by <dialog#other>',
+          hidden: '#t is in the page but not shown',
+          folded: '#t is in the page but not shown',
+          left: '#t lies out of sight to the left',
+          right: '#t lies out of sight to the right',
+          foot: '#t is covered by <div#other>',
+        };
+        const found = await clicksOn(Object.keys(why), 6000);
+        expect(found).toEqual(
+          Object.fromEntries(
+            Object.entries(why).map(([name, error]) => [name, { error, met: [] }]),
+          ),
+        );
+      }, 240_000);
+
+      it('presses the frame of another site, and types into a field its label lies over', async () => {
+        await site.reset();
+        const run = await withContext('seen-frame', (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named('/framed-by-another') },
+              { action: 'click', selector: '#frame' },
+              { action: 'goto', url: seen('label') },
+              { action: 'type', selector: '#t', text: 'lamp' },
+              { action: 'assert', selector: '#t:focus' },
+            ],
+          }),
+        );
+        expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
+        const pressed = (await site.reports()).filter((report) => report['page'] === 'seen');
+        expect(pressed.map((report) => [report['name'], report['met']])).toEqual([
+          ['plain', 'page'],
+          ['label', 't'],
+        ]);
+      }, 120_000);
+    });
+
     it('keeps a tab its page opened behind the flow’s page, reports it, and closes it with the flow (F184)', async () => {
       await site.reset();
       const opened = named('/opener/new');

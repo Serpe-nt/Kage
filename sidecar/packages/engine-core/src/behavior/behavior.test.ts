@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { SeededRandom } from '../seeded-random.js';
+import { seenLook } from '../testing/seen-look.js';
 
 import {
   InputCovered,
@@ -15,6 +16,7 @@ import {
   type SurfaceMetrics,
 } from './device.js';
 import { BehaviorError, Human, type Cover } from './human.js';
+import { PARTS, boxOfPart, partOf, type ElementLook } from './look.js';
 import {
   OVERSHOOT_MIN_DISTANCE,
   fittsTime,
@@ -1017,6 +1019,8 @@ function rig(
   options: {
     scrollHeight?: number;
     boxes?: Record<string, Box>;
+    /** What is seen of an element in place of all of its box, at a time of the rig's; nothing for that. */
+    look?: (seen: ElementLook | null, elapsed: number, at: Point | null) => ElementLook | undefined;
     notchPx?: number;
     dark?: readonly [number, number];
     glideMs?: number;
@@ -1146,6 +1150,15 @@ function rig(
       const box = boxes[selector];
       return Promise.resolve(box === undefined ? null : { ...box, y: box.y - shown() });
     },
+    look: (selector, at) => {
+      const box = boxes[selector];
+      const seen = seenLook(
+        box === undefined ? null : { ...box, y: box.y - shown() },
+        at,
+        viewport,
+      );
+      return Promise.resolve(options.look?.(seen, now - 1000, at) ?? seen);
+    },
     painted: (limitMs) => {
       // Two frames of 16 ms, after the dark spell when they fall into it.
       let ready = now + 33;
@@ -1187,6 +1200,242 @@ function rig(
     },
   };
 }
+
+describe('a hand that goes to what a person sees (F526, F527)', () => {
+  const go = { x: 300, y: 300, width: 140, height: 70 };
+  const boxes = { '#go': go };
+  const none = Array.from({ length: PARTS * PARTS }, () => false);
+  /** Where the pointer was as the button went down, in the window; `null` where it did not. */
+  const pressedAt = (log: readonly string[]) => {
+    const down = log.findIndex((line) => line.startsWith('down'));
+    const move = log.slice(0, Math.max(0, down)).findLast((line) => line.startsWith('move'));
+    const [x = 0, y = 0] = move?.split(' ')[1]?.split(',').map(Number) ?? [];
+    return down < 0 ? null : { x, y: y - 90 };
+  };
+  const inside = (at: Point | null, box: Box) =>
+    at !== null &&
+    at.x >= box.x &&
+    at.x <= box.x + box.width &&
+    at.y >= box.y &&
+    at.y <= box.y + box.height;
+
+  it('waits for what lies over an element to go, with the pointer there, and presses then', async () => {
+    const { human, log, elapsed } = rig({
+      boxes,
+      look: (seen, at) =>
+        seen === null || at > 4000
+          ? undefined
+          : { ...seen, takes: none, cover: 'div#banner', on: false },
+    });
+    await human.click('#go', 31_000);
+    expect(elapsed()).toBeGreaterThan(4000);
+    expect(elapsed()).toBeLessThan(7000);
+    expect(inside(pressedAt(log), go)).toBe(true);
+    expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+  });
+
+  it('presses nothing that lies over an element, and names it once the time is over', async () => {
+    const { human, log, elapsed } = rig({
+      boxes,
+      look: (seen) =>
+        seen === null ? undefined : { ...seen, takes: none, cover: 'div#banner', on: false },
+    });
+    await expect(human.click('#go', 6000)).rejects.toMatchObject({
+      reason: 'element_covered',
+      message: '#go is covered by <div#banner>',
+    });
+    expect(elapsed()).toBeGreaterThanOrEqual(5000);
+    expect(elapsed()).toBeLessThan(7000);
+    expect(pressedAt(log)).toBeNull();
+    // Without a time to wait it fails after the one look.
+    await expect(human.click('#go')).rejects.toMatchObject({ reason: 'element_covered' });
+  });
+
+  it('presses where a button takes a press only once the pointer is over it', async () => {
+    const { human, log } = rig({
+      boxes,
+      look: (seen, _elapsed, at) =>
+        seen === null || at !== null ? undefined : { ...seen, visible: false, takes: none },
+    });
+    await human.click('#go');
+    expect(inside(pressedAt(log), go)).toBe(true);
+  });
+
+  it('waits for an element that is not drawn yet, and says so where it never is (F527)', async () => {
+    const unseen = (seen: ElementLook | null) =>
+      seen === null ? undefined : { ...seen, box: null, shown: null, takes: [], on: false };
+    const late = rig({ boxes, look: (seen, at) => (at > 3000 ? undefined : unseen(seen)) });
+    await late.human.click('#go', 31_000);
+    expect(late.elapsed()).toBeGreaterThan(3000);
+    expect(inside(pressedAt(late.log), go)).toBe(true);
+    const never = rig({ boxes, look: unseen });
+    for (const step of [never.human.shows('#go', 3000), never.human.hover('#go', 3000)]) {
+      await expect(step).rejects.toMatchObject({
+        reason: 'element_not_shown',
+        message: '#go is in the page but not shown',
+      });
+    }
+    expect(never.log.some((line) => line.startsWith('move'))).toBe(false);
+    await expect(never.human.click('#other', 3000)).rejects.toMatchObject({
+      reason: 'element_not_found',
+      message: 'no element matches #other',
+    });
+  });
+
+  it('goes after an element that moved while it was on its way', async () => {
+    const places: Record<string, Box> = { '#go': go };
+    const moved = { ...go, y: go.y + 250 };
+    let looks = 0;
+    const { human, log } = rig({
+      boxes: places,
+      look: () => {
+        looks += 1;
+        // An advert came in above it.
+        if (looks === 1) places['#go'] = moved;
+        return undefined;
+      },
+    });
+    await human.click('#go', 31_000);
+    expect(inside(pressedAt(log), moved)).toBe(true);
+    expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+  });
+
+  it('goes to a part that nothing lies over, spread as on any element', async () => {
+    // A bar over the four upper rows of seven.
+    const takes = none.map((_, part) => part >= 4 * PARTS);
+    const { human, log } = rig({
+      boxes,
+      look: (all, _elapsed, at) =>
+        all === null
+          ? undefined
+          : {
+              ...all,
+              takes,
+              cover: 'header',
+              on: all.on && at !== null && takes[partOf(go, at)] === true,
+            },
+    });
+    const seen = new Set<string>();
+    for (let nth = 0; nth < 20; nth += 1) {
+      await human.click('#go', 600_000);
+      const at = pressedAt(log.splice(0));
+      if (at === null) continue; // The pointer was there already.
+      expect(takes[partOf(go, at)]).toBe(true);
+      seen.add(JSON.stringify(at));
+    }
+    expect(seen.size).toBeGreaterThan(10);
+    expect(partOf(go, { x: 370, y: 335 })).toBe(24);
+    expect(boxOfPart(go, 24)).toEqual({ x: 360, y: 330, width: 20, height: 10 });
+  });
+
+  it('turns the wheel over the list an element is in, until the list shows it', async () => {
+    const list = { x: 200, y: 200, width: 300, height: 200 };
+    let turned = 0;
+    let overList = true;
+    const each = rig({
+      boxes,
+      look: (seen) => {
+        turned = each.log.filter((line) => line.startsWith('wheel down')).length;
+        const left = 700 - turned * 100;
+        if (seen === null || left <= 0) return undefined;
+        const { x, y } = each.pointer();
+        overList &&= turned === 0 || inside({ x, y: y - 90 }, list);
+        return {
+          ...seen,
+          box: list,
+          y: 300 + left,
+          shown: null,
+          takes: [],
+          on: false,
+          inward: { over: list, way: 'down', by: left },
+        };
+      },
+    });
+    await each.human.click('#go', 60_000);
+    expect(turned).toBeGreaterThanOrEqual(7);
+    expect(overList).toBe(true);
+    expect(inside(pressedAt(each.log), go)).toBe(true);
+  });
+
+  it('gives up on a list that does not move, and on an element beside the window', async () => {
+    const list = { x: 200, y: 200, width: 300, height: 200 };
+    const still = rig({
+      boxes,
+      look: (seen) =>
+        seen === null
+          ? undefined
+          : { ...seen, shown: null, takes: [], inward: { over: list, way: 'down', by: 300 } },
+    });
+    await expect(still.human.click('#go', 60_000)).rejects.toMatchObject({
+      reason: 'element_not_reachable',
+      message: '#go cannot be scrolled into view',
+    });
+    const beside = rig({
+      boxes,
+      look: (seen) =>
+        seen === null ? undefined : { ...seen, shown: null, takes: [], beside: 'left' },
+    });
+    await expect(beside.human.click('#go', 3000)).rejects.toMatchObject({
+      reason: 'element_not_reachable',
+      message: '#go lies out of sight to the left',
+    });
+    expect([pressedAt(still.log), pressedAt(beside.log)]).toEqual([null, null]);
+  });
+
+  it('brings an element out from under a bar with the wheel before it goes there', async () => {
+    const low = { '#go': { ...go, y: 1000 } };
+    const { human, log, scrollY } = rig({
+      boxes: low,
+      look: (seen) =>
+        seen === null || (seen.box?.y ?? 0) > 130
+          ? undefined
+          : {
+              ...seen,
+              takes: none,
+              cover: 'header#top',
+              on: false,
+              outward: { over: null, way: 'up', by: 300 },
+            },
+    });
+    // The page was left with the element under its head.
+    await human.scrollTo(0.3);
+    const before = scrollY();
+    expect(before).toBeGreaterThan(870);
+    await human.click('#go', 200_000);
+    expect(scrollY()).toBeLessThan(before);
+    expect(log.some((line) => line.startsWith('wheel up'))).toBe(true);
+    expect(inside(pressedAt(log), { ...go, y: 1000 - scrollY() })).toBe(true);
+  });
+
+  it('looks again where it waited for its page before the button went down', async () => {
+    let there = true;
+    let gone = false;
+    const cover: Cover = {
+      on: () => false,
+      lifted: () => Promise.resolve(),
+      random: () => stream('empty-tab:rig'),
+      cleared: () => {
+        const was = there;
+        there = false;
+        gone ||= was;
+        return Promise.resolve(was);
+      },
+    };
+    let missed = 0;
+    const { human, log } = rig({
+      boxes,
+      cover,
+      look: (seen, _elapsed, at) => {
+        if (seen === null || !gone || at === null || missed > 0) return undefined;
+        missed += 1;
+        return { ...seen, on: false };
+      },
+    });
+    await human.click('#go', 31_000);
+    expect(missed).toBe(1);
+    expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+  });
+});
 
 describe('a hand whose page a tab covers (F280)', () => {
   /** A page that is covered once `covers` says so, until the wait for it is over. */

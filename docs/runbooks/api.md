@@ -887,6 +887,13 @@ A flow is a script of steps in one browser, by one persona:
   `driver_input_denied` unless the policy of the site whose page the step
   acts on (the site of the last `goto` before it) says
   `driver_input: true`. Say so only for a site that does not look.
+- A step waits, for as long as its `timeout_ms` (30 s unless said), until its
+  element shows and nothing lies over it, and then fails without pressing
+  anything: `#go is covered by <div#banner>` wants a `click` that closes the
+  banner first; `#go is in the page but not shown` wants the step that opens
+  the menu or the tab it is in, or another selector (often the first of two
+  elements the selector matches is the hidden one); `#go lies out of sight to
+  the left` (or right) wants the page's own arrow or menu button (F526, F527).
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
   persona from the first step, unless the flow had acted by then (below); a

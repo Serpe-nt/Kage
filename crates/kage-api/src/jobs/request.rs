@@ -199,7 +199,9 @@ pub(crate) struct GotoStep {
     pub(crate) timeout_ms: Option<u64>,
 }
 
-/// A step that acts on one element: `click` or `hover`.
+/// A step that acts on one element: `click` or `hover`. The persona waits,
+/// for as long as the step has time, until the element shows and nothing lies
+/// over it; the step fails otherwise, and nothing was pressed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetStep {

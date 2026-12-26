@@ -3460,7 +3460,11 @@ export interface components {
              */
             paced_ms: number | null;
         };
-        /** @description A step that acts on one element: `click` or `hover`. */
+        /**
+         * @description A step that acts on one element: `click` or `hover`. The persona waits,
+         *     for as long as the step has time, until the element shows and nothing lies
+         *     over it; the step fails otherwise, and nothing was pressed.
+         */
         TargetStep: {
             /**
              * @description False: done by the browser's driver instead of the persona's mouse
