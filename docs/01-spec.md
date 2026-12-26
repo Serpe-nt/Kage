@@ -1638,6 +1638,13 @@ one job's, begun once and ended once (QA round three's flows-03).
   a cut that falls inside a character ends the text at the last whole
   one, at every level, never at a replacement character, QA round three's
   extract-08),
+  its content codings undone as a browser undoes them, at levels 0 and 1
+  alike (F643): their names in any case, `x-gzip` as `gzip`, several of
+  them, in one `Content-Encoding` or more, from the last back to the first,
+  `deflate` with zlib's header or without, and of `gzip` the first member
+  only; `Content-Encoding` and `Content-Length` are then not among the
+  headers. The limit counts the bytes undone. A body with a coding Kage does
+  not know (or with more than five) stays as it came, with its headers;
   every hop, and timing per phase: `connect_ms` (TCP to the
   proxy plus the CONNECT tunnel), `tls_ms`, `ttfb_ms`, `total_ms`. `dns_ms`
   is always null because the proxy resolves, and a request on a reused

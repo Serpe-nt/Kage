@@ -2533,6 +2533,7 @@ dependencies = [
 name = "kage-http"
 version = "2.2.0"
 dependencies = [
+ "async-compression",
  "async-trait",
  "btls",
  "bytes",

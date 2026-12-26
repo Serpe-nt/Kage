@@ -49,6 +49,7 @@ use wreq::cookie::{CookieStore, Cookies};
 use wreq_proto::ext::OnPreserveHeaderCallback;
 
 use crate::client::{ClientFactory, HopResolver, HttpSettings};
+use crate::coding;
 use crate::cookies::{CookieContext, CookieJar};
 use crate::error::{HttpError, Stage, from_wreq};
 use crate::fetch::{
@@ -170,6 +171,11 @@ impl ClientFactory {
         let settings = *self.settings();
         let mut builder = wreq::Client::builder()
             // No emulation: wreq's own TLS and HTTP/2 settings.
+            // Kage undoes the codings itself, as a browser does (F643).
+            .no_gzip()
+            .no_deflate()
+            .no_brotli()
+            .no_zstd()
             .proxy(through)
             .redirect(wreq::redirect::Policy::none())
             .connect_timeout(settings.connect_timeout)
@@ -506,6 +512,7 @@ impl PlainClient {
             headers.append(name.clone(), value.clone());
             order.push((name.clone(), spelled.to_owned()));
         }
+        coding::ask_for_parts_uncoded(&mut headers);
         let uri: Uri = url
             .as_str()
             .parse()
@@ -543,7 +550,7 @@ impl PlainClient {
             .send();
         let phases = Phases::new();
         let sent = Instant::now();
-        let response =
+        let mut response =
             match tokio::time::timeout_at(deadline, timing::observe(Arc::clone(&phases), sending))
                 .await
             {
@@ -570,6 +577,7 @@ impl PlainClient {
         if crate::fetch::proxy_asked(url, response.status(), response.headers()) {
             return Err(HttpError::ProxyAuth);
         }
+        coding::note(&mut response);
         Ok(crate::fetch::Incoming {
             response,
             setup: phases.setup(),

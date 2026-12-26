@@ -51,14 +51,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use http::header::{
     ACCEPT_LANGUAGE, CONNECTION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH,
     CONTENT_LOCATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION, REFERER,
     USER_AGENT,
 };
 use http::{Method, StatusCode, Uri, Version};
-use http_body_util::BodyExt;
 use kage_core::domain::{Header, Timing};
 use kage_core::seed::Seed;
 use kage_core::ssrf::{RedirectChain, SsrfDenial, SsrfPolicy, Target, check_resolved_with};
@@ -67,6 +66,7 @@ use url::{Url, form_urlencoded};
 use wreq::http2::{StreamDependency, StreamId};
 
 use crate::client::{HopResolver, HttpClient, HttpSettings};
+use crate::coding;
 use crate::cookies::{CookieContext, HopCookies};
 use crate::error::{HttpError, Refusal, Stage, from_wreq};
 use crate::headers::{
@@ -830,40 +830,26 @@ pub(crate) fn location_text(value: &HeaderValue) -> String {
     text
 }
 
-/// Reads a body up to `cap` bytes. The flag says whether more was there.
+/// Reads a body up to `cap` bytes, its codings undone. The flag says whether
+/// more was there.
 pub(crate) async fn read_body(
     response: wreq::Response,
     cap: usize,
     started: Instant,
     deadline: Instant,
 ) -> Result<(Bytes, bool), HttpError> {
-    let mut stream = Box::pin(response);
-    let mut body = BytesMut::new();
-    loop {
-        let frame = match tokio::time::timeout_at(deadline, stream.frame()).await {
-            Err(_) => {
-                return Err(HttpError::Timeout {
-                    stage: Stage::ReadingBody,
-                    after: started.elapsed(),
-                });
-            }
-            Ok(None) => return Ok((body.freeze(), false)),
-            Ok(Some(Err(error))) => {
-                return Err(from_wreq(&error, Stage::ReadingBody, started.elapsed()));
-            }
-            Ok(Some(Ok(frame))) => frame,
-        };
-        // Trailers carry no content.
-        let Ok(data) = frame.into_data() else {
-            continue;
-        };
-        let room = cap - body.len();
-        if data.len() > room {
-            body.extend_from_slice(&data[..room]);
-            // Dropping the response abandons the rest of the transfer.
-            return Ok((body.freeze(), true));
-        }
-        body.extend_from_slice(&data);
+    match tokio::time::timeout_at(deadline, coding::read(response, cap)).await {
+        Err(_) => Err(HttpError::Timeout {
+            stage: Stage::ReadingBody,
+            after: started.elapsed(),
+        }),
+        Ok(Ok(read)) => Ok(read),
+        Ok(Err(error)) => Err(
+            match error.get_ref().and_then(|inner| inner.downcast_ref()) {
+                Some(broke) => from_wreq(broke, Stage::ReadingBody, started.elapsed()),
+                None => HttpError::Body("the transfer broke off or the content coding is invalid"),
+            },
+        ),
     }
 }
 
@@ -1395,6 +1381,7 @@ impl HttpClient {
         (cookies, follows): (HopCookies, bool),
         (started, deadline): (Instant, Instant),
     ) -> Result<Incoming, HttpError> {
+        coding::ask_for_parts_uncoded(request.headers_mut());
         // The hook that orders the headers travels in the request's
         // extensions. wreq-proto installs it on an `http::Request`.
         let mut carrier = http::Request::new(());
@@ -1428,7 +1415,7 @@ impl HttpClient {
             Arc::clone(&self.sessions),
         );
         let sent = Instant::now();
-        let response =
+        let mut response =
             match tokio::time::timeout_at(deadline, timing::observe(Arc::clone(&phases), sending))
                 .await
             {
@@ -1457,6 +1444,7 @@ impl HttpClient {
         if proxy_asked(url, response.status(), response.headers()) {
             return Err(HttpError::ProxyAuth);
         }
+        coding::note(&mut response);
         Ok(Incoming {
             response,
             setup: phases.setup(),

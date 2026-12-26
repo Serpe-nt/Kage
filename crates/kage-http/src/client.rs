@@ -550,6 +550,11 @@ impl ClientFactory {
         let sessions = Arc::new(TimedSessionCache::of(spec.profile.family()));
         let mut builder = wreq::Client::builder()
             .emulation(spec.profile.transport())
+            // Kage undoes the codings itself, as a browser does (F643).
+            .no_gzip()
+            .no_deflate()
+            .no_brotli()
+            .no_zstd()
             // Setting a proxy also switches off every proxy named in the
             // environment; there is no direct fallback.
             .proxy(through)
