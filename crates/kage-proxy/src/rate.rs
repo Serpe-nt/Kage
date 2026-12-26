@@ -7,7 +7,23 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::fmt::rfc2822::DateTimeParser;
 use tokio::time::Instant;
+use wreq::header::{HeaderMap, RETRY_AFTER};
+
+/// How long an answer asks to be left alone (`Retry-After`), at `now`: a
+/// number of seconds, or the time from which to ask again, which is no wait
+/// once it is past. `None` when it does not say, or not so that it can be
+/// read.
+pub(crate) fn retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration> {
+    let said = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = said.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let at = DateTimeParser::new().parse_timestamp(said).ok()?;
+    Some(Duration::try_from(at.duration_since(now)).unwrap_or(Duration::ZERO))
+}
 
 /// A token bucket: `burst` requests may go at once, then one per refill
 /// period. After a 429 the bucket can be blocked for a while.
@@ -112,8 +128,28 @@ mod tests {
     use std::time::Duration;
 
     use tokio::time::Instant;
+    use wreq::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 
-    use super::TokenBucket;
+    use super::{TokenBucket, retry_after};
+
+    #[test]
+    fn a_wait_is_read_in_seconds_and_as_a_date() {
+        let now: jiff::Timestamp = "2026-10-21T07:27:30Z".parse().unwrap();
+        let with = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(RETRY_AFTER, HeaderValue::from_static(value));
+            retry_after(&headers, now)
+        };
+
+        assert_eq!(with("60"), Some(Duration::from_mins(1)));
+        assert_eq!(with(" 5 "), Some(Duration::from_secs(5)));
+        let half_a_minute = Some(Duration::from_secs(30));
+        assert_eq!(with("Wed, 21 Oct 2026 07:28:00 GMT"), half_a_minute);
+        assert_eq!(with("Wed, 21 Oct 2026 07:00:00 GMT"), Some(Duration::ZERO));
+        assert_eq!(with("-1"), None);
+        assert_eq!(with("soon"), None);
+        assert_eq!(retry_after(&HeaderMap::new(), now), None);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_burst_goes_at_once_and_then_the_rate_holds() {
