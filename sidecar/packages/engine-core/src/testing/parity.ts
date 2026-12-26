@@ -4027,6 +4027,33 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('reads a page that goes on loading at once, as often as it is asked (F620)', async () => {
+      await withContext('goes-on-loading', async (context) => {
+        const to = '/half?by=chunks&stays';
+        const { steps } = await flow(context, {
+          timeout_ms: 60_000,
+          capture: NO_CAPTURE,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', selector: '#first', timeout_ms: 8000 },
+            { action: 'extract', capture: DOM },
+            { action: 'extract', capture: DOM },
+          ],
+        });
+        const read = steps.slice(3);
+        const said = JSON.stringify(steps);
+        expect(read, said).toHaveLength(2);
+        for (const { ok, duration_ms, capture } of read) {
+          expect(ok, said).toBe(true);
+          // It took 10 s in Firefox, which waited for the answer's end.
+          expect(duration_ms, said).toBeLessThan(5000);
+          expect(capture, said).toMatchObject({ status: 200, final_url: named(to), missing: [] });
+          expect(capture?.dom_html, said).toContain('<p id="first">first</p>');
+        }
+      });
+    });
+
     it('names the address a redirect led to where the page there broke off (F622)', async () => {
       await withContext('half-redirected', async (context) => {
         for (const by of ['length', 'chunks']) {

@@ -4427,7 +4427,7 @@
             "description": "Status of the main response; null when there was none."
           },
           "http_version": {
-            "description": "Protocol of the main response as the browser names it, for example `h2`.",
+            "description": "Protocol of the main response as the browser names it, for example `h2`. Null where the browser has not told it yet: Firefox tells it only once the answer has ended.",
             "type": [
               "string",
               "null"
