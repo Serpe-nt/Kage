@@ -199,6 +199,53 @@ async fn when_every_context_of_the_engine_is_held_a_lease_waits_for_one() {
     assert_ne!(context.to_string(), closed(&harness)[0]);
 }
 
+/// F525: the sidecar counts a browser from the moment it is asked for one,
+/// and Kage did once it was open. Of two that started at once on a full
+/// engine, one found the place the other had made and was refused.
+#[tokio::test]
+async fn two_browsers_that_start_at_once_on_a_full_engine_each_make_their_own_room() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.scheduler.max_contexts_per_engine = 2;
+    })
+    .await;
+    harness.chromium.with(|sidecar| {
+        sidecar.capacity = 2;
+        sidecar.opens_after = Duration::from_millis(300);
+    });
+    let contexts = harness.manager.contexts();
+    let mut personas = Vec::new();
+    for _ in 0..5 {
+        let (_, persona) = harness.persona("DE").await;
+        let endpoint = endpoint(&harness, &persona).await;
+        personas.push((persona, endpoint));
+    }
+    let lease = |index: usize| {
+        let (persona, endpoint) = &personas[index];
+        contexts.acquire(persona, endpoint)
+    };
+    // Every place is kept by a persona that does nothing.
+    lease(0).await.unwrap().keep(false);
+    lease(1).await.unwrap().keep(false);
+
+    let (third, fourth) = tokio::join!(lease(2), lease(3));
+    let (third, fourth) = (third.unwrap(), fourth.unwrap());
+
+    // Both may have asked for the first one's window to be closed.
+    let mut both = vec![personas[2].0.id, personas[3].0.id];
+    both.sort_unstable();
+    assert_eq!(contexts.open(), both);
+    third.keep(false);
+    fourth.keep(false);
+
+    // One that is refused gives its place back.
+    harness.chromium.with(|sidecar| sidecar.capacity = 0);
+    lease(4).await.unwrap_err();
+    harness.chromium.with(|sidecar| sidecar.capacity = 2);
+    let last = tokio::time::timeout(Duration::from_secs(10), lease(4)).await;
+    last.unwrap().unwrap().keep(false);
+}
+
 /// #76's review: while Kage waits for what a cut attempt left running on a
 /// context, it holds the context, so that no other persona's room, no idle
 /// close and no close of a retired persona takes it. The sidecar would

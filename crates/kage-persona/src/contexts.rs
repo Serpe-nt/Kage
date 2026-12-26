@@ -278,7 +278,39 @@ struct Open {
 #[derive(Debug, Default)]
 struct State {
     open: HashMap<PersonaId, Open>,
+    /// The personas whose browser is being opened: the sidecar counts it
+    /// from the moment it is asked, long before it answers (F525).
+    starting: HashMap<PersonaId, Engine>,
     locks: HashMap<PersonaId, Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl State {
+    /// How many places of an engine are taken: by the open contexts and by
+    /// those that are being opened.
+    fn taken(&self, engine: Engine) -> usize {
+        let open = self.open.values().filter(|open| open.engine == engine);
+        let starting = self
+            .starting
+            .iter()
+            .filter(|(persona, of)| **of == engine && !self.open.contains_key(persona));
+        open.count() + starting.count()
+    }
+}
+
+/// A persona's place on its engine while its browser is being opened.
+/// Dropping it gives the place back; by then the context is booked as open,
+/// or there is none.
+#[derive(Debug)]
+struct Place {
+    contexts: Arc<Contexts>,
+    persona: PersonaId,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.contexts.state().starting.remove(&self.persona);
+        self.contexts.freed.notify_waiters();
+    }
 }
 
 /// See the module documentation.
@@ -426,19 +458,23 @@ impl Contexts {
     }
 
     /// The context to close for `engine` to have room: the least recently
-    /// used one nobody holds, one whose persona is not visiting first.
+    /// used one nobody holds or is about to, one whose persona is not
+    /// visiting first.
     fn victim(state: &State, engine: Engine) -> Option<(PersonaId, Uuid)> {
         state
             .open
             .iter()
-            .filter(|(_, open)| open.engine == engine && !open.held)
+            .filter(|(persona, open)| {
+                open.engine == engine && !open.held && !state.starting.contains_key(persona)
+            })
             .min_by_key(|(persona, open)| (open.visiting, open.last_used, **persona))
             .map(|(persona, open)| (*persona, open.context))
     }
 
     /// Takes the persona's context for one piece of work, opening it when
     /// it is not open, through `endpoint`. Waits while another lease holds
-    /// the persona, and while every context of the engine is held.
+    /// the persona, and while every context of the engine is held or being
+    /// opened.
     ///
     /// # Errors
     ///
@@ -456,33 +492,37 @@ impl Contexts {
         let alone = lock.lock_owned().await;
         let sidecar = self.sidecars.of(persona.engine);
 
-        loop {
+        let place = loop {
             // Wait for room before asking the sidecar, which would refuse.
+            // The place is taken as it is found: of two that ask at once,
+            // the second makes room of its own.
             let freed = self.freed.notified();
             let evict = {
-                let state = self.state();
+                let mut state = self.state();
                 let known = state.open.contains_key(&persona.id);
-                let open = state
-                    .open
-                    .values()
-                    .filter(|open| open.engine == persona.engine)
-                    .count();
-                if known || open < self.capacity {
+                if known || state.taken(persona.engine) < self.capacity {
+                    state.starting.insert(persona.id, persona.engine);
                     None
                 } else {
                     Some(Self::victim(&state, persona.engine))
                 }
             };
             match evict {
-                None => break,
+                None => {
+                    break Place {
+                        contexts: Arc::clone(self),
+                        persona: persona.id,
+                    };
+                }
                 Some(Some((other, context))) => {
                     tracing::debug!(persona = %other, %context, "closing a context to make room");
                     self.shut(other, persona.engine, context).await;
                 }
-                // Every context of the engine is held: wait for one.
+                // Every context of the engine is held or being opened: wait
+                // for one.
                 Some(None) => freed.await,
             }
-        }
+        };
 
         // Opening is idempotent: an open context with these parameters is
         // returned as it is, one the sidecar closed by itself is opened
@@ -502,7 +542,6 @@ impl Contexts {
                         Err(error) => return Err(error.into()),
                     }
                 } else {
-                    self.freed.notify_waiters();
                     return Err(error.into());
                 }
             }
@@ -518,6 +557,7 @@ impl Contexts {
                 held: true,
             },
         );
+        drop(place);
         Ok(Lease {
             contexts: Arc::clone(self),
             persona: persona.id,
