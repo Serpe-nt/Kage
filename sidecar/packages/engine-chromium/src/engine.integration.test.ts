@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import dgram from 'node:dgram';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { networkInterfaces, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -1325,6 +1325,31 @@ describe('the browser stays inside its limits', () => {
       expect(/ data-typed="([^"]*)"/.exec(html)?.[1]).toBe('reading lamp');
     });
   }, 90_000);
+
+  it('asks for no pages to be restored over the page after a Chrome that did not end by itself (F580)', async () => {
+    const heard = () =>
+      withContext('restored', async (context) => {
+        const events: FlowEvent[] = [];
+        const actions: FlowRequest['actions'] = [
+          { action: 'goto', url: named('/input/corner') },
+          { action: 'wait_for', ms: 3000 },
+          { action: 'click', selector: '#basket' },
+        ];
+        const request = { capture: { ...NO_CAPTURE, dom: true }, timeout_ms: 60_000, actions };
+        await context.flow(request, env, (event) => events.push(event));
+        const last = events.at(-1);
+        const html = last?.type === 'final' ? (last.result.dom_html ?? '') : '';
+        return /data-heard="([^"]*)"/.exec(html)?.[1]?.trim();
+      });
+    expect(await heard()).toBe('click:basket');
+    // What Chrome finds in its profile then.
+    const file = profilePaths(path.join(root, 'personas', 'personas', 'restored')).preferences;
+    const kept = JSON.parse(await readFile(file, 'utf8')) as { profile: { exit_type?: string } };
+    expect(kept.profile.exit_type).toBe('Normal');
+    kept.profile.exit_type = 'Crashed';
+    await writeFile(file, JSON.stringify(kept));
+    expect(await heard()).toBe('click:basket');
+  }, 120_000);
 
   it('closes no page Chrome rendered ahead, nor the open tab once it shows one (F280)', async () => {
     await withContext('ahead', async (context) => {

@@ -2226,9 +2226,12 @@ that keep dialogs off the page, `--disable-breakpad`,
 `--disable-dev-shm-usage`, `--password-store=basic`, the two of the
 captures, `--disable-background-networking` and
 `--disable-blink-features=AutomationControlled`); Kage adds `--test-type`
-(no startup bar over the page, measured to change nothing a page reads)
+(no startup bar over the page, measured to change nothing a page reads) and
+`--hide-crash-restore-bubble` (no "Restore pages?" over it, F580),
 and keeps `MediaRouter`, `DialMediaRouteProvider` and `OptimizationHints`
-off. Everything else is Chrome's default: third-party storage is
+off. After a browser that did not end by itself, Chrome therefore drops the
+session cookies nobody used for seven days a minute after the next start, as
+after any other end. Everything else is Chrome's default: third-party storage is
 partitioned, an `http` address of a public host is tried over https first
 and falls back by itself (Chrome's internal `307` from the https address is
 then the one hop of the chain), PaintHolding, Translate and the timer

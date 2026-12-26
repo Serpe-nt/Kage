@@ -1530,9 +1530,9 @@ for (const type of ['mousedown', 'click', 'keydown']) addEventListener(type, () 
     const timer = setTimeout(() => res.end(body), Number(url.searchParams.get('late') ?? '0'));
     res.on('close', () => clearTimeout(timer));
   },
-  // An English page with a button and a field at its top right, where Chrome
+  // An English page with two buttons and a field at its top right, where Chrome
   // opens bubbles of its own, below their icons. `data-heard` says what the
-  // page heard (F585).
+  // page heard (F580, F585).
   '/input/corner': (_req, res) =>
     html(
       res,
@@ -1542,7 +1542,7 @@ for (const type of ['mousedown', 'click', 'keydown']) addEventListener(type, () 
 <h1>Lamps for every room of the house</h1>
 <p>We have been making lamps by hand for more than forty years, and each of them leaves our workshop only after somebody has looked at it twice.</p>
 <p>Choose a shade, a base and the length of the cable, and we will put your lamp together within a week and send it to you free of charge.</p>
-<button id="sign-in" class="corner" style="right:480px">Sign in</button><input id="find" class="corner" style="right:300px" placeholder="Find a lamp">
+<button id="sign-in" class="corner" style="right:480px">Sign in</button><input id="find" class="corner" style="right:300px" placeholder="Find a lamp"><button id="basket" class="corner" style="right:100px">Basket</button>
 <script>
 const root = document.documentElement;
 root.dataset.heard = '';
