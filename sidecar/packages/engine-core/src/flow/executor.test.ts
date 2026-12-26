@@ -1,3 +1,5 @@
+import { Script } from 'node:vm';
+
 import type { CaptureOptions, FlowAction, FlowEvent, FlowPace, PageResult } from '@kage/contract';
 import { EXAMPLES, MAX_URL_LENGTH } from '@kage/contract';
 import { describe, expect, it, vi } from 'vitest';
@@ -15,6 +17,7 @@ import {
   type InputDevice,
   type PageSurface,
 } from '../behavior/index.js';
+import { lookExpression } from '../behavior/look.js';
 import { ConsoleLog } from '../console-log.js';
 import { silentLog } from '../engine.js';
 import { SeededRandom } from '../seeded-random.js';
@@ -33,8 +36,14 @@ import {
   type PageMark,
 } from './executor.js';
 import { addressWalker, urlMatcher } from './url-glob.js';
-import type { KeysPlace } from './field.js';
-import type { SelectState } from './select.js';
+import {
+  dateTakenExpression,
+  keysPlaceExpression,
+  NOTE_FOCUS,
+  READ_PICKER,
+  type KeysPlace,
+} from './field.js';
+import { choiceExpression, selectExpression, type SelectState } from './select.js';
 
 const pageResult = structuredClone(EXAMPLES['PageResult']?.[0]) as PageResult;
 const capture: CaptureOptions = {
@@ -224,6 +233,23 @@ function rig(
     (await outcome(actions, timeout, now)).ok;
   return { calls, events, run, outcome, host, scrollDeadlines };
 }
+
+describe('what the hand asks a page', () => {
+  it('is a script the page can read', () => {
+    for (const script of [
+      lookExpression('#a', null),
+      lookExpression('#a', { x: 1, y: 2 }),
+      selectExpression('#a', 'b'),
+      choiceExpression('#a', 'b'),
+      keysPlaceExpression('#a'),
+      dateTakenExpression('0909'),
+      NOTE_FOCUS,
+      READ_PICKER,
+    ]) {
+      expect(() => new Script(script), script.slice(0, 200)).not.toThrow();
+    }
+  });
+});
 
 describe('the flow executor', () => {
   it('finishes the step under way and begins no other once its caller went away (F175)', async () => {

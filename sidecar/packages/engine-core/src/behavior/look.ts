@@ -32,7 +32,11 @@ export interface ElementLook {
   readonly visible: boolean;
   /** Whether it is a control that takes no press now, or is in one, or is the label of one (`disabled`; F545). */
   readonly disabled: boolean;
-  /** Where the first part of a date's or a time's field is, as day or hour, for a hand that is to type there (F544); `null` of any other. */
+  /**
+   * Where a hand that is to type clicks, where that is not anywhere on the
+   * element: the first part of a date's or a time's field, as day or hour
+   * (F544), and the field in what is only the frame of one (F529).
+   */
   readonly first: Box | null;
   /** What brings it into the box around it that hides it; `null` where none does, or nothing would. */
   readonly inward: Turn | null;
@@ -236,11 +240,20 @@ export function lookExpression(selector: string, at: Point | null): string {
     return look;
   }
   look.shown = boxOf(seen);
-  if (element.localName === 'input' && /^(date|time|datetime-local)$/.test(element.type) && style.direction === 'ltr' && /^(start|left)$|auto$/.test(style.textAlign)) {
+  const writes = 'textarea, [contenteditable]:not([contenteditable="false"]), input:not([type=hidden], [type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=image], [type=file], [type=color], [type=range])';
+  const frames = control === null && !element.isContentEditable;
+  const field = !frames ? element : Array.from(element.querySelectorAll(writes)).slice(0, 50).find((one) => {
+    const part = cut(shownOf(one.getBoundingClientRect()), seen);
+    return part.right - part.left > 8 && part.bottom - part.top > 8 && getComputedStyle(one).visibility === 'visible';
+  }) ?? element;
+  const [lies, dress] = field === element ? [rect, style] : [field.getBoundingClientRect(), getComputedStyle(field)];
+  const part = field === element ? seen : cut(shownOf(lies), seen);
+  if (field !== element) look.first = boxOf(part);
+  if (field.localName === 'input' && /^(date|time|datetime-local)$/.test(field.type) && dress.direction === 'ltr' && /^(start|left)$|auto$/.test(dress.textAlign)) {
     // Two digits, which every language's first part has at the least.
-    const left = Math.max(seen.left, rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft));
-    const width = Math.min(seen.right - left, 1.1 * parseFloat(style.fontSize));
-    if (width > 4) look.first = { ...look.shown, x: left, width };
+    const left = Math.max(part.left, lies.left + parseFloat(dress.borderLeftWidth) + parseFloat(dress.paddingLeft));
+    const width = Math.min(part.right - left, 1.1 * parseFloat(dress.fontSize));
+    if (width > 4) look.first = { ...boxOf(part), x: left, width };
   }
 
   // --- what takes a press there ---
