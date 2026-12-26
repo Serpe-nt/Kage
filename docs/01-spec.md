@@ -3037,6 +3037,16 @@ that keeps the keys from the browser (`preventDefault` on `Ctrl+P`, after a
 click into it) has none, whatever it prints itself; it is kept without it, and
 `capture_notes` says why.
 
+A window or a tab that comes as the keys go out takes them from the page
+(F572). Where one came before the `p`, that is not pressed. Where one took
+the `p`, the browser's own count of the keys it gave the page says so, and
+1.5 s later the page was not printed and no file is being written. Either
+way the page is put in front, and the keys are pressed once more, never a
+third time. Where nobody can tell what the page was given (its focus is in a
+frame, or it lets no other listener hear of its keys), they are not. After a
+`p` that went out twice the PDF is given and the browser prints nothing
+more: the first may still have printed.
+
 A print that ended without its file (its step ended, its keys failed after
 they went out, or an image of it did not come) hands nothing over, presses
 nothing more, and holds the next one back until its file is there, never
