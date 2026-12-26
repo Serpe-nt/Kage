@@ -1,0 +1,161 @@
+name: measure
+
+# Never merged. Five fixes for the second batch: F570, F572, F612, F621, F622.
+# Where a job runs "without" a fix it is green when the new tests fail there.
+# Local servers alone answer.
+
+on:
+  push:
+    branches: [claude/measure-batch-two-pages]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-batch-two-pages
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BEFORE: de7e8ea58ebbc785ef00dbd3588f1910ec7d392c
+
+jobs:
+  heads:
+    name: heads (${{ matrix.engine }}, ${{ matrix.fix }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+        fix: [without, with]
+        include:
+          - { engine: firefox, file: cut-answers }
+          - { engine: chromium, file: cut-heads }
+    env:
+      FILE: packages/engine-${{ matrix.engine }}/src/${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.fix == 'without'
+        working-directory: sidecar
+        run: git checkout "$BEFORE" -- "$FILE.ts"
+      - name: Write down what the browser says of each answer
+        working-directory: sidecar
+        run: |
+          sed -i "s|^    const { method.* } = message;\$|&\n    if (/^Network\\\\.(responseReceived\|responseReceivedExtraInfo\|requestFinished\|loadingFinished)\$/.test(method ?? '')) console.log('TOLD', JSON.stringify(message).slice(0, 1500));|" "$FILE.ts"
+          git diff -- "$FILE.ts" | grep TOLD
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: The real browser, three times
+        working-directory: sidecar
+        run: |
+          result=0
+          for _ in 1 2 3; do
+            pnpm exec vitest run --project rest "$FILE.integration.test.ts" --silent=false || result=1
+          done
+          if [ "${{ matrix.fix }}" = without ]; then [ "$result" = 1 ]; else exit "$result"; fi
+
+  parity:
+    name: pages (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, chromium]
+    env:
+      PROJECTS: --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - name: Pages that broke off, empty error answers and answers without a page
+        working-directory: sidecar
+        run: pnpm exec vitest run $PROJECTS -t 'F516|F621|F622|F189|F204|F120|F102|b85-01'
+      - name: Printed pages
+        if: ${{ !cancelled() && matrix.engine == 'firefox' }}
+        working-directory: sidecar
+        run: pnpm exec vitest run $PROJECTS -t '[Pp]rint|PDF|pdf'
+      - name: Without F622's fix its test fails
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: |
+          sed -i 's/(empty || unseen || half !== null$/(empty || unseen/' packages/engine-core/src/session.ts
+          if git diff --quiet -- packages/engine-core/src/session.ts; then echo 'nothing was taken out'; exit 1; fi
+          pnpm run build
+          if pnpm exec vitest run $PROJECTS -t 'F622'; then echo 'it did not fail'; exit 1; fi
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just patched-crates
+        if: ${{ !cancelled() }}
+      - run: cargo test --package kage-browser --package kage-scheduler --all-features --locked --no-fail-fast --lib
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --package kage-browser --package kage-scheduler --all-targets --all-features --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - name: The scheduler's flows, and where redirects lead
+        if: ${{ !cancelled() }}
+        run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast --test flows --test landing
+      - name: Without F621's fix its test fails
+        if: ${{ !cancelled() }}
+        run: |
+          file=crates/kage-scheduler/src/verdicts.rs
+          sed -i 's/!error\.message\.contains(BROKE_OFF)/!error.message.contains(\&BROKE_OFF.repeat(2))/' "$file"
+          if git diff --quiet -- "$file"; then echo 'nothing was taken out'; exit 1; fi
+          test=an_error_page_that_broke_off_is_a_failed_navigation_over_https_too
+          cargo test --package kage-scheduler --all-features --locked --lib -- "$test" | tee out.log || true
+          grep -qE "^test (.*::)?$test \.\.\. FAILED" out.log
+
+  words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node
+      - name: Format, and what it would change
+        working-directory: sidecar
+        run: pnpm run format > /dev/null; git diff --exit-code -- packages
+      - name: Types and lint
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: pnpm run build && pnpm run typecheck && pnpm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        working-directory: sidecar
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-firefox/src/cut-answers.test.ts
+          packages/engine-firefox/src/bounded-body.test.ts
+          packages/engine-chromium/src/cut-heads.test.ts
+          packages/engine-firefox/src/print.test.ts
+          packages/engine-firefox/src/print-dir.test.ts
+          packages/engine-core/src/session.test.ts
