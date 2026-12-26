@@ -1,0 +1,145 @@
+name: measure
+
+# Tests claude/fix-jobs-lows before its pull request, never merged. The jobs
+# run beside each other; within a job every step runs whatever the one before
+# it said, but for those that need the crates.
+
+on:
+  push:
+    branches: [claude/measure-jobs-6]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-jobs-6
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+  F591: f7fc1d582e6cfaecfaaa4e8223a382ee33fb2ab8
+  F592: ffad6ad2254afbf975df53f10ebf9da307ae2282
+  F593: 2c87f652419c15f5e051d6c819fe664eb4277a13
+  F607: 445982cf2cf3230213c962b43897b6712a6c907b
+  F608: 64bdc64051c0d77aaff65e7e1861240380a7573e
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  green:
+    name: fmt, clippy, the queries' data and the tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - run: just fmt-check-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: just lint-rust
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: just setup-sqlx && just sqlx-check
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-core --package kage-crawl --lib --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-store --test jobs --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage --test job_cli --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+      - run: cargo test --package kage-api --lib --test jobs --test crawl --test carried --test metrics --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+
+  red:
+    name: each test without its fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - id: crates
+        run: just patched-crates
+      - name: The check itself
+        run: |
+          # Usage: red.sh <cargo test arguments> -- <test>...: puts the tree
+          # back afterwards. A test that did not run did not fail.
+          cat > "${RUNNER_TEMP}/red.sh" <<'EOF'
+          set -uo pipefail
+          args=()
+          while [ "$1" != -- ]; do args+=("$1"); shift; done
+          shift
+          git diff --quiet HEAD && { echo "nothing was taken out"; exit 1; }
+          cargo test "${args[@]}" --all-features --locked --no-fail-fast -- "$@" 2>&1 | tee red.log
+          git reset --quiet --hard HEAD
+          missing=0
+          for test in "$@"; do
+            grep -qE "^test (.*::)?${test} \.\.\. FAILED" red.log || { echo "not red: ${test}"; missing=1; }
+          done
+          exit "${missing}"
+          EOF
+      - name: F591, the count and the time
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F591}^" -- crates/kage-api/src crates/kage-store/src .sqlx
+          bash "${RUNNER_TEMP}/red.sh" --package kage-api --test jobs -- a_cancel_stops_a_job_within_one_item a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result
+      - name: F591, an item is counted once
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          sed -i 's/if !counted.contains(&item.id) {/if !counted.contains(\&item.id) || true {/' crates/kage-api/src/jobs/worker.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage-api --test jobs -- an_item_begun_as_its_job_is_cancelled_is_counted_once
+      - name: F592, the names
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F592}^" -- crates/kage/src crates/kage-api/src/jobs/restored.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage --test job_cli -- flows_that_were_ended_before_the_store_failed_are_named
+      - name: F592, the reason beside the items
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          sed -i 's/finish_all(lease, &items, error)/finish_all(lease, \&items, None)/' crates/kage-api/src/jobs/restored.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage --test job_cli -- flows_that_were_ended_before_the_store_failed_are_named
+      - name: F592, a request that was ended and its items not
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          sed -i 's/|result| is_ours(&result)/|result| is_ours(\&result) \&\& false/' crates/kage-api/src/jobs/restored.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage --test job_cli -- flows_that_were_ended_before_the_store_failed_are_named
+      - name: F593
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F593}^" -- crates/kage-crawl/src/frontier.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage-crawl --lib -- the_end_of_two_redirects_stays_that_of_the_page_read_first
+      - name: F594
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          sed -i 's/jobs.idempotency_ttl.get() > jobs.retention()/jobs.idempotency_ttl.get() > Duration::MAX/' crates/kage-core/src/config/jobs.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage-core --lib -- config::jobs::tests::what_cannot_work_is_refused
+      - name: F608, the error and the crawl's end
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F608}^" -- crates/kage-api/src
+          bash "${RUNNER_TEMP}/red.sh" --package kage-api --test jobs -- a_job_whose_last_page_ends_after_its_key_was_disabled_has_succeeded a_running_crawl_whose_key_is_disabled_says_that_it_failed
+      - name: F608, a batch that was read whole before
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F608}^" -- crates/kage-api/src
+          bash "${RUNNER_TEMP}/red.sh" --package kage-api --test crawl -- a_disabled_key_leaves_a_crawl_partial_and_a_batch_that_was_read_whole
+      - name: F607, a session opened again
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          git checkout --quiet "${F607}^" -- crates/kage-api/src
+          bash "${RUNNER_TEMP}/red.sh" --package kage-api --test jobs -- a_job_does_not_go_on_in_a_session_opened_again_under_its_id
+      - name: F607, the setting
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          sed -i 's/if idle >= lease {/if idle >= lease || true {/' crates/kage-core/src/config.rs
+          bash "${RUNNER_TEMP}/red.sh" --package kage-core --lib -- config::loader_tests::values_the_program_cannot_count_with_are_refused
