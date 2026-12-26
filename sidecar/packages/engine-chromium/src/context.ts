@@ -44,6 +44,7 @@ import {
   type GivenUp,
   type OperationEnv,
   type Point,
+  type ReadBody,
   type SessionDriver,
   type ShownHead,
 } from '@kage/engine-core';
@@ -53,6 +54,7 @@ import { DocumentRequests } from './document-requests.js';
 import { judgeOf, TOLD_WITHIN_MS } from './key-ear.js';
 import { addressesOf, listedCookie, withWholePaths } from './listed-cookie.js';
 import { pageWithReader, type PageReader } from './page-reader.js';
+import { SentBodies } from './sent-bodies.js';
 import { closeTab, type TabTargets } from './tab-targets.js';
 
 /** Paper sizes in inches, as the print command takes them. */
@@ -242,6 +244,9 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   private driverPage: DriverPage;
   /** The open tab's latest document request, as its debugger saw it (F167). */
   private requests = new DocumentRequests();
+  /** The open tab's documents as the site sent them (F565), and whether the request asks for them. */
+  private sent: SentBodies;
+  private wantsSent = false;
   private closed = false;
   /** Whether the browser ended, by itself or as it was closed (F336). */
   browserEnded = false;
@@ -268,6 +273,7 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
     this.tab = parts.tab;
+    this.sent = this.sentBodies(parts.tab);
     this.driverPage = this.adopt(parts.tab);
     // Before the session's own: what that does as it hears of one finds it counted.
     parts.targets.onOpened(() => {
@@ -371,6 +377,35 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     return { ...page, on };
   }
 
+  /** The documents of a tab as they were sent, told of by the tab's own debugger session. */
+  private sentBodies(tab: ChromiumTab): SentBodies {
+    const sent = new SentBodies(this.parts.browserSession, tab.targetId);
+    tab.session.on('Network.requestWillBeSent', (event) => {
+      sent.asked(event);
+    });
+    tab.session.on('Network.dataReceived', (event) => {
+      sent.received(event);
+    });
+    tab.session.on('Network.loadingFinished', (event) => {
+      sent.finished(event);
+    });
+    tab.session.on('Network.loadingFailed', (event) => {
+      sent.failed(event);
+    });
+    return sent;
+  }
+
+  /** Has the open tab's documents kept as they are sent where the request asks for a raw body. */
+  private wantSent(wanted: boolean): Promise<void> {
+    this.wantsSent = wanted;
+    return this.sent.want(wanted);
+  }
+
+  /** As {@link SentBodies.read}: the responses the session hands back are the driver's own. */
+  boundedBody(response: DriverResponse): Promise<ReadBody> {
+    return this.sent.read(response);
+  }
+
   /**
    * Replaces the open tab by a fresh one of the same window (F96). The new
    * tab is there before the old one goes: a window whose last tab closes
@@ -383,7 +418,10 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     });
     const previous = this.tab;
     this.tab = next;
+    const before = this.sent;
+    this.sent = this.sentBodies(next);
     this.driverPage = this.adopt(next);
+    await Promise.all([before.want(false), this.sent.want(this.wantsSent)]);
     await this.closeTabs([previous.targetId], [previous.page]);
     await previous.session.detach().catch(() => undefined);
   }
@@ -672,11 +710,20 @@ export class ChromiumContext implements EngineContext, SessionDriver {
     }
   }
 
-  navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
+  async navigate(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
+    await this.wantSent(request.capture.raw);
     return this.pageSession.navigate(request, env);
   }
 
-  flow(request: FlowRequest, env: OperationEnv, emit: (event: FlowEvent) => void): Promise<void> {
+  async flow(
+    request: FlowRequest,
+    env: OperationEnv,
+    emit: (event: FlowEvent) => void,
+  ): Promise<void> {
+    await this.wantSent(
+      request.capture.raw ||
+        request.actions.some((step) => step.action === 'extract' && step.capture.raw),
+    );
     return this.pageSession.flow(request, env, emit);
   }
 
