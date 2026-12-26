@@ -724,8 +724,8 @@ fn unmade_before(reason: Option<&str>) -> Option<Unmade> {
 /// Whether a refusal is one a job waits out instead of failing its item:
 /// it says nothing about the request, only about now. `no_persona` with a
 /// moment to ask again is such a one: nobody that may serve the request is
-/// ready now (a pool in an outage, F107), or the one it waits for comes
-/// later than it waits.
+/// ready now (a pool in an outage, F107), is still to be made (F659), or the
+/// one it waits for comes later than it waits.
 const fn waits(refused: &crate::scheduler::Refused) -> bool {
     match refused.reason {
         Refusal::DomainPaused
@@ -1870,8 +1870,12 @@ impl Pipeline {
                 Ok(grant) => grant,
                 Err(mut refused) => {
                     // Its last persona may have been given such an address
-                    // while the request waited.
-                    if refused.reason == Refusal::NoPersona && self.kept_off(&course).await? {
+                    // while the request waited. Not where one that is still to
+                    // be made may take it (F659).
+                    if refused.reason == Refusal::NoPersona
+                        && refused.retry_at.is_none()
+                        && self.kept_off(&course).await?
+                    {
                         refused = crate::scheduler::Refused {
                             reason: Refusal::KnownAsPlainExit,
                             retry_at: None,

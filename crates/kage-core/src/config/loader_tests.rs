@@ -332,6 +332,32 @@ fn the_host_personas_engines_are_the_mixs() {
     assert!(Config::load(None, with(&inside)).is_ok());
 }
 
+/// F659: what the scheduler waits for is what the persona manager makes.
+#[test]
+fn the_personas_to_come_are_those_of_the_mix_and_the_mode() {
+    let made = |extra: &[(&str, &str)]| {
+        let config = Config::load(None, with(extra)).unwrap();
+        let mix = config.persona_mix();
+        mix.iter().map(|entry| entry.engine).collect::<Vec<_>>()
+    };
+    let (chromium, firefox) = (Engine::Chromium, Engine::Firefox);
+    assert_eq!(made(&[]), [chromium, firefox, firefox]);
+    let named = ("KAGE__EGRESS__DIRECT__ENGINES", "[\"chromium\"]");
+    // Under `proxies` nothing goes by the host's engines.
+    assert_eq!(made(&[named]), [chromium, firefox, firefox]);
+    let direct = [
+        ("KAGE__EGRESS__MODE", "direct"),
+        ("KAGE__EGRESS__DIRECT__COUNTRY", "DE"),
+        named,
+    ];
+    assert_eq!(made(&direct), [chromium]);
+    let weightless = (
+        "KAGE__PERSONAS__MIX",
+        "[{engine=\"firefox\",os=\"windows\",weight=1},{engine=\"chromium\",os=\"linux\",weight=0}]",
+    );
+    assert_eq!(made(&[weightless]), [firefox]);
+}
+
 #[test]
 fn the_firefox_generator_is_the_one_there_was_unless_another_is_named() {
     // ADR 0019.

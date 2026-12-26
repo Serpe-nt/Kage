@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp, civil};
 use uuid::Uuid;
 
 use super::{
-    Completion, Decision, Dispatch, DomainFacts, Held, Leg, PROXY_SUSPICION, PersonaView,
+    Coming, Completion, Decision, Dispatch, DomainFacts, Held, Leg, PROXY_SUSPICION, PersonaView,
     PlainDispatch, Planner, PlannerRules, Refusal, RetryPause, Visitors, Work,
 };
 use crate::domain::{BreakerState, CountryCode, DomainBreaker, Engine, PersonaDomainState, Render};
@@ -3368,6 +3368,81 @@ fn plain(domain: &str) -> Work {
         plain: true,
         ..sync(domain)
     }
+}
+
+/// F659: work that only a persona still to be made could take is worth asking
+/// again, at the end of its proxy's backoff or a minute on; what none of them
+/// could take is not.
+#[test]
+fn work_is_told_when_a_persona_still_to_be_made_may_take_it() {
+    let german = Coming {
+        engine: Engine::Chromium,
+        country: "DE".parse().ok(),
+        level_one: false,
+        not_before: None,
+    };
+    let told = |personas: Vec<PersonaView>, coming: &[Coming], change: fn(&mut Work)| {
+        let mut planner = Planner::new(rules(), Seed::from_u64(1));
+        planner.set_personas(personas);
+        planner.set_coming(coming.to_vec());
+        let mut work = work("example.org");
+        work.engines = vec![Engine::Chromium];
+        work.render = Render::Browser;
+        change(&mut work);
+        planner.submit(work, noon());
+        match planner
+            .plan(noon(), &facts_for(&["example.org"]))
+            .as_slice()
+        {
+            [
+                Decision::Refuse {
+                    reason, retry_at, ..
+                },
+            ] => (*reason, *retry_at),
+            other => panic!("{other:?}"),
+        }
+    };
+    let never = (Refusal::NoPersona, None);
+    let later = |after| (Refusal::NoPersona, Some(noon() + after));
+    let one = std::slice::from_ref(&german);
+
+    assert_eq!(told(Vec::new(), &[], |_| {}), never);
+    assert_eq!(told(Vec::new(), one, |_| {}), later(secs(60)));
+    let held = [Coming {
+        not_before: Some(noon() + secs(900)),
+        ..german.clone()
+    }];
+    assert_eq!(told(Vec::new(), &held, |_| {}), later(secs(900)));
+
+    // Another engine, another country, another persona, no http path.
+    let firefox: fn(&mut Work) = |work| work.engines = vec![Engine::Firefox];
+    assert_eq!(told(Vec::new(), one, firefox), never);
+    let french: fn(&mut Work) = |work| work.countries = Some(vec!["FR".parse().unwrap()]);
+    assert_eq!(told(Vec::new(), one, french), never);
+    let unknown = [Coming {
+        country: None,
+        ..german.clone()
+    }];
+    assert_eq!(told(Vec::new(), &unknown, french), later(secs(60)));
+    assert_eq!(told(Vec::new(), one, |work| work.pin = Some(id(9))), never);
+    let http: fn(&mut Work) = |work| work.render = Render::Http;
+    assert_eq!(told(Vec::new(), one, http), never);
+
+    // The one that is there has no http path, the one to come will.
+    let mut browser_only = persona(0);
+    browser_only.engine = Engine::Chromium;
+    browser_only.http = false;
+    browser_only.level_one = false;
+    let there = vec![browser_only];
+    assert_eq!(
+        told(there.clone(), one, http),
+        (Refusal::LevelUnavailable, None)
+    );
+    let able = [Coming {
+        level_one: true,
+        ..german.clone()
+    }];
+    assert_eq!(told(there, &able, http), later(secs(60)));
 }
 
 fn plain_dispatched(decisions: &[Decision]) -> Vec<&PlainDispatch> {

@@ -20,7 +20,7 @@ use kage_core::ids::{ApiKeyId, AttemptId, PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
 use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
-use kage_core::schedule::planner::{DomainFacts, PersonaView};
+use kage_core::schedule::planner::{Coming, DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::{LevelOne, at_level_one};
 use kage_store::StoreError;
@@ -28,11 +28,13 @@ use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
 use tokio::sync::Notify;
 
 use crate::SchedulerError;
-use crate::backend::{Backend, CacheHit, Dispatched};
+use crate::backend::{Backend, CacheHit, Dispatched, Roster};
 
 #[derive(Debug, Default)]
 struct State {
     personas: BTreeMap<PersonaId, (Persona, bool, Network)>,
+    /// Those that are still to be made.
+    coming: Vec<Coming>,
     facts: HashMap<String, DomainFacts>,
     egress_unsafe: bool,
     requests: Vec<RequestRecord>,
@@ -121,6 +123,11 @@ impl MemoryBackend {
         state
             .personas
             .insert(persona.id, (persona, usable, network));
+    }
+
+    /// Says which personas are still to be made.
+    pub fn set_coming(&self, coming: Vec<Coming>) {
+        self.state().coming = coming;
     }
 
     /// Takes a persona away.
@@ -356,6 +363,12 @@ fn is_of(host: &str, site: &str) -> bool {
 
 #[async_trait]
 impl Backend for MemoryBackend {
+    async fn roster(&self) -> Result<Roster, SchedulerError> {
+        let coming = self.state().coming.clone();
+        let personas = self.personas().await?;
+        Ok(Roster { personas, coming })
+    }
+
     async fn personas(&self) -> Result<Vec<PersonaView>, SchedulerError> {
         Ok(self
             .state()

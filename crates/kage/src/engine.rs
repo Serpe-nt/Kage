@@ -219,7 +219,8 @@ impl Engine {
         );
 
         let clock = Arc::clone(pool.clock());
-        let mut stored = StoreBackend::new(store.clone(), Arc::clone(&pool), config.engines);
+        let mut stored = StoreBackend::new(store.clone(), Arc::clone(&pool), config.engines)
+            .with_mix(config.persona_mix());
         if !pooled {
             stored = stored.direct();
         }

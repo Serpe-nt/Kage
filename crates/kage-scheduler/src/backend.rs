@@ -7,7 +7,7 @@
 //! a paused clock, where a real database would let time run ahead of its
 //! answers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,11 +22,12 @@ use kage_core::domain::{
 };
 use kage_core::ids::{ApiKeyId, AttemptId, PersonaId, ProxyId, RequestId};
 use kage_core::outcome::Outcome;
+use kage_core::persona::mix::MixEntry;
 use kage_core::persona::place;
 use kage_core::schedule::breaker::{Admission, BreakerChange, BreakerRules};
-use kage_core::schedule::planner::{DomainFacts, PersonaView};
+use kage_core::schedule::planner::{Coming, DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
-use kage_persona::identity::{LevelOne, at_level_one};
+use kage_persona::identity::{LevelOne, at_level_one, profile_for};
 use kage_proxy::{Pool, machine};
 use kage_store::Store;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
@@ -51,6 +52,15 @@ pub struct CacheHit {
     pub filled_by: Option<ApiKeyId>,
 }
 
+/// Who may be given work: what [`Backend::roster`] reads.
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    /// The live personas.
+    pub personas: Vec<PersonaView>,
+    /// Those that live proxies have still to get.
+    pub coming: Vec<Coming>,
+}
+
 /// What [`Backend::dispatched`] found when it counted a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dispatched {
@@ -68,6 +78,15 @@ pub struct Dispatched {
 pub trait Backend: Send + Sync + fmt::Debug {
     /// Every live persona as the planner needs it.
     async fn personas(&self) -> Result<Vec<PersonaView>, SchedulerError>;
+
+    /// The same, with the personas that are still to be made, both of one
+    /// moment: one that is made meanwhile is in neither list otherwise (F659).
+    async fn roster(&self) -> Result<Roster, SchedulerError> {
+        Ok(Roster {
+            personas: self.personas().await?,
+            coming: Vec::new(),
+        })
+    }
 
     /// One persona, whole.
     async fn persona(&self, id: PersonaId) -> Result<Option<Persona>, SchedulerError>;
@@ -353,6 +372,8 @@ pub struct StoreBackend {
     pool: Arc<Pool>,
     /// The browsers that run: who has level 1 goes by them (ADR 0024).
     engines: EnginesConfig,
+    /// The kinds of persona that are made (`Config::persona_mix`).
+    mix: Vec<MixEntry>,
     /// Whose personas are scheduled ([`EgressMode::serves`]). Under `direct`
     /// a leak of the pool stops nothing.
     mode: EgressMode,
@@ -395,8 +416,49 @@ impl StoreBackend {
             store,
             pool,
             engines,
+            mix: Vec::new(),
             mode: EgressMode::Proxies,
         }
+    }
+
+    /// The same, with the kinds of persona this installation makes: work that
+    /// only a persona still to be made could take then waits for it (F659).
+    #[must_use]
+    pub fn with_mix(mut self, mix: Vec<MixEntry>) -> Self {
+        self.mix = mix;
+        self
+    }
+
+    /// The personas that live proxies have still to get: those of the mode in
+    /// force that carry one and have none. Not one that is being replaced,
+    /// which gets none any more.
+    fn coming<'a>(
+        &self,
+        proxies: impl Iterator<Item = &'a Proxy>,
+        stored: &[Persona],
+    ) -> Vec<Coming> {
+        let covered: HashSet<ProxyId> = stored.iter().map(|persona| persona.proxy_id).collect();
+        proxies
+            .filter(|proxy| {
+                self.mode.serves(proxy)
+                    && proxy.carries_persona()
+                    && proxy.state != ProxyState::Replacing
+                    && !covered.contains(&proxy.id)
+            })
+            .flat_map(|proxy| {
+                self.mix.iter().map(move |entry| Coming {
+                    engine: entry.engine,
+                    country: proxy.effective_country(),
+                    level_one: self
+                        .engines
+                        .browser_major(entry.engine)
+                        .is_some_and(|major| profile_for(entry.engine, major, entry.os).is_some()),
+                    not_before: proxy
+                        .backoff_until
+                        .filter(|_| proxy.state == ProxyState::Backoff),
+                })
+            })
+            .collect()
     }
 
     /// The same, for a host from which nothing leaves through the pool
@@ -412,18 +474,20 @@ impl StoreBackend {
 #[async_trait]
 impl Backend for StoreBackend {
     async fn personas(&self) -> Result<Vec<PersonaView>, SchedulerError> {
+        Ok(self.roster().await?.personas)
+    }
+
+    async fn roster(&self) -> Result<Roster, SchedulerError> {
         let live = self.pool.live().await?;
         // The pool's own proxies under `proxies`; the host's rows, which are
         // never probed, are left out of the guard's count by it.
         let outage = self.mode == EgressMode::Proxies && kage_proxy::outage_suspected(&live);
         let proxies: HashMap<_, _> = live.into_iter().map(|proxy| (proxy.id, proxy)).collect();
+        let stored = self.store.personas().list_live().await?;
+        let coming = self.coming(proxies.values(), &stored);
         // Never both: the host's personas under `direct`, the pool's under
         // `proxies` (spec §25).
-        Ok(self
-            .store
-            .personas()
-            .list_live()
-            .await?
+        let personas = stored
             .iter()
             .filter(|persona| {
                 proxies
@@ -438,7 +502,8 @@ impl Backend for StoreBackend {
                     &self.engines,
                 )
             })
-            .collect())
+            .collect();
+        Ok(Roster { personas, coming })
     }
 
     async fn persona(&self, id: PersonaId) -> Result<Option<Persona>, SchedulerError> {

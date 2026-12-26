@@ -55,7 +55,9 @@
 //! for their proxy, they are not warmed up yet) is refused as
 //! `no_persona` with a moment to ask again: an outage of the pool says
 //! something about now, not about the request, and a job waits it out
-//! (F107). Work that no persona could ever take is refused without one.
+//! (F107). So is work that a persona still to be made may take: a live proxy
+//! has none yet (F659). Work that no persona could ever take is refused
+//! without one.
 //!
 //! An attempt that failed at the persona's proxy (the site had no say)
 //! ends the persona's visit, and for [`PROXY_SUSPICION`] the persona is
@@ -234,6 +236,21 @@ pub struct PersonaView {
     pub level_one: bool,
     /// Where its address sits.
     pub network: Network,
+}
+
+/// A persona that is still to be made, as a live proxy that has none may get
+/// it: one of these for each kind that the proxy's may be (F659).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coming {
+    /// Its engine.
+    pub engine: Engine,
+    /// The country of the proxy's address; `None` while nobody knows it,
+    /// when it may be any.
+    pub country: Option<CountryCode>,
+    /// Whether it will have an http path.
+    pub level_one: bool,
+    /// The end of its proxy's backoff: it is not made before.
+    pub not_before: Option<Timestamp>,
 }
 
 /// What is stored about one domain, as of the moment of planning.
@@ -660,6 +677,7 @@ pub struct Planner {
     rng: SeededRng,
     queue: WorkQueue<Queued>,
     personas: BTreeMap<PersonaId, PersonaView>,
+    coming: Vec<Coming>,
     runs: HashMap<PersonaId, PersonaRun>,
     cadences: HashMap<(PersonaId, String), Cadence>,
     domains: HashMap<String, DomainRun>,
@@ -780,8 +798,8 @@ fn has_its_visitors(work: &Work, possible: &[Possible<'_>]) -> bool {
 /// When a persona that is not ready may be again: the end of its proxy's
 /// backoff, else, where that is over or nobody knows, [`UNREADY_RECHECK`] from
 /// now.
-fn back_at(view: &PersonaView, now: Timestamp) -> Timestamp {
-    view.ready_at
+fn back_at(ready_at: Option<Timestamp>, now: Timestamp) -> Timestamp {
+    ready_at
         .filter(|at| *at > now)
         .unwrap_or(now + UNREADY_RECHECK)
 }
@@ -854,6 +872,7 @@ impl Planner {
             seed,
             queue: WorkQueue::new(),
             personas: BTreeMap::new(),
+            coming: Vec::new(),
             runs: HashMap::new(),
             cadences: HashMap::new(),
             domains: HashMap::new(),
@@ -893,6 +912,13 @@ impl Planner {
             .retain(|(persona, _), _| known.contains_key(persona));
         self.runs
             .retain(|persona, run| known.contains_key(persona) || run.busy.is_some());
+    }
+
+    /// Shows the planner which personas are still to be made. Nobody waits for
+    /// one of them in the queue: work that only such a one could take is
+    /// refused with a moment to ask again (F659).
+    pub fn set_coming(&mut self, coming: Vec<Coming>) {
+        self.coming = coming;
     }
 
     /// Stops every dispatch for a reason (a leak, the bandwidth cap), or
@@ -1327,10 +1353,10 @@ impl Planner {
         }
 
         let possible = self.possible(now, queued, (facts, legs));
-        if possible.is_empty() && self.only_browser_only(work) {
-            return Looked::Refuse(Refusal::LevelUnavailable, None);
-        }
         if possible.is_empty() {
+            if self.only_browser_only(work) && self.made_later(work, now).is_none() {
+                return Looked::Refuse(Refusal::LevelUnavailable, None);
+            }
             // Nobody ready now: an outage of the pool says nothing about
             // the request, and it is worth asking again (F107): when the
             // first backoff of a proxy that keeps one ends, or a minute on
@@ -1402,7 +1428,7 @@ impl Planner {
             .values()
             .filter(|view| !view.ready && view.ready_at.is_some() && fits(work, view))
             .map(|view| {
-                let back = back_at(view, now);
+                let back = back_at(view.ready_at, now);
                 let barred = self.barred_until(now, view, work, (facts, legs));
                 let free = barred.map_or(back, |until| until.max(back));
                 self.reads_from(view, work, free)
@@ -1637,12 +1663,35 @@ impl Planner {
     /// request. The earliest moment one of them is known to be ready
     /// again, the end of its proxy's backoff, else [`UNREADY_RECHECK`] from
     /// now (F156: a backoff may last an hour, and the work was looked at
-    /// every minute of it). `None` when nobody could ever take it.
+    /// every minute of it). One that is still to be made counts too
+    /// ([`Self::made_later`]). `None` when nobody could ever take it.
     fn ready_again(&self, work: &Work, now: Timestamp) -> Option<Timestamp> {
         self.personas
             .values()
             .filter(|view| !view.ready && fits(work, view))
-            .map(|view| back_at(view, now))
+            .map(|view| back_at(view.ready_at, now))
+            .chain(self.made_later(work, now))
+            .min()
+    }
+
+    /// When a persona that is still to be made may take the work, when one
+    /// may: as for one whose proxy keeps it, the end of that proxy's backoff,
+    /// else [`UNREADY_RECHECK`] from now (F659: such work failed for good,
+    /// moments before the persona was there). Never for pinned work, which
+    /// has its persona or none.
+    fn made_later(&self, work: &Work, now: Timestamp) -> Option<Timestamp> {
+        self.coming
+            .iter()
+            .filter(|one| {
+                work.pin.is_none()
+                    && work.engines.contains(&one.engine)
+                    && (work.render == Render::Browser || one.level_one)
+                    && work.countries.as_ref().is_none_or(|countries| {
+                        one.country
+                            .is_none_or(|country| countries.contains(&country))
+                    })
+            })
+            .map(|one| back_at(one.not_before, now))
             .min()
     }
 

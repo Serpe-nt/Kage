@@ -532,9 +532,10 @@ impl Scheduler {
             .is_none_or(|at| at.elapsed() >= REFRESH);
         let waiting_domains = self.inner().planner.domains_waiting();
         if stale || !waiting_domains.is_empty() {
-            let personas = self.backend.personas().await?;
+            let roster = self.backend.roster().await?;
             let mut inner = self.inner();
-            inner.planner.set_personas(personas);
+            inner.planner.set_personas(roster.personas);
+            inner.planner.set_coming(roster.coming);
             inner.refreshed = Some(Instant::now());
         }
         // Before every dispatch: is egress safe, is there budget left?

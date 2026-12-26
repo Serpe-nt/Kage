@@ -1190,11 +1190,10 @@ impl Lab {
             .with_egress(egress),
         );
 
-        let backend = Arc::new(StoreBackend::new(
-            store.clone(),
-            Arc::clone(&pool),
-            config.engines,
-        ));
+        let backend = Arc::new(
+            StoreBackend::new(store.clone(), Arc::clone(&pool), config.engines)
+                .with_mix(config.persona_mix()),
+        );
         let stored: Arc<dyn Backend> = backend.clone();
         let scheduler = Scheduler::new(
             planner_rules(&config),
@@ -1371,6 +1370,13 @@ impl Lab {
     /// One more provider proxy that reaches the site, healthy, and the
     /// persona generated for it.
     pub async fn add_persona(&mut self) -> Persona {
+        let listed = self.add_proxy().await;
+        self.make_persona(listed).await
+    }
+
+    /// One more provider proxy that reaches the site, not probed yet: it has
+    /// no persona.
+    pub async fn add_proxy(&mut self) -> ProxyId {
         let proxy = TestProxy::start().await;
         proxy.route(&format!("{SITE}:80"), *self.site.address());
         let provider_ref = self.provider.add("DE", &proxy);
@@ -1383,15 +1389,20 @@ impl Lab {
             .into_iter()
             .find(|proxy| proxy.provider_ref == provider_ref)
             .expect("the pool adopted the proxy");
-        let number = u8::try_from(self.proxies.len()).unwrap();
-        let healthy = self.probe_ok(listed.id, number).await;
+        self.proxies.push(proxy);
+        listed.id
+    }
+
+    /// The persona of the proxy added last, once a probe of it passed.
+    pub async fn make_persona(&mut self, proxy: ProxyId) -> Persona {
+        let number = u8::try_from(self.proxies.len() - 1).unwrap();
+        let healthy = self.probe_ok(proxy, number).await;
         let persona = self
             .manager
             .ensure(healthy.id)
             .await
             .unwrap()
             .expect("a persona was generated");
-        self.proxies.push(proxy);
         self.personas.push(persona.clone());
         persona
     }
