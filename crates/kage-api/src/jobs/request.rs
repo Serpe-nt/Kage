@@ -291,7 +291,16 @@ pub(crate) struct WaitForStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 2000)]
     pub(crate) url: Option<String>,
-    /// Until no request ran for half a second.
+    /// Until no request of the page ran for half a second, counted from the
+    /// start of the step: it never takes less. A request runs until it
+    /// failed or its answer came to its end. One the site leaves unanswered
+    /// (a long poll), or answers without an end (a stream), runs all the
+    /// time, and the step fails when its time is up: wait for a `selector`
+    /// there. Not counted are WebSockets, event streams, video and sound,
+    /// and beacons. In Chrome an answer with `Cache-Control: no-store` to a
+    /// `fetch` counts for at most five seconds after it began, as Chrome does
+    /// not say whether the page reads it: where such an answer takes longer,
+    /// wait for a `selector` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) network_idle: Option<bool>,
     /// For this long, in milliseconds. The step succeeds only when all of
