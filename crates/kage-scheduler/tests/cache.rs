@@ -553,9 +553,12 @@ async fn a_result_keeps_what_its_visit_was_like_and_an_answer_from_the_cache_sho
                 request_ignored: false,
                 waited_ms: 0,
             }),
+            // Read later, it says when to ask again as the answer did.
+            retry_at: refused.retry_at,
             ..Visit::default()
         }
     );
+    assert!(refused.retry_at.is_some());
     world.shut_down().await;
 }
 

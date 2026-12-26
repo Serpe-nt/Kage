@@ -808,8 +808,8 @@ impl World for DeclaredWorld {
         .ok()?;
         Some((
             Arc::new(missing),
-            |error| matches!(error, ProviderError::InvalidList(_)),
-            "InvalidList",
+            |error| matches!(error, ProviderError::UnreadableList(_)),
+            "UnreadableList",
         ))
     }
 

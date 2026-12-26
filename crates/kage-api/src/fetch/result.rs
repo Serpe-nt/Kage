@@ -579,6 +579,8 @@ pub(crate) struct FetchResult {
     /// `server_errors` (the site paused itself with its own 5xx and
     /// timeouts, at any level: the pause ends after the fetch would have
     /// waited; `retry_at` is its end),
+    /// `store` (the database could not be written as the site was to be
+    /// asked, and nothing was asked of it: ask again at `retry_at`),
     /// `egress_unsafe`,
     /// `bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the
     /// persona's proxy refused the tunnel to the target: nothing was
@@ -681,7 +683,8 @@ pub(crate) struct FetchResult {
     /// may have fired, where a print was asked for and gave no file.
     pub(crate) side_effects: Vec<String>,
     /// The screenshot or PDF that is not what was asked for, and why. The
-    /// page itself is whole. A PDF of a firefox persona always has a note.
+    /// page itself is whole. A PDF of a firefox persona has one where the
+    /// paper, the orientation or the backgrounds are not those asked for.
     /// Empty when there is nothing to say, and for a result stored before
     /// Kage kept these notes.
     pub(crate) capture_notes: Vec<CaptureNoteView>,
@@ -1294,7 +1297,7 @@ pub(crate) fn from_stored(
         state: ResultState::Finished,
         outcome: record.outcome.into(),
         reason: record.reason.clone(),
-        retry_at: None,
+        retry_at: record.visit.retry_at,
         level: level.map(|level| u64::from(level.number())),
         status: record.status,
         final_url: record.final_url.clone(),

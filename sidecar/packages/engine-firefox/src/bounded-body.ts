@@ -14,6 +14,7 @@ import {
   unpacked,
   type Coding,
 } from './cache-entry.js';
+import { CutAnswers } from './cut-answers.js';
 
 /** How many bytes of bodies, unpacked, the browser's driver is asked for. */
 export interface BodyLimits {
@@ -255,6 +256,8 @@ export class BoundedBodies {
   private readonly limits: BodyLimits;
   private readonly sizeMs: number;
   private wanted = false;
+  /** The pages that came short: told to the driver as failed (F516). */
+  private readonly cut = new CutAnswers();
   /** The hosts of the addresses the running request names. */
   private visited: readonly string[] = [];
 
@@ -267,6 +270,7 @@ export class BoundedBodies {
   /** Hears every message of the browser before the driver does. */
   heard(message: DriverMessage): void {
     this.log.heard(message);
+    this.cut.heard(message);
     const { method, params } = message;
     if (method !== 'Network.requestWillBeSent') {
       return;
