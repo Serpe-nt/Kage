@@ -901,6 +901,12 @@ const FRONT_LIMIT_MS = 5000;
  */
 const EMPTY_TAB_LOOKS = 3;
 
+/** How long the persona looks at a tab that is in front still before it clicks its own tab again, in ms (F533). */
+const OWN_TAB_AGAIN_MS = [600, 1500] as const;
+
+/** A tab the page opened is in front of the flow's page after the persona went back to it. */
+class TabStays extends FlowStepError {}
+
 /** How often the persona closes the browser's file window in a row before a step says that it stays (F292). */
 const DIALOG_CLOSINGS = 3;
 /** How many addresses of documents a session remembers its tab to have shown. */
@@ -2280,6 +2286,11 @@ export class PageSession {
     );
   }
 
+  /** What is left of the time of the flow that runs, in ms. A step whose own time is over ends its work before ({@link PageSession.mine}). */
+  private flowLeft(): number {
+    return Math.max(0, (this.waitEndsBy ?? Date.now()) - Date.now());
+  }
+
   /** Whether the open page has the focus: whether the persona's keys reach it. */
   private focused(): Promise<boolean> {
     // A page that cannot be asked (it is between two documents) is not
@@ -2346,13 +2357,7 @@ export class PageSession {
         // the waits after this read: a step fails where the browser does
         // not put the page in front in time, and where the page has no
         // focus then.
-        refused = await Promise.race([
-          this.parts.driver.front().then(
-            () => false,
-            () => true,
-          ),
-          sleep(FRONT_LOOKS * FRONT_REST_MS).then(() => true),
-        ]);
+        refused = await this.refusesFront();
       }
       if (tabs.look === look) {
         tabs.look = null;
@@ -2419,11 +2424,13 @@ export class PageSession {
         return null;
       }
       if (!closed) {
-        throw new FlowStepError(
-          again
-            ? `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`
-            : "a tab the page opened, whose site has not answered, stays in front of the flow's page",
-        );
+        throw again
+          ? new FlowStepError(
+              `the page opened a tab in front of itself again each of the ${EMPTY_TAB_LOOKS} times the persona came back to it`,
+            )
+          : new TabStays(
+              "a tab the page opened, whose site has not answered, stays in front of the flow's page",
+            );
       }
       if (looking()) {
         // The page opened the next tab while a message was closed.
@@ -2444,12 +2451,59 @@ export class PageSession {
    * was reported yet is given a moment for the report: a driver may report
    * a tab only once its first document came.
    *
+   * A tab that is in front still, as one is in Firefox whose site answers
+   * late, is gone back from again, as a person clicks their own tab again,
+   * for as long as there is time (F533).
+   *
    * @param withinMs how long a look at a tab whose site has not answered is
-   *   waited for (F280), and the closing of a window or a message (F292, F390).
+   *   waited for (F280), the closing of a window or a message (F292, F390),
+   *   and a tab that stays; without it, and in a visit, the page is gone back to once.
    * @returns as {@link FlowHost.keepFront}.
    * @throws FlowStepError when a tab the page opened stays in front of it.
    */
   private async keepFront(withinMs = Number.POSITIVE_INFINITY): Promise<number | null> {
+    const began = Date.now();
+    let before = 0;
+    for (;;) {
+      try {
+        const waited = await this.broughtFront(withinMs - before);
+        return waited === null ? null : before + waited;
+      } catch (thrown) {
+        const tabs = this.flowTabs;
+        // A visit has no step whose time this could take: it goes on behind the tab.
+        const step = tabs !== null && tabs !== this.visitTabs && Number.isFinite(withinMs);
+        if (!(thrown instanceof TabStays) || !step) {
+          throw thrown;
+        }
+        const rest = tabs.random().uniform(...OWN_TAB_AGAIN_MS);
+        if (Date.now() - began + rest + FRONT_LOOKS * FRONT_REST_MS > withinMs) {
+          throw thrown;
+        }
+        await sleep(rest);
+        this.ofFlow(tabs);
+        if (tabs.covered && tabs.look === null) {
+          // Chrome's page says that it has the focus whatever is in front of it: the browser's word counts.
+          tabs.refused = await this.refusesFront();
+          this.ofFlow(tabs);
+        }
+        before = Date.now() - began;
+      }
+    }
+  }
+
+  /** Puts the open tab in front: whether the browser did not say in time that it is. */
+  private refusesFront(): Promise<boolean> {
+    return Promise.race([
+      this.parts.driver.front().then(
+        () => false,
+        () => true,
+      ),
+      sleep(FRONT_LOOKS * FRONT_REST_MS).then(() => true),
+    ]);
+  }
+
+  /** One go of {@link PageSession.keepFront}. */
+  private async broughtFront(withinMs: number): Promise<number | null> {
     this.mine();
     const tabs = this.flowTabs;
     if (tabs === null) {
@@ -2764,11 +2818,11 @@ export class PageSession {
     if (closed !== false) {
       return closed === null ? null : this.backFromMessage(tabs, began);
     }
-    throw new FlowStepError(
-      others.length === 0
-        ? "a window of the browser's stays in front of the flow's page"
-        : `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
-    );
+    throw others.length === 0
+      ? new FlowStepError("a window of the browser's stays in front of the flow's page")
+      : new TabStays(
+          `a tab the page opened (${others.map((tab) => tab.url()).join(', ')}) stays in front of the flow's page`,
+        );
   }
 
   /** The persona is back at its page from a message it closed: the ms since then. */
@@ -2882,7 +2936,7 @@ export class PageSession {
     const cleared = await this.messageCleared(tabs);
     const { driver } = this.parts;
     if (driver.otherTabs().length > 0 || driver.mayBeBehind?.() === true) {
-      await this.keepFront();
+      await this.keepFront(this.flowLeft());
     }
     return cleared;
   }
@@ -7340,7 +7394,7 @@ export class PageSession {
       (random) => {
         acting.current?.human.backOnPage(random);
       },
-      () => this.keepFront(),
+      () => this.keepFront(this.flowLeft()),
     );
     this.flowTabs = tabs;
     const started = Date.now();

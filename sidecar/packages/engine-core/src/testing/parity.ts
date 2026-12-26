@@ -6987,6 +6987,38 @@ export function defineParitySuite(subject: ParitySubject): void {
     };
     const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: 1 };
 
+    it('goes back to the flow’s page from a tab whose site answers late, between two that answered (F533)', async () => {
+      for (const seed of [SEEDS.first, SEEDS.other]) {
+        await site.reset();
+        const run = await withContext('late-tab', (context) =>
+          flow(context, {
+            behavior: { seed, typos: false },
+            timeout_ms: 150_000,
+            actions: [
+              { action: 'goto', url: named('/late-tab') },
+              { action: 'type', selector: '#name', text: 'ada' },
+              { action: 'click', selector: '#terms' },
+              { action: 'click', selector: '#privacy' },
+              { action: 'type', selector: '#street', text: 'lane' },
+              { action: 'click', selector: '#shipping' },
+              { action: 'type', selector: '#q', text: 'leave it with the neighbour' },
+              { action: 'click', selector: '#name' },
+            ],
+          }),
+        );
+        measured('steps beside a tab that answers late', {
+          steps: run.steps.map((step) => [step.action, step.duration_ms, step.error]),
+        });
+        expect(run.steps.map((step) => step.error)).toEqual(Array(8).fill(null));
+        const keys = (await site.reports())
+          .filter((report) => report['who'] === 'opener' && report['type'] === 'keydown')
+          .sort(asTold)
+          .map((report) => report['key'])
+          .join('');
+        expect(keys).toBe('adalaneleave it with the neighbour');
+      }
+    }, 300_000);
+
     it('goes back to the flow’s page after a moment, and clicks and types there (F280)', async () => {
       const [shortest, longest] = HUMAN_BOUNDS.emptyTabMs;
       for (const how of ['window', 'noopener', 'link']) {
@@ -8323,7 +8355,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           const events: FlowEvent[] = [];
           const actions: FlowRequest['actions'] = [
             { action: 'goto', url: named(opens('noopener', '/held')) },
-            press,
+            // Time for one or two goes back: more are tried while a step has time (F533).
+            again ? press : { ...press, timeout_ms: 3000 },
             { action: 'type', selector: '#q', text: 'hello' },
           ];
           await context.flow({ capture: NO_CAPTURE, timeout_ms: 60_000, actions }, env, (event) =>
@@ -8331,7 +8364,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           );
           spy.mockRestore();
           const last = events.filter((event) => event.type === 'step').at(-1);
-          expect([again, last?.ok, fronts]).toEqual([again, false, again ? 3 : 1]);
+          expect([again, last?.ok]).toEqual([again, false]);
+          expect(fronts).toBeGreaterThanOrEqual(again ? 3 : 1);
+          expect(fronts).toBeLessThanOrEqual(3);
           expect(last?.error).toContain(again ? 'each of the 3 times' : 'stays in front');
           const reports = await site.reports();
           expect(reports.filter((report) => report['type'] === 'keydown')).toEqual([]);
