@@ -38,6 +38,9 @@ struct Leaving {
     persona: Option<String>,
     /// The sites whose plain exit it is.
     sites: u64,
+    /// The sites whose scout its persona is: their level 0 leaves through it
+    /// where they have no plain exit of their own.
+    scouted: u64,
 }
 
 impl Leaving {
@@ -52,6 +55,7 @@ impl Leaving {
             "why": self.why,
             "persona": self.persona,
             "plain_exit_of": self.sites,
+            "scout_of": self.scouted,
         })
     }
 }
@@ -80,9 +84,14 @@ async fn retire_in(
     let mut leaving = Vec::with_capacity(chosen.len());
     for (proxy, why) in chosen {
         let persona = session.store.personas().get_by_proxy(proxy.id).await?;
+        let scouted = match &persona {
+            Some(persona) => session.store.site_scouts().sites_of(persona.id).await?,
+            None => 0,
+        };
         leaving.push(Leaving {
             persona: persona.map(|persona| persona.id.to_string()),
             sites: session.store.site_exits().sites_of(proxy.id).await?,
+            scouted,
             proxy,
             why,
         });
@@ -244,6 +253,7 @@ fn say(
                     one.proxy.state.to_string(),
                     one.persona.clone().unwrap_or_else(|| "-".to_owned()),
                     one.sites.to_string(),
+                    one.scouted.to_string(),
                 ]
             })
             .collect();
@@ -257,6 +267,7 @@ fn say(
                 "STATE",
                 "PERSONA",
                 "PLAIN EXIT OF (SITES)",
+                "SCOUT OF (SITES)",
             ],
             &rows,
         )?;

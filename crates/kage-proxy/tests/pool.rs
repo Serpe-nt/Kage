@@ -2265,6 +2265,43 @@ async fn a_declared_list_is_read_again_and_a_broken_edit_changes_nothing() {
     );
 }
 
+/// A declared list whose file is gone is told as that, and not as a list
+/// that does not parse; the pool keeps what it has.
+#[tokio::test]
+async fn a_declared_lists_file_that_cannot_be_read_is_said_to_be_so() {
+    let db = TestDb::migrated().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("proxies.txt");
+    let list = "198.51.100.10:8080:u:hunter2:AT\n";
+    std::fs::write(&file, list).unwrap();
+    let (pool, alerts, _) = declared_pool(&db, &file);
+    pool.reconcile().await.unwrap();
+
+    for times in 1..=2 {
+        std::fs::remove_file(&file).unwrap();
+        for _ in 0..2 {
+            let error = pool.reconcile().await.unwrap_err();
+            assert!(matches!(
+                error,
+                PoolError::Provider(ProviderError::UnreadableList(_))
+            ));
+        }
+        let mut raised = alerts.alerts();
+        raised.retain(|alert| alert.kind == AlertKind::StaticListInvalid);
+        assert_eq!(raised.len(), times, "{raised:?}");
+        let alert = raised.last().unwrap();
+        assert!(alert.message.contains("cannot be read"), "{alert:?}");
+        assert!(!alert.message.contains("parse"), "{alert:?}");
+        // The reason, and not where the file is.
+        let why = alert.details["error"].as_str().unwrap();
+        assert!(!why.is_empty() && !why.contains("proxies.txt"), "{why}");
+        // Back again, it is in force; gone once more, it is said again.
+        std::fs::write(&file, list).unwrap();
+        assert_eq!(pool.reconcile().await.unwrap().listed, 1);
+        assert_eq!(pool.live().await.unwrap().len(), 1);
+    }
+}
+
 /// Decision D6, consult 5g of M15: a proxy whose probe sees an older
 /// proxy's exit address carries nothing until it leaves by its own.
 #[tokio::test]

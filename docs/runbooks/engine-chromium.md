@@ -147,6 +147,16 @@ not be made at all; a request that reached the sidecar never is).
   `no-new-privileges`.** Writable: `/tmp` (tmpfs), the personas volume, the
   sidecars' own files (`sidecar-files`, below `/var/lib/kage/artifacts/sidecar`;
   the stored results are on a volume no sidecar mounts), `/dev/shm` (1 GB; the 64 MB default crashes tabs).
+- **Time to stop.** `stop_grace_period: 45s`: a sidecar told to stop ends
+  the visits under way and closes its browsers, which write their profiles
+  to the end. Docker kills it after 10 s where the file says nothing. A
+  killed one costs its personas what their browsers had not written yet, and
+  nothing else: what a killed Chrome leaves of its lock (`SingletonLock`)
+  is cleared before the next one starts on that profile. Up to 2.2.1 it had
+  to be removed by hand, with the sidecar stopped: Chrome ended with 21 and
+  the persona's every visit with `provider_error`, reason `sidecar_error`
+  (F515). "another browser still runs on this profile" now means just that: two sidecars, or
+  a Chrome that did not end, on one personas volume.
 - **Chrome's sandbox on.** Kage never passes `--no-sandbox`. The sandbox
   puts every renderer into its own user, PID and network namespace and
   chroots it. Docker's default seccomp profile refuses those system calls
@@ -443,10 +453,11 @@ and which form the persona is on. Answered, it is one query per page;
 refused, Chrome asks again with a growing pause. It leaves through the
 persona's proxy, or under `egress.mode: direct` from the host's own
 address. A page without a form asks nothing, and Camoufox makes no such
-call. Chrome neither keeps what is typed into a form nor offers it later
-(F512). Unlike the table's traffic it is not idle: it is made per page read
+call. Unlike the table's traffic it is not idle: it is made per page read
 and carries what the page holds. The owner kept it on 2026-11-08
-(`docs/security-review.md`, T9; QA round three, bgcalls-01).
+(`docs/security-review.md`, T9; QA round three, bgcalls-01). What is typed
+into a form Chrome neither keeps nor offers later (F512); the question to
+the server is another matter and goes on.
 
 ## Input and flows
 

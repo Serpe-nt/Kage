@@ -1279,6 +1279,20 @@ ${
     res.writeHead(302, { location: `/no-content?status=204&via=redirect${delay === null ? '' : `&delay=${delay}`}` });
     res.end();
   },
+  // A page whose connection ends half way, in good order (F516): short of
+  // its `Content-Length` (`by=length`) or without its last chunk
+  // (`by=chunks`). `whole` sends the rest of it.
+  '/half': (_req, res, url) => {
+    const [first, rest] = ['<!doctype html><title>Half</title><p id="first">first</p>', '<p id="rest">rest</p>'];
+    const chunks = url.searchParams.get('by') === 'chunks';
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      ...(chunks ? {} : { 'content-length': String(first.length + rest.length) }),
+    });
+    res.write(first);
+    setTimeout(() => (url.searchParams.has('whole') ? res.end(rest) : res.destroy()), 200);
+  },
   // A file: nine bytes, `bytes` of them, or one that never ends (`endless`).
   '/download': (_req, res, url) => {
     const saved = { 'content-disposition': 'attachment; filename="file.bin"' };

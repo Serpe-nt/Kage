@@ -216,6 +216,20 @@ describe('a Chrome that ends as it starts (F285)', () => {
     expect(await beside).toBe('failed');
   }, 20_000);
 
+  it('starts no second one on a profile, and says why (F515)', async () => {
+    const first = open('taken').catch(() => 'ended');
+    const pid = await vi.waitFor(async () =>
+      Number(await readFile(path.join(root, 'personas/taken/user-data/pid'), 'utf8')),
+    );
+    expect(pid).toBeGreaterThan(1);
+    await expect(open('taken')).rejects.toMatchObject({
+      code: 'browser_launch_failed',
+      message: 'Chrome did not start: another browser still runs on this profile',
+    });
+    process.kill(pid, 'SIGKILL');
+    expect(await first).toBe('ended');
+  }, 20_000);
+
   it('closes a browser the driver starts after it was given up', async () => {
     const close = vi.fn(() => Promise.resolve());
     let come: (browser: BrowserContext) => void = () => undefined;

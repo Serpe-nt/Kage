@@ -42,7 +42,8 @@ use kage_crawl::frontier::{
 use kage_crawl::scope::DenyRules;
 use kage_crawl::{site, sitemap};
 use kage_scheduler::{
-    Arrival, AttemptOutput, CrawlReading, FetchOrder, FetchReport, INTERRUPTED, Reached, caught,
+    Arrival, AttemptOutput, CANCELLED, CrawlReading, FetchOrder, FetchReport, INTERRUPTED, Reached,
+    caught,
 };
 use kage_store::StoreError;
 use serde_json::{Map, Value, json};
@@ -2103,11 +2104,12 @@ impl Crawl {
                                 }
                             }
                         } else {
+                            let told = self.told.get(&ended.item.id).cloned();
                             let wait = match &ended.end {
                                 ItemEnd::Deferred { until, reason, .. } => {
                                     until.map(|until| (until, reason.as_str()))
                                 }
-                                _ => None,
+                                _ => runner.its_turn(told.as_ref()),
                             };
                             let landed = Landed {
                                 entry,
@@ -2342,17 +2344,22 @@ impl Runner {
 
     /// The same for a crawl that is ended as a whole: of the sitemaps that
     /// wait, and of those its last server was asking for (F494). None of them
-    /// waits any more (F499), and the crawl says that it `failed` (F502), or
-    /// how it had ended already.
+    /// waits any more (F499), and the crawl says that it `failed` (F502), that
+    /// it was cancelled or that it expired (F520), or how it had ended already.
     pub(super) async fn end_stored_crawl(&self, reason: &str) -> Result<(), WorkError> {
         let jobs = self.store().jobs();
         let mut kept = Kept::read(jobs.crawl(self.job.id).await?);
         self.end_sitemaps(&kept.put_off, reason).await?;
         self.end_sitemaps(&kept.asking, reason).await?;
         leave_unread(&mut kept.progress.sitemaps);
-        kept.progress
-            .ended
-            .get_or_insert_with(|| "failed".to_owned());
+        kept.progress.ended.get_or_insert_with(|| {
+            match reason {
+                CANCELLED => "cancelled",
+                _ if reason.starts_with("expired: ") => "expired",
+                _ => "failed",
+            }
+            .to_owned()
+        });
         let kept = serde_json::to_value(&kept).unwrap_or(Value::Null);
         jobs.set_crawl(self.lease(), &kept).await?;
         Ok(())

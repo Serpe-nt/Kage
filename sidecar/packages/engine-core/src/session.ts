@@ -606,6 +606,8 @@ interface Unanswering {
   /** How the request reports it. */
   readonly code: 'timeout' | 'navigation_failed' | 'aborted';
   readonly message: string;
+  /** The browser's own name for it, where it has one. */
+  readonly net_error?: string | null;
 }
 
 /**
@@ -805,6 +807,11 @@ const BACK_SETTLE_MS = 1000;
  * Firefox: `NS_BINDING_CANCELLED_OLD_LOAD`), not the way back itself.
  */
 const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
+/**
+ * What the drivers call an answer whose connection ended or failed under it,
+ * and never one the browser let go itself, for a file or another page (F516).
+ */
+const CUT_SHORT = /net::(ERR_(?!ABORTED)\w+)|(NS_ERROR_NET_\w+)/;
 /**
  * How Firefox names a redirect it does not follow while it keeps the page
  * the redirect was asked from: to an app (`whatsapp:`, `tel:`), to `file:`
@@ -2008,6 +2015,8 @@ export class PageSession {
    * may keep the page instead ({@link PageSession.failure}).
    */
   private loadFailed = false;
+  /** The latest request for a document of the tab that failed on the network, answered or not (F516). */
+  private cutShort: { readonly request: DriverRequest; readonly name: string | null } | null = null;
   /**
    * That failure, for what reads the page: `null` for none, once the tab is
    * seen to keep its page all the same, and for the next request (F300).
@@ -3228,6 +3237,10 @@ export class PageSession {
           }
           if (this.asksDocument(failed)) {
             this.document.openedApp ||= !/^https?:/i.test(failed.url());
+            const cut = CUT_SHORT.exec(failed.failure()?.errorText ?? '');
+            if (cut !== null) {
+              this.cutShort = { request: failed, name: cut[1] ?? cut[2] ?? null };
+            }
             if (this.leaving?.chain === this.beganWith(failed)) {
               // Its page comes no more, where the tab does not show it yet.
               this.leaving.answered = false;
@@ -3674,6 +3687,7 @@ export class PageSession {
    * @throws `navigation_failed` naming the address the browser could not load.
    */
   private async failIfErrorPage(): Promise<void> {
+    this.failIfHalfPage();
     if (await this.showsErrorPage()) {
       throw new Error(`navigation_failed: ${this.shownErrorPage(this.page.url())}`);
     }
@@ -3866,6 +3880,43 @@ export class PageSession {
    */
   private unreadable(hold = false): Unanswering | null {
     return this.unanswering ?? this.waitingOn(hold);
+  }
+
+  /**
+   * Why the page the tab shows is none: its answer broke off after its head
+   * came. Chrome shows what came of it and never fires its `load`; Firefox
+   * shows it as if it were whole. Half a page is no answer, as half a body
+   * is none at level 1 (F516). `null` for every other page.
+   */
+  private halfPage(): (Unanswering & NavigationError) | null {
+    const { response, file } = this.document;
+    const { cutShort } = this;
+    if (
+      cutShort === null ||
+      response?.request() !== cutShort.request ||
+      file !== null ||
+      isFollowed(response) ||
+      noContentStatus(response) !== null
+    ) {
+      return null;
+    }
+    return {
+      code: 'navigation_failed',
+      message: 'the page broke off before it was whole',
+      net_error: cutShort.name,
+    };
+  }
+
+  /**
+   * Fails what waits for a page of which only a part came.
+   *
+   * @throws `navigation_failed` where the tab shows such a one.
+   */
+  private failIfHalfPage(): void {
+    const half = this.halfPage();
+    if (half !== null) {
+      throw new FlowStepError(`${half.code}: ${half.message}`);
+    }
   }
 
   /**
@@ -4631,6 +4682,10 @@ export class PageSession {
           // for a load that turns into a download.
           throw new Error('page.goto: Download is starting');
         }
+        if (!settled() && state === this.document && this.halfPage() !== null) {
+          // Chrome fires no `load` for it, however long it is waited for.
+          return this.document.response;
+        }
         if (!settled() && (await this.loadsNoFurther(page, options.waitUntil))) {
           return this.document.response;
         }
@@ -4988,6 +5043,7 @@ export class PageSession {
    * not arrive: a refused address is `ssrf_denied`.
    */
   private failIfNotLoaded(): void {
+    this.failIfHalfPage();
     const shown = this.page.url();
     if (isBrowserErrorPage(shown)) {
       throw new FlowStepError(
@@ -5028,7 +5084,7 @@ export class PageSession {
       if (Date.now() >= deadline) {
         return false;
       }
-      if (await this.loadsNoFurther(this.page, 'load')) {
+      if (this.halfPage() !== null || (await this.loadsNoFurther(this.page, 'load'))) {
         return true;
       }
       await sleep(40);
@@ -5627,7 +5683,7 @@ export class PageSession {
       const file = (async () => {
         while (!ended() && !saving() && !empty() && !stays() && !rests()) {
           await sleep(40);
-          rested = await this.loadsNoFurther(page, state);
+          rested = this.halfPage() !== null || (await this.loadsNoFurther(page, state));
         }
       })();
       await Promise.race([load, file]);
@@ -6122,7 +6178,8 @@ export class PageSession {
     // A page that answers no read is read no further: what it showed is
     // unknown, and the result says why (F103). So is one whose tab waits
     // for a document that did not come within the read limit (flow-01).
-    const unanswering = this.unreadable(hold);
+    // Nor is anything read of one of which only a part came (F516).
+    const unanswering = this.unreadable(hold) ?? (pageless === null ? this.halfPage() : null);
     // Firefox shows its error page under the address it could not load:
     // the document says what it is (F167). Only a tab that had a document
     // can show one in its place.
@@ -6455,7 +6512,9 @@ export class PageSession {
     // Kept as it was at the start, when it was: a navigation that ends
     // meanwhile does not make what was never read a page read (review of
     // #112).
-    const unread = unanswering ?? this.unreadable(hold);
+    // Nor does one that broke off while it was read stay a page (F516).
+    const half = own && state === this.document ? this.halfPage() : null;
+    const unread = unanswering ?? this.unreadable(hold) ?? half;
     // A file the browser saved did answer, and what failed since is the
     // page's: it is not booked to the file's site (the review of #119).
     const answeredByFile =
@@ -6498,7 +6557,9 @@ export class PageSession {
       // A flow `goto` the site answered with no page reads as the typed
       // address so answered does (QA round four, b85-01).
       pageless?.error ??
-      (unread === null ? null : { code: unread.code, message: unread.message, net_error: null }) ??
+      (unread === null
+        ? null
+        : { code: unread.code, message: unread.message, net_error: unread.net_error ?? null }) ??
       (failedThere
         ? {
             code: 'navigation_failed',
@@ -6888,6 +6949,7 @@ export class PageSession {
           };
         }
       }
+      error ??= this.halfPage();
       if (error === null) {
         if (request.wait.selector != null) {
           await page.waitForSelector(request.wait.selector, {
@@ -7401,6 +7463,7 @@ export class PageSession {
         if (arrived === SHOWS_ERROR_PAGE) {
           throw new Error(`navigation_failed: ${this.shownErrorPage(url)}`);
         }
+        this.failIfHalfPage();
       },
       back: async (timeout, by) => {
         // The same watch whoever goes back, and for an entry that goes

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::repository;
 use crate::StoreError;
-use crate::convert::{parse, to_i64, to_u64};
+use crate::convert::{parse, text, to_i64, to_u64};
 
 repository!(
     /// Artifact rows: one per stored blob reference.
@@ -110,7 +110,7 @@ impl ArtifactRepo<'_> {
             artifact.id.as_uuid(),
             artifact.content_hash.as_str(),
             artifact.kind.as_str(),
-            artifact.content_type,
+            text(&artifact.content_type),
             to_i64((TABLE, "size_bytes"), artifact.size_bytes)?,
             to_i64((TABLE, "stored_bytes"), artifact.stored_bytes)?,
             artifact.encoding.as_str(),

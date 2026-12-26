@@ -1,0 +1,131 @@
+/**
+ * An answer whose connection ended before its head was whole, on the real
+ * Chrome (F516): over plain `http` it takes the head as far as it came and
+ * shows an empty page. The suite both engines share has the pages that broke
+ * off later; its proxy parses what it relays, and would hold half a head
+ * back. It needs the pinned Chrome and Xvfb and a user that is not root.
+ */
+import { mkdtemp } from 'node:fs/promises';
+import { createServer, type AddressInfo, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import {
+  ArtifactWriter,
+  silentLog,
+  type Engine,
+  type FingerprintDocument,
+} from '@kage/engine-core';
+import { removeTempFolder } from '@kage/engine-core/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createEngine } from './index.js';
+
+const PAGE = '<!doctype html><title>Whole</title><p>whole</p>';
+
+/** What is sent for each address, before the connection ends in good order. */
+const ANSWERS: Readonly<Record<string, string>> = {
+  '/in-a-line': 'HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 00:00:00 GMT\r\nContent-Ty',
+  '/after-a-line': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n',
+  // An empty page: its head is whole.
+  '/empty': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n',
+  // Its end is its connection's, and it came.
+  '/whole': `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n${PAGE}`,
+};
+
+// Room for a slow shared runner.
+describe('an answer whose head broke off (F516)', { timeout: 180_000 }, () => {
+  /** The persona's proxy, which answers in the site's place, byte for byte. */
+  let proxy: Server;
+  let root = '';
+  let engine: Engine;
+
+  beforeAll(async () => {
+    proxy = createServer((socket) => {
+      socket.on('error', () => undefined);
+      socket.once('data', (asked) => {
+        const target = /^GET http:\/\/half\.kage\.test(\/\S*)/.exec(asked.toString('latin1'))?.[1];
+        socket.end(ANSWERS[target ?? ''] ?? 'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    root = await mkdtemp(path.join(tmpdir(), 'kage-cut-chromium-'));
+    engine = await createEngine({
+      personasDir: path.join(root, 'personas'),
+      gl: 'llvmpipe',
+      selftestPages: [],
+      log: silentLog,
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    try {
+      await engine.close();
+      proxy.close();
+    } finally {
+      await removeTempFolder(root);
+    }
+  }, 120_000);
+
+  it('is no empty page, and an empty page is one', async () => {
+    const screen = { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 };
+    const languages = ['en-US', 'en'];
+    const { fingerprint } = await engine.generatePersona({
+      seed: 'ab'.repeat(32),
+      claimed_os: 'linux',
+      languages,
+      generator: null,
+      screen,
+    });
+    const context = await engine.openContext({
+      persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
+      fingerprint,
+      proxy: {
+        server: `http://127.0.0.1:${String((proxy.address() as AddressInfo).port)}`,
+        username: 'persona-user',
+        password: 'persona-pass',
+      },
+      locale: 'en-US',
+      languages,
+      timezone: 'Europe/Berlin',
+      geolocation: null,
+      screen: (fingerprint as FingerprintDocument).native.screen,
+      profile_dir: 'personas/cut',
+    });
+    const visit = (at: string) =>
+      context.navigate(
+        {
+          url: `http://half.kage.test${at}`,
+          wait: { until: 'load' },
+          timeout_ms: 30_000,
+          capture: {
+            dom: true,
+            raw: true,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+        },
+        {
+          artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
+          defaultArtifactPrefix: 'cut',
+        },
+      );
+    try {
+      for (const at of ['/in-a-line', '/after-a-line']) {
+        expect(await visit(at), at).toMatchObject({
+          dom_html: null,
+          raw_body: null,
+          error: { code: 'navigation_failed' },
+        });
+      }
+      expect(await visit('/empty')).toMatchObject({ status: 200, error: null });
+      const whole = await visit('/whole');
+      expect(whole.error).toBeNull();
+      expect(whole.dom_html).toContain('<p>whole</p>');
+    } finally {
+      await context.close();
+    }
+  });
+});
