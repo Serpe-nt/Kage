@@ -1768,7 +1768,7 @@ impl Planner {
                 // A retry leaves a pause after the block, at the pace of
                 // the persona that makes it.
                 let pause = retry_pause(&retry.pause, pacing_factor(&view.seed), &retry.seed);
-                let until = queued.since + signed(pause);
+                let until = after(queued.since, pause);
                 pause_until = Some(until);
                 at = at.max(until);
             }
@@ -1986,9 +1986,9 @@ impl Planner {
                 .scaled(factor)
                 .sample(&mut self.rng);
             // Whole milliseconds, like every other wait.
-            #[allow(clippy::cast_possible_truncation)]
-            let spacing = SignedDuration::from_millis(spacing.max(0.0).round() as i64);
-            self.next_free_start = Some(now + spacing);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let spacing = StdDuration::from_millis(spacing.max(0.0).round() as u64);
+            self.next_free_start = Some(after(now, spacing));
             self.last_spaced = Some(persona);
         }
 
