@@ -521,6 +521,9 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   such spare keys; a text with more distinct characters of this kind has
   them lent again as it is typed (F229), and each is held as long as any
   other (measured with twenty-five letters; spec §10.4).
+- A page whose stylesheet is on its way is blank and hears no key, as in
+  Chrome. A `press` waits until the page shows something, for as long as the
+  step has time, and fails then (F555).
 - A persona has a motor profile, drawn once from its seed
   (`motor-profile-v1`): how fast it aims (Fitts' law), where its speed
   peaks, to which side its paths bend, how often it overshoots, how long
