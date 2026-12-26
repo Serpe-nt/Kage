@@ -3809,6 +3809,26 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('names the address a redirect led to where the page there broke off (F622)', async () => {
+      await withContext('half-redirected', async (context) => {
+        for (const by of ['length', 'chunks']) {
+          const to = named(`/half?by=${by}`);
+          const half = await go(
+            context,
+            named(`/redirect/status?to=${encodeURIComponent(`${to}#part`)}`),
+            { capture: { ...DOM, raw: true } },
+          );
+          expect(half, by).toMatchObject({
+            status: 200,
+            final_url: to,
+            dom_html: null,
+            raw_body: null,
+            error: { code: 'navigation_failed' },
+          });
+        }
+      });
+    });
+
     it('says of an error page that broke off what it says of any other (F621)', async () => {
       await withContext('half-errors', async (context) => {
         for (const by of ['length', 'chunks']) {

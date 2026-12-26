@@ -6532,7 +6532,13 @@ export class PageSession {
           saved !== null && /^https?:/i.test(saved.address)
           ? saved.address
           : (unshownAt ??
-            (empty || unseen ? withoutFragment(response?.url() ?? url) : loaded ? shown : url));
+            // Half a page is at the address that sent it, wherever a
+            // redirect led: its status and head are of there (F622).
+            (empty || unseen || half !== null
+              ? withoutFragment(response?.url() ?? url)
+              : loaded
+                ? shown
+                : url));
     // Answers only the browser's debugger heard, whose driver names no
     // response: a redirect, an error the browser replaced with its own page
     // (F204) and a `304` it kept no page for.
