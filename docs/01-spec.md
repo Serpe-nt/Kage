@@ -4624,7 +4624,7 @@ job's key as `owner_key`; F117).
 | `POST /v1/admin/sites/{site}/scout` | admin | Give a site another scout (§14); `409 no_matching_persona` when nobody else may ask. What is no host name, by the preview's rule (a wildcard, an empty label, a label over 63 characters), is `422 validation_failed` with `field: site` (QA round three api-03) |
 | `GET/POST /v1/admin/keys`, `DELETE …/{id}`, `POST …/{id}/rotate` | admin | Key management; a token is in the answer of a creation and of a rotation only, with `Cache-Control: no-store` |
 | `GET /v1/admin/audit?cursor=&limit=` | admin | Newest first, at most 200 a page |
-| `POST /v1/admin/purge` | admin | `{ key_id, before? }`: deletes what a key fetched before a moment (now unless said): its finished jobs with everything of theirs, and every other result, its attempts and its artifacts, before their retention ends. What is still somebody's work stays: a request that has not ended, and the request an open item of a job waits on. Answers with how many requests, jobs and artifacts went; on the audit log as `admin.data.purge` (F33) |
+| `POST /v1/admin/purge` | admin | `{ key_id, before? }`: deletes what a key fetched before a moment (now unless said): its finished jobs with everything of theirs, and every other result, its attempts and its artifacts, also those a job that is still worked has by then, before their retention ends. What is still somebody's work stays: a request that has not ended, and the request an open item of a job waits on. Answers with how many requests (those of jobs too), jobs and artifacts went; the files go with the first sweep that finds them an hour old (§18); on the audit log as `admin.data.purge` (F33) |
 | `GET /metrics` | admin | §20 |
 
 Sessions (§5): a session is opened by `POST /v1/sessions` and by nothing
@@ -4971,7 +4971,10 @@ As built (the OpenAPI document is the contract):
   with `waited_ms: 0`: it waited for nobody. Its `artifacts` are its own.
 - A result and its artifacts are a key's own: another key gets `404`, a
   key with the admin scope reads all. Both live for
-  `artifacts.retention_days`.
+  `artifacts.retention_days`; the result of a job's page stays as long as its
+  job (§16.6), its artifacts do not. A result whose artifacts are over is a
+  result still: it names them, `GET /v1/artifacts/{id}` is `404`, and
+  `dom_html` and `raw_body` are null.
 
 ### 16.6 Jobs and webhooks
 
@@ -5484,10 +5487,13 @@ and the job's `error` says why (F502); one that had stopped reading by itself
 before that keeps its own reason. What waits survives a
 restart.
 
-**Retention.** A finished job, its items, their requests, results and
-artifacts are deleted `jobs.retention_days` (14) after it ended; a result
-that is no job's goes when it is as old as `artifacts.retention_days`. The
-admin purge (§16.3) does the same for one key before that time.
+**Retention.** A finished job, its items, their requests and results, and
+what is left of their artifacts are deleted `jobs.retention_days` (14) after
+it ended; a result that is no job's goes when it is as old as
+`artifacts.retention_days`. An artifact goes at that age whosever it is: the
+first documents of a job that took five days are gone five days before the
+job is, unless `artifacts.retention_days` is that much longer. The admin purge
+(§16.3) deletes for one key before that time.
 
 ### 16.7 What the caller is told of the volume
 
@@ -5950,8 +5956,12 @@ taken over: `kage migrate` and every command that reads the store refuse it,
 change nothing in it and say to start with an empty one
 (`docs/runbooks/fetching.md`, "Upgrading from 2.x"). Bodies
 and artifacts live on disk under `artifacts/` keyed by content hash with a
-retention job (`artifacts.retention_days`, default 14). Large text bodies are
-gzip-compressed on disk.
+retention job (`artifacts.retention_days`, default 14), which runs at start and
+every `artifacts.sweep_interval`. A file goes with the last row that names it
+when that row expires; where the rows went with their request or job (its
+retention, a purge), with the first run that finds the file an hour old, since
+a younger one may be one whose row is about to be written. Large text bodies
+are gzip-compressed on disk.
 
 ---
 
