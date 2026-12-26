@@ -14,12 +14,6 @@ export const MAX_SENT_BODY = 8_000_000;
 const KEPT_BY_CHROME = 16_000_000;
 /** How often a PDF is asked for that has not come to its end. */
 const LOOK_MS = 100;
-/**
- * How long one is waited for that Chrome's viewer may have stopped loading:
- * of a file whose site gives parts it goes on with the parts it shows, and
- * nothing says so.
- */
-const IN_PARTS_WAIT_MS = 5000;
 /** The types Chrome shows in its own viewer. */
 const VIEWED = /^\s*(application|text)\/pdf\s*(;|$)/i;
 /** How long Chrome has to answer, a renderer that hangs included. */
@@ -154,6 +148,10 @@ class TabSession {
   /** Chrome lets go of all it kept for the session. */
   close(): void {
     this.browser.off('Target.receivedMessageFromTarget', this.heard);
+    // What was asked is not heard any more.
+    for (const answered of this.waiting.values()) {
+      answered({ error: { message: 'the session ended' } });
+    }
     // A tab that is gone has no session to end.
     this.browser.send('Target.detachFromTarget', { sessionId: this.id }).catch(() => undefined);
   }
@@ -323,11 +321,7 @@ export class SentBodies {
   finished(event: { readonly requestId: string }): void {
     const document = this.documents.get(event.requestId);
     // How large it is unpacked is known before it is asked for.
-    const fits =
-      document !== undefined &&
-      document.viewed === null &&
-      document.size > 0 &&
-      document.size <= MAX_SENT_BODY;
+    const fits = document?.viewed === null && document.size > 0 && document.size <= MAX_SENT_BODY;
     document?.ended(fits ? this.ask(event.requestId) : null);
   }
 
@@ -366,7 +360,8 @@ export class SentBodies {
 
   /**
    * A PDF, once Chrome's network process has it to its end; until then, and
-   * where it was pushed out, Chrome only says that it has none. How large it
+   * where it was pushed out, Chrome only says that it has none. Its viewer
+   * loads every file whole (`PdfPartialLoading` is off). How large one
    * is unpacked nobody tells, so none that came packed is asked for; of any
    * other Chrome keeps no more than fits in its answer.
    */
@@ -380,12 +375,9 @@ export class SentBodies {
     if (packed || Number(head['content-length'] ?? 0) > KEPT_BY_CHROME) {
       return null;
     }
-    const inParts = /bytes/i.test(head['accept-ranges'] ?? '');
-    const until = inParts ? Date.now() + IN_PARTS_WAIT_MS : Number.POSITIVE_INFINITY;
-    const over = () => document.gone || signal?.aborted === true || Date.now() >= until;
     for (;;) {
       const bytes = await this.ask(requestId);
-      if (bytes !== null || over()) {
+      if (bytes !== null || document.gone || signal?.aborted === true) {
         return bytes;
       }
       await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
