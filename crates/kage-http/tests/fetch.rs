@@ -29,9 +29,7 @@ use url::Url;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const STRICT: SsrfPolicy = SsrfPolicy {
-    allow_ip_targets: false,
-};
+const STRICT: SsrfPolicy = SsrfPolicy::new(false);
 
 fn url(text: &str) -> Url {
     Url::parse(text).unwrap()

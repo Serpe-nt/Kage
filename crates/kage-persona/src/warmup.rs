@@ -335,7 +335,7 @@ impl PersonaManager {
                     &self.config.browser.patience,
                     consent.clone(),
                 ),
-                self.config.security.ssrf(),
+                &self.config.ssrf(),
                 usize::try_from(self.config.http.max_redirects).unwrap_or(usize::MAX),
             )
             .await;

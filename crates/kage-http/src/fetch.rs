@@ -85,7 +85,7 @@ use crate::timing::{self, ConnectionSetup, Phases};
 const REDIRECT_BODY_BYTES: usize = 64 * 1024;
 
 /// Which checks a URL and its redirect hops must pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {
     /// A target a caller named: the SSRF guard checks the URL and every
     /// redirect hop (spec §19).
@@ -381,7 +381,7 @@ pub(crate) enum Trail {
 }
 
 impl Trail {
-    pub(crate) fn start(url: &Url, guard: Guard, max: usize) -> Result<Self, HttpError> {
+    pub(crate) fn start(url: &Url, guard: &Guard, max: usize) -> Result<Self, HttpError> {
         match guard {
             Guard::Target(policy) => RedirectChain::start(url, policy, max)
                 .map(Self::Guarded)
@@ -1009,7 +1009,7 @@ impl HttpClient {
             .max_body_bytes
             .unwrap_or(self.settings.max_body_bytes)
             .min(self.settings.max_body_bytes);
-        let mut trail = Trail::start(&spec.url, spec.guard, max_redirects)?;
+        let mut trail = Trail::start(&spec.url, &spec.guard, max_redirects)?;
         let wants_assets = self.ready_for_assets(spec).await;
         let started = Instant::now();
         let deadline = started + spec.timeout.unwrap_or(self.settings.timeout);
@@ -1060,7 +1060,7 @@ impl HttpClient {
         // Only a page that was asked for with a GET has a first paint.
         if arrived.method == Method::GET && wants_assets {
             fetched.subresources = self
-                .fetch_assets(&fetched, spec.guard, spec.seed, deadline)
+                .fetch_assets(&fetched, &spec.guard, spec.seed, deadline)
                 .await;
         }
         tracing::debug!(
@@ -1604,7 +1604,7 @@ mod tests {
         let policy = kage_core::ssrf::SsrfPolicy::default();
         let mut guarded = super::Trail::start(
             &url("https://shop.example/a"),
-            super::Guard::Target(policy),
+            &super::Guard::Target(policy),
             10,
         )
         .unwrap();
@@ -1622,7 +1622,7 @@ mod tests {
 
         let mut open = super::Trail::start(
             &url("http://hook.example/"),
-            super::Guard::OperatorEndpoint,
+            &super::Guard::OperatorEndpoint,
             10,
         )
         .unwrap();
