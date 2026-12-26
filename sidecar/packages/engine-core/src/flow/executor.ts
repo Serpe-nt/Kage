@@ -172,6 +172,13 @@ export interface FlowHost {
    */
   heeded?(): Promise<void>;
   /**
+   * Waits until the open page shows something (F555): one whose stylesheet
+   * is on its way is blank, and hears no key.
+   *
+   * @returns whether it does, before `withinMs` was over.
+   */
+  shows?(withinMs: number): Promise<boolean>;
+  /**
    * Whether a `Tab` the driver just pressed took the focus out of the page,
    * into the browser's own buttons. A host that cannot tell leaves it out.
    */
@@ -613,6 +620,11 @@ async function perform(
       }
       return stayed;
     case 'press': {
+      if ((await host.shows?.(timeout)) === false) {
+        throw new FlowStepError(
+          `the page showed nothing within ${timeout} ms, so ${action.key} was not pressed`,
+        );
+      }
       if (humanly) {
         const human = await host.human();
         await mayAct();
