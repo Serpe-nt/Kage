@@ -221,6 +221,7 @@ async fn a_new_persona_does_not_wait_for_good() {
     let contexts = harness.manager.contexts();
     let old_endpoint = endpoint(&harness, &old).await;
     let page = contexts.acquire(&old, &old_endpoint).await.unwrap();
+    harness.manager.own_browser(old.id);
     harness.clock.advance(SignedDuration::from_secs(1));
     let new = harness.manager.regenerate(old.id).await.unwrap();
     let sent = async || harness.manager.egress(&new, Via::Http).await.map(|_| ());
@@ -228,6 +229,8 @@ async fn a_new_persona_does_not_wait_for_good() {
 
     // One request waits no longer than a page may take.
     assert!(waited_in_vain(&sent().await));
+
+    assert!(harness.egress.owns(old.id));
 
     // The page is over for Kage, and the browser is busy for ever.
     harness
@@ -244,6 +247,128 @@ async fn a_new_persona_does_not_wait_for_good() {
     assert!(free.is_ok());
     assert_eq!(contexts.open(), []);
     assert_eq!(closed(&harness), Vec::<String>::new());
+    // The browser runs on in its sidecar. Nothing it sends is relayed beside
+    // the new persona (F674).
+    assert!(!harness.egress.owns(old.id));
+}
+
+/// F674: a request of the http path that is under way as the old persona holds
+/// the next one back as an open browser does, and is held against nobody.
+#[tokio::test]
+async fn a_new_persona_waits_until_the_http_path_is_done_with_the_one_before() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.browser.timeout = HumanDuration::from_secs(1);
+    })
+    .await;
+    let (_, old) = harness.persona("DE").await;
+    let contexts = harness.manager.contexts();
+    harness.manager.egress(&old, Via::Http).await.unwrap();
+    let two = [old.id; 2].map(|id| contexts.sends(id).unwrap());
+
+    harness.clock.advance(SignedDuration::from_secs(1));
+    let new = harness.manager.regenerate(old.id).await.unwrap();
+    for via in [Via::Http, Via::Browser] {
+        let early = harness.manager.egress(&new, via).await;
+        assert!(
+            matches!(&early, Err(PersonaError::Held { persona, held: Held::PersonaBusy }) if *persona == new.id),
+            "{via:?}"
+        );
+    }
+    // The old one asks nothing new.
+    let late = contexts.sends(old.id);
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == old.id));
+
+    // One of the two is over, and then the other.
+    let [first, second] = two;
+    drop(first);
+    assert!(harness.manager.egress(&new, Via::Http).await.is_err());
+    drop(second);
+    harness.manager.egress(&new, Via::Http).await.unwrap();
+}
+
+/// F674: a browser that was busy as it was to be closed is forgotten, and may
+/// run on. It is not relayed beside the next persona either, whichever process
+/// retired its own.
+#[tokio::test]
+async fn a_browser_forgotten_before_its_persona_went_is_relayed_no_more() {
+    let harness = Harness::start_with(chromium_only).await;
+    let contexts = harness.manager.contexts();
+    let command = another_process(&harness);
+    for here in [true, false] {
+        let (_, old) = harness.persona("DE").await;
+        let old_endpoint = endpoint(&harness, &old).await;
+        let lease = contexts.acquire(&old, &old_endpoint).await.unwrap();
+        harness.manager.own_browser(old.id);
+        harness.chromium.with(|sidecar| sidecar.busy_closes = 1);
+        lease.close().await;
+        assert_eq!(contexts.open(), []);
+        assert!(harness.egress.owns(old.id));
+
+        harness.clock.advance(SignedDuration::from_secs(1));
+        let retiring: &PersonaManager = if here { &harness.manager } else { &command };
+        let new = retiring.regenerate(old.id).await.unwrap();
+        // Another process says nothing: the next persona's first request does.
+        assert_eq!(harness.egress.owns(old.id), !here);
+        harness.manager.egress(&new, Via::Http).await.unwrap();
+        assert!(!harness.egress.owns(old.id), "here: {here}");
+    }
+}
+
+/// A manager as another process has it: over the same store, and the server's
+/// is told of nothing it does.
+fn another_process(harness: &Harness) -> PersonaManager {
+    PersonaManager::new(PersonaParts {
+        store: harness.store().clone(),
+        pool: harness.pool.clone(),
+        sidecars: Sidecars::from_config(&harness.config).unwrap(),
+        http: harness.http.clone(),
+        alerts: harness.alerts.clone(),
+        config: harness.config.clone(),
+        echo_trust_anchor: None,
+    })
+    .unwrap()
+}
+
+/// F674: whoever starts something new asks the store whether the persona is
+/// there still. It may have read it long before, as the warm-up reads all of
+/// them at once, and the forwarder relays one that an operator let go.
+#[tokio::test]
+async fn nothing_new_starts_for_a_persona_that_another_process_retired() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.selftest.browser.pages = vec![SelftestPageConfig {
+            id: "probe".to_owned(),
+            kind: SelftestPageKind::Probe,
+            url: "https://fixture.kage.test/probe/".to_owned(),
+        }];
+    })
+    .await;
+    let (_, persona) = harness.persona("DE").await;
+    let command = another_process(&harness);
+    command.retire(persona.id, REASON_OPERATOR).await.unwrap();
+    for via in [Via::Http, Via::Browser] {
+        let late = harness.manager.egress(&persona, via).await;
+        assert!(
+            matches!(late, Err(PersonaError::Retired(id)) if id == persona.id),
+            "{via:?}"
+        );
+    }
+
+    // Between the way out and the browser: as a self-test gets its permit.
+    let gate = Arc::new(FakeGate::default());
+    *gate.retires.lock().unwrap() = Some(command);
+    let as_gate: Arc<dyn BrowserGate> = gate;
+    assert!(harness.manager.set_gate(as_gate));
+    let (_, persona) = harness.persona("DE").await;
+    let own_pages = pages(&harness.config.selftest.browser, false);
+    let late = harness
+        .manager
+        .selftest_browser(persona.id, own_pages)
+        .await;
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == persona.id));
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.selftested.len()), 0);
+    assert_eq!(harness.manager.contexts().open(), []);
 }
 
 /// F649: `kage persona retire` and `regenerate` run in a process of their
@@ -253,19 +378,7 @@ async fn a_browser_whose_persona_another_process_retired_is_closed() {
     let harness = Harness::start_with(chromium_only).await;
     let (_, first) = harness.persona("DE").await;
     let contexts = harness.manager.contexts();
-    let process = || {
-        PersonaManager::new(PersonaParts {
-            store: harness.store().clone(),
-            pool: harness.pool.clone(),
-            sidecars: Sidecars::from_config(&harness.config).unwrap(),
-            http: harness.http.clone(),
-            alerts: harness.alerts.clone(),
-            config: harness.config.clone(),
-            echo_trust_anchor: None,
-        })
-        .unwrap()
-    };
-    let command = process();
+    let command = another_process(&harness);
     // A session has the first one, and is in the middle of its visit.
     let sessions = harness.manager.sessions();
     let key = harness.api_key("shop").await;
@@ -312,7 +425,7 @@ async fn a_browser_whose_persona_another_process_retired_is_closed() {
 
     // A server that started since and took up the browser it found closes it
     // the same way.
-    let restarted = process();
+    let restarted = another_process(&harness);
     let (_, other_endpoint) = restarted.egress(&other, Via::Browser).await.unwrap();
     let taken = restarted.contexts().acquire(&other, &other_endpoint).await;
     let lease = taken.unwrap();
@@ -736,6 +849,8 @@ async fn a_context_open_with_other_parameters_is_closed_and_opened_with_these() 
 #[derive(Debug, Default)]
 struct FakeGate {
     held: Mutex<Option<Held>>,
+    /// Another process, which retires the persona it is asked for next.
+    retires: Mutex<Option<PersonaManager>>,
     verdict: Mutex<Option<Outcome>>,
     asked: Mutex<Vec<String>>,
     judged: Mutex<Vec<(PersonaId, String, bool)>>,
@@ -762,9 +877,13 @@ impl Drop for Token {
 impl BrowserGate for FakeGate {
     async fn reserve(
         &self,
-        _persona: &Persona,
+        persona: &Persona,
         purpose: Purpose<'_>,
     ) -> Result<Box<dyn Permit>, Held> {
+        let retires = self.retires.lock().unwrap().take();
+        if let Some(process) = retires {
+            process.retire(persona.id, REASON_OPERATOR).await.unwrap();
+        }
         self.asked.lock().unwrap().push(match purpose {
             Purpose::Warmup { domain } => format!("warmup:{domain}"),
             Purpose::Selftest { operator: true } => "selftest:operator".to_owned(),

@@ -780,6 +780,10 @@ impl Egress for Owning {
         self.0.lock().unwrap().insert(persona);
     }
 
+    fn disown_browser(&self, persona: PersonaId) {
+        self.0.lock().unwrap().remove(&persona);
+    }
+
     fn owns_browser(&self, persona: PersonaId) -> bool {
         self.owns(persona)
     }

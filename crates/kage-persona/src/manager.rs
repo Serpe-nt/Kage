@@ -247,6 +247,7 @@ impl PersonaManager {
     /// provider's proxy.
     #[must_use]
     pub fn with_egress(mut self, egress: Arc<dyn Egress>) -> Self {
+        self.contexts.tell(Arc::clone(&egress));
         self.egress = egress;
         self
     }
@@ -408,6 +409,24 @@ impl PersonaManager {
             .ok_or(PersonaError::NotFound(id))
     }
 
+    /// Whether the persona may start something new, as the store has it now.
+    /// Asked right before a page is: whoever starts it may have read the
+    /// persona long before, and another process (`kage persona retire`) says
+    /// nothing to this one. The forwarder still relays a persona that an
+    /// operator let go, so that the page under way ends (F674).
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaError::Retired`] or [`PersonaError::NotFound`] when it is
+    /// gone; fails when the store fails.
+    pub async fn still_lives(&self, id: PersonaId) -> Result<(), PersonaError> {
+        if self.get(id).await?.is_live() {
+            Ok(())
+        } else {
+            Err(PersonaError::Retired(id))
+        }
+    }
+
     /// A live persona's proxy with its credentials opened, for work that
     /// sends traffic as the persona.
     ///
@@ -490,12 +509,14 @@ impl PersonaManager {
     /// A live persona's proxy, and the endpoint its browser or its http
     /// client is given for it: the forwarder under the persona's own
     /// credential when there is one, else the proxy itself. Waits while the
-    /// browser of the persona that had the proxy before is still open
-    /// ([`Contexts::come_after`]), `browser.timeout` at most.
+    /// browser of the persona that had the proxy before is still open, or the
+    /// http path still asks something as it ([`Contexts::come_after`]),
+    /// `browser.timeout` at most.
     ///
     /// # Errors
     ///
-    /// As [`Self::route`] and [`Contexts::come_after`].
+    /// As [`Self::route`], [`Contexts::come_after`] and
+    /// [`Self::still_lives`].
     pub async fn egress(
         &self,
         persona: &Persona,
@@ -504,6 +525,7 @@ impl PersonaManager {
         let (proxy, upstream) = self.route(persona).await?;
         let within = self.config.browser.timeout.get();
         self.contexts.come_after(persona, within).await?;
+        self.still_lives(persona.id).await?;
         let endpoint = self.egress.endpoint(persona, &upstream, via);
         Ok((proxy, endpoint))
     }

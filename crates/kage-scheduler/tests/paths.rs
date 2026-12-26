@@ -26,13 +26,20 @@ use kage_core::persona::{dwell, pacing_factor};
 use kage_core::schedule::breaker::{Admission, BreakerRules};
 use kage_core::schedule::budget::{BudgetLevel, BudgetRules};
 use kage_core::schedule::planner::Refusal;
+use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
+use kage_persona::manager::{
+    REASON_DECLARATION_CHANGED, REASON_EXIT_SHARED, REASON_OPERATOR, REASON_PROXY_RETIRED,
+    REASON_REGENERATED,
+};
 use kage_persona::{BrowserGate, Via};
 use kage_proxy::machine::{ExitObservation, ProbeReport};
+use kage_scheduler::forwarder::RouteRefusal;
 use kage_scheduler::pipeline::JobFetch;
 use kage_scheduler::pipeline::attempt_seed;
 use kage_scheduler::{
-    Arrival, Backend, Bandwidth, FetchOrder, FetchReport, FlowPlan, Ledger, Reached, StoreLedger,
+    Arrival, Backend, Bandwidth, FetchOrder, FetchReport, FlowPlan, Ledger, PoolRoutes, Reached,
+    Routes, StoreLedger,
 };
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -2297,6 +2304,139 @@ async fn work_waits_for_a_persona_that_is_still_to_be_made() {
     assert_eq!(refused.reason.as_deref(), Some("no_persona"));
     assert!(refused.retry_at.is_some());
     lab.shut_down().await;
+}
+
+/// F674: the forwarder refused every new connection of a persona that an
+/// operator had retired or replaced, though a page of it was under way. Every
+/// other persona that is gone or cooling gets none, nor does one whose
+/// address is another persona's too.
+#[tokio::test]
+async fn only_a_persona_an_operator_let_go_keeps_its_way_out() {
+    let mut lab = Lab::start(6, 149, FAST).await;
+    // Looked up anew: an answer is kept for five seconds.
+    let route = async |lab: &Lab, id| {
+        let routes = PoolRoutes::new(lab.store().clone(), Arc::clone(&lab.pool));
+        routes.upstream(id).await.map(|_| ())
+    };
+    let gone = Err(RouteRefusal::PersonaNotActive);
+    let ids: Vec<PersonaId> = lab.personas.iter().map(|persona| persona.id).collect();
+    for (id, reason, expected) in [
+        (ids[0], REASON_OPERATOR, Ok(())),
+        (ids[1], REASON_REGENERATED, Ok(())),
+        (ids[2], REASON_EXIT_SHARED, gone),
+        (ids[3], REASON_PROXY_RETIRED, gone),
+        (ids[4], REASON_DECLARATION_CHANGED, gone),
+    ] {
+        assert_eq!(route(&lab, id).await, Ok(()));
+        lab.manager.retire(id, reason).await.unwrap();
+        assert_eq!(route(&lab, id).await, expected, "{reason}");
+    }
+    let cools = |persona: &mut Persona| {
+        persona.state = PersonaState::Cooling;
+        persona.cooling_reason = Some(CoolingReason::ProxyBackoff);
+    };
+    let personas = lab.store().personas();
+    personas.modify(ids[5], cools).await.unwrap().unwrap();
+    assert_eq!(route(&lab, ids[5]).await, gone);
+
+    // Its proxy turns out to leave by the address of the one before it.
+    let shared = lab.probe_ok(lab.personas[1].proxy_id, 0).await;
+    assert!(shared.exit_shared() && shared.state.is_usable());
+    assert_eq!(route(&lab, ids[1]).await, gone);
+    assert_eq!(route(&lab, ids[0]).await, Ok(()));
+    lab.shut_down().await;
+}
+
+/// A page of level 1 that the site leads on to another host after longer than
+/// the forwarder keeps a route, and what became of it when `change` was made
+/// to its persona meanwhile.
+async fn led_on_after(change: impl AsyncFnOnce(&Lab, PersonaId)) -> FetchReport {
+    const OTHER: &str = "other.kage.test";
+    let mut lab = Lab::start(1, 149, FAST).await;
+    let on = ResponseTemplate::new(302)
+        .insert_header("location", format!("http://{OTHER}/there"))
+        .set_delay(Duration::from_secs(7));
+    serve(&lab, "/go", on).await;
+    serve(&lab, "/there", page("The other shop")).await;
+    let persona = lab.personas[0].clone();
+    lab.proxy_of(&persona)
+        .route(&format!("{OTHER}:80"), *lab.site.address());
+
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..http("/go")
+    };
+    let meanwhile = async {
+        let asked = async {
+            while lab.received("/go").await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let asked = tokio::time::timeout(Duration::from_secs(30), asked).await;
+        asked.expect("the site was asked");
+        change(&lab, persona.id).await;
+    };
+    let (report, ()) = tokio::join!(lab.pipeline.fetch(order), meanwhile);
+    lab.shut_down().await;
+    report.unwrap()
+}
+
+/// F674: a page of level 1 is not cut when its persona is replaced, and the
+/// new persona is not at the same address before it is over.
+#[tokio::test]
+async fn a_new_persona_waits_for_a_level_1_page_of_the_one_before() {
+    const PAGE_TAKES: Duration = Duration::from_secs(3);
+    let mut lab = Lab::start(1, 149, FAST).await;
+    serve(&lab, "/slow", page("Slow").set_delay(PAGE_TAKES)).await;
+    let old = lab.personas[0].id;
+    let asked_at = tokio::time::Instant::now();
+    let replaced = async {
+        let asked = async {
+            while lab.received("/slow").await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let asked = tokio::time::timeout(Duration::from_secs(30), asked).await;
+        asked.expect("the site was asked");
+        let new = lab.manager.regenerate(old).await.unwrap();
+        let way = lab.manager.egress(&new, Via::Http).await;
+        way.unwrap();
+        asked_at.elapsed()
+    };
+    let (report, waited) = tokio::join!(lab.pipeline.fetch(http("/slow")), replaced);
+    let report = report.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(report.attempts.len(), 1);
+    // The site answered no sooner than that.
+    assert!(waited >= PAGE_TAKES, "{waited:?}");
+    lab.shut_down().await;
+}
+
+/// F674: a redirect to another host, on the page of a persona that was
+/// retired meanwhile, ended `connection_failed` and counted against the site.
+#[tokio::test]
+async fn a_page_under_way_ends_when_its_persona_is_retired_and_says_so_when_it_cools() {
+    let (retired, cooled) = tokio::join!(
+        Box::pin(led_on_after(async |lab, id| {
+            lab.manager.retire(id, REASON_OPERATOR).await.unwrap();
+        })),
+        Box::pin(led_on_after(async |lab, id| {
+            let cools = |persona: &mut Persona| {
+                persona.state = PersonaState::Cooling;
+                persona.cooling_reason = Some(CoolingReason::ProxyBackoff);
+            };
+            let personas = lab.store().personas();
+            personas.modify(id, cools).await.unwrap().unwrap();
+        })),
+    );
+    assert_eq!(retired.outcome, Outcome::Ok, "{:?}", retired.reason);
+    assert_eq!(retired.attempts.len(), 1);
+
+    assert_eq!(cooled.outcome, Outcome::ProviderError);
+    let attempt = &cooled.attempts[0];
+    assert_eq!(attempt.reason.as_deref(), Some("persona_gone"));
+    let last = cooled.last.as_ref().unwrap();
+    assert_eq!(last.courtesy, Courtesy::NotTheSite);
 }
 
 /// QA round three, flows-02 (F156 on the road it was made for): every proxy

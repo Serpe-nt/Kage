@@ -1041,7 +1041,8 @@ left of it. A sidecar that does not say (it fails, or does not answer in
 time) leaves the context unowned, logged at `warn` once a wait with why:
 the attempt asks again until its bound (its timeout and the browser's
 grace of 20 s, after the first probe's 5 s) and gives up `context_busy`,
-for ownership lasts the process's life. A warm-up visit or a self-test that
+for ownership lasts the process's life, or until the browser of a persona
+that is gone was closed or given up (F674). A warm-up visit or a self-test that
 finds the context running, or cannot learn what it runs, waits, as for a
 persona making an attempt (`held`). A browser that a killed process left
 reading a page holds a credential as good, and its navigation would leave
@@ -1070,7 +1071,17 @@ forwarder then
 - looks up that persona's own proxy and connects to it and nowhere else,
   adding the provider's credentials, so those never enter a browser or a
   sidecar container. A persona that is unknown, cooling or retired, or
-  whose proxy is not usable, is refused (`PoolRoutes`, cached for 5 s);
+  whose proxy is not usable, is refused (`PoolRoutes`, cached for 5 s). A
+  persona that an operator retired or replaced (`operator`, `regenerated`)
+  is relayed still, so that its page under way ends, unless its proxy has
+  since been found to leave by another one's address. Nothing new starts for
+  it: whoever starts a page (an attempt, a flow, a warm-up visit, a
+  self-test) reads the persona's state right before. Its browser is
+  relayed until it was closed or given up (§10.6). An attempt that got no
+  answer from the site while the forwarder refused its persona as cooling
+  or retired, for one of its own targets, is `provider_error` with the
+  reason `persona_gone`, retried, with nothing against the site or the
+  proxy (F674);
 - relays `CONNECT host:port` and absolute-form `http://` requests only,
   and refuses every target the SSRF guard refuses by name or by range
   (loopback, private, link-local, metadata, single-label and local names,
@@ -3677,13 +3688,16 @@ that is not held, one whose persona is not in the middle of a visit before
 one whose persona is), and at a stop (leak, bandwidth cap) and at shutdown.
 A retired persona's is closed at once, or when the page it reads is over, which
 is not cut; none is opened for that persona again. Its successor behind the
-proxy sends nothing, over http or in a browser, until it is closed, whichever
-process retired the persona; with no successor at work, the server's next sweep
+proxy sends nothing, over http or in a browser, until it is closed and every
+level-1 request of the persona is over (F674), whichever process retired the
+persona; with no successor at work, the server's next sweep
 closes it (`personas.sweep_interval`). An attempt waits for that
 `browser.timeout` at most and gives up `context_busy`, which counts against
 nothing. A sidecar that calls the browser busy is asked once a second to close
 it, for `sidecar.timeout` at most; then, or when it cannot be reached, the
-browser is left to its idle limit and the successor goes on (F649).
+browser is left to its idle limit, nothing it sends is relayed any more
+(F674), and the successor goes on (F649). The page that is not cut may open
+new connections too (§7.5).
 A browser that starts has its place from the moment the sidecar is asked
 for it (F525), and one whose attempt was cut off meanwhile is Kage's like
 any other once it is open (F524).

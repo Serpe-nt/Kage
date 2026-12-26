@@ -723,6 +723,8 @@ export interface components {
              *     does: neither the site's answer nor a failure of the proxy),
              *     `forwarder_refused` (Kage's own forwarder refused the credential
              *     the persona's client presented: neither the site's answer nor the
+             *     proxy's), `persona_gone` (the persona was retired or began to cool
+             *     before its page had come: neither the site's answer nor the
              *     proxy's), `too_many_redirects` (more redirects than
              *     `http.max_redirects`, at every level), `redirect_denied` (a
              *     redirect to an address a crawl's `deny` names: not followed at
@@ -2047,7 +2049,9 @@ export interface components {
              *     persona's proxy refused the tunnel to the target: nothing was
              *     asked of the site, and the proxy is not set aside for it),
              *     `forwarder_refused` (Kage's own forwarder refused the credential
-             *     the persona's client presented), `too_many_redirects` (more
+             *     the persona's client presented), `persona_gone` (the persona was
+             *     retired or began to cool before its page had come: nothing is counted
+             *     against the site), `too_many_redirects` (more
              *     redirects than `http.max_redirects`, at every level),
              *     `redirect_denied` (a crawl's page redirected to an address its
              *     `deny` names, `final_url`: nothing of it is kept),
