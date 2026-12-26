@@ -269,9 +269,11 @@ impl PersonaManager {
     ) -> Result<bool, PersonaError> {
         let (proxy, endpoint) = match self.egress(persona, Via::Browser).await {
             Ok(route) => route,
-            Err(PersonaError::ProxyNotUsable { .. } | PersonaError::EgressUnsafe) => {
-                return Ok(false);
-            }
+            Err(
+                PersonaError::ProxyNotUsable { .. }
+                | PersonaError::EgressUnsafe
+                | PersonaError::Held { .. },
+            ) => return Ok(false),
             Err(error) => return Err(error),
         };
         let domain = visit.domain().to_owned();

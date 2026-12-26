@@ -517,7 +517,7 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
 | Block on domain D | `PersonaDomainState.cooldown_until = now + cooldown(D, block_type)`; defaults: `rate_limited` 2 h, `forbidden`/`captcha`/`challenge_failed` 24 h, `soft_block` 6 h. A rule may carry a cooldown class instead: `none`, `short` (policy key `short`, default 30 min, never longer than the outcome's own cooldown) or `long` (the outcome's cooldown). M7 scales the duration by the classification confidence. |
 | Daily cap reached on D | Persona ineligible for D until local midnight in the persona's timezone. |
 | Self-test failure | Persona `cooling` (`selftest_failed`) until a self-test passes: the next scheduled one (retried after a twelfth of the interval) or an operator's `kage persona selftest`. A run that could not read its test site is inconclusive and changes nothing. |
-| Operator | `kage persona retire` retires a persona; `kage persona regenerate` replaces it with a new one behind the same proxy, and retires it only once the new one was generated (F563). |
+| Operator | `kage persona retire` retires a persona; `kage persona regenerate` replaces it with a new one behind the same proxy, and retires it only once the new one was generated (F563). A page that is under way ends first, and the new persona starts after it (§10.6). |
 
 ### 6.4 State export and import (http ↔ browser)
 
@@ -3591,6 +3591,15 @@ used for `scheduler.context_idle` (default 5 min), when another persona
 needs the engine's slot and none is free (the least recently used context
 that is not held, one whose persona is not in the middle of a visit before
 one whose persona is), and at a stop (leak, bandwidth cap) and at shutdown.
+A retired persona's is closed at once, or when the page it reads is over, which
+is not cut; none is opened for that persona again. Its successor behind the
+proxy sends nothing, over http or in a browser, until it is closed, whichever
+process retired the persona; with no successor at work, the server's next sweep
+closes it (`personas.sweep_interval`). An attempt waits for that
+`browser.timeout` at most and gives up `context_busy`, which counts against
+nothing. A sidecar that calls the browser busy is asked once a second to close
+it, for `sidecar.timeout` at most; then, or when it cannot be reached, the
+browser is left to its idle limit and the successor goes on (F649).
 A browser that starts has its place from the moment the sidecar is asked
 for it (F525), and one whose attempt was cut off meanwhile is Kage's like
 any other once it is open (F524).

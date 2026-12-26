@@ -769,7 +769,8 @@ self-tests, which do not pass the forwarder.
 
 A persona's browser context stays open between the pages of its visit and
 for `scheduler.context_idle` (5 min) after the last one. It is closed
-earlier after a block, when another persona needs the engine's slot
+earlier after a block, when the persona is retired (as soon as the page it
+reads is over), when another persona needs the engine's slot
 (`scheduler.max_contexts_per_engine`, which must equal the sidecar's
 `SIDECAR_MAX_CONTEXTS`; the least recently used context that is not in the
 middle of a visit goes first), at a stop, and at shutdown. The sidecar's

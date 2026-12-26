@@ -286,6 +286,9 @@ pub struct SidecarState {
     /// Contexts that run an operation of another process: every operation
     /// on one is refused `context_busy`.
     pub busy: BTreeSet<String>,
+    /// How many closes are refused `context_busy` still: a page that was
+    /// left running holds its browser.
+    pub busy_closes: usize,
     /// While set, every operation on a context fails `internal`: a sidecar
     /// that cannot say what its contexts run.
     pub failing: bool,
@@ -533,7 +536,11 @@ impl Respond for SidecarResponder {
             }));
         }
         let import_busy = state.import_busy && operation == "state/import";
-        if import_busy || (method != "DELETE" && state.busy.contains(context)) {
+        let close_busy = method == "DELETE" && state.busy_closes > 0;
+        if close_busy {
+            state.busy_closes -= 1;
+        }
+        if import_busy || close_busy || (method != "DELETE" && state.busy.contains(context)) {
             return ResponseTemplate::new(409).set_body_json(json!({
                 "code": "context_busy",
                 "message": "an operation runs on the context",
@@ -657,6 +664,7 @@ impl MockSidecar {
             opens_after: Duration::ZERO,
             closes_after: Duration::ZERO,
             busy: BTreeSet::new(),
+            busy_closes: 0,
             failing: false,
             stalled: false,
             refuses_import: false,
