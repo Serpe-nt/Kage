@@ -27,10 +27,12 @@
 //! checked on the wire by the fingerprint self-test against the in-repo
 //! echo. Firefox's subresources are as the pinned Camoufox was captured
 //! sending them (`tests/fixtures/http-assets/`, which the tests of
-//! [`crate::subresources`] replay). Chrome's subresource table and the
-//! positions of headers a navigation rarely carries (`Authorization`, the
-//! conditional headers, a form POST) are written from published captures,
-//! and no capture of Kage's own confirms them.
+//! [`crate::subresources`] replay), and the `POST` of a form as the pinned
+//! browsers of both families were (`tests/fixtures/fingerprints/browser/`,
+//! which `tests/forms.rs` compares it with). Chrome's subresource table and
+//! the positions of other headers a navigation rarely carries
+//! (`Authorization`, the conditional headers) are written from published
+//! captures, and no capture of Kage's own confirms them.
 //!
 //! # What a caller may set
 //!
@@ -708,9 +710,9 @@ const CHROME_DOCUMENT: &[Slot] = &[
     H("sec-ch-ua-mobile", "sec-ch-ua-mobile"),
     H("sec-ch-ua-platform", "sec-ch-ua-platform"),
     H("upgrade-insecure-requests", "Upgrade-Insecure-Requests"),
-    H("origin", "Origin"),
     H("content-type", "Content-Type"),
     H("user-agent", "User-Agent"),
+    H("origin", "Origin"),
     H("accept", "Accept"),
     H("sec-fetch-site", "Sec-Fetch-Site"),
     H("sec-fetch-mode", "Sec-Fetch-Mode"),
@@ -1262,7 +1264,8 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
             })?,
         );
     }
-    if plan.has_body && plan.kind.is_document() {
+    if *plan.method == Method::POST && plan.kind.is_document() {
+        // Only a form makes a navigation a POST.
         if let Some(origin) = plan.origin {
             headers.insert(
                 ORIGIN,
@@ -1271,7 +1274,12 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
                 })?,
             );
         }
-        if family == Family::Chrome && plan.method == Method::POST {
+        if !plan.has_body {
+            // A form without fields says what it would have sent. A type of
+            // the caller's takes its place below.
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(FORM));
+        }
+        if family == Family::Chrome {
             // Chrome marks a form submission as not to be served from cache.
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("max-age=0"));
         }
@@ -1338,6 +1346,9 @@ pub fn build(plan: &HeaderPlan<'_>) -> Result<(HeaderMap, HeaderOrder), HeaderEr
         },
     ))
 }
+
+/// The type of what a form sends that names none.
+const FORM: &str = "application/x-www-form-urlencoded";
 
 const fn length_of(plan: &HeaderPlan<'_>) -> Length {
     if plan.has_body {
@@ -2016,9 +2027,9 @@ mod tests {
                 "sec-ch-ua-mobile",
                 "sec-ch-ua-platform",
                 "upgrade-insecure-requests",
-                "origin",
                 "content-type",
                 "user-agent",
+                "origin",
                 "accept",
                 "sec-fetch-site",
                 "sec-fetch-mode",
