@@ -308,6 +308,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
             throw new PrintUnavailable('a window in front of the page has the keys that print it');
           }
         },
+        comings: () => this.comings(),
         listen: () => this.current.evaluate(LISTEN_TO_PRINT),
         answer: () => this.current.evaluate<PrintAnswer>(PRINT_ANSWER),
       },
