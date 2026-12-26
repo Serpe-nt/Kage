@@ -36,6 +36,7 @@ use kage_core::seed::Seed;
 use kage_persona::{BrowserGate, Held, Judged, Permit, PersonaError, Purpose};
 use kage_proxy::Clock;
 use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::SchedulerError;
@@ -46,6 +47,10 @@ use crate::verdicts::Verdicts;
 
 /// How often the personas are read again when nothing else happens.
 const REFRESH: Duration = Duration::from_secs(5);
+
+/// How long a pass waits for what nobody used to be taken back. The write
+/// may wait minutes for a lock (F598).
+const GIVE_BACK_WAIT: Duration = Duration::from_secs(1);
 
 /// How long the loop waits after a pass that failed.
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(1);
@@ -76,8 +81,12 @@ struct Inner {
     /// What turns that nobody used were counted as: taken back before the
     /// next pass plans.
     unused: Vec<Booked>,
-    /// How many turns were given back, or put on that list, so far. What
-    /// was read of the store before the latest may still count it.
+    /// The tasks that take such turns back and that no pass waits for any
+    /// more.
+    late: Vec<JoinHandle<()>>,
+    /// How many turns were given back, or put on the list of those nobody
+    /// used, so far. What was read of the store before the latest may still
+    /// count it.
     returned: u64,
 }
 
@@ -304,6 +313,7 @@ impl Scheduler {
                 waiting: HashMap::new(),
                 refreshed: None,
                 unused: Vec::new(),
+                late: Vec::new(),
                 returned: 0,
             }),
             poke: Notify::new(),
@@ -453,21 +463,44 @@ impl Scheduler {
             .await
     }
 
-    /// Takes back what turns that nobody used were counted as. What fails
-    /// is tried again at the next pass and stays counted until then: it
-    /// holds up nobody's work. Says how many turns had come back by then.
-    async fn settle_unused(&self) -> u64 {
-        let (unused, returned) = {
-            let mut inner = self.inner();
-            (std::mem::take(&mut inner.unused), inner.returned)
+    /// Takes back what turns that nobody used were counted as, each in a task
+    /// of its own. What fails is tried again at the next pass and stays
+    /// counted until then.
+    fn give_back_unused(self: &Arc<Self>) -> Vec<JoinHandle<()>> {
+        let unused = std::mem::take(&mut self.inner().unused);
+        let give_back = |mut booked: Booked| {
+            let scheduler = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(error) = scheduler.unbook(&mut booked).await {
+                    tracing::warn!(%error, "a turn that nobody used could not be taken back yet");
+                    scheduler.inner().unused.push(booked);
+                } else {
+                    scheduler.inner().returned += 1;
+                    scheduler.poke.notify_one();
+                }
+            })
         };
-        for mut booked in unused {
-            if let Err(error) = self.unbook(&mut booked).await {
-                tracing::warn!(%error, "a turn that nobody used could not be taken back yet");
-                self.inner().unused.push(booked);
+        unused.into_iter().map(give_back).collect()
+    }
+
+    /// [`Self::give_back_unused`] before a pass plans. One that takes longer
+    /// than [`GIVE_BACK_WAIT`] goes on beside the passes, which it holds up no
+    /// more (F598): it is not cut short, which would leave its connection
+    /// waiting for the lock and take another for the next try. Says how many
+    /// turns had come back by then.
+    async fn settle_unused(self: &Arc<Self>) -> u64 {
+        let mut giving = self.give_back_unused();
+        let given = async {
+            for task in &mut giving {
+                // One that panicked gives nothing back: the trial's timeout does.
+                let _ = task.await;
             }
-        }
-        returned
+        };
+        let _ = tokio::time::timeout(GIVE_BACK_WAIT, given).await;
+        let mut inner = self.inner();
+        inner.late.extend(giving);
+        inner.late.retain(|task| !task.is_finished());
+        inner.returned
     }
 
     /// One pass: shows the planner what is stored, lets it decide, and
@@ -693,7 +726,11 @@ impl Scheduler {
         }
         // No pass comes after this. A turn dropped later than now keeps its
         // page, and its breaker's trial until that one's timeout.
-        self.settle_unused().await;
+        let mut giving = self.give_back_unused();
+        giving.append(&mut self.inner().late);
+        for task in giving {
+            let _ = task.await;
+        }
     }
 }
 
