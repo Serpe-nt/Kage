@@ -1,0 +1,94 @@
+name: measure
+
+# Compiles and tests claude/fix-jobs before its pull request, never merged. The
+# jobs run beside each other; within a job every step runs whatever the one
+# before it said.
+
+on:
+  push:
+    branches: [claude/measure-jobs]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-jobs
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt, clippy and the API's document
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just lint-rust
+        if: ${{ !cancelled() }}
+      - run: just openapi && git --no-pager diff
+        if: ${{ !cancelled() }}
+
+  with:
+    name: with the fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - run: cargo test --package kage-core --lib --all-features --locked --no-fail-fast schedule
+        if: ${{ !cancelled() }}
+      - run: cargo test --package kage-scheduler --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() }}
+      - run: cargo test --package kage-api --test jobs --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() }}
+
+  without:
+    name: the new tests without their fix (each must fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: F514
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --quiet ea4b5a1c079f4b2cce06867f6fe402bf1df36ca7 -- crates
+          git checkout --quiet ea4b5a1c079f4b2cce06867f6fe402bf1df36ca7^ -- crates/kage-api/src/jobs/worker.rs
+          cargo test --package kage-api --test jobs --all-features --locked a_carried_fetch_of_a_session 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
+      - name: F523
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --quiet fb2608205d798bd911a87830d976bbaef4c67b4a -- crates
+          git checkout --quiet fb2608205d798bd911a87830d976bbaef4c67b4a^ -- crates/kage-scheduler/src crates/kage-core/src
+          cargo test --package kage-scheduler --test pipeline --all-features --locked a_jobs_page_waits_until 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
+      - name: F522
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --quiet 7e6760d9edde4441d7d30b2cedf17125ecf9f18b -- crates
+          git checkout --quiet 7e6760d9edde4441d7d30b2cedf17125ecf9f18b^ -- crates/kage-scheduler/src/scheduler.rs
+          cargo test --package kage-scheduler --test pipeline --all-features --locked a_page_the_database_does_not_count 2>&1 | tee red.log || true
+          grep -q "test result: FAILED" red.log
