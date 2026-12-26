@@ -6213,6 +6213,45 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(await choose(asked)).toEqual(Object.fromEntries(asked));
       }, 240_000);
 
+      it('notes what lies over the options of an open list', async () => {
+        for (const name of ['multiple', 'sized']) {
+          await withContext(`over-${name}`, async (context) => {
+            const { page: tab } = context as unknown as {
+              page: { evaluate(script: string): Promise<unknown> };
+            };
+            const over = () =>
+              tab.evaluate(`(() => {
+                const list = document.querySelector('#s').getBoundingClientRect();
+                const at = Array.from(document.querySelector('#s').options)
+                  .map((option) => option.getBoundingClientRect())
+                  .find((rect) => rect.top >= list.top && rect.bottom <= list.bottom);
+                const hits = [];
+                for (let x = at.left + 1; x < list.right; x += 2) {
+                  hits.push(Math.round(x) + ' ' + document.elementFromPoint(x, at.top + 8)?.localName);
+                }
+                return hits;
+              })()`);
+            for (const steps of [
+              [],
+              [{ action: 'hover', selector: '#s' }],
+              [{ action: 'select', selector: '#s', value: 'c' }],
+            ] as FlowRequest['actions'][]) {
+              const run = await flow(context, {
+                behavior: { seed: SEEDS.first, typos: false },
+                timeout_ms: 60_000,
+                actions: [{ action: 'goto', url: named(`/input/selects?name=${name}`) }, ...steps],
+              });
+              measured('what lies over an option', {
+                name,
+                after: steps[0]?.action ?? 'nothing',
+                error: run.steps[1]?.error ?? null,
+                over: await over(),
+              });
+            }
+          });
+        }
+      }, 120_000);
+
       it('clicks the option in a list that is open on the page', async () => {
         // Firefox draws the scroll bar over the options: a press on it moves the list.
         for (const [name, value] of [
@@ -7447,6 +7486,38 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
     const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
+
+    for (const part of [0, 1, 2]) {
+      it(`goes back in front of a tab, ${String(part)}`, async () => {
+        const stayed: unknown[] = [];
+        for (let nth = 0; nth < 10; nth += 1) {
+          const seed = nth < 3 ? SEEDS.other : String((part * 7 + nth) % 10).repeat(64);
+          await site.reset();
+          const run = await withContext(`late-${String(part)}-${String(nth)}`, (context) =>
+            flow(context, {
+              behavior: { seed, typos: false },
+              timeout_ms: 90_000,
+              actions: [
+                { action: 'goto', url: named('/late-tab') },
+                { action: 'type', selector: '#name', text: 'ada' },
+                { action: 'click', selector: '#terms' },
+                { action: 'click', selector: '#privacy' },
+                { action: 'type', selector: '#street', text: 'lane' },
+                { action: 'click', selector: '#shipping' },
+                { action: 'type', selector: '#q', text: 'leave it' },
+              ],
+            }),
+          );
+          const steps = run.steps.map((step) => [step.action, step.duration_ms, step.error]);
+          measured('goes back in front of a tab', { part, nth, steps });
+          // A click takes some 4 s with the look at its tab; one that went back again and again takes 7.
+          if (steps.some(([, took, error]) => error !== null || Number(took) > 6000)) {
+            stayed.push([nth, steps]);
+          }
+        }
+        expect(stayed).toEqual([]);
+      }, 900_000);
+    }
 
     it('tells the page once that a window or a tab took its focus, and once that it has it again (F282)', async () => {
       // A stock Firefox 156 that nothing drives, under a window manager, says
