@@ -310,7 +310,6 @@ export function lookExpression(selector: string, at: Point | null): string {
     if (owner && !drawn(hit, owner, x, y) && !stays(hit, common)) return true;
     const around = within(hit, element);
     if (drawing && (around || within(drawing, hit))) return true;
-    if (/^opt(ion|group)$/.test(element.localName) && around) return true;
     if (style.pointerEvents === 'none' && (around || common === up(element))) return true;
     if (around && hit.localName.includes('-') && !hit.shadowRoot) return true;
     if (!common || (owner && owner !== own)) return false;

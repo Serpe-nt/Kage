@@ -6203,8 +6203,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 240_000);
 
       it('clicks the option in a list that is open on the page', async () => {
-        expect(await choose([['multiple', 'c']])).toEqual({ multiple: 'c' });
-        expect(await choose([['sized', 'g']])).toEqual({ sized: 'g' });
+        // Firefox draws the scroll bar over the options: a press on it moves the list.
+        for (const [name, value] of [
+          ['multiple', 'c'],
+          ['multiple', 'h'],
+          ['sized', 'b'],
+          ['sized', 'g'],
+        ] as const) {
+          expect(await choose([[name, value]])).toEqual({ [name]: value });
+        }
       }, 120_000);
 
       it('says why where the option cannot be chosen, or another one was', async () => {
