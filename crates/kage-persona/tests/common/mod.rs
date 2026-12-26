@@ -278,6 +278,8 @@ pub struct SidecarState {
     /// How long a browser takes to start: the container counts it from the
     /// moment it is asked for.
     pub opens_after: Duration,
+    /// How long a browser takes to close, once it is asked to.
+    pub closes_after: Duration,
     /// The open contexts: by persona, the context and the request that
     /// opened it.
     pub contexts: BTreeMap<String, (String, Value)>,
@@ -541,7 +543,7 @@ impl Respond for SidecarResponder {
             ("DELETE", "") => {
                 state.contexts.retain(|_, (open, _)| open != context);
                 state.closed.push(context.to_owned());
-                ResponseTemplate::new(204)
+                ResponseTemplate::new(204).set_delay(state.closes_after)
             }
             ("POST", "navigate") if let Some((status, code)) = state.refuses_navigation => {
                 state.navigated.push(body);
@@ -653,6 +655,7 @@ impl MockSidecar {
             selftest: selftest_answer(true),
             capacity: 64,
             opens_after: Duration::ZERO,
+            closes_after: Duration::ZERO,
             busy: BTreeSet::new(),
             failing: false,
             stalled: false,
