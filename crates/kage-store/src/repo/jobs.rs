@@ -51,7 +51,8 @@ use super::{
 };
 use crate::StoreError;
 use crate::convert::{
-    bits_to_i64, bits_to_u64, from_json, parse, parse_opt, to_i32, to_i64, to_json, to_u32, to_u64,
+    bits_to_i64, bits_to_u64, from_json, parse, parse_opt, text, text_opt, to_i32, to_i64, to_json,
+    to_json_opt, to_u32, to_u64,
 };
 
 /// How many items one statement inserts.
@@ -2054,11 +2055,11 @@ impl JobItemRepo<'_> {
                 item.id.as_uuid(),
                 item.state.as_str(),
                 item.request_id.map(|id| id.as_uuid()),
-                item.error,
+                text_opt(item.error.as_deref()),
                 item.started_at.map(Timestamp::to_sqlx),
                 item.finished_at.map(Timestamp::to_sqlx),
                 item.outcome.map(Outcome::as_str),
-                item.output,
+                to_json_opt(("job_items", "output"), item.output.as_ref())?,
                 lease.job.as_uuid(),
             )
             .execute(&mut *transaction)
@@ -2076,7 +2077,7 @@ impl JobItemRepo<'_> {
             sqlx::query!(
                 "UPDATE jobs SET error = $2 WHERE id = $1",
                 lease.job.as_uuid(),
-                error,
+                text(error),
             )
             .execute(&mut *transaction)
             .await?;
