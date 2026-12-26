@@ -3768,6 +3768,29 @@ describe('a tab a flow’s page opens (F184)', () => {
     ]);
   }, 20_000);
 
+  it('names no window of the browser’s in the words of a step that met none', async () => {
+    const { session: on, driver } = session();
+    const refuses = { press: () => Promise.reject(new Error('no such key')) };
+    Object.assign(driver.page.keyboard, refuses);
+    Object.assign(driver, {
+      dialog: {
+        // The clock ticks while it is asked.
+        open: () => {
+          const until = Date.now() + 2;
+          while (Date.now() < until);
+          return false;
+        },
+        giveKeys: () => Promise.resolve(false),
+        takeKeys: () => Promise.resolve(),
+      },
+    });
+    const { steps } = await flow(on, [
+      { action: 'goto', url: site('/a') },
+      { action: 'press', key: 'Enter', human: false },
+    ]);
+    expect(steps.at(-1)?.error).toBe('no such key');
+  });
+
   it('fails a key sent as the browser ended, and no other (F541)', async () => {
     for (const ends of [true, false]) {
       const { session: on, driver, tabs } = session();
