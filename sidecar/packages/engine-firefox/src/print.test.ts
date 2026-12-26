@@ -557,6 +557,40 @@ describe('a print whose keys a window took that came just then (F572)', () => {
   });
 
   it.each([
+    ['first', 1],
+    ['second', 2],
+  ])(
+    'goes to no window that comes just after the page was seen in front, for the %s keys (F665)',
+    async (_which, nth) => {
+      const { browser, printer, presses } = nth === 1 ? printing([PAGE]) : taken([], [PAGE]);
+      const { ready } = browser;
+      browser.ready = async () => {
+        await ready();
+        if (browser.fronted === nth) {
+          // The print looks for the answer only some milliseconds later.
+          browser.windows += 1;
+        }
+      };
+      expect(await printed(printer)).toBe('the page');
+      expect(presses()).toBe(nth);
+      // Put in front of that one too, before any key.
+      expect(browser.fronted).toBe(nth + 1);
+    },
+  );
+
+  it('is none where windows go on coming: the key that prints is kept back', async () => {
+    const { browser, printer, presses } = printing([PAGE], [PAGE]);
+    const { ready } = browser;
+    browser.ready = () => {
+      browser.windows += 1;
+      return ready();
+    };
+    await expect(printed(printer)).rejects.toThrow('took the keys that print it');
+    expect(presses()).toBe(0);
+    expect(printer.worn).toBeNull();
+  });
+
+  it.each([
     ['said so though it heard no key', { ...PAGE, after: 1_000, fileAfter: 3_000 }],
     ['may be the one Firefox writes', { ...PAGE, takes: 4_000 }],
   ])('is not asked for again where the page %s', async (_what, print) => {
