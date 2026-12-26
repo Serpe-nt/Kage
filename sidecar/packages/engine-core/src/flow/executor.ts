@@ -124,6 +124,8 @@ export interface FlowHost {
   noteKeys(): Promise<void>;
   /** Where the keys go after that click. */
   keysPlace(selector: string): Promise<KeysPlace>;
+  /** Whether all that is in the field with the keys is selected, as far as the field says (F529). */
+  allSelected(): Promise<boolean>;
   /** Whether the date's or time's field with the keys holds the text just typed (F544). */
   dateTaken(text: string): Promise<boolean>;
   /** Whether a window of a field's own takes the keys and lies over the page: Chrome's for a colour (F544). */
@@ -419,6 +421,7 @@ async function shutPicker(host: FlowHost, human: Human): Promise<void> {
  * Types a text into the field a click put the keys into. A person sees no
  * caret in a field that is only to be read, or beside one, and types nothing
  * there (F529): the page has a moment to give one, and the step fails where none comes.
+ * What is in the field already is selected first, and the text takes its place.
  */
 async function typeByHand(
   host: FlowHost,
@@ -428,6 +431,11 @@ async function typeByHand(
   signal: AbortSignal,
   until: number,
 ): Promise<void> {
+  const stopIfOver = () => {
+    if (signal.aborted) {
+      throw new FlowStepError('the budget of the step ran out before typing began');
+    }
+  };
   await host.noteKeys();
   await human.click(selector, until, true);
   // The click may have opened a tab, which the browser shows in
@@ -441,20 +449,51 @@ async function typeByHand(
   }
   // The budget may have run out while the hand reached the field:
   // then nothing is typed, and the keymap is left alone.
-  if (signal.aborted) {
-    throw new FlowStepError('the budget of the step ran out before typing began');
-  }
+  stopIfOver();
   if (!place.takes) {
     throw new FlowStepError(
       `${selector} takes no text${place.at === '' ? '' : `: <${place.at}> has the keys`}`,
     );
   }
-  await human.type(text, { typos: host.typos, signal });
+  if (place.filled) {
+    await selectOld(host, human, selector, stopIfOver);
+  }
+  if (place.filled && text === '') {
+    await human.press('Backspace');
+  } else {
+    await human.type(text, { typos: host.typos, signal });
+  }
   if (place.dated && !(await host.dateTaken(text))) {
     throw new FlowStepError(
       `${selector} does not hold the text after it was typed: the field takes a date or a time in the order of the persona's language`,
     );
   }
+}
+
+/**
+ * Selects what is in the field that has the keys, for the next key to take
+ * its place.
+ *
+ * @throws {FlowStepError} where the page does not let it be selected: a text would go in beside the old one.
+ */
+async function selectOld(
+  host: FlowHost,
+  human: Human,
+  selector: string,
+  stopIfOver: () => void,
+): Promise<void> {
+  await human.chord(['Control'], 'a');
+  const by = performance.now() + CARET_LIMIT_MS;
+  while (!(await host.allSelected())) {
+    stopIfOver();
+    if (performance.now() >= by) {
+      throw new FlowStepError(
+        `the page does not let the text that is in ${selector} already be selected`,
+      );
+    }
+    await sleep(KEYS_LOOK_MS);
+  }
+  stopIfOver();
 }
 
 /**
