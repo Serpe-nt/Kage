@@ -5804,7 +5804,10 @@ receiver's last attempt failed its other events wait behind the next probe
 without spending attempts of their own. When the event that probed it is given
 up after its last retry, the next one is the probe, `webhooks.first_retry`
 (30 s) later; a `410` is about its own event, and the others go on at once
-(F602). A `job.progress` that still waits
+(F602). So do they after an event Kage itself cannot send
+(`origin_not_allowed` where the list has changed since, `secret_unreadable`
+after a change of the master key): the event fails at once, and its receiver was
+not asked (F656). A `job.progress` that still waits
 when a newer event of its job is queued is dropped (`superseded`). The
 delivery log on the job (`webhook.deliveries`) has one row per event: its
 state, how many attempts it took, and the status, the error and the time

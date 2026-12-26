@@ -404,8 +404,6 @@ impl Transport for DirectTransport {
 #[derive(Debug, Clone, Copy, Default)]
 struct Receiver {
     in_flight: bool,
-    /// Failures in a row.
-    failures: u32,
     /// Left alone until then, after a failure.
     blocked_until: Option<Timestamp>,
 }
@@ -418,7 +416,8 @@ enum Said {
     Answers,
     /// It failed, and is left alone until then.
     Failed(Timestamp),
-    /// Nothing: the event could not be sent.
+    /// Nothing: Kage could not send the event, and the receiver was not
+    /// asked (F656).
     NotAsked,
 }
 
@@ -575,23 +574,15 @@ impl WebhookSender {
         let mut receivers = self.receivers();
         let receiver = receivers.entry(sent.origin.clone()).or_default();
         receiver.in_flight = false;
-        let failures = receiver.failures.saturating_add(1);
-        (receiver.failures, receiver.blocked_until) = match sent.said {
-            Said::Answers => (0, None),
-            Said::Failed(until) => (failures, Some(until)),
-            // As long as the failures in a row say.
-            Said::NotAsked => {
-                let wait = self
-                    .config
-                    .backoff(failures.min(self.config.max_retries.max(1)));
-                (failures, self.clock.now().checked_add(wait).ok())
-            }
-        };
+        match sent.said {
+            Said::Answers => receiver.blocked_until = None,
+            Said::Failed(until) => receiver.blocked_until = Some(until),
+            // It is left alone, or not, as before: the next event goes.
+            Said::NotAsked => {}
+        }
         // A receiver that answers well and has nothing in flight needs no
         // entry.
-        receivers.retain(|_, receiver| {
-            receiver.in_flight || receiver.failures > 0 || receiver.blocked_until.is_some()
-        });
+        receivers.retain(|_, receiver| receiver.in_flight || receiver.blocked_until.is_some());
     }
 
     /// What is sent for a delivery, or why nothing can be.
@@ -655,7 +646,9 @@ impl WebhookSender {
     async fn attempt_in_span(&self, delivery: WebhookDelivery) -> Sent {
         let started_at = self.clock.now();
         let n = delivery.attempts.saturating_add(1);
-        let (status, error, retry_after, final_failure) = match self.outgoing(&delivery).await {
+        let outgoing = self.outgoing(&delivery).await;
+        let asked = outgoing.is_ok();
+        let (status, error, retry_after, final_failure) = match outgoing {
             // Nothing a later attempt would change.
             Err(reason) => (None, Some(reason.to_owned()), None, reason != "store"),
             Ok(outgoing) => match self.transport.post(&outgoing).await {
@@ -719,11 +712,11 @@ impl WebhookSender {
             tracing::warn!(delivery = %delivery.id, %error, "a webhook attempt could not be recorded");
         }
         let said = match end {
+            _ if !asked => Said::NotAsked,
             AttemptEnd::Delivered => Said::Answers,
             // Left alone until the event that probed it is due again.
             AttemptEnd::Retry(next) => Said::Failed(next),
             AttemptEnd::Failed if status == Some(GONE) => Said::Answers,
-            AttemptEnd::Failed if final_failure => Said::NotAsked,
             // The event was given up and the next one is the probe: after a
             // first retry's wait, not the one this event had come to (F602).
             AttemptEnd::Failed => {

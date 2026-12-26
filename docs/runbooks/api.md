@@ -1286,8 +1286,11 @@ shows one row per event (`webhook.deliveries`): its state, how many
 attempts it took, and the status, the error and the time of the last one
 (`last_status`, `last_error`, `last_attempt_at`; the error is `timeout`,
 `connect`, `tls` for a handshake the receiver's TLS refused or a certificate
-Kage refused (F208), `unresolved`, `address_denied` or `transport`); every
-attempt is kept in the store (`webhook_attempts`), and
+Kage refused (F208), `unresolved`, `address_denied` or `transport`). An event
+Kage itself cannot send fails at once and holds no other up:
+`origin_not_allowed` where you took the receiver off the list since,
+`secret_unreadable` after a change of the master key. Every attempt is kept in
+the store (`webhook_attempts`), and
 `kage_webhook_deliveries_total{event,result}` counts them.
 Two errors say that the receiver was not asked: `origin_not_allowed`, its
 origin is no longer in `webhooks.allowed_origins`, and `secret_unreadable`,
