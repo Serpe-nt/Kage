@@ -452,7 +452,8 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   display, and Firefox takes its shortcuts with it
   (`ui.key.accelKey` 224, Firefox's own value on a Mac), so the hand selects
   all with Cmd+A (F529) and prints with Cmd+P (F564). Every other persona
-  keeps Ctrl.
+  keeps Ctrl. A `back` is Cmd+[ there where the layout has the `[` without
+  another key, and else Alt and the left arrow, as for everybody (F576).
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,

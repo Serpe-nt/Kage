@@ -726,7 +726,7 @@ async function perform(
         // keys that led nowhere are a step that failed, not one that
         // stayed where it was.
         const human = await host.human();
-        await host.back(timeout, () => human.chord(['Alt'], 'ArrowLeft'));
+        await host.back(timeout, () => human.goBack(host.shortcutKey));
       } else {
         await host.back(timeout);
       }
