@@ -88,7 +88,9 @@ pub struct ServerConfig {
     /// Days an event of the audit trail (`audit_events`) is kept; the
     /// retention job deletes older ones every `artifacts.sweep_interval`
     /// (F227). Between 1 and 3650; 400 unless set, a year and a month to
-    /// spare for a yearly review.
+    /// spare for a yearly review. The forwarder's counts and the health
+    /// events are kept as long, and never shorter than the budget's term or
+    /// `personas.upgrade_backup_days` (F595).
     #[serde(default = "default_audit_retention_days")]
     pub audit_retention_days: u32,
 }

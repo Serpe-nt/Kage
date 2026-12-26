@@ -1471,10 +1471,10 @@ async fn run_retention(artifacts: ArtifactStore, interval: Duration) {
     }
 }
 
-/// The retention of jobs and results (spec §16.6, §18) and of the audit
-/// trail (§19): one sweep at startup, then one per interval, until the
-/// server stops. What it deletes leaves its artifacts' blobs to the orphan
-/// sweep.
+/// The retention of jobs and results (spec §16.6, §18), of the audit trail
+/// (§19), and of the forwarder's counts and the health events (§18): one
+/// sweep at startup, then one per interval, until the server stops. What it
+/// deletes leaves its artifacts' blobs to the orphan sweep.
 async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::Receiver<bool>) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1508,6 +1508,24 @@ async fn run_job_retention(state: ApiState, interval: Duration, stopped: watch::
                 tracing::info!(events, "audit events past their retention are deleted");
             }
             Err(error) => tracing::error!(%error, "the retention sweep of the audit trail failed"),
+        }
+        let swept = tokio::select! {
+            () = &mut stop => break,
+            swept = kage_api::sweep_counts_and_events(&state, Timestamp::now()) => swept,
+        };
+        match swept {
+            Ok((0, 0)) => {}
+            Ok((counts, events)) => {
+                tracing::info!(
+                    counts,
+                    events,
+                    "bandwidth counts and health events past their retention are deleted"
+                );
+            }
+            Err(error) => tracing::error!(
+                %error,
+                "the retention sweep of bandwidth counts and health events failed"
+            ),
         }
     }
 }

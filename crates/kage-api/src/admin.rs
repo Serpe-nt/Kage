@@ -21,6 +21,7 @@
 #![allow(unused_qualifications)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -38,7 +39,7 @@ use kage_core::ids::{ApiKeyId, AuditEventId, PersonaId, ProxyId};
 use kage_core::persona::place::utc_midnight;
 use kage_persona::selftest::{Verdict, pages};
 use kage_persona::{PersonaError, manager::REASON_OPERATOR};
-use kage_proxy::{PoolError, ReplacementOutcome};
+use kage_proxy::{Operation, PoolError, ReplacementOutcome};
 use kage_store::repo::KeptFrom;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1677,8 +1678,9 @@ pub(crate) async fn list_audit(
     }))
 }
 
-/// How many events of the trail one statement of its sweep deletes.
-const AUDIT_SWEEP_BATCH: u32 = 10_000;
+/// How many rows one statement deletes of the sweeps of the audit trail, of
+/// the forwarder's counts and of the health events.
+const SWEEP_BATCH: u32 = 10_000;
 
 /// The retention of the audit trail (F227): deletes every event older than
 /// `server.audit_retention_days` at `now`, in batches, and returns how many
@@ -1696,13 +1698,72 @@ pub async fn sweep_audit(state: &ApiState, now: Timestamp) -> Result<u64, kage_s
     state
         .store()
         .audit_events()
-        .delete_before(before, AUDIT_SWEEP_BATCH)
+        .delete_before(before, SWEEP_BATCH)
         .await
+}
+
+/// The retention of the forwarder's counts (`bandwidth_usage`) and of the
+/// health events (F595): deletes what is older than
+/// `server.audit_retention_days` at `now` and nothing asks for any more,
+/// in batches, and returns how many rows of each went. The server runs it
+/// with the audit trail's.
+///
+/// The budget is judged on the billing term that runs, which only the
+/// provider knows: until its account was read, nothing goes.
+///
+/// # Errors
+///
+/// Fails when the store fails.
+pub async fn sweep_counts_and_events(
+    state: &ApiState,
+    now: Timestamp,
+) -> Result<(u64, u64), kage_store::StoreError> {
+    let pool = state.engine().map(|engine| &engine.pool);
+    if pool.is_some_and(|pool| pool.offers(Operation::Account) && pool.account().is_none()) {
+        return Ok((0, 0));
+    }
+    let config = state.config();
+    let Some(before) = counts_and_events_before(
+        now,
+        config.server.audit_retention(),
+        config.personas.upgrade_backup(),
+        pool.map(|pool| pool.budget_window(now).0),
+    ) else {
+        return Ok((0, 0));
+    };
+    let store = state.store();
+    let counts = store.bandwidth().delete_before(before, SWEEP_BATCH).await?;
+    let events = store
+        .health_events()
+        .delete_before(before, SWEEP_BATCH)
+        .await?;
+    Ok((counts, events))
+}
+
+/// Before which moment nobody asks for a count of the forwarder or a health
+/// event: past `retention`, and
+///
+/// - before the budget's `term`, whose bytes are added up and whose two
+///   alerts are raised once;
+/// - past `upgrade_backup`: until then a persona's browser upgrade can be
+///   taken back with what its event says of the persona before
+///   (`docs/runbooks/upgrading-an-engine.md`).
+///
+/// `None` for a retention that reaches past the calendar: all of it stays.
+fn counts_and_events_before(
+    now: Timestamp,
+    retention: Duration,
+    upgrade_backup: Duration,
+    term: Option<Timestamp>,
+) -> Option<Timestamp> {
+    let before = now.checked_sub(retention.max(upgrade_backup)).ok()?;
+    Some(term.map_or(before, |term| before.min(term)))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::time::Duration;
 
     use jiff::Timestamp;
     use kage_core::domain::{
@@ -1714,11 +1775,35 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        audit_view, cooldowns_at, key_view, persona_failed, persona_view, pool_failed,
-        replacement_view,
+        audit_view, cooldowns_at, counts_and_events_before, key_view, persona_failed, persona_view,
+        pool_failed, replacement_view,
     };
     use crate::error::ErrorCode;
     use crate::test_support::persona;
+
+    /// F595: whichever of the three reaches back furthest.
+    #[test]
+    fn counts_and_events_stay_as_long_as_something_asks_for_them() {
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
+        let days = |days: u64| Duration::from_hours(24 * days);
+        let now = at("2026-12-20T12:00:00Z");
+        let term = Some(at("2026-12-01T00:00:00Z"));
+        for (retention, upgrade_backup, term, before) in [
+            (days(30), days(7), term, "2026-11-20T12:00:00Z"),
+            (days(5), days(7), term, "2026-12-01T00:00:00Z"),
+            (days(5), days(40), term, "2026-11-10T12:00:00Z"),
+            // No pool: no budget either.
+            (days(5), days(7), None, "2026-12-13T12:00:00Z"),
+        ] {
+            assert_eq!(
+                counts_and_events_before(now, retention, upgrade_backup, term),
+                Some(at(before)),
+                "{retention:?} {upgrade_backup:?} {term:?}"
+            );
+        }
+        let forever = days(100_000_000);
+        assert_eq!(counts_and_events_before(now, forever, days(7), None), None);
+    }
 
     #[test]
     fn a_persona_is_shown_whole_and_its_fingerprint_only_when_asked() {

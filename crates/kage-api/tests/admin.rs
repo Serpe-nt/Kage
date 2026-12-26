@@ -16,9 +16,14 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use common::sched::lab::FAST;
 use common::{Api, ECHO_PATH, read_all};
-use kage_core::config::{SelftestPageConfig, SelftestPageKind};
-use kage_core::domain::{KeyLimits, Scope};
+use kage_api::ApiState;
+use kage_core::alert::AlertSeverity;
+use kage_core::config::{ProviderChoice, SelftestPageConfig, SelftestPageKind};
+use kage_core::domain::{BandwidthUsage, Exit, HealthEvent, KeyLimits, Scope, SubjectKind};
 use kage_core::duration::HumanDuration;
+use kage_core::ids::HealthEventId;
+use kage_core::secret::Secret;
+use kage_proxy::Pool;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use tokio::io::AsyncWriteExt;
@@ -1018,6 +1023,76 @@ async fn the_audit_trail_is_swept_past_its_retention() {
     let swept = kage_api::sweep_audit(&api.state, past).await.unwrap();
     assert_eq!(swept, u64::try_from(written).unwrap());
     assert_eq!(count().await, 0);
+    api.shut_down().await;
+}
+
+/// F595: the forwarder's counts and the health events go by the trail's
+/// retention, but not while the budget's term asks for them, and not before
+/// the provider said which term it is.
+#[tokio::test]
+async fn counts_and_events_are_swept_past_what_the_budget_asks_for() {
+    let mut api = Api::start_with(0, 149, FAST, |config| {
+        config.server.audit_retention_days = 10;
+    })
+    .await;
+    let store = api.lab.db.store.clone();
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    // Within the calendar month of `now`, which is the term of a provider
+    // without an account: older than the retention, and kept.
+    let now = at("2026-12-20T12:00:00Z");
+    for hour in [
+        "2026-11-30T23:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-12-19T00:00:00Z",
+    ] {
+        let usage = BandwidthUsage {
+            hour: at(hour),
+            persona_id: None,
+            egress: Exit::Pool,
+            domain: "shop.example".to_owned(),
+            bytes_up: 1,
+            bytes_down: 1,
+        };
+        store.bandwidth().add(&[usage]).await.unwrap();
+        let event = HealthEvent {
+            id: HealthEventId::new(),
+            at: at(hour),
+            subject_kind: SubjectKind::System,
+            subject_id: None,
+            kind: "bandwidth_budget_warning".to_owned(),
+            severity: AlertSeverity::Warning,
+            details: json!({}),
+        };
+        store.health_events().insert(&event).await.unwrap();
+    }
+
+    // A provider with an account that was not read yet: its term may have
+    // begun in November.
+    let mut parts = api.parts.clone();
+    let mut config = api.lab.config.clone();
+    config.proxies.provider = ProviderChoice::Webshare;
+    config.webshare.api_key = Some(Secret::new("unused"));
+    let unread = Pool::from_config(&config, store.clone(), api.lab.alerts.clone()).unwrap();
+    parts.engine.as_mut().unwrap().pool = Arc::new(unread);
+    let unread = ApiState::new(parts).unwrap();
+    let swept = kage_api::sweep_counts_and_events(&unread, now).await;
+    assert_eq!(swept.unwrap(), (0, 0));
+
+    let swept = kage_api::sweep_counts_and_events(&api.state, now).await;
+    assert_eq!(swept.unwrap(), (1, 1));
+    let left = store
+        .bandwidth()
+        .total_since(at("2026-11-01T00:00:00Z"), Exit::Pool)
+        .await
+        .unwrap();
+    assert_eq!(left.total(), 4);
+    // Beside whatever the server itself has recorded by now.
+    let events = store.health_events().recent(None, 50).await.unwrap();
+    let left = events
+        .iter()
+        .filter(|event| event.kind == "bandwidth_budget_warning")
+        .count();
+    assert_eq!(left, 2);
     api.shut_down().await;
 }
 

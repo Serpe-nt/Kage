@@ -74,7 +74,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use utoipa_swagger_ui::SwaggerUi;
 
-pub use admin::sweep_audit;
+pub use admin::{sweep_audit, sweep_counts_and_events};
 pub use auth::REQUEST_ID_HEADER;
 pub use error::{ApiError, ErrorCode, Problem};
 pub use jobs::webhook::{DirectTransport, Transport, WebhookSender};

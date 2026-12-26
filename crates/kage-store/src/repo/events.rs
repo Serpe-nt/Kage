@@ -121,6 +121,32 @@ impl HealthEventRepo<'_> {
         Ok(event)
     }
 
+    /// Deletes every event older than `before` (F595), in batches of at most
+    /// `batch` rows, each a statement of its own. Returns how many went.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a query fails; what earlier batches deleted stays deleted.
+    pub async fn delete_before(&self, before: Timestamp, batch: u32) -> Result<u64, StoreError> {
+        let batch = i64::from(batch.max(1));
+        let mut deleted = 0;
+        loop {
+            let done = sqlx::query!(
+                "DELETE FROM health_events WHERE id IN (
+                     SELECT id FROM health_events WHERE at < $1 LIMIT $2
+                 )",
+                before.to_sqlx(),
+                batch,
+            )
+            .execute(self.pool)
+            .await?;
+            deleted += done.rows_affected();
+            if done.rows_affected() < batch.unsigned_abs() {
+                return Ok(deleted);
+            }
+        }
+    }
+
     /// Whether an event of this kind was recorded at or after `since`: for
     /// what is raised once per period, across restarts.
     ///
