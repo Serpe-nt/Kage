@@ -1219,6 +1219,31 @@ export class Human {
           down.splice(at, 1);
         }
       };
+      /**
+       * Waits for what the page says before the plan goes on from `place`.
+       * The fingers do not wait with it: a letter that is still down comes up
+       * in its time, or the keyboard would repeat it on a page that is busy (F664).
+       */
+      const meanwhile = async <T>(place: number, asked: Promise<T>): Promise<T> => {
+        let told = false as boolean;
+        const over = () => {
+          told = true;
+        };
+        asked.then(over, over);
+        for (const { action, key, t } of plan.actions.slice(place)) {
+          const letter = key !== 'Shift' && key !== 'AltGraph';
+          if (action === 'down' || !letter || !down.includes(key)) {
+            continue;
+          }
+          const left = Math.max(0, started + t - this.clock.now());
+          await Promise.race([asked, this.clock.sleep(left)]);
+          if (told) {
+            break;
+          }
+          await release(key);
+        }
+        return asked;
+      };
       /** Sees that the page still has the keys after a `Tab`, before the next one goes out. */
       const stillThere = async () => {
         if (tabbed === null || cover?.elsewhere === undefined) {
@@ -1263,7 +1288,7 @@ export class Human {
           await stillThere();
           if (action.slip === true) {
             const from = this.clock.now();
-            slipped = await hearing?.slip?.();
+            slipped = await meanwhile(place, Promise.resolve(hearing?.slip?.()));
             started += this.clock.now() - from;
           } else if (action.key === 'Backspace' && slipped !== undefined) {
             const took = await slipped();
