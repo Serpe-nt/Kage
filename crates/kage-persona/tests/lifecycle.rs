@@ -1459,6 +1459,78 @@ async fn a_corrected_persona_keeps_its_generator_whatever_is_set() {
                 FirefoxGenerator::CamoufoxJs => "camoufox-js",
             }
         );
+        // Replaced because the operator asked for another one, it follows
+        // the setting, though the last one that went was a corrected one.
+        let replaced = switched.regenerate(before.id).await.unwrap();
+        assert_eq!(replaced.tables_version, set.tables_version());
+    }
+}
+
+/// F563: `regenerate` retired the old persona first, so a call that failed
+/// left the proxy with none.
+#[tokio::test]
+async fn a_persona_stays_until_the_one_that_replaces_it_was_generated() {
+    let harness = Harness::start_with(firefox_by(FirefoxGenerator::CamoufoxJs)).await;
+    let (proxy, old) = harness.persona("DE").await;
+
+    // The sidecar has no room, then it generates something else than it was
+    // asked for.
+    harness.firefox.with(|state| {
+        state.refuse_generate = Some((
+            503,
+            json!({ "code": "context_limit", "message": "this container already runs 3 contexts" }),
+        ));
+    });
+    assert!(matches!(
+        harness.manager.regenerate(old.id).await,
+        Err(PersonaError::Browser(_))
+    ));
+    harness.firefox.with(|state| {
+        state.refuse_generate = None;
+        state.wrong_seed = true;
+    });
+    assert!(matches!(
+        harness.manager.regenerate(old.id).await,
+        Err(PersonaError::Generation { .. })
+    ));
+    assert_eq!(harness.reload(&old).await, old);
+    assert_eq!(harness.count_events(&old, "persona_retired").await, 0);
+
+    harness.firefox.with(|state| state.wrong_seed = false);
+    let new = harness.manager.regenerate(old.id).await.unwrap();
+    assert_eq!(new.proxy_id, proxy.id);
+    assert_eq!(harness.reload(&new).await, new);
+    assert_eq!(
+        harness.reload(&old).await.retire_reason.as_deref(),
+        Some(REASON_REGENERATED)
+    );
+    assert_eq!(harness.count_events(&old, "persona_retired").await, 1);
+}
+
+/// The persona that goes is not counted when the one in its place is drawn:
+/// of two personas, one of each engine, the new one has the engine of the one
+/// it replaces.
+#[tokio::test]
+async fn a_replaced_persona_leaves_its_place_in_the_mix() {
+    let harness = Harness::start_with(|config| {
+        config.personas.mix = [
+            (Engine::Chromium, ClaimedOs::Linux),
+            (Engine::Firefox, ClaimedOs::Windows),
+        ]
+        .map(|(engine, os)| MixEntry {
+            engine,
+            os,
+            weight: 50,
+        })
+        .to_vec();
+    })
+    .await;
+    let (_, mut persona) = harness.persona("DE").await;
+    let (_, other) = harness.persona("DE").await;
+    assert_ne!(persona.engine, other.engine);
+    for _ in 0..12 {
+        persona = harness.manager.regenerate(persona.id).await.unwrap();
+        assert_ne!(persona.engine, other.engine);
     }
 }
 

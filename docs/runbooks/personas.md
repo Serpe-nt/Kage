@@ -100,8 +100,9 @@ The scheduled runs are unchanged: an inconclusive run cools nobody down.
 - **retire.** The persona is gone for good: its sessions end and its http
   cookies are deleted at once. Its proxy gets a new persona at the server's
   next sweep (one minute), which inherits nothing.
-- **regenerate.** Retire plus a new persona at once. Use it for a persona
-  whose fingerprint you do not trust any more; never to "freshen" one
+- **regenerate.** Retire plus a new persona at once. When the new one
+  cannot be generated, the command fails and the old one stays. Use it for a
+  persona whose fingerprint you do not trust any more; never to "freshen" one
   that works, because a household that changes its browser, its screen and
   its cookies overnight behind the same address is exactly what a persona
   is meant not to be.

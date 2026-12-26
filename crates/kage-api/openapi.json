@@ -738,7 +738,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Replace a persona with a new one behind the same proxy. The new\npersona inherits nothing.",
+        "summary": "Replace a persona with a new one behind the same proxy. The new\npersona inherits nothing. The old one stays when the new one cannot be\ngenerated.",
         "operationId": "regenerate_persona",
         "parameters": [
           {
