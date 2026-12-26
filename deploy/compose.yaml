@@ -60,12 +60,12 @@ x-sidecar: &sidecar
     start_period: 10s
 
 # Secrets reach kage through the environment (spec §17), filled in from
-# deploy/.env, which `just setup` creates and git ignores. kage also accepts
+# deploy/.env, which `scripts/dev-secrets.sh` creates and git ignores. kage also accepts
 # KAGE__..._FILE variables that name a mounted secret file.
 x-kage-secrets: &kage-secrets
-  KAGE__DATABASE__URL: postgres://kage:${KAGE_POSTGRES_PASSWORD:?run 'just setup' to create deploy/.env}@postgres:5432/kage
-  KAGE__SIDECAR__TOKEN: ${KAGE_SIDECAR_TOKEN:?run 'just setup' to create deploy/.env}
-  KAGE__SECRETS__MASTER_KEY: ${KAGE_MASTER_KEY:?run 'just setup' to create deploy/.env}
+  KAGE__DATABASE__URL: postgres://kage:${KAGE_POSTGRES_PASSWORD:?run scripts/dev-secrets.sh to create deploy/.env}@postgres:5432/kage
+  KAGE__SIDECAR__TOKEN: ${KAGE_SIDECAR_TOKEN:?run scripts/dev-secrets.sh to create deploy/.env}
+  KAGE__SECRETS__MASTER_KEY: ${KAGE_MASTER_KEY:?run scripts/dev-secrets.sh to create deploy/.env}
   # Optional. Without a proxy provider the pool stays empty and nothing is
   # fetched; without an AbuseIPDB key the reputation checks are off. An empty
   # value counts as not set.
@@ -209,7 +209,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # The shared secret of kage and its sidecars (X-Kage-Sidecar-Token):
       # the same value kage gets as KAGE__SIDECAR__TOKEN.
-      SIDECAR_TOKEN: ${KAGE_SIDECAR_TOKEN:?run 'just setup' to create deploy/.env}
+      SIDECAR_TOKEN: ${KAGE_SIDECAR_TOKEN:?run scripts/dev-secrets.sh to create deploy/.env}
       # Contexts at once, idle close and browser recycling (spec §10.1, §10.6).
       # Kage closes a persona's context itself, five minutes after its last
       # page (scheduler.context_idle); the sidecar's own idle limit is the
@@ -253,7 +253,7 @@ services:
     environment:
       ENGINE: firefox
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      SIDECAR_TOKEN: ${KAGE_SIDECAR_TOKEN:?run 'just setup' to create deploy/.env}
+      SIDECAR_TOKEN: ${KAGE_SIDECAR_TOKEN:?run scripts/dev-secrets.sh to create deploy/.env}
       # The same limits and switches as browser-chromium, from the same
       # variables. There is no GL mode here: Camoufox
       # sets the claimed system inside the browser, and the WebGL names a

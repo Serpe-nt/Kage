@@ -184,5 +184,8 @@ documents go back together.
 **After the window** the copies are gone, and going back is a restore of
 the personas volume and the database from the operator's backups, taken
 at the same moment, or new personas (`kage persona regenerate`, which
-inherits nothing). Firefox's `--allow-downgrade` is never used: Mozilla
+inherits nothing). After such a restore run `kage job end-flows` before the
+server starts, or a flow that clicked after they were taken clicks again
+([fetching.md](fetching.md#upgrading-from-2x), "Going back"). Firefox's
+`--allow-downgrade` is never used: Mozilla
 warns that it can lose a profile's data.

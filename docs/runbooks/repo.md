@@ -498,7 +498,9 @@ gh workflow run image-scan.yaml --ref main
 
 1. On `main`, set the version in `[workspace.package]` of `Cargo.toml`, move
    the Unreleased entries of `CHANGELOG.md` under the new version, and merge
-   that pull request.
+   that pull request. The same pull request names the new version in the
+   `git checkout` of `README.md` and `docs/runbooks/first-start.md`, in the
+   figure of the README's quick start, and in the table of `SECURITY.md`.
 2. Wait for `ci` on the merge commit, and run the `load` job of
    `nightly-live.yaml` on it once by hand (the live job stays quiet):
 
@@ -564,10 +566,9 @@ While `main` is past X.Y, a fix of it is released from `release/X.Y`
    request against `release/X.Y`. A branch from before ADR 0025 takes
    `release.yaml` and `scripts/check-release-tag.sh` from `main` with it:
    the workflow runs as the tagged commit has it.
-3. `ci` does not run on the merge commit: it runs on pushes to `main` alone,
-   and a run started by hand would hold the sidecar's contract against the
-   one on `main`. The pull request's own run counts, where the merge has the
-   very tree it ran on:
+3. `ci` does not run on the merge commit: it runs on pushes to `main` alone.
+   The pull request's own run counts, where the merge has the very tree it
+   ran on:
 
    ```bash
    git diff --exit-code <head of the pull request> origin/release/X.Y

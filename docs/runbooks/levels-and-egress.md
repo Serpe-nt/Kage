@@ -234,7 +234,9 @@ setting (spec §19, F57):
   and refuses one with an address in a private, loopback, link-local,
   metadata or other denied range, or one the host cannot look up, before
   the proxy is asked for it. The browser sees a connection that failed;
-  the request ends `ssrf_denied`, never retried, nothing kept;
+  the request ends `ssrf_denied`, never retried, nothing kept. A name the
+  host cannot look up is no refusal where a page or a redirect led a browser
+  to it: the attempt ends as at any site that is not there;
 - a browser navigation's chain and a flow's pages are resolved again after
   the fact with the http path's own check, so a hop that got past the
   forwarder is `ssrf_denied` all the same. Each name is looked up once for
@@ -463,7 +465,8 @@ and `Authorization` included; only the transport's own headers,
   reason (`domain_paused` and the like) and, when it is known, `retry_at`
   (F536).
 - The plain client keeps no cookie jar: cookies a redirect chain sets
-  live for that chain only.
+  live for that chain only, and are not sent where the caller's own `Cookie`
+  is.
 
 Kage holds no credential for any site and never logs in. A key with the
 `fetch` scope can make Kage send the caller's own token to any site the

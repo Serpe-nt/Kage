@@ -1239,7 +1239,8 @@ status). Not retried either, though a `provider_error`, is an attempt whose
 page or flow the sidecar answered with more than Kage reads of an answer
 (`answer_too_large`, §10, "How much of a page is read"; F304). Three 5xx or timeouts in a row from one domain pause it for 30 s,
 doubling to 10 min (`scheduler.server_errors`), with no cooldown and no
-breaker count; a fetch the pause holds is refused, and a job's item waits,
+breaker count; a fetch waits for a pause that ends within the time it may
+wait and is refused for a longer one, and a job's item waits,
 with the reason `server_errors` (§16.6). A page that is itself a 5xx is
 its own site's, even when it then sent its tab on to an address that
 never answered (F236); a flow's own `goto` that finds no answer is the
@@ -1405,7 +1406,8 @@ for a persona is taken out of the scheduler's queue and the request ends
 `provider_error` with the reason `cancelled`; an attempt under way is
 finished (F109). A caller that hangs up within the wall time does the
 same to its fetch: what waits for a persona or its site leaves the queue,
-and the request ends `provider_error` with the reason `cancelled`; the
+and the request ends `provider_error` with the reason `cancelled`, or, where
+it had made an attempt, with what that one ended with; the
 page that is being fetched is finished and kept (F128). Nothing is asked of
 a site for a fetch nobody waits for. Once the wall time is out the fetch
 is the job's: a caller that hangs up while its job is being written
@@ -1443,10 +1445,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   credential of the caller's own is sent at level 0 only, D50), `Origin`,
   every `Sec-*` (so `Sec-CH-*` and `Sec-Fetch-*`), every `Proxy-*` and
   `Access-Control-Request-*`, `Upgrade-Insecure-Requests`, `Priority`,
-  `Host`, and the connection and framing headers. An allowed header takes
+  `Host`, `Cookie2`, `Set-Cookie`, `Accept-Charset`, `Date`, and the
+  connection and framing headers (§16.4 names them). An allowed header takes
   the slot the browser family gives it; a name the tables do not know goes
-  just before `cookie`. At most 64. When a redirect leads to another
-  origin, only headers known to carry no credential go on (`Accept`,
+  just before `cookie`. At most 64 here; the API takes 32 (§16.4). When a
+  redirect leads to another origin, only headers known to carry no credential go on (`Accept`,
   `Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
   `Range`, `X-Requested-With`; the `Referer` by its own policy); every
   other name could be one and is dropped for the rest of the chain, also
@@ -1514,7 +1517,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   credential does not follow a redirect to another origin, and the
   preflight there does not name it. A preflight is refused
   (`preflight_required`) for Chrome, whose preflight was not captured. It
-  is no hop, and its time and connection count in the fetch's.
+  is no hop, and its time and connection count in the fetch's. A refusal is
+  not remembered, and its body is not read; that of an answer that permits is
+  read, so that the request goes out on the same connection.
 - **Mixed content** (F32). A script on an `https` page gets nothing of
   plain `http` in Firefox, with a preflight or without one, on its own
   host or another, and nothing is upgraded: the request is refused before
@@ -1558,6 +1563,14 @@ one job's, begun once and ended once (QA round three's flows-03).
   request's own rules are asked too (`kage_http::HopRules`): a crawl's
   `deny` patterns (§13), and at level 1 whether the persona is the scout
   of the hop's site (§14). A hop they refuse is not asked for (F53).
+  Only a 301, 302, 303, 307 or 308 with a `Location` is followed: any other
+  answer (a 300, a 304 nobody asked for), and one of these without a
+  `Location` or with an empty one, is the page. The `Location` is read
+  without the blanks around it and against the address that sent it, and of
+  two the first counts. `final_url` has no fragment here; a browser's has. A
+  redirect whose own body breaks off is followed all the same.
+- **A kept connection** the site closed or sent away (`GOAWAY`) since: the
+  next request goes out on a new one, and the caller sees nothing of it.
 - **Cookies.** One jar per persona (§6.4; per proxy for a client without a persona), with
   the rules browsers apply (RFC 6265bis): `SameSite` with `Lax` as the
   default, `Secure`, the prefixes `__Secure-`, `__Host-`, `__Http-` and
@@ -1708,8 +1721,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   (`tests/fixtures/http-assets/`, F489). An asset the client already
   holds fresh is not fetched again and a stale one is revalidated ("What a
   persona remembers of its assets" below). Bodies
-  are read to the end and dropped (2 MB each, 8 MB per page); a failing
-  asset never fails the fetch; counts and bytes are reported. The markup
+  are read to the end and dropped (2 MB each, 8 MB per page), and the
+  result waits for them, for 20 s at most; a failing
+  asset never fails the fetch. The markup
   is read as decoded in the document's own encoding, and an asset's query
   is written in that encoding (F161). Each asset and each of its redirects
   passes the SSRF guard's URL check, and under `security.resolve_on_host`
@@ -1800,7 +1814,8 @@ three, flows-01, lock-01): an operation refused as busy waits for the
 context to run nothing (Kage asks with `state/export` of an origin no page
 can be on, without storage, once a second) for as long as the operation
 itself may take, and is asked again (the cookies of the persona's http
-path that go into the browser before the page included); an attempt
+path that go into the browser before the page included; an open is not
+asked again, its attempt ends); an attempt
 that still ends refused
 either way asked the site nothing, spends no retry, is no page of the persona's day on the
 site and gives a breaker's trial back, up to three such attempts per
@@ -1813,10 +1828,11 @@ page is not failed by the browsers a server before left open, its persona's
 (`context_limit`): when three of its attempts met one, or no other persona is
 left to ask, it waits (`no_persona`) a minute for each attempt that met one so
 far, ten at most, and is taken up again; a sidecar closes a browser nobody uses
-after two minutes (F523). After `context_busy` and
+after `SIDECAR_CONTEXT_IDLE_MS` (two minutes unless set, six in the shipped
+compose file; F523). After `context_busy` and
 `store_unavailable` the persona takes the next attempt, which waits
 again; after `context_conflict`, which a second open answers the same at
-once, the next attempt goes to another persona. A context still busy at the third
+once, the next attempt goes to another persona. A context still busy at the fourth
 such attempt runs something that may not end soon (the sidecar refuses
 to close a busy context): its persona is held from other work as after a
 flow's cancel (§16.6), until the context runs nothing or the attempt's
@@ -1865,8 +1881,9 @@ newer. The client reads it (`contract_version` of `/v1/health`, before
 anything else in that answer) and asks it again before each call that
 begins something: a persona generated or upgraded, a context opened. A
 sidecar that names another version is refused with a sentence that says
-both, and nothing is asked of it, so that no visit is tried and nothing
-leaves. One that fails its health check because a context hangs (F103)
+both, and nothing is asked of it but its metrics (§20), so that no visit is
+tried and nothing leaves. One that fails its health check because a context
+hangs (F103)
 names no version, and is asked only where the last one it named was
 Kage's. An attempt that met one ends `provider_error` with the reason
 `other_contract`, and a persona of the other engine may take the next.
@@ -1932,7 +1949,10 @@ Firefox, which looks for the last chunk of a `2xx` only: an answer in chunks
 of any other status that ends without it is the page as far as it came
 (F621). An answer that says
 neither how long it is nor comes in chunks ends with its connection: what
-came is the page. A connection that ended inside the head is
+came is the page. Two answers are not told apart from whole ones: over HTTP/2
+Chrome gives a page short of its length as `ok`, and in either engine so is a
+page cut inside its `Content-Encoding` whose length is right (levels 0 and 1:
+`connection_failed`). A connection that ended inside the head is
 `navigation_failed` too. Firefox shows an empty page there, and so does
 Chrome over plain `http`: how many bytes came is held against the head the
 browser read, and the page fails where as many are missing as a break leaves
@@ -1974,8 +1994,9 @@ file. A file longer than `max_body_bytes` is cut there and marked
 (`max_file_bytes`) where it is asked for more of a document, to judge it
 (§12, F88). One that has not come whole when the request's time is over
 fails the load as `timeout`, and one that breaks off as
-`navigation_failed`, as level 1 fails with a body it did not get in time or
-to its end: no part of it is returned. Either engine says so soon after the
+`navigation_failed`, as levels 0 and 1 fail with a body they did not get in
+time (`timeout`) or to its end (`connection_failed`): no part of it is
+returned. Either engine says so soon after the
 file broke off, not at the end of the request's time (F389). Firefox's own
 message is what tells, known by the whole window being greyed out (what a
 page brings up, such as the choice of an app for a `mailto:` link, greys out
@@ -2903,7 +2924,8 @@ one the script never reads (F543, measured on Chrome 155; Firefox tells it).
 page's `load` and then the same count, within the request's time. A human
 `scroll` goes on as long as its step has time, less two seconds for the
 flick that is under way: a page too long for the step is scrolled as far as
-that and the step succeeds (a longer `timeout_ms` scrolls further). It goes up
+that and the step succeeds (a longer `timeout_ms` scrolls further). It ends
+after 400 flicks too, whatever time is left, and succeeds as well. It goes up
 as well as down, at the same pace, and scrolls the box of a page that scrolls
 in one, as the driver's does (F530). A human
 `type` longer than its step's time fails the step, and stops at its next
@@ -3551,8 +3573,8 @@ it costs Kage's request no attempt (§10.1, F266; it was `internal`, and an
 attempt). A close Kage asked for fails `internal` after that time (the
 context is gone, its profile may not be flushed); one that does not end within a minute more makes the engine
 count as one that does not answer (below; the third and fourth reviews of
-#116). A context whose browser died is closed and reported, never left in
-the table.
+#116). A context whose browser died is reported, and its browser is replaced
+as it is opened next (above).
 
 **A page cannot stop a sidecar (F103).** Every read of a page (its title,
 text, document, links, a measurement of the behavior engine, a
@@ -3985,7 +4007,8 @@ but `url`, `session_id`, `method`, `body` and `request_kind`, so `include`,
 fetch's; at level 0 every page is typed, its links are read from the
 markup, `visitors` is refused, and sitemaps are asked for
 by the plain client from the site's plain exit; `headers` go to the
-origins of the seeds, and a page of any other origin gets only those that
+origins of the seeds, a `Referer` among them in place of the page that holds
+the link (level 1), and a page of any other origin gets only those that
 cross origins on a redirect. A crawl follows the rule of its own level: the
 ten names of §16.4, without `Referer`, at level 0, and the nine of §9, with
 it, at level 1; F306, F307),
@@ -4180,7 +4203,8 @@ link stands on (crawl-02).
 
 An address no request can be made for (longer than the 8192 bytes a
 request may name) is no page: `skipped.invalid_url`, never an item that
-fails (F139).
+fails (F139). At levels 2 and 3 the sidecar leaves such a link out of the
+page's, so that it is not counted.
 
 **The job.** A crawl has no items when it is accepted; an item is added
 for every page it asks for, in the order it asks, and paginated like a
@@ -4389,8 +4413,8 @@ reader's address, the site would see it do both.
   that would otherwise have no scout for good once every persona has read
   it. Among equals a Firefox goes first, and then the site's name draws.
   While a scout is not ready (its proxy down, the persona cooling), the
-  site's sitemaps are not read, and level 0 waits where it leaves by the
-  scout's proxy;
+  site's sitemaps are not read; level 0, where it leaves by the scout's
+  proxy, waits only while that proxy is down;
   `POST /v1/admin/sites/{site}/scout` gives the site another one, chosen
   by the same rule for one reader and never the one it had (`409
   no_matching_persona`, and the site keeps its scout, when nobody else
@@ -4881,14 +4905,20 @@ Chrome one it is `session_persona_conflict`, as for any constraint the
 session's persona fails. A request that still names `render` is refused as
 an unknown field. At level 0 the headers are the caller's request as
 given, `User-Agent` (`kage/<version>` unless named), `Cookie` and
-`Authorization` included; only the transport's, `Proxy-*`, the
-forwarding family and `Accept-Encoding` are refused. The caller's headers
+`Authorization` included; only the transport's (`Host`, `Connection`,
+`Keep-Alive`, `Content-Length`, `Transfer-Encoding`, `TE`, `Trailer`,
+`Upgrade`, `Expect`, `Via`), `Proxy-*`, the
+forwarding family and `Accept-Encoding` are refused. On a hop that has the
+caller's `Cookie` none of the cookies the redirects set is sent. The
+caller's headers
 go to the request's origin. A redirect to another origin (another scheme,
 host or port) takes along these ten (F307): `Accept`, `Accept-Language`,
 `Cache-Control`, `Content-Language`, `Content-Type`, `DNT`, `Pragma`,
 `Range`, `User-Agent` and `X-Requested-With`. Every other one stays behind:
 `Cookie`, `Authorization`, `X-Api-Key`, a `Referer`, any name Kage does not
-know. A request that named no `User-Agent` has Kage's own on every hop.
+know, and of a body that a 307 or 308 repeats there its `Content-Encoding`
+and `Content-Location`. A request that named no `User-Agent` has Kage's own
+on every hop.
 Level 1 differs in three things (§9): `User-Agent` and `Accept-Language`
 are the persona's there and never a caller's; the `Referer` goes on, cut
 down as a browser does it, where level 0 would send it whole; and what was
@@ -5145,7 +5175,8 @@ As built (the OpenAPI document is the contract):
   the last attempt's and for a key with the admin scope only.
 - `extract` is the object of §14, with `include: ["extract"]`; null for a
   fetch that did not get its page and for a response that is no HTML
-  document.
+  document. Of an answer without a body at levels 0 and 1 (a `204`, a `205`,
+  a `HEAD`) it is an object of nulls.
 - `advisories`, in the answer to the fetch itself and only when there is
   something to say: the site is asked for more than a day's reading
   (§16.7).
@@ -5356,7 +5387,8 @@ attempt is stored, and the log says what was lost (F435); one that is made
 again ends there and is taken up again as below. A store that is fenced (below)
 is tried again by neither. A flow whose server went away before its attempt was
 written, or whose attempt could not be written because the database could not
-be reached, is begun again. A cancel stops a flow at the step under way (F175):
+be reached, is begun again, unless it had acted (§10.5), which ends it.
+A cancel stops a flow at the step under way (F175):
 Kage hangs up on the sidecar, which finishes that step and begins no other, so
 that at most the page the step was reading is asked for after the cancel. The
 job does not wait for that step, but the persona is given no other work until
@@ -5571,7 +5603,8 @@ A key that is disabled stops its running jobs the same way at the next renewal
 which nothing was left to stop ends as its items did, without that error (F608).
 A job that nobody works when it is cancelled, when its key is disabled (it fails
 with `key_disabled`), or when its deadline comes (F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
-is fetched any more. It may be queued behind that limit, paused, or its worker
+is fetched any more. One whose key was disabled ends `failed`, or `partial`
+where it had read a page. It may be queued behind that limit, paused, or its worker
 gone. One whose last run failed inside Kage waits for its next try first, half
 a minute, as any job does (F362); the cancel itself ends that wait, once (F520). A crawl of which the store will not take what
 it found is ended without that once such a try has failed: its pages end as
@@ -5796,7 +5829,8 @@ exactly 32 bytes as 64 hex characters, validated at load),
 `KAGE__LIST_URL__SOURCES` (URLs that hold tokens, §7.1). Every
 secret may also be given as `<NAME>_FILE`; an empty variable does not
 conflict with its `_FILE` form. Required for every command except
-`healthcheck`: database URL, sidecar token, master key; the others are
+`healthcheck`, `openapi` and `echo serve`: database URL, sidecar token,
+master key; the others are
 optional. Startup fails on a missing required secret. A static list given
 as `KAGE__PROXIES__STATIC_LIST_FILE` keeps its path
 (`proxies.static_list_file`, set by the loader only) and is read again at
@@ -6416,7 +6450,8 @@ text bodies are gzip-compressed on disk.
   transport's (`User-Agent`, `Accept-Language`, `Accept-Encoding`,
   `Cookie`, `Origin`, `Host`, `Sec-*`, `Proxy-*` and the rest of §9's
   list) cannot be set, nor can the caller's own `Authorization` above
-  level 0.
+  level 0. At level 0, which has no persona, only the transport's cannot
+  (§16.4).
 - **Rate limiting.** Per key and global; `429` with `Retry-After` (§16.2).
 - **The API's surface.** Loopback by default; plain HTTP, so a deployment
   that serves other machines puts a TLS-terminating reverse proxy in

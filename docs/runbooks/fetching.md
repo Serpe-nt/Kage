@@ -80,13 +80,14 @@ The outcome is `provider_error` and the reason says why:
 | `egress_unsafe` | A proxy showed the host's own address. Nothing is fetched and the forwarder relays nothing. | `docs/runbooks/proxies.md`, "A leak". |
 | `bandwidth_exhausted` | The bandwidth budget of the term is used up and `bandwidth.hard_stop` is on. | Below. |
 | `domain_paused` | The domain's circuit breaker is open; the answer names when to ask again. | Below. |
-| `no_persona` | No persona can serve the request: none is ready, none matches the engines and countries of the policy and the request, or none has an http path for level 1 (level 1 where every persona that matches is browser-only ends with `level_unavailable` instead). When one would match but none is ready (every proxy in backoff, the personas cooling), `retry_at` is the moment the first backoff of such a persona's proxy ends, else a minute on when nobody knows (a warm-up, a proxy held by a suspected outage), and a job's page waits instead of failing (F107, F156). A `POST /v1/fetch` is also told so at once when every persona that may read for it cools on the site or has reached its daily cap there until after `scheduler.sync_wall_time`: `retry_at` is when the first of them may read again, and no page was asked of the site (F285). A job's retry that may not have the personas that tried its page waits for one of them to end its visit (the site's one visitor under `domain_concurrency: 1`), which the site's other pages of the job make longer: it waits by itself, the site's other pages go on to that visitor, and it is asked again early when a page of the site, in a crawl of the retry's own place, says the visit may be over (a persona that did not try the retry read it successfully, or one that tried it was blocked on it or failed at its proxy, in that page's attempts since it was last sent). A page that stopped at a redirect to a site its persona scouts (`redirect_scout`) waits by itself too. A job that keeps its site busy past its `deadline` fails the retry `expired: …` (F240). | `kage persona list`, `kage proxy list`. Send work that may wait as a job. |
+| `no_persona` | No persona can serve the request: none is ready, none matches the engines of the policy and the request and the countries of the policy (the request's `countries` are a wish), or none has an http path for level 1 (level 1 where every persona that matches is browser-only ends with `level_unavailable` instead). When one would match but none is ready (every proxy in backoff, the personas cooling), `retry_at` is the moment the first backoff of such a persona's proxy ends, else a minute on when nobody knows (a warm-up, a proxy held by a suspected outage), and a job's page waits instead of failing (F107, F156). A `POST /v1/fetch` is also told so at once when every persona that may read for it cools on the site or has reached its daily cap there until after `scheduler.sync_wall_time`: `retry_at` is when the first of them may read again, and no page was asked of the site (F285). A job's retry that may not have the personas that tried its page waits for one of them to end its visit (the site's one visitor under `domain_concurrency: 1`), which the site's other pages of the job make longer: it waits by itself, the site's other pages go on to that visitor, and it is asked again early when a page of the site, in a crawl of the retry's own place, says the visit may be over (a persona that did not try the retry read it successfully, or one that tried it was blocked on it or failed at its proxy, in that page's attempts since it was last sent). A page that stopped at a redirect to a site its persona scouts (`redirect_scout`) waits by itself too. A job that keeps its site busy past its `deadline` fails the retry `expired: …` (F240). | `kage persona list`, `kage proxy list`. Send work that may wait as a job. |
 | `session_persona_conflict` | The persona of the request's session is the scout of a site the request reaches ([api.md](api.md#a-sites-scout)): it became it after the request was accepted, or a redirect at level 1 led to its site. Or a redirect led to a site that knows the persona's address as a plain exit ([proxies.md](proxies.md#plain-exits)). It reads nothing there, and nothing was asked of that site. After a redirect the request's own address had been asked, with its `body` where it had one. A waiting `POST /v1/fetch` answers `409 session_persona_conflict` (`site.scout`, or `egress.plain_exit`) instead; a job's item has it as its `error`. | Open another session for the site, with its `domain`. |
 | `plain_exit_unavailable` | Level 0 under the pool: the site's one plain exit (one of the pool's own plain exits, else its scout's proxy) cannot carry traffic now, or nobody may scout the site. Nothing is sent from another address; `retry_at` says when to ask again, and a job's page waits. | [levels-and-egress.md](levels-and-egress.md#under-the-pool-egressmode-proxies). |
 | `server_errors` | The site paused itself: server errors in a row (its own 5xx and timeouts, at any level, §8.3) started the domain's pause, and the pause ends after the request would have waited (a job: after its item's wait). `retry_at` (a job's `paused.until`) is the end of the pause. Nothing of Kage's is wrong. | Wait, or look at the site. Nothing to change in `kage persona list` or in `policies/domains.yaml`. |
 | `level_unavailable` | Level 1, and every persona that may serve the request (the one it is pinned to, or each one of the engines and countries it allows) has no http path: a Chrome persona, since Chrome 155 has no verified http profile (ADR 0017), or one of a newer browser than `engines.<engine>.browser_major` names (ADR 0024). Never asked again: waiting changes nothing. | Allow a Firefox persona, or name level 2 or 3. |
 | `known_as_plain_exit` | The site knows the address of every persona that may serve the request as a plain exit: it served the site at level 0 before its entry was given a country, or another exit at the same address did at any time, and no persona on it ever reads the site. Never asked again: waiting changes nothing. | Add a proxy with an address of its own, or allow the engines and countries of another persona. [proxies.md](proxies.md#plain-exits). |
-| `store` | The database could not be written when the page was to be asked for (it was away, or a table was locked for longer than a statement may take): what is not counted does not leave, and nothing was asked of the site. A job's page waits. | Ask again at `retry_at`. If it stays so, look at the database: a lock held, or its disk full. |
+| `store` | The database could not be written when the page was to be asked for (it was away, or a table was locked for longer than a statement may take): what is not counted does not leave, and nothing was asked of the site. A job's page waits. | Ask again at `retry_at`. If it stays so, look at the database for a lock that is held. A full disk is not told so: the refusal is `no_persona` without a `retry_at`. |
+| `sidecar_unreachable`, `sidecar_error`, `context_limit`, `store_unavailable` | Something of Kage's own failed under an attempt, which was tried again until none was left: the sidecar did not answer, or failed; every place for a browser in it was taken; the database could not be reached for the persona's proxy or cookies. | `/readyz`, and the logs of the sidecar and of Postgres. |
 | `shutting_down` | The server is stopping: the request waited for a persona when the signal came, and nothing was asked of the site. | Ask again when it is back. |
 
 A result that is `ok` can carry one reason: `download`, a page the
@@ -103,7 +104,8 @@ save it. It is the browser's own download, asked for once. Where the file
 did not come, `missing` says why (a flow returns no file at all: fetch its address):
 `download_held` is one the browser waits for a person to allow. A file that
 is not whole when the time is over ends the attempt as `timeout`, and one
-that breaks off as `navigation_failed`, as at level 1: raise `timeout_ms`,
+that breaks off as `navigation_failed` (at levels 0 and 1 a body that breaks
+off is `connection_failed`): raise `timeout_ms`,
 or lower `max_body_bytes` when its beginning is enough.
 
 `missing` lists whatever `include` asked for that a result does not have
@@ -292,7 +294,9 @@ upgrade (QA round three, ops-03).
 `docker compose --file deploy/compose.yaml --file
 deploy/compose.override.yaml ...` ([first-start.md](first-start.md)). One
 that names only `compose.yaml`, as they are written here, starts Kage
-without your settings and without a policy directory of your own.
+without your settings and without a policy directory of your own. With the
+observability profile, name `--file deploy/compose.observability.yaml
+--profile observability` in each of them too.
 
 1. Read the release's notes in `CHANGELOG.md`; from a release before 3.0.0,
    read "Upgrading from 2.x" below too. Then check out the new tag and
@@ -324,7 +328,19 @@ without your settings and without a policy directory of your own.
    The browser profiles and the stored pages (the volumes `personas` and
    `artifacts`, `<project>_personas` and `<project>_artifacts` in
    `docker volume ls`) are not touched by a migration; copy them too for
-   the same moment in time.
+   the same moment in time. With the server and the sidecars stopped, and
+   `<image>` the Postgres image that `compose.yaml` names (any with `tar`
+   does), this copies one, and the same with `artifacts` the other:
+
+   ```bash
+   docker run --rm --volume <project>_personas:/from:ro --volume "$PWD":/to --entrypoint tar <image> -C /from -cf /to/personas.tar .
+   ```
+
+   And this puts a copy back, into an empty volume of that name:
+
+   ```bash
+   docker run --rm --volume <project>_personas:/to --volume "$PWD":/from:ro --entrypoint tar <image> -C /to -xpf /from/personas.tar
+   ```
 
 3. From a release before 3.0.0, make room for an empty database now
    ("Upgrading from 2.x" below). Start the stack. `migrate` applies what is new (a second or so), then
@@ -343,7 +359,8 @@ the other engine may take a retry), no persona is generated for it, and
 no warm-up visit is made. The log says `the sidecar speaks another
 contract than Kage` with the engine and both versions, and `/readyz` lists
 the sidecar in `mismatched_sidecars`; with no sidecar of the release it is
-`503`. Levels 0 and 1 go on. After an upgrade, look:
+`503`. Level 0 goes on, and level 1 where a Firefox persona exists: none is
+made without its sidecar. After an upgrade, look:
 
 ```bash
 curl -s http://127.0.0.1:8080/readyz   # "mismatched_sidecars": [] after a complete upgrade
@@ -351,7 +368,8 @@ curl -s http://127.0.0.1:8080/readyz   # "mismatched_sidecars": [] after a compl
 
 **A migration** may take as long as it needs and is never cut. With `docker
 compose up` of a new release and no step 2, `migrate` runs while the old
-`kage` still serves: Compose replaces `kage` only once `migrate` has ended.
+`kage` still serves, but for the last moment: Compose stops it shortly before
+`migrate` ends. Where `migrate` refuses the database, no `kage` runs afterwards.
 An index on a table in use is built with `CONCURRENTLY`, which holds no
 writes (a test of the store checks every migration, F269). When such a build
 is cut off, the next `migrate` says that the index exists already. Once
@@ -409,15 +427,17 @@ There is no command that moves the data. What goes with the old database:
 Step 2 comes first, with the copies of `personas` and `artifacts`: they and
 the database's backup are the only way back. Then, in place of the old
 volumes, step 3 makes empty ones. **This deletes the old installation's
-database, profiles and stored pages for good:**
+database, profiles, stored pages and files on their way for good:**
 
 ```bash
 docker compose --file deploy/compose.yaml down
-docker volume rm <project>_pgdata <project>_personas <project>_artifacts
+docker volume rm <project>_pgdata <project>_personas <project>_artifacts <project>_sidecar-files
 ```
 
 With a Postgres of your own, make a new empty database and name it in
-`database.url` instead; the old one can stay as it is.
+`database.url` instead; the old one can stay as it is. The volumes
+`personas`, `artifacts` and `sidecar-files` go all the same, once step 2 has
+its copies: nothing in the new database names what they hold.
 
 Your own files need a look as well:
 
@@ -448,13 +468,16 @@ it does not start. For 2.2 that is `egress.scout_quarantine` (there
 `robots.scout_quarantine`), `list_url` (`KAGE__LIST_URL__SOURCES` too),
 `engines.firefox.generator` and `selftest.browser.like_headless_warn`; it
 knows neither `proxies.provider: list_url` nor a declared proxy without a
-login. The shipped policies need nothing: they are in the image, and the
+login. For 2.1 and older it is also `server.audit_retention_days`, and
+`consent:` in a policy file of your own. The shipped policies need nothing:
+they are in the image, and the
 older image has its own.
 
 Then restore the backup into an empty database and start the older
 release with its own images. Do not leave out the build: without it the
 newer release's `:dev` images start again, and their `migrate` takes the
-restored database forward. Keep this page open, too: the older tag's copy
+restored database forward, or refuses it where it is of a release before
+3.0.0. Keep this page open, too: the older tag's copy
 of it lacks that step.
 
 ```bash
@@ -663,7 +686,8 @@ With `just dev` kage runs on the host and the sidecars in containers:
 the sidecars for the host. The forwarder asks every client for a persona's
 credential, but it is not meant to be reachable from outside the machine:
 on a host with a public interface, firewall the port or set
-`KAGE__FORWARDER__BIND` to the address of the Docker bridge.
+`KAGE__FORWARDER__BIND` to the address of the Docker bridge with the port
+(`172.17.0.1:8899`).
 
 It refuses, without an answer a page could read: a target the SSRF guard
 refuses (loopback, private ranges, the names of the compose network), a

@@ -3,7 +3,7 @@
 # kage reads the file named by --config or KAGE_CONFIG, else ./kage.yaml when
 # it exists. Every key can be overridden by an environment variable of the
 # form KAGE__SECTION__KEY, for example KAGE__ARTIFACTS__RETENTION_DAYS=7, a
-# member of an object alone too (KAGE__PERSONAS__WARMUP__VISITS__MIN=2; the
+# member of an object alone too (KAGE__PERSONAS__WARMUP__VISITS__MAX=12; the
 # others keep their default). An environment value of null is what null is
 # here: KAGE__PROXIES__HEALTH__GEO_URL=null switches the lookup off.
 #
@@ -20,12 +20,14 @@
 #   KAGE__PROXIES__STATIC_LIST        optional  the declared proxy list, one
 #                                               host:port:username:password[:country[:locale]]
 #                                               per line (host:port[:::country[:locale]] for a
-#                                               proxy that takes no login) or a YAML list;
+#                                               proxy that takes no login) or YAML with
+#                                               `proxies:`;
 #                                               selects the static provider;
 #                                               as _FILE it is read again at every sync
 #   KAGE__LIST_URL__SOURCES           optional  the https URLs a vendor serves its proxy
-#                                               lists at, a YAML list, each with the
-#                                               country it stands for; selects the
+#                                               lists at, YAML with `sources:`, each with
+#                                               the country it stands for, if it has one;
+#                                               selects the
 #                                               list_url provider (docs/runbooks/proxies.md)
 #
 # `kage config check` validates everything and prints the effective
@@ -40,7 +42,8 @@ server:
   # host's loopback only. Put a TLS-terminating proxy in front of it before
   # anything outside the host may reach it.
   bind: 127.0.0.1:8080
-  # Address `kage healthcheck` probes.
+  # Address `kage healthcheck` probes. The command reads no file: give it the
+  # variable KAGE__SERVER__HEALTHCHECK_ADDR, or --addr.
   healthcheck_addr: 127.0.0.1:8080
   # A second address serving /metrics and /healthz without a key, for a
   # Prometheus on the same private network. null: metrics are served by the
@@ -66,8 +69,8 @@ server:
   # requests for as long, is closed when the first runs out.
   header_read_timeout: 10s
   body_read_timeout: 30s
-  # How long any request other than a fetch may take; a fetch has
-  # scheduler.sync_wall_time.
+  # How long any request other than a fetch, a persona's self-test and a
+  # proxy's check may take; a fetch has scheduler.sync_wall_time.
   request_timeout: 30s
   # How long requests in flight are waited for when the server stops.
   shutdown_grace: 30s
@@ -316,8 +319,10 @@ selftest:
     # PEM file with the certificate authority of that echo, when it is not
     # a public one.
     echo_ca_file: null
-    # An echo run by someone else. Only `kage selftest http` and the gated
-    # live suite ask it, never the service on a timer.
+    # An echo run by someone else. Only `kage selftest http`, a persona's
+    # self-test that asks for the third parties (`kage persona selftest
+    # --third-party`, or `third_party` at the API) and the gated live suite
+    # ask it, never the service on a timer.
     third_party_url: https://tls.peet.ws/api/all
     interval: 1d
     timeout: 30s
@@ -331,8 +336,8 @@ selftest:
     # is loaded unless a run asks for the third parties.
     pages: []
     # Detection pages run by others. Only `kage selftest browser
-    # --third-party` and the gated live suite load them, never the service
-    # on a timer: they see the exit address of the proxy.
+    # --third-party`, a persona's self-test that asks for them as above and
+    # the gated live suite load them, never the service on a timer: they see the exit address of the proxy.
     third_party_pages:
       - id: sannysoft
         kind: sannysoft
