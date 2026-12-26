@@ -2820,7 +2820,8 @@ A `type` looks where the keys go once it clicked (F529): to the element, to
 something inside it, or to the field the page brought for the click. Where
 that takes no text (a field that is only to be read, a button, nothing at
 all) the page has two seconds to change that, then the step fails with `#go
-takes no text` and has typed nothing. Of a date's or a time's field the hand clicks the first part,
+takes no text` and has typed nothing. Where the element is only the frame
+of a field, the hand clicks the field in it. Of a date's or a time's field the hand clicks the first part,
 as the day or the hour, and types from there; the step fails where the field
 does not hold the date or the time afterwards (F544). The text is in the order
 of the persona's language, as a person of that country types it, with `a` or
