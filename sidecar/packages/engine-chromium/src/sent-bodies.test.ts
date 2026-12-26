@@ -61,10 +61,11 @@ const keeps = (known: Record<string, Buffer>) =>
   });
 
 /** A response of the driver's, which gives what Chrome made of it. */
-const response = (documentId: string | undefined, text: Buffer) => {
+const response = (documentId: string | undefined, text: Buffer, type = 'text/html') => {
   const body = vi.fn(() => Promise.resolve(text));
   return {
     body,
+    headers: () => ({ 'content-type': type }),
     _connection: { toImpl: () => ({ request: () => ({ _documentId: documentId }) }) },
   } as unknown as Omit<DriverResponse, 'body'> & { body: typeof body };
 };
@@ -104,7 +105,7 @@ describe('SentBodies', () => {
     bodies.asked(asked);
     bodies.received({ requestId: 'A', dataLength: 6 });
     bodies.finished({ requestId: 'A' });
-    expect((await read).body).toEqual(SENT);
+    expect((await read)?.body).toEqual(SENT);
   });
 
   it('marks Chrome’s text as UTF-8 where Chrome has not the bytes', async () => {
@@ -113,18 +114,86 @@ describe('SentBodies', () => {
     const text = () => Buffer.from('Привет');
     // Not wanted, so not known.
     load(bodies, 'large', 6);
-    expect((await bodies.read(response('large', text()))).body).toEqual(MARKED);
+    expect((await bodies.read(response('large', text())))?.body).toEqual(MARKED);
     await bodies.want(true);
     load(bodies, 'unknown', 6);
-    expect((await bodies.read(response('unknown', text()))).body).toEqual(MARKED);
+    expect((await bodies.read(response('unknown', text())))?.body).toEqual(MARKED);
     // How large it is unpacked is known: it is not asked for.
     const before = sent.length;
     load(bodies, 'large', MAX_SENT_BODY + 1);
-    expect((await bodies.read(response('large', text()))).body).toEqual(MARKED);
+    expect((await bodies.read(response('large', text())))?.body).toEqual(MARKED);
     expect(sent).toHaveLength(before);
     bodies.asked({ requestId: 'gone', loaderId: 'gone', frameId: TAB, type: 'Document' });
     bodies.failed({ requestId: 'gone' });
-    expect((await bodies.read(response('gone', text()))).body).toEqual(MARKED);
+    expect((await bodies.read(response('gone', text())))?.body).toEqual(MARKED);
+  });
+
+  describe('of a PDF, which Chrome’s viewer shows (F609)', () => {
+    const PDF = Buffer.from('%PDF-1.7 \u00ff', 'latin1');
+    const VIEWER = Buffer.from('<!doctype html><embed type="application/pdf">');
+    /** One Chrome has once it was asked `looks` times. */
+    const viewed = async (looks: number, headers: Record<string, string> = {}) => {
+      let asked = 0;
+      const { session } = browser(({ method }) => {
+        if (method !== 'Network.getResponseBody') {
+          return { result: {} };
+        }
+        asked += 1;
+        return asked < looks
+          ? { error: { message: 'No resource with given identifier found' } }
+          : { result: { body: PDF.toString('base64'), base64Encoded: true } };
+      });
+      const bodies = new SentBodies(session, TAB);
+      await bodies.want(true);
+      bodies.asked({ requestId: 'A', loaderId: 'A', frameId: TAB, type: 'Document' });
+      bodies.answered({ requestId: 'A', response: { mimeType: 'application/pdf', headers } });
+      // What the tab hears is of the viewer's page.
+      bodies.received({ requestId: 'A', dataLength: VIEWER.byteLength });
+      bodies.finished({ requestId: 'A' });
+      return { bodies, shown: response('A', VIEWER, 'application/pdf'), asked: () => asked };
+    };
+
+    it('waits for the file, and gives it', async () => {
+      const { bodies, shown } = await viewed(4);
+      expect(await bodies.read(shown)).toEqual({ body: PDF, size: PDF.byteLength });
+      expect(shown.body).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['came packed', { 'Content-Encoding': 'gzip' }],
+      ['is longer than Chrome keeps', { 'Content-Length': '16000001' }],
+    ])('asks for none that %s', async (_what, headers) => {
+      const { bodies, shown, asked } = await viewed(1, headers);
+      expect(await bodies.read(shown)).toBeNull();
+      expect(asked()).toBe(0);
+      expect(shown.body).not.toHaveBeenCalled();
+    });
+
+    it('waits no longer than anybody wants it, nor long for one that may come in parts', async () => {
+      const never = Number.POSITIVE_INFINITY;
+      const left = new AbortController();
+      const first = await viewed(never);
+      const read = first.bodies.read(first.shown, left.signal);
+      left.abort();
+      expect(await read).toBeNull();
+      const second = await viewed(never);
+      const ended = second.bodies.read(second.shown);
+      await second.bodies.want(false);
+      expect(await ended).toBeNull();
+      const third = await viewed(never, { 'Accept-Ranges': 'bytes' });
+      const now = vi.spyOn(Date, 'now');
+      const parts = third.bodies.read(third.shown);
+      now.mockReturnValue(Date.now() + 60_000);
+      expect(await parts).toBeNull();
+      now.mockRestore();
+    });
+
+    it('gives nothing of the viewer’s page where it does not know the document', async () => {
+      const { session } = keeps({});
+      const shown = response('A', VIEWER, 'application/pdf; x=1');
+      expect(await new SentBodies(session, TAB).read(shown)).toBeNull();
+      expect(shown.body).not.toHaveBeenCalled();
+    });
   });
 
   it('leaves the answer to a script as the driver gives it', async () => {
@@ -145,7 +214,7 @@ describe('SentBodies', () => {
     bodies.asked({ requestId: 'F', loaderId: 'F', frameId: 'FRAME', type: 'Document' });
     bodies.finished({ requestId: 'F' });
     const read = async (id: string) =>
-      (await bodies.read(response(id, Buffer.from('Привет')))).body.byteLength;
+      (await bodies.read(response(id, Buffer.from('Привет'))))?.body.byteLength;
     expect(await Promise.all(['A', 'B', 'C', 'F'].map(read))).toEqual([15, 6, 6, 15]);
   });
 
@@ -156,7 +225,7 @@ describe('SentBodies', () => {
     bodies.asked({ requestId: 'A', loaderId: 'A', frameId: TAB, type: 'Document' });
     const read = bodies.read(response('A', Buffer.from('Привет')));
     await bodies.want(false);
-    expect((await read).body).toEqual(MARKED);
+    expect((await read)?.body).toEqual(MARKED);
     await vi.waitFor(() => {
       expect(sent.at(-1)).toBe('Target.detachFromTarget');
     });
@@ -175,11 +244,11 @@ describe('SentBodies', () => {
     const bodies = new SentBodies(session, TAB, 50);
     await bodies.want(true);
     load(bodies, 'A', 6);
-    expect((await bodies.read(response('A', Buffer.from('Привет')))).body).toEqual(MARKED);
+    expect((await bodies.read(response('A', Buffer.from('Привет'))))?.body).toEqual(MARKED);
     refuses = false;
     await bodies.want(true);
     load(bodies, 'B', 6);
-    expect((await bodies.read(response('B', Buffer.from('Привет')))).body).toEqual(MARKED);
+    expect((await bodies.read(response('B', Buffer.from('Привет'))))?.body).toEqual(MARKED);
   });
 });
 

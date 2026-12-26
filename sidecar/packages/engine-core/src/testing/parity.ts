@@ -2795,6 +2795,22 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(read).toEqual(sent);
     });
 
+    it('gives a PDF the browser shows as the site sent it, never the page that shows it (F609)', async () => {
+      await withContext('shown-pdf', async (context) => {
+        // The second is still on its way as Chrome's page for it is whole.
+        for (const at of ['/shown.pdf', '/shown.pdf?pauses=2500']) {
+          const sent = await fetch(`http://127.0.0.1:${site.port}${at}`);
+          const file = Buffer.from(await sent.arrayBuffer());
+          await site.reset();
+          const result = await go(context, named(at), { capture: { ...NO_CAPTURE, raw: true } });
+          expect(result, at).toMatchObject({ status: 200, error: null, missing: [] });
+          expect(result.raw_body?.encoding, at).toBe('base64');
+          expect(Buffer.from(result.raw_body?.data ?? '', 'base64').equals(file), at).toBe(true);
+          expect(await askedFor('/shown.pdf'), at).toEqual([at]);
+        }
+      });
+    });
+
     it('lets a page that moves itself away under the persona’s hand end where it went (F192)', async () => {
       await withContext('moving', async (context) => {
         // A meta refresh of `0` sends the tab on at once, while the hand

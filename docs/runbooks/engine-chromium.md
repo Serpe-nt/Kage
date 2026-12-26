@@ -663,7 +663,7 @@ named in the result's `side_effects`:
 | Capture | How | A page can notice |
 |---|---|---|
 | DOM, title, text, storage | read in an isolated world over the engine's own debugger session (below) | nothing |
-| raw body | the bytes as sent, kept by Chrome's network process (`src/sent-bodies.ts`, F565); its text, marked as UTF-8, where it has none | nothing |
+| raw body | the bytes as sent, kept by Chrome's network process (`src/sent-bodies.ts`, F565); its text, marked as UTF-8, where it has none; of a PDF, which a page of Chrome's own shows, the file or nothing (F609) | nothing |
 | headers, redirects, XHR and fetch bodies | network events; never request interception | nothing |
 | console | the browser's log domain: network and security messages | nothing; `console.*` calls and uncaught errors are not captured on chromium |
 | screenshot of the viewport | the compositor | nothing |

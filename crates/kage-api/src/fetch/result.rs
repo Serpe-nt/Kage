@@ -648,7 +648,9 @@ pub(crate) struct FetchResult {
     /// for the browser to hand over, which does not affect the page: for a
     /// Chrome persona above some 16 MB unpacked; for a Firefox persona above
     /// 16 MB unpacked, above 10 MiB as sent, or of a size the browser does
-    /// not tell, where its cache does not hold it either.
+    /// not tell, where its cache does not hold it either; and for a PDF
+    /// Chrome shows of which it did not load all, or that came with a
+    /// `Content-Encoding`.
     pub(crate) raw_body: Option<String>,
     /// Whether the body of the main response was cut at `max_body_bytes`
     /// (the request's, or `http.max_body_bytes` of the configuration):

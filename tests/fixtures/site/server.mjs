@@ -604,6 +604,25 @@ const encodedPages = {
 const encodedPage = ([type, body, coding]) => (_req, res) =>
   send(res, 200, type, coding === 'gzip' ? gzipSync(body) : body, coding === undefined ? {} : { 'content-encoding': coding });
 
+/** A PDF of one empty page and at least `most` bytes, most of them in a stream no page uses. */
+const pdfOf = (most) => {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>',
+    `<< /Length ${most} >>\nstream\n${'\u00e9'.repeat(most)}\nendstream`,
+  ];
+  let text = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';
+  const places = objects.map((object, at) => {
+    const place = text.length;
+    text += `${at + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(place).padStart(10, '0')} 00000 n \n`;
+  });
+  const table = text.length;
+  text += `xref\n0 5\n0000000000 65535 f \n${places.join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+  return Buffer.from(text, 'latin1');
+};
+
 const routes = {
   ...Object.fromEntries(Object.entries(encodedPages).map(([name, sent]) => [`/encoded/${name}`, encodedPage(sent)])),
   // One a browser keeps and asks for again (F178).
@@ -615,6 +634,30 @@ const routes = {
       return;
     }
     send(res, 200, 'text/html; charset=koi8-r', inBytes(PRIVET_KOI8), kept);
+  },
+  // A PDF to be shown, of `kb` or a few hundred bytes; its second half comes
+  // `pauses` ms later, and a site with `parts` gives any part of it (F609).
+  '/shown.pdf': async (req, res, url) => {
+    const pdf = pdfOf(1000 * Number(url.searchParams.get('kb') ?? '0'));
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '') ?? [];
+    const parts = url.searchParams.has('parts');
+    const part = parts && from !== undefined;
+    const [first, end] = part ? [Number(from), to === '' ? pdf.length : Number(to) + 1] : [0, pdf.length];
+    const body = pdf.subarray(first, end);
+    res.writeHead(part ? 206 : 200, {
+      'content-type': 'application/pdf',
+      'content-length': String(body.length),
+      ...(parts ? { 'accept-ranges': 'bytes' } : {}),
+      ...(part ? { 'content-range': `bytes ${first}-${first + body.length - 1}/${pdf.length}` } : {}),
+    });
+    const pause = Number(url.searchParams.get('pauses') ?? '0');
+    if (pause > 0 && !part) {
+      res.write(body.subarray(0, body.length >> 1));
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      res.end(body.subarray(body.length >> 1));
+      return;
+    }
+    res.end(body);
   },
   '/legacy/scripted': (_req, res) => send(res, 200, 'text/html', scriptedPage()),
   '/legacy/late-meta': (_req, res) => send(res, 200, 'text/html', lateMetaPage()),

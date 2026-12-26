@@ -810,7 +810,7 @@ export const PageResultSchema = z
       ),
     dom_truncated: z.boolean().describe('Whether `dom_html` was cut at `max_body_bytes`.'),
     raw_body: CapturedBodySchema.nullable().describe(
-      'The body of the main response; null when not requested or not available (`missing` says why). The bytes are those the site sent, a byte order mark included; where the browser has only text it already read, they are that text in UTF-8, with a byte order mark in front unless it is plain ASCII. Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give.',
+      'The body of the main response; null when not requested or not available (`missing` says why). The bytes are those the site sent, a byte order mark included; where the browser has only text it already read, they are that text in UTF-8, with a byte order mark in front unless it is plain ASCII. Of a PDF the browser shows it is the file, never the page that shows it. Where `download` is set, the file the browser saved, its `Content-Encoding` undone: also when only `dom` was requested, as there is no document to give.',
     ),
     xhr: z
       .array(XhrResponseSchema)

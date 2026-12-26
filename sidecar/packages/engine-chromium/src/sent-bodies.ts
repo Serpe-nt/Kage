@@ -12,6 +12,16 @@ import type { CDPSession } from 'patchright';
 export const MAX_SENT_BODY = 8_000_000;
 /** How much of what a tab loads Chrome keeps for this, as sent; the oldest goes first. */
 const KEPT_BY_CHROME = 16_000_000;
+/** How often a PDF is asked for that has not come to its end. */
+const LOOK_MS = 100;
+/**
+ * How long one is waited for that Chrome's viewer may have stopped loading:
+ * of a file whose site gives parts it goes on with the parts it shows, and
+ * nothing says so.
+ */
+const IN_PARTS_WAIT_MS = 5000;
+/** The types Chrome shows in its own viewer. */
+const VIEWED = /^\s*(application|text)\/pdf\s*(;|$)/i;
 /** How long Chrome has to answer, a renderer that hangs included. */
 const ANSWER_WITHIN_MS = 5000;
 /** The documents known at a time: the one that is read, and the one that comes after it. */
@@ -31,6 +41,15 @@ export interface DocumentAsked {
   readonly type?: string;
 }
 
+/** `Network.responseReceived`, as far as it is read here. */
+export interface DocumentAnswered {
+  readonly requestId: string;
+  readonly response: {
+    readonly mimeType: string;
+    readonly headers: Readonly<Record<string, string>>;
+  };
+}
+
 interface Answer {
   readonly id?: number;
   readonly result?: unknown;
@@ -40,6 +59,10 @@ interface Answer {
 interface SentDocument {
   /** How many bytes of it came, unpacked. */
   size: number;
+  /** The head of a PDF, which Chrome's viewer shows (F609); `null` for any other document. */
+  viewed: Readonly<Record<string, string>> | null;
+  /** Whether nobody can have it any more. */
+  gone: boolean;
   /** Its bytes once it ended; `null` where Chrome has none to give. */
   readonly bytes: Promise<Buffer | null>;
   readonly ended: (bytes: Promise<Buffer | null> | null) => void;
@@ -149,6 +172,13 @@ export function markedText(body: Buffer): Buffer {
   return converted ? Buffer.concat([MARK, body]) : body;
 }
 
+/** The fields of a head by their names in lower case. */
+function lowerCased(head: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(head).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+}
+
 /**
  * The documents of one tab as the site sent them, only their
  * `Content-Encoding` undone (F565).
@@ -163,6 +193,11 @@ export function markedText(body: Buffer): Buffer {
  * Chrome has none of a document no network request brought (a service
  * worker's own answer), nor of one that is too large. The driver's text
  * stands in then, as {@link markedText} marks it.
+ *
+ * Of a PDF the tab gets a page of Chrome's own, whose viewer loads the file
+ * beside it (F609). All the tab and the driver tell is of that page: its
+ * size, its end, its text. So the file is asked for until it is there, and
+ * where it is not to be had nothing stands in.
  */
 export class SentBodies {
   private session: Promise<TabSession> | null = null;
@@ -185,6 +220,7 @@ export class SentBodies {
       const { session } = this;
       this.session = null;
       for (const document of this.documents.values()) {
+        document.gone = true;
         document.ended(null);
       }
       this.documents.clear();
@@ -231,19 +267,29 @@ export class SentBodies {
     const known = this.documents.get(event.requestId);
     if (known !== undefined) {
       known.size = 0;
+      known.viewed = null;
       return;
     }
     let ended: SentDocument['ended'] = () => undefined;
     const bytes = new Promise<Buffer | null>((resolve) => {
       ended = resolve;
     });
-    this.documents.set(event.requestId, { size: 0, bytes, ended });
+    this.documents.set(event.requestId, { size: 0, viewed: null, gone: false, bytes, ended });
     for (const [id, old] of this.documents) {
       if (this.documents.size <= DOCUMENTS) {
         break;
       }
       this.documents.delete(id);
+      old.gone = true;
       old.ended(null);
+    }
+  }
+
+  /** `Network.responseReceived` of the tab. */
+  answered({ requestId, response }: DocumentAnswered): void {
+    const document = this.documents.get(requestId);
+    if (document !== undefined && VIEWED.test(response.mimeType)) {
+      document.viewed = lowerCased(response.headers);
     }
   }
 
@@ -259,7 +305,11 @@ export class SentBodies {
   finished(event: { readonly requestId: string }): void {
     const document = this.documents.get(event.requestId);
     // How large it is unpacked is known before it is asked for.
-    const fits = document !== undefined && document.size > 0 && document.size <= MAX_SENT_BODY;
+    const fits =
+      document !== undefined &&
+      document.viewed === null &&
+      document.size > 0 &&
+      document.size <= MAX_SENT_BODY;
     document?.ended(fits ? this.ask(event.requestId) : null);
   }
 
@@ -268,16 +318,60 @@ export class SentBodies {
     this.documents.get(event.requestId)?.ended(null);
   }
 
-  /** The body of an answer: a document's as it was sent, any other as the driver has it. */
-  async read(response: DriverResponse): Promise<ReadBody> {
+  /**
+   * The body of an answer: a document's as it was sent, any other as the
+   * driver has it. `null` for a PDF whose bytes are not to be had.
+   *
+   * @param signal says that nobody waits for it any more.
+   */
+  async read(response: DriverResponse, signal?: AbortSignal): Promise<ReadBody | null> {
     const id = documentIdOf(response);
-    const sent = id === null ? null : ((await this.documents.get(id)?.bytes) ?? null);
+    const document = id === null ? undefined : this.documents.get(id);
+    const viewed =
+      document?.viewed != null || VIEWED.test(response.headers()['content-type'] ?? '');
+    const sent =
+      id === null || document === undefined
+        ? null
+        : document.viewed === null
+          ? await document.bytes
+          : await this.file(id, document, document.viewed, signal);
     if (sent !== null) {
       return { body: sent, size: sent.byteLength };
+    }
+    if (id !== null && viewed) {
+      return null;
     }
     const text = await response.body();
     const body = id === null ? text : markedText(text);
     return { body, size: body.byteLength };
+  }
+
+  /**
+   * A PDF, once Chrome's network process has it to its end; until then, and
+   * where it was pushed out, Chrome only says that it has none. How large it
+   * is unpacked nobody tells, so none that came packed is asked for; of any
+   * other Chrome keeps no more than fits in its answer.
+   */
+  private async file(
+    requestId: string,
+    document: SentDocument,
+    head: Readonly<Record<string, string>>,
+    signal?: AbortSignal,
+  ): Promise<Buffer | null> {
+    const packed = !/^\s*(identity\s*)?$/i.test(head['content-encoding'] ?? '');
+    if (packed || Number(head['content-length'] ?? 0) > KEPT_BY_CHROME) {
+      return null;
+    }
+    const inParts = /bytes/i.test(head['accept-ranges'] ?? '');
+    const until = inParts ? Date.now() + IN_PARTS_WAIT_MS : Number.POSITIVE_INFINITY;
+    const over = () => document.gone || signal?.aborted === true || Date.now() >= until;
+    for (;;) {
+      const bytes = await this.ask(requestId);
+      if (bytes !== null || over()) {
+        return bytes;
+      }
+      await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    }
   }
 
   /**
