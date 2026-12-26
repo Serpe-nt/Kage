@@ -117,8 +117,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disable an API key. It stops authenticating at once; its row and its
-         *     audit trail stay. Disabling a disabled key changes nothing.
+         * Disable an API key. It stops authenticating at once, and its jobs are
+         *     stopped: a running one within `jobs.lease`, as by a cancel, any other at
+         *     once, and it asks for no page. The key's row and its audit trail
+         *     stay. Disabling a disabled key changes nothing.
          */
         delete: operations["revoke_key"];
         options?: never;
@@ -2391,7 +2393,8 @@ export interface components {
             deadline: string | null;
             /**
              * @description What ended the job as a whole, when something did: for example
-             *     `key_disabled`, `worker_lost` for a job that lost five workers in a
+             *     `key_disabled` (a job that was running when its key was disabled is
+             *     stopped as by a cancel), `worker_lost` for a job that lost five workers in a
              *     row with none of its items ended in between, or `expired: waiting`
              *     for a crawl whose deadline came with pages left to read.
              */
