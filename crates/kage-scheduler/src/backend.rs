@@ -188,8 +188,20 @@ pub trait Backend: Send + Sync + fmt::Debug {
     async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
 
     /// Since when the flow of a request may have acted, when it may have
-    /// (F388): written by whoever let it, before it did.
+    /// (F388): written by whoever let it, before it did. Of a `POST`, when it
+    /// was last about to be sent ([`Self::mark_sent`]).
     async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError>;
+
+    /// Writes down that a `POST` is about to be sent, at `at`, before any of
+    /// it is (F628), while its mark is still `known`: fails with
+    /// [`kage_store::StoreError::SentElsewhere`], and writes nothing, when
+    /// another worker has sent or ended it meanwhile.
+    async fn mark_sent(
+        &self,
+        request: RequestId,
+        known: Option<Timestamp>,
+        at: Timestamp,
+    ) -> Result<(), SchedulerError>;
 
     /// Stores a finished attempt.
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError>;
@@ -687,6 +699,15 @@ impl Backend for StoreBackend {
 
     async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
         Ok(self.store.requests().acted_at(request).await?)
+    }
+
+    async fn mark_sent(
+        &self,
+        request: RequestId,
+        known: Option<Timestamp>,
+        at: Timestamp,
+    ) -> Result<(), SchedulerError> {
+        Ok(self.store.requests().mark_sent(request, known, at).await?)
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

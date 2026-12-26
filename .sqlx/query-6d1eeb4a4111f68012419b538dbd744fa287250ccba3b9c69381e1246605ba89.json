@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE requests SET acted_at = $2\n             WHERE id = $1 AND acted_at IS NOT DISTINCT FROM $3 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d1eeb4a4111f68012419b538dbd744fa287250ccba3b9c69381e1246605ba89"
+}

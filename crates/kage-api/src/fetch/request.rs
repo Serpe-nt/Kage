@@ -595,9 +595,11 @@ pub(crate) struct FetchRequest {
     #[schema(minimum = 1000, maximum = 300_000)]
     pub(crate) timeout_ms: Option<u64>,
     /// Retries after the first attempt, each by another persona. Default:
-    /// the policy's (2). At level 0 only a failure that is not the site's
-    /// answer (the network, a timeout, a server error) is tried again, from
-    /// the same exit; a block is the answer.
+    /// the policy's (2), and 0 for a `POST`, at every site: Kage sends it once
+    /// unless a number is given here, or in a batch's `defaults`. At level 0
+    /// only a failure that is not the site's answer (the network, a timeout, a
+    /// server error) is tried again, from the same exit; a block is the
+    /// answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(maximum = 10)]
     pub(crate) max_retries: Option<u32>,

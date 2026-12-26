@@ -2817,6 +2817,54 @@ async fn a_flow_is_marked_as_acting_once_and_under_the_lease_of_its_job() {
     );
 }
 
+/// F628: a `POST` is marked by whoever knows its last mark, and by nobody once
+/// it has ended. No lease is asked for: a fetch that was carried on as a job
+/// goes on without one, while its request is the job's by then.
+#[tokio::test]
+async fn a_post_is_marked_as_sent_by_one_worker_at_a_time() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let parent = job(key.id, start, 1);
+    db.store
+        .jobs()
+        .create(&parent, &items_of(&parent), start)
+        .await
+        .unwrap();
+    let requests = db.store.requests();
+    let alone = common::request(Some(key.id));
+    let mut of_a_job = common::request(Some(key.id));
+    of_a_job.job_id = Some(parent.id);
+    let later = start + SignedDuration::from_secs(1);
+    let held_off = |marked: Result<(), StoreError>| {
+        let refused = marked.unwrap_err();
+        assert!(refused.is_record_conflict(), "{refused}");
+        assert!(!refused.is_connection(), "{refused}");
+    };
+    for request in [alone, of_a_job] {
+        let id = request.id;
+        held_off(requests.mark_sent(id, None, start).await);
+        requests.insert(&request).await.unwrap();
+        requests.mark_sent(id, None, start).await.unwrap();
+        assert_eq!(requests.acted_at(id).await.unwrap(), Some(start));
+        // Of two that knew of no mark the second one sends nothing.
+        held_off(requests.mark_sent(id, None, later).await);
+        assert_eq!(requests.acted_at(id).await.unwrap(), Some(start));
+        // Whoever knows of the first may send the next.
+        requests.mark_sent(id, Some(start), later).await.unwrap();
+        held_off(requests.mark_sent(id, Some(start), later).await);
+        assert_eq!(requests.acted_at(id).await.unwrap(), Some(later));
+
+        sqlx::query("UPDATE requests SET outcome = 'ok', finished_at = $2 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(later.to_sqlx())
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        held_off(requests.mark_sent(id, Some(later), later).await);
+    }
+}
+
 /// Review of #113's third round: a job created under its lease (a fetch
 /// carried on as a job) makes the requests its items name its own in the
 /// same transaction; one not written yet (its begin outlasted the wall

@@ -600,7 +600,10 @@ pub(crate) struct FetchResult {
     /// under a flow), `flow_acted` (a flow that had clicked, typed, pressed
     /// a key or selected was stopped, by what `outcome` says: it is never
     /// run again by itself, so that Kage sends nothing twice; whether to send
-    /// the job again is the caller's to say), `flow_not_permitted` (Kage
+    /// the job again is the caller's to say), `post_not_repeated` (a `POST`
+    /// that failed as `outcome` says, or whose end was lost with a server, and
+    /// that a `GET` would be asked again for: it may have arrived, and the
+    /// request gave no `max_retries`), `flow_not_permitted` (Kage
     /// could not write down in time that a flow was about to act: it sent
     /// nothing), `backup_restored` (the operator ended the open flows of a
     /// restored backup: whether this one had acted is not known),

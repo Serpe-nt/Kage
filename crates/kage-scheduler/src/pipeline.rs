@@ -57,6 +57,15 @@
 //! again, by this process or another, whatever ended it (D63, ADR 0026): what
 //! says so is written before its first such input ([`Backend::acted_at`]).
 //!
+//! # A `POST` is sent once
+//!
+//! Unless its caller gives a number of retries, a `POST` has none, whatever
+//! the site's policy says (F628). An attempt is stored once it is over, so
+//! each of a `POST` is written down before any of it is sent as well
+//! ([`Backend::mark_sent`]): one that a process took with it counts when the
+//! request is taken up again, and of two workers with the same request one
+//! sends it.
+//!
 //! # A server that stops
 //!
 //! [`Pipeline::wind_down`] waits for the attempts that are under way,
@@ -136,6 +145,11 @@ use crate::verdicts::Verdicts;
 /// (D63). A result's reason only; its attempt says what stopped it.
 pub const FLOW_ACTED: &str = "flow_acted";
 
+/// Why a `POST` is not sent again that would have been, were it a `GET`: its
+/// caller gave no number of retries, and may have acted by it (F628). A
+/// result's reason only; its attempt says what stopped it.
+pub const POST_NOT_REPEATED: &str = "post_not_repeated";
+
 /// One fetch as a caller asks for it.
 #[derive(Debug, Clone)]
 pub struct FetchOrder {
@@ -165,7 +179,8 @@ pub struct FetchOrder {
     pub pacing: Option<PacingRequest>,
     /// Longest one attempt may take; the path's default when `None`.
     pub timeout: Option<Duration>,
-    /// Retries after the first attempt; the policy's when `None`.
+    /// Retries after the first attempt; when `None` the policy's, and none for
+    /// a `POST` (F628).
     pub max_retries: Option<u32>,
     /// What a browser attempt captures.
     pub capture: CaptureOptions,
@@ -704,6 +719,13 @@ fn ended_by_kage(reason: Option<&str>) -> bool {
     matches!(reason, Some(INTERRUPTED | FLOW_NOT_PERMITTED))
 }
 
+/// Whether nothing is known of the attempt of a `POST` that was about to be
+/// sent at `sent` but that: whoever made it was gone, or cut off from the
+/// database, before it could store it among `attempts` (F628).
+fn is_unwritten(sent: Option<Timestamp>, attempts: &[Attempt]) -> bool {
+    sent.is_some_and(|sent| attempts.iter().all(|attempt| attempt.started_at != sent))
+}
+
 /// Whether an attempt that ended with `reason` met a browser that a server
 /// before this one left open: the persona's own, or those that take the last
 /// places of the sidecar (F523).
@@ -1059,6 +1081,11 @@ struct Course {
     fence: Option<Lease>,
     /// Since when the request's flow may have acted (F388).
     acted: Option<Timestamp>,
+    /// Whether the request is a `POST` that only its method keeps from being
+    /// tried again: its caller gave no number, and the policy has one (F628).
+    once: bool,
+    /// When a `POST` was last about to be sent, as it is written down.
+    sent: Option<Timestamp>,
     /// How many attempts of this run met a browser that a server before this
     /// one left open, as a job's (F523).
     left_open: u32,
@@ -1146,10 +1173,47 @@ impl Course {
     /// reason, beside the outcome that stopped the flow.
     fn end_after(&self, ruling: &Ruling) -> Option<(Outcome, Option<String>)> {
         if self.ends_by(ruling) {
-            return Some(self.standing());
+            return Some(self.ending());
         }
         let (outcome, _) = self.standing();
         self.acted.map(|_| (outcome, Some(FLOW_ACTED.to_owned())))
+    }
+
+    /// Whether only its method keeps the request from another attempt after
+    /// the one that came to `output` (F628). A block is a plain client's
+    /// answer, and a session's persona is not replaced, whatever the method.
+    fn sent_once(&self, output: &AttemptOutput) -> bool {
+        let answered = output.outcome().is_block()
+            && (self.order.level == Level::Plain || self.order.pin.is_some());
+        self.once && output.classification.retryable && !answered
+    }
+
+    /// What the request ends with after its last attempt: what that came to,
+    /// and for a `POST` that a `GET` would follow, that it is not repeated.
+    fn ending(&self) -> (Outcome, Option<String>) {
+        let (outcome, reason) = self.standing();
+        if self.last.as_ref().is_some_and(|last| self.sent_once(last)) {
+            return (outcome, Some(POST_NOT_REPEATED.to_owned()));
+        }
+        (outcome, reason)
+    }
+
+    /// What a request taken up again with nothing left of its budget ends
+    /// with: what its last attempt reached, `interrupted` where that is not
+    /// known, and as [`Self::ending`] says it for a `POST` (F628).
+    fn spent(&self) -> (Outcome, Option<String>) {
+        let unwritten = is_unwritten(self.sent, &self.attempts);
+        let (outcome, reason) = if unwritten {
+            (Outcome::ProviderError, Some(INTERRUPTED.to_owned()))
+        } else {
+            self.standing()
+        };
+        let last = self.attempts.last();
+        let for_good = last.is_some_and(|last| last.is_final && !last.outcome.is_success());
+        if self.once && (unwritten || !for_good) {
+            return (outcome, Some(POST_NOT_REPEATED.to_owned()));
+        }
+        (outcome, reason)
     }
 
     /// What a request taken up again ends with though it has retries left:
@@ -1495,16 +1559,36 @@ impl Pipeline {
         }
         let earlier = earlier.unwrap_or_default();
 
-        let retries = order.max_retries.unwrap_or(policy.retries);
+        // What a `POST` does at its site is done again by the next: its caller
+        // says whether there is one, not the policy (F628).
+        let is_post = order.method == http::Method::POST;
+        let retries = order
+            .max_retries
+            .unwrap_or(if is_post { 0 } else { policy.retries });
+        let once = is_post && order.max_retries.is_none() && policy.retries > 0;
+        let sent = if resumed && is_post {
+            self.backend().acted_at(id).await?
+        } else {
+            None
+        };
+        // Those that were never stored left a gap in the numbers, but for the
+        // last.
+        let gaps = if is_post {
+            let last = earlier.iter().map(|attempt| attempt.n).max().unwrap_or(0);
+            let known = u32::try_from(earlier.len()).unwrap_or(u32::MAX);
+            last.saturating_sub(known) + u32::from(is_unwritten(sent, &earlier))
+        } else {
+            0
+        };
+        let lost = (0..gaps).map(|_| (None, Outcome::ProviderError, None));
         // Attempts a busy context refused before the request changed hands
         // spent no retry, and still do not (QA round three, lock-01).
-        let progress = RequestProgress::new(order.level, retries).resumed_marked(
-            earlier.iter().map(|attempt| {
-                let reason = attempt.reason.as_deref();
-                let tried = attempt.persona_id.filter(|_| !ended_by_kage(reason));
-                (tried, attempt.outcome, unmade_before(reason))
-            }),
-        );
+        let made = earlier.iter().map(|attempt| {
+            let reason = attempt.reason.as_deref();
+            let tried = attempt.persona_id.filter(|_| !ended_by_kage(reason));
+            (tried, attempt.outcome, unmade_before(reason))
+        });
+        let progress = RequestProgress::new(order.level, retries).resumed_marked(made.chain(lost));
         // The networks of the personas that were blocked before the
         // request changed hands are avoided as if it had not.
         let avoid = if progress.blocked().is_empty() {
@@ -1555,6 +1639,8 @@ impl Pipeline {
             cancel: None,
             fence: None,
             acted,
+            once,
+            sent,
             left_open: 0,
             resumed,
         };
@@ -1822,7 +1908,7 @@ impl Pipeline {
         // A flow that acted is not run again (D63), and a request that was
         // taken up again with nothing left of its budget ends with what its
         // last attempt reached.
-        let spent = || (!course.progress.attempts_left()).then(|| course.standing());
+        let spent = || (!course.progress.attempts_left()).then(|| course.spent());
         if let Some((outcome, reason)) = course.acted_before().or_else(spent) {
             return finished(self.conclude(course, outcome, reason, None).await?);
         }
@@ -2036,7 +2122,7 @@ impl Pipeline {
             match ruling.step {
                 Step::Retry => course.retry = Some(self.retry_pause(&course)),
                 Step::Finish => {
-                    let (outcome, reason) = course.standing();
+                    let (outcome, reason) = course.ending();
                     let report = self.conclude(course, outcome, reason, None).await?;
                     return Ok(Ran::Finished(Box::new(report)));
                 }
@@ -2605,6 +2691,7 @@ impl Pipeline {
             vendor = tracing::field::Empty,
         );
         let started_at = self.now();
+        self.about_to_send(course, started_at).await?;
         grant.begins();
         let running = self
             .under_way
@@ -2701,7 +2788,7 @@ impl Pipeline {
                 .as_ref()
                 .and_then(|behavior| behavior.patience)
                 .and_then(|patience| u64::try_from(patience.as_millis()).ok()),
-            is_final: course.ends_by(&ruling),
+            is_final: course.ends_by(&ruling) && !course.sent_once(&output),
         };
         // Counted before it is written down: it was made whether its record
         // is taken or not, as that of a worker whose job another claim took
@@ -2922,6 +3009,23 @@ impl Pipeline {
         Err(error)
     }
 
+    /// Writes down that an attempt of a `POST` begins at `at`, before any of it
+    /// is sent (F628). Where that cannot be written, or another worker has sent
+    /// it meanwhile, it is not sent.
+    async fn about_to_send(
+        &self,
+        course: &mut Course,
+        at: Timestamp,
+    ) -> Result<(), SchedulerError> {
+        if course.order.method != http::Method::POST {
+            return Ok(());
+        }
+        let request = course.request.id;
+        self.backend().mark_sent(request, course.sent, at).await?;
+        course.sent = Some(at);
+        Ok(())
+    }
+
     /// Makes a plain client's attempt (level 0), stores it, and says what
     /// follows. Nobody answers for it: no persona cools and the site's
     /// breaker counts nothing; only what it says about the site's health
@@ -2965,6 +3069,7 @@ impl Pipeline {
             vendor = tracing::field::Empty,
         );
         let started_at = self.now();
+        self.about_to_send(course, started_at).await?;
         let output = self
             .under_way
             .until_cut(self.executor.plain(&job).instrument(span.clone()))
@@ -3003,7 +3108,7 @@ impl Pipeline {
             seed: None,
             reason: output.reason.clone(),
             patience_ms: None,
-            is_final: course.ends_by(&ruling),
+            is_final: course.ends_by(&ruling) && !course.sent_once(&output),
         };
         // Counted whether its record is taken or not (F268).
         note(&attempt, Level::Plain, &course.domain, None, &output);

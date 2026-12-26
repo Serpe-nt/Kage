@@ -83,6 +83,8 @@ struct State {
     sessions: Vec<(ApiKeyId, String, PersonaId, Timestamp)>,
     /// Leases another claim took: a write under one of them is lost.
     lost: Vec<Lease>,
+    /// When each `POST` was last about to be sent.
+    sent: HashMap<RequestId, Timestamp>,
 }
 
 impl State {
@@ -595,9 +597,23 @@ impl Backend for MemoryBackend {
         self.save_request(request, None).await
     }
 
-    /// None: what lets a flow act writes it into the store itself.
-    async fn acted_at(&self, _: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
-        Ok(None)
+    /// Of a `POST` only: what lets a flow act writes it into the store itself.
+    async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
+        Ok(self.state().sent.get(&request).copied())
+    }
+
+    async fn mark_sent(
+        &self,
+        request: RequestId,
+        known: Option<Timestamp>,
+        at: Timestamp,
+    ) -> Result<(), SchedulerError> {
+        let mut state = self.state();
+        if state.sent.get(&request).copied() != known {
+            return Err(StoreError::SentElsewhere { request }.into());
+        }
+        state.sent.insert(request, at);
+        Ok(())
     }
 
     async fn save_attempt(&self, attempt: &Attempt) -> Result<(), SchedulerError> {

@@ -533,6 +533,29 @@ At level 2 and 3 they are refused (`level_needs_http`) rather than
 dropped: a browser visit is a plain navigation, its address typed. Only a
 crawl arrives from a page in a browser, by a click on its link.
 
+**A `POST` is sent once.** What it does at the site would be done again by a
+second one, so Kage does not repeat it by itself: not after a timeout, a server
+error, a block or a proxy that failed, and not after a restart of the server.
+The caller decides:
+
+- Without `max_retries` there is one attempt, whatever `retries` the site's
+  policy has. Where a `GET` would have been tried again, the result says
+  `post_not_repeated` beside the outcome, and its attempt says what stopped it
+  (`hop_exit_unavailable`, say). The `POST` may have arrived, also after a
+  `timeout`: look at the site before you send it again.
+- That holds as well for one that never left Kage or its proxy: it ends with an
+  error, and is yours to send again.
+- With `max_retries`, in the request or in a batch's `defaults`, Kage repeats
+  it as often as you say, also where the first may have arrived. Give it for a
+  `POST` that only reads (a search).
+- A redirect with `307` or `308` asks for the same `POST` at another address,
+  and gets it; after `301`, `302` and `303` a `GET` follows.
+- A `POST` of a job whose server was killed while it was under way says
+  `post_not_repeated` too, or `cancelled` or `expired` where the job ended so:
+  it may have arrived all the same.
+- Kage writes down that a `POST` goes out before it does. While the database
+  is away none is sent.
+
 At level 1, headers that are the persona's identity or the transport's
 cannot be set (`header_denied` names the header): `User-Agent`,
 `Accept-Language`, `Accept-Encoding`, `Cookie`, `Origin`, `Host`, every
