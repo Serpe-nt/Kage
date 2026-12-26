@@ -472,4 +472,32 @@ describe('ContextManager', () => {
     await closing;
     expect(engine.contexts[0]?.closes).toBe(1);
   });
+
+  it('closes a context an operation runs on, and one while another still opens, when it shuts down (F515)', async () => {
+    const { engine, manager } = setup();
+    const { managed } = await manager.open(request());
+    const visited = browser(engine, 0);
+    let end: () => void = () => undefined;
+    const close = visited.close.bind(visited);
+    // What runs on a browser ends with it.
+    visited.close = async () => {
+      await close();
+      end();
+    };
+    const visit = manager.run(
+      managed.id,
+      'loads',
+      () => new Promise<void>((resolve) => (end = resolve)),
+    );
+    let release: () => void = () => undefined;
+    engine.beforeOpen = () => new Promise((resolve) => (release = resolve));
+    const opening = manager.open(request(2));
+    const closing = manager.closeAll();
+    await visit;
+    expect(engine.contexts.map((context) => context.closes)).toEqual([1]);
+    release();
+    await Promise.all([opening, closing]);
+    expect(engine.contexts.map((context) => context.closes)).toEqual([1, 1]);
+    expect(manager.count).toBe(0);
+  });
 });
