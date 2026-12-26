@@ -518,6 +518,7 @@ fetched() {
 }
 f() { post "POST /v1/fetch" "${3:-200}" "$1" /v1/fetch "$2"; }
 
+TOKEN="${BIG}" # the loop above left the admin key
 f "level 0" "{\"url\":\"${A}/a\",\"level\":0,\"include\":[\"raw\",\"headers\",\"extract\"]}"
 equal "the level 0 page was read" "$(j .outcome)" ok
 fetched "level 0"

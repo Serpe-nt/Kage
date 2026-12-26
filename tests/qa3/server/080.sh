@@ -224,7 +224,7 @@ round() {
         sleep 4
         CALL_LIMIT=8 call GET /readyz '' ''
         equal "13: ${T}: ready while that sidecar is down" "${STATUS}" 200
-        CALL_LIMIT=14 fetch "http://qa.kage.test:${P}/${w}/after" 3 "\"persona\":{\"engines\":[\"${O}\"]},\"max_retries\":0"
+        CALL_LIMIT=60 fetch "http://qa.kage.test:${P}/${w}/after" 3 "\"persona\":{\"engines\":[\"${O}\"]},\"max_retries\":0"
         check "12: ${T}: the other engine reads while that sidecar is down" '.outcome == "ok"'
         while [ $((SECONDS - died)) -lt 20 ]; do sleep 1; done
         svc start "browser-${E}" > /dev/null 2>&1

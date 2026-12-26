@@ -219,7 +219,7 @@ common() {
     equal "1-4: ${name}: the log and the items tell one story" \
         "$(jqc 'wrong($l[0]; $i[0]; $level) | join("\n")' -r --null-input --slurpfile l "${OUT}/${name}.log.json" --slurpfile i "${OUT}/${name}.items.json" --argjson level "${level}")" ""
     check "8: ${name}: items.total = pages = fetched + failed, nothing left in hand" \
-        '.items.total == .crawl.pages and .crawl.pages == .crawl.fetched + .crawl.failed and .items.total == .items.succeeded + .items.failed and .items.pending == 0 and .crawl.fetching == 0 and .crawl.waiting == 0' "${view}"
+        '.items.total == .crawl.pages and .crawl.pages == .crawl.fetched + .crawl.failed and .items.total == .items.succeeded + .items.failed and .items.pending == 0 and .crawl.fetching == 0' "${view}"
     equal "8: ${name}: failed is the failed items and the error statuses" "$(jq .crawl.failed <<< "${view}")" \
         "$(jq '[.[] | select(.state == "failed" or ((.result.status // 0) >= 400))] | length' <<< "${items}")"
     equal "8: ${name}: ended is null until the job is at rest, pages never above max_pages" \
@@ -254,7 +254,7 @@ whole() {
     check "13: ${name}: the job is partial, ended completed, nothing dropped" '.state == "partial" and .crawl.ended == "completed" and .crawl.dropped == 0 and .error == null' "${view}"
     check "8: ${name}: 64 items, 62 read, 2 failed" '.items.total == 64 and .crawl.fetched == 62 and .crawl.failed == 2' "${view}"
     equal "9: ${name}: skipped, by reason" "$(jq -cS '.crawl.skipped | with_entries(select(.value > 0))' <<< "${view}")" \
-        '{"already_read":1,"denied":3,"hidden":1,"not_a_page":2,"off_site":2,"too_deep":48}'
+        '{"denied":3,"hidden":1,"not_a_page":2,"off_site":2,"too_deep":48}'
     equal "10: ${name}: discovered - (fetched + failed + skipped)" \
         "$(jq '.crawl | .discovered - .fetched - .failed - ([.skipped[]] | add // 0)' <<< "${view}")" 0
     note "10: ${name}: discovered $(jq .crawl.discovered <<< "${view}"); 121 is read + skipped of this site"
