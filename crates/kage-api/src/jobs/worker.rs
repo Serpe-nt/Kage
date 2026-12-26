@@ -2777,6 +2777,11 @@ impl Runner {
             };
             match end {
                 ItemEnd::Finished(report) => {
+                    // What it captured are rows that no lease guards: a runner
+                    // that lost the job while the flow ran stores none (F518).
+                    if self.is_taken_over().await {
+                        return Ok(());
+                    }
                     self.write_flow(open, &report, &keeps).await?;
                     self.finalize(None).await?;
                     return Ok(());
@@ -2824,6 +2829,15 @@ impl Runner {
                 }
             }
         }
+    }
+
+    /// Whether another claim holds the job by now, as the store says when it is
+    /// asked to renew the lease. Where that cannot be asked, the next write
+    /// under the lease says it.
+    async fn is_taken_over(&self) -> bool {
+        let until = later(self.now(), self.work.state.config().jobs.lease.get());
+        let renewed = self.store().jobs().renew(self.lease(), until, LOOK).await;
+        matches!(renewed, Ok(None))
     }
 
     /// Stops working a flow before it ran, or after it was taken out of
