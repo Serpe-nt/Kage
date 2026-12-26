@@ -19,9 +19,11 @@ export interface KeysPlace {
 const NAME = 'kageFocus';
 
 /**
- * Notes what has the keys before the click, and hears from then on whether
- * the press took them away from it: a page may give them back to the same
- * field, as one with the focus from the start under words that lie over it.
+ * Notes what has the keys as the button goes down, a moment after the page
+ * may have given them away itself (`autofocus`), and hears from then on
+ * whether the press took them away from it: a page may give them back to the
+ * same field, as one with the focus from the start under words that lie over
+ * it. Where no press is heard, in a frame, it is what had them before.
  */
 export const NOTE_FOCUS = `(() => {
   globalThis.${NAME}?.stop.abort();
@@ -31,11 +33,20 @@ export const NOTE_FOCUS = `(() => {
   globalThis.${NAME} = note;
   const { signal } = stop;
   let pressed = false;
+  const hear = (at) => {
+    note.at = at;
+    // The window's own loss of the keys leaves the element what it was.
+    at?.addEventListener('blur', () => { note.left ||= pressed && ${PLACE}().at !== at; }, { signal });
+  };
+  hear(at);
   for (const one of new Set([window, win])) {
-    one.addEventListener('pointerdown', () => { pressed = true; }, { capture: true, signal });
+    one.addEventListener('pointerdown', () => {
+      if (pressed) return;
+      pressed = true;
+      const now = ${PLACE}().at;
+      if (now !== note.at) hear(now);
+    }, { capture: true, signal });
   }
-  // The window's own loss of the keys leaves the element what it was.
-  at?.addEventListener('blur', () => { note.left ||= pressed && ${PLACE}().at !== at; }, { signal });
 })()`;
 
 /** Reads {@link KeysPlace}. */
