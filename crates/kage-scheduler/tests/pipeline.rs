@@ -2468,3 +2468,35 @@ async fn a_sessions_persona_whose_browser_did_not_open_keeps_its_seat() {
     assert_eq!(world.script.personas(), [id(0), id(0)]);
     world.shut_down().await;
 }
+
+/// F552: an attempt that ended without an answer said it took no time. It
+/// says how long it took until it failed, at every level.
+#[tokio::test(start_paused = true)]
+async fn a_failed_attempt_says_how_long_it_took() {
+    for (level, env) in [
+        (Level::Plain, DIRECT),
+        (Level::Emulated, &[]),
+        (Level::Human, &[]),
+    ] {
+        let mut world = World::with(4, true, DEFAULT_DOMAINS, env);
+        world.script.takes(Duration::from_millis(1_500));
+        world.script.then(timed_out());
+        world.script.then_plain(timed_out());
+        let report = world
+            .pipeline
+            .fetch(FetchOrder {
+                max_retries: Some(0),
+                ..at(level, "https://shop.example/a")
+            })
+            .await
+            .unwrap();
+        assert_eq!(report.outcome, Outcome::Timeout, "{level:?}");
+        let [attempt] = report.attempts.as_slice() else {
+            panic!("one attempt, not {:?}", report.attempts);
+        };
+        let took = attempt.timing.total_ms;
+        assert!((1_500..1_600).contains(&took), "{level:?}: {took} ms");
+        assert_eq!(world.backend.attempts(), report.attempts);
+        world.shut_down().await;
+    }
+}

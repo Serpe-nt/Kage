@@ -83,7 +83,7 @@ use kage_core::classifier::Classification;
 use kage_core::config::{Config, MAX_ATTEMPT_TIMEOUT};
 use kage_core::domain::{
     ArtifactRef, Attempt, CountryCode, Engine, Exit, FetchRecord, Header, Level, Persona,
-    PersonaSummary, Render, RequestRecord, SessionId, Visit, redact_set_cookie,
+    PersonaSummary, Render, RequestRecord, SessionId, Timing, Visit, redact_set_cookie,
 };
 use kage_core::ids::{ApiKeyId, AttemptId, JobId, PersonaId, ProxyId, RequestId, ResultId};
 use kage_core::outcome::{Block, Outcome};
@@ -845,6 +845,18 @@ fn note(
         page_of_visit,
         "attempt"
     );
+}
+
+/// The times of an attempt that ran from `started_at` until `finished_at`.
+/// One that ended without an answer measured nothing itself: the whole of it
+/// is the time it took until it failed (F552).
+fn attempt_timing(output: &AttemptOutput, started_at: Timestamp, finished_at: Timestamp) -> Timing {
+    let mut timing = output.timing;
+    if timing.total_ms == 0 {
+        let took = kage_core::duration::between(started_at, finished_at);
+        timing.total_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+    }
+    timing
 }
 
 /// The seed of one attempt: the persona, the request and the attempt's
@@ -2660,7 +2672,7 @@ impl Pipeline {
             truncated: output.body_cut(),
             outcome,
             block: output.classification.block.clone(),
-            timing: output.timing,
+            timing: attempt_timing(&output, started_at, finished_at),
             seed: Some(seed),
             reason: output.reason.clone(),
             patience_ms: output
@@ -2966,7 +2978,7 @@ impl Pipeline {
             truncated: output.body_cut(),
             outcome,
             block: output.classification.block.clone(),
-            timing: output.timing,
+            timing: attempt_timing(&output, started_at, finished_at),
             seed: None,
             reason: output.reason.clone(),
             patience_ms: None,

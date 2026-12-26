@@ -1600,7 +1600,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   every hop, and timing per phase: `connect_ms` (TCP to the
   proxy plus the CONNECT tunnel), `tls_ms`, `ttfb_ms`, `total_ms`. `dns_ms`
   is always null because the proxy resolves, and a request on a reused
-  connection has neither `connect_ms` nor `tls_ms`. The health probe (§7.4)
+  connection has neither `connect_ms` nor `tls_ms`. An attempt that failed
+  without an answer has no phases, at any level, and its `total_ms` is the
+  time it took until it failed (F552). The health probe (§7.4)
   uses the same client and records both per proxy.
 - **A body as text** (`kage_http::charset`, F100, F160, F172, F212). The http
   path reads a body in the encoding a browser takes for it, so that levels
