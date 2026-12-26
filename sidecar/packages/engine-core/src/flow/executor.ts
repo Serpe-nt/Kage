@@ -147,8 +147,8 @@ export interface FlowHost {
   /**
    * Keeps the flow's page the one the persona's hand and keys reach (F184):
    * a tab the page opened, which a browser shows in front of it, is put
-   * behind it again. A tab whose site has not answered is looked at for a
-   * moment first, as a person looks at an empty tab (F280).
+   * behind it again. It is looked at for a moment first, as a person looks
+   * at a tab that comes in front (F280, F533).
    *
    * @param withinMs how long that look is waited for at most; without it, to its end.
    * @returns the milliseconds that look was waited for, and a message of the
@@ -940,7 +940,7 @@ export async function runFlow(
           const waited = await host.keepFront(within);
           if (waited === null) {
             throw new FlowStepError(
-              `a tab the page opened, whose site has not answered, or a window or a message of the browser's was still in front of the flow's page after the ${within} ms the step had`,
+              `a tab or a window the page opened, or a message of the browser's, was still in front of the flow's page after the ${within} ms the step had`,
             );
           }
           looked = waited;
