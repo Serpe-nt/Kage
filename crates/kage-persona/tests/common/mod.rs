@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -274,6 +275,9 @@ pub struct SidecarState {
     pub selftest: Value,
     /// Contexts the container holds at once.
     pub capacity: usize,
+    /// How long a browser takes to start: the container counts it from the
+    /// moment it is asked for.
+    pub opens_after: Duration,
     /// The open contexts: by persona, the context and the request that
     /// opened it.
     pub contexts: BTreeMap<String, (String, Value)>,
@@ -512,7 +516,9 @@ impl Respond for SidecarResponder {
             answer["context_id"] = json!(context);
             answer["reused"] = json!(false);
             state.contexts.insert(persona, (context, body));
-            return ResponseTemplate::new(200).set_body_json(answer);
+            return ResponseTemplate::new(200)
+                .set_body_json(answer)
+                .set_delay(state.opens_after);
         }
         let Some(rest) = path.strip_prefix("/v1/contexts/") else {
             return ResponseTemplate::new(404);
@@ -564,7 +570,7 @@ impl Respond for SidecarResponder {
                 state.exported.push(body);
                 let answer = ResponseTemplate::new(200).set_body_json(answer);
                 if state.stalled {
-                    return answer.set_delay(std::time::Duration::from_secs(120));
+                    return answer.set_delay(Duration::from_secs(120));
                 }
                 answer
             }
@@ -646,6 +652,7 @@ impl MockSidecar {
             export_cookies: json!([]),
             selftest: selftest_answer(true),
             capacity: 64,
+            opens_after: Duration::ZERO,
             busy: BTreeSet::new(),
             failing: false,
             stalled: false,
