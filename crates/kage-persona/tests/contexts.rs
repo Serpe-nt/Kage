@@ -18,7 +18,9 @@ use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
 };
-use kage_core::domain::{ClaimedOs, Engine, Persona, ProxyEndpoint, SessionId};
+use kage_core::domain::{
+    ClaimedOs, CoolingReason, Engine, Persona, PersonaState, ProxyEndpoint, SessionId,
+};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
@@ -851,6 +853,8 @@ struct FakeGate {
     held: Mutex<Option<Held>>,
     /// Another process, which retires the persona it is asked for next.
     retires: Mutex<Option<PersonaManager>>,
+    /// The store in which the persona it is asked for next begins to cool.
+    cools: Mutex<Option<kage_store::Store>>,
     verdict: Mutex<Option<Outcome>>,
     asked: Mutex<Vec<String>>,
     judged: Mutex<Vec<(PersonaId, String, bool)>>,
@@ -883,6 +887,15 @@ impl BrowserGate for FakeGate {
         let retires = self.retires.lock().unwrap().take();
         if let Some(process) = retires {
             process.retire(persona.id, REASON_OPERATOR).await.unwrap();
+        }
+        let cools = self.cools.lock().unwrap().take();
+        if let Some(store) = cools {
+            let cool = |persona: &mut Persona| {
+                persona.state = PersonaState::Cooling;
+                persona.cooling_reason = Some(CoolingReason::SelftestFailed);
+            };
+            let personas = store.personas();
+            personas.modify(persona.id, cool).await.unwrap().unwrap();
         }
         self.asked.lock().unwrap().push(match purpose {
             Purpose::Warmup { domain } => format!("warmup:{domain}"),
@@ -1203,6 +1216,38 @@ async fn warm_up_visits_ask_the_gate_first_and_are_judged_by_it() {
     }
     assert_eq!(harness.chromium.with(|sidecar| sidecar.opened.len()), 0);
     assert_eq!(harness.reload(&persona).await.warmup_visits, 0);
+
+    // Nor is it made as a persona that begins to cool meanwhile, which the
+    // forwarder relays for a self-test (F682).
+    gate.hold(None);
+    *gate.cools.lock().unwrap() = Some(harness.store().clone());
+    assert_eq!(harness.manager.warm_up_due().await.unwrap(), 0);
+    assert_eq!(gate.asked(), ["warmup:news.example"]);
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.navigated.len()), 0);
+    assert_eq!(harness.reload(&persona).await.warmup_visits, 0);
+    for via in [Via::Http, Via::Browser] {
+        let late = harness.manager.egress_for_page(&persona, via).await;
+        assert!(
+            matches!(
+                &late,
+                Err(PersonaError::Held {
+                    held: Held::Cooling,
+                    ..
+                })
+            ),
+            "{via:?}"
+        );
+    }
+    let again = |persona: &mut Persona| {
+        persona.state = PersonaState::Active;
+        persona.cooling_reason = None;
+    };
+    let personas = harness.store().personas();
+    personas.modify(persona.id, again).await.unwrap().unwrap();
+    harness.chromium.with(|sidecar| {
+        sidecar.opened.clear();
+        sidecar.closed.clear();
+    });
 
     // Free: the visit is made under the gate's permit, and what it found
     // is the gate's to judge and to settle.

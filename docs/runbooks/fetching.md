@@ -203,13 +203,14 @@ counted against either, and the attempt is tried again (F211). The
 forwarder logs each such refusal at `info` with the persona it names; one
 that keeps coming is a bug or a client that kept an old credential.
 
-`persona_gone` is a persona that was retired before its page was asked for,
-or that began to cool, or lost its proxy, while the page was under way: the
-forwarder relays no new connection of it. Nothing is counted against the
-site or the proxy, and the attempt is tried again with another persona. A
-page whose own document had come by then ends as it is, without what the
-persona could not load any more. A persona that an operator retires or
-regenerates ends its page as if nothing had happened (F674).
+`persona_gone` is a persona that was retired or began to cool before its page
+was asked for, or that lost its proxy (`proxy_backoff`, or retired with it)
+while the page was under way: the forwarder relays no new connection of it.
+Nothing is counted against the site or the proxy, and the attempt is tried
+again with another persona. A page whose own document had come by then ends
+as it is, without what the persona could not load any more. A persona that an
+operator retires or regenerates ends its page as if nothing had happened
+(F674), and so does one that begins to cool until a self-test passes (F682).
 
 `redirect_denied` is a page of a crawl whose redirect led to an address a
 `deny` pattern of the crawl names (`final_url` says which): nothing of it
@@ -727,8 +728,8 @@ on a host with a public interface, firewall the port or set
 
 It refuses, without an answer a page could read: a target the SSRF guard
 refuses (loopback, private ranges, the names of the compose network), a
-persona that is unknown, cooling or retired (one that an operator retired or
-regenerated ends its page first), a proxy that is not usable,
+persona that is unknown, retired (one that an operator retired or regenerated
+ends its page first) or cooling for its proxy, a proxy that is not usable,
 and every new connection while a leak is on record or the budget is used
 up. In the log (`RUST_LOG=kage_scheduler=debug`) each refusal is one line,
 `the forwarder refused a connection`, with its reason.

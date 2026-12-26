@@ -2653,6 +2653,7 @@ dependencies = [
  "kage-store",
  "libc",
  "metrics",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2 0.11.0",

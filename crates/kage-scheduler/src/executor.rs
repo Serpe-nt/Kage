@@ -2300,7 +2300,12 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::ProxyNotUsable { .. } | PersonaError::ProxyNotFound(_) => {
             ("proxy_not_usable", true)
         }
-        PersonaError::Retired(_) | PersonaError::NotFound(_) => (PERSONA_GONE, true),
+        PersonaError::Retired(_)
+        | PersonaError::NotFound(_)
+        | PersonaError::Held {
+            held: Held::Cooling,
+            ..
+        } => (PERSONA_GONE, true),
         PersonaError::Browser(browser) if browser.is_context_conflict() => (CONTEXT_CONFLICT, true),
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
         // The persona before it on its proxy still reads a page (F649, F674).
@@ -2663,7 +2668,7 @@ impl PathExecutor {
             Err(error) => return Self::unopened(&error),
         };
         let persona = &persona;
-        let (proxy, endpoint) = match self.manager.egress(persona, Via::Http).await {
+        let (proxy, endpoint) = match self.manager.egress_for_page(persona, Via::Http).await {
             Ok(route) => route,
             Err(error) => return Self::unopened(&error),
         };
@@ -3028,7 +3033,7 @@ impl PathExecutor {
     #[allow(clippy::too_many_lines)] // One attempt in a browser, from its context to its verdict.
     async fn browser(&self, job: &AttemptJob, acted: &AtomicBool) -> AttemptOutput {
         let persona = &job.persona;
-        let (proxy, endpoint) = match self.manager.egress(persona, Via::Browser).await {
+        let (proxy, endpoint) = match self.manager.egress_for_page(persona, Via::Browser).await {
             Ok(route) => route,
             Err(error) => return Self::unopened(&error),
         };
@@ -3090,9 +3095,9 @@ impl PathExecutor {
                 }
             }
         }
-        // It may have been retired while its browser was waited for: a page
-        // that is under way ends, and no new one starts (F674).
-        if let Err(error) = self.manager.still_lives(persona.id).await {
+        // It may have been retired, or begun to cool, while its browser was
+        // waited for: a page under way ends, no new one starts (F674, F682).
+        if let Err(error) = self.manager.may_read(persona.id).await {
             lease.keep(false);
             return Self::unopened(&error);
         }

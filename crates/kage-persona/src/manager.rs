@@ -51,7 +51,7 @@ use kage_store::{Store, StoreError};
 use serde_json::json;
 use tokio::sync::broadcast;
 
-use crate::contexts::{BrowserGate, Contexts, DirectEgress, Egress, Via};
+use crate::contexts::{BrowserGate, Contexts, DirectEgress, Egress, Held, Via};
 use crate::domain_state::DomainStates;
 use crate::identity::{Directory, profile_for};
 use crate::lifecycle::{self, GeoChange, Place, Transition};
@@ -409,11 +409,13 @@ impl PersonaManager {
             .ok_or(PersonaError::NotFound(id))
     }
 
-    /// Whether the persona may start something new, as the store has it now.
-    /// Asked right before a page is: whoever starts it may have read the
+    /// Whether the persona is there still, as the store has it now. Asked
+    /// right before something new starts: whoever starts it may have read the
     /// persona long before, and another process (`kage persona retire`) says
     /// nothing to this one. The forwarder still relays a persona that an
-    /// operator let go, so that the page under way ends (F674).
+    /// operator let go, so that the page under way ends (F674). For a
+    /// self-test that is all: only one ends some coolings. A page asks more
+    /// ([`Self::may_read`]).
     ///
     /// # Errors
     ///
@@ -424,6 +426,25 @@ impl PersonaManager {
             Ok(())
         } else {
             Err(PersonaError::Retired(id))
+        }
+    }
+
+    /// Whether the persona may start a page now: [`Self::still_lives`], and it
+    /// does not cool. The forwarder relays one that cools until a self-test
+    /// passes, for that test (F682).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::still_lives`]; [`PersonaError::Held`] with
+    /// [`Held::Cooling`] while the persona cools.
+    pub async fn may_read(&self, id: PersonaId) -> Result<(), PersonaError> {
+        match self.get(id).await?.state {
+            PersonaState::Active => Ok(()),
+            PersonaState::Cooling => Err(PersonaError::Held {
+                persona: id,
+                held: Held::Cooling,
+            }),
+            PersonaState::Retired => Err(PersonaError::Retired(id)),
         }
     }
 
@@ -511,7 +532,8 @@ impl PersonaManager {
     /// credential when there is one, else the proxy itself. Waits while the
     /// browser of the persona that had the proxy before is still open, or the
     /// http path still asks something as it ([`Contexts::come_after`]),
-    /// `browser.timeout` at most.
+    /// `browser.timeout` at most. For a self-test and for what sends nothing;
+    /// a page asks [`Self::egress_for_page`].
     ///
     /// # Errors
     ///
@@ -522,10 +544,34 @@ impl PersonaManager {
         persona: &Persona,
         via: Via,
     ) -> Result<(Proxy, ProxyEndpoint), PersonaError> {
+        let way = self.way_out(persona, via).await?;
+        self.still_lives(persona.id).await?;
+        Ok(way)
+    }
+
+    /// [`Self::egress`] for a page, which a persona that cools does not start.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::route`], [`Contexts::come_after`] and [`Self::may_read`].
+    pub async fn egress_for_page(
+        &self,
+        persona: &Persona,
+        via: Via,
+    ) -> Result<(Proxy, ProxyEndpoint), PersonaError> {
+        let way = self.way_out(persona, via).await?;
+        self.may_read(persona.id).await?;
+        Ok(way)
+    }
+
+    async fn way_out(
+        &self,
+        persona: &Persona,
+        via: Via,
+    ) -> Result<(Proxy, ProxyEndpoint), PersonaError> {
         let (proxy, upstream) = self.route(persona).await?;
         let within = self.config.browser.timeout.get();
         self.contexts.come_after(persona, within).await?;
-        self.still_lives(persona.id).await?;
         let endpoint = self.egress.endpoint(persona, &upstream, via);
         Ok((proxy, endpoint))
     }

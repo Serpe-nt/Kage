@@ -57,6 +57,9 @@ uuid = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+# The self-test's test runs the fingerprint echo of kage-http's own tests
+# (crates/kage-http/tests/common).
+rcgen = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 testcontainers = { workspace = true }

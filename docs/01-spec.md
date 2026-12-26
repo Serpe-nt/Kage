@@ -1071,12 +1071,15 @@ forwarder then
 - looks up that persona's own proxy and connects to it and nowhere else,
   adding the provider's credentials, so those never enter a browser or a
   sidecar container. A persona that is unknown, cooling or retired, or
-  whose proxy is not usable, is refused (`PoolRoutes`, cached for 5 s). A
-  persona that an operator retired or replaced (`operator`, `regenerated`)
-  is relayed still, so that its page under way ends, unless its proxy has
-  since been found to leave by another one's address. Nothing new starts for
-  it: whoever starts a page (an attempt, a flow, a warm-up visit, a
-  self-test) reads the persona's state right before. Its browser is
+  whose proxy is not usable, is refused (`PoolRoutes`, cached for 5 s). One
+  that cools until a self-test passes (`selftest_failed`, `geo_changed`) is
+  relayed: the test goes out as the persona, through this forwarder, and a
+  page under way ends. It starts no page: an attempt, a flow and a warm-up
+  visit ask right before whether it is `active` (F682). A persona that an
+  operator retired or replaced (`operator`, `regenerated`) is relayed still,
+  so that its page under way ends, unless its proxy has since been found to
+  leave by another one's address. Nothing new starts for it, a self-test
+  neither: its state is read right before. Its browser is
   relayed until it was closed or given up (§10.6). An attempt that got no
   answer from the site while the forwarder refused its persona as cooling
   or retired, for one of its own targets, is `provider_error` with the
