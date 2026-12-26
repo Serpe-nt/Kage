@@ -566,9 +566,9 @@ mod tests {
             ("kage_crawl_skipped_total", 8),
             ("kage_crawl_duplicates_total", 2),
             ("kage_api_refusals_total", 12),
-            // Nine reasons of the planner's, and the pipeline's
+            // Ten reasons a page is not let go for, and the pipeline's
             // `session_persona_conflict` (the review of #123, L1).
-            ("kage_scheduler_refusals_total", 10),
+            ("kage_scheduler_refusals_total", 11),
             // Up and down, through the pool and the host.
             ("kage_bandwidth_bytes_total", 4),
             ("kage_cache_requests_total", 5),

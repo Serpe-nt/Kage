@@ -4992,7 +4992,8 @@ server errors in a row, §8.3, at any level; QA round three level0-02), a
 visitor
 that sleeps or is on a break, the bandwidth term, the key's daily page
 budget, a pool with no persona ready (every proxy in backoff:
-`no_persona`, asked again when the first backoff ends, F107, F156): the
+`no_persona`, asked again when the first backoff ends, F107, F156), a database
+that does not take the count of a page about to leave (`store`, F522): the
 item goes back into
 the queue with the time to come back,
 its site is left alone until then, and a job whose every remaining item
