@@ -16,7 +16,7 @@ use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use kage_browser::BrowserError;
-use kage_browser::contract::CONTRACT_VERSION;
+use kage_browser::contract::{CONTRACT_VERSION, HealthResponse};
 use kage_core::domain::{Engine, PersonaState, Render, Scope};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -25,7 +25,7 @@ use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::fetch::request::EngineField;
 use crate::metrics::{PROMETHEUS_TEXT, gauge_family, merge};
-use crate::state::ApiState;
+use crate::state::{ApiState, EngineParts};
 
 /// How long an answer about readiness is reused: a probe that asks every
 /// second does not ask the database and the sidecars every second.
@@ -36,7 +36,12 @@ const READINESS_TTL: Duration = Duration::from_secs(2);
 /// holds up none of the others (QA round four lock-03).
 const STORED_PATIENCE: Duration = Duration::from_secs(2);
 
-/// How long a sidecar may take to answer a readiness or metrics question.
+/// How long a question about readiness takes at most, the database and the
+/// sidecars together: whoever probes (a load balancer, a container's health
+/// check) waits a few seconds, not `database.connect_timeout` three times.
+const READINESS_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How long a sidecar may take to answer a metrics question.
 const SIDECAR_PATIENCE: Duration = Duration::from_secs(3);
 
 /// Whether the process can answer requests.
@@ -129,35 +134,27 @@ pub(crate) struct Readiness {
     at: Instant,
 }
 
+/// Looks at everything at once, and no longer than [`READINESS_PATIENCE`]:
+/// what has not answered by then does not (F616).
 async fn check(state: &ApiState) -> Readiness {
-    let database = sqlx_ping(state).await;
-    let Some(engine) = state.engine() else {
-        return Readiness {
-            checks: Checks {
-                database,
-                persona: false,
-                sidecar: false,
-            },
-            mismatched_sidecars: Vec::new(),
-            at: Instant::now(),
+    let until = tokio::time::Instant::now() + READINESS_PATIENCE;
+    let engine = state.engine();
+    let stored = async {
+        let answers = tokio::time::timeout_at(until, sqlx_ping(state)).await;
+        let database = answers.unwrap_or(false);
+        let persona = match engine {
+            Some(engine) if database => {
+                let ready = tokio::time::timeout_at(until, persona_ready(state, engine)).await;
+                ready.unwrap_or(false)
+            }
+            _ => false,
         };
+        (database, persona)
     };
-    let persona = match (
-        state.store().personas().list_live().await,
-        engine.pool.live().await,
-    ) {
-        (Ok(personas), Ok(proxies)) => personas.iter().any(|persona| {
-            persona.is_ready()
-                && proxies
-                    .iter()
-                    .any(|proxy| proxy.id == persona.proxy_id && proxy.state.is_usable())
-        }),
-        _ => false,
-    };
-    let sidecars = engine.personas.sidecars();
-    let (chromium, firefox) = tokio::join!(
-        tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Chromium).health()),
-        tokio::time::timeout(SIDECAR_PATIENCE, sidecars.of(Engine::Firefox).health()),
+    let ((database, persona), chromium, firefox) = tokio::join!(
+        stored,
+        sidecar_health(engine, Engine::Chromium, until),
+        sidecar_health(engine, Engine::Firefox, until),
     );
     let mut sidecar = false;
     let mut mismatched_sidecars = Vec::new();
@@ -166,15 +163,15 @@ async fn check(state: &ApiState) -> Readiness {
         (EngineField::Firefox, firefox),
     ] {
         match answer {
-            Ok(Ok(_)) => sidecar = true,
-            Ok(Err(BrowserError::OtherContract { sidecar })) => {
+            Some(Ok(_)) => sidecar = true,
+            Some(Err(BrowserError::OtherContract { sidecar })) => {
                 mismatched_sidecars.push(MismatchedSidecar {
                     engine,
                     sidecar_contract: sidecar,
                     kage_contract: CONTRACT_VERSION.to_owned(),
                 });
             }
-            Ok(Err(_)) | Err(_) => {}
+            Some(Err(_)) | None => {}
         }
     }
     Readiness {
@@ -186,6 +183,32 @@ async fn check(state: &ApiState) -> Readiness {
         mismatched_sidecars,
         at: Instant::now(),
     }
+}
+
+/// What the sidecar of an engine says of itself, when it says it by `until`.
+async fn sidecar_health(
+    engine: Option<&EngineParts>,
+    of: Engine,
+    until: tokio::time::Instant,
+) -> Option<Result<HealthResponse, BrowserError>> {
+    let sidecar = engine?.personas.sidecars().of(of);
+    tokio::time::timeout_at(until, sidecar.health()).await.ok()
+}
+
+/// Whether a persona is ready behind a proxy that can carry traffic.
+async fn persona_ready(state: &ApiState, engine: &EngineParts) -> bool {
+    let (Ok(personas), Ok(proxies)) = (
+        state.store().personas().list_live().await,
+        engine.pool.live().await,
+    ) else {
+        return false;
+    };
+    personas.iter().any(|persona| {
+        persona.is_ready()
+            && proxies
+                .iter()
+                .any(|proxy| proxy.id == persona.proxy_id && proxy.state.is_usable())
+    })
 }
 
 /// Whether the database answers: the cheapest query that needs it.

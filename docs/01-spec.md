@@ -4642,7 +4642,8 @@ minute like any call.
   answers, at least one persona is ready behind a usable proxy, at least
   one sidecar answers that speaks Kage's contract; `mismatched_sidecars`
   names each that speaks another, with both versions (§10.2);
-  `503` with the three checks otherwise, and from the
+  `503` with the three checks otherwise, within three seconds: a check
+  without an answer by then has failed (F616); and `503` from the
   moment the server is told to stop: the listener stays open and answers,
   `status: "stopping"`, while the pages that are being read are waited
   for (`jobs.wind_down`) and the requests in flight end (at most
