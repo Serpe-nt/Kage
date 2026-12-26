@@ -1,0 +1,78 @@
+name: measure
+
+# Never merged. What the machine that wrote the fix of F515 did not run: the
+# tests of the change and their neighbours, the same tests with the sources
+# before it, and the replaced container in the smoke test on real images.
+# Kage's own pages on the runner itself, no site.
+
+on:
+  push:
+    branches: [claude/measure-stale-lock]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-stale-lock
+  cancel-in-progress: true
+
+env:
+  # main, below the change.
+  BEFORE: a9de849685c0acd6860cbe3d9a0663811d880ca1
+
+jobs:
+  checks:
+    name: checks of the sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Types and lint
+        run: just lint-node
+      - name: Formatting
+        if: ${{ !cancelled() }}
+        run: just fmt-check-node
+      - name: Scripts and documents
+        if: ${{ !cancelled() }}
+        run: just lint-docs lint-scripts test-scripts
+
+  with:
+    name: the tests with the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: tests/measure/run.sh with
+
+  without:
+    name: the tests without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: tests/measure/run.sh without "${BEFORE}"
+
+  containers:
+    name: a replaced container, both engines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Let Chrome's sandbox create user namespaces
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+      - run: just build-images
+      - run: just test-e2e smoke
