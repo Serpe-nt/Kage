@@ -1,0 +1,89 @@
+name: measure
+
+# Never merged. That a scroll goes up as well, scrolls a page that scrolls in a
+# box, and goes on past boxes that take the wheel (F530), and that the driver's
+# click ends where a link was redirected to a mail address (F573, Firefox): the
+# new tests without the changes and with them, and the sidecar's suite, as every
+# step and visit by hand reads what they add. Against the fixture site only.
+
+on:
+  push:
+    branches: [claude/measure-scroll-main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-scroll-main
+  cancel-in-progress: true
+
+jobs:
+  scroll:
+    name: without and with the change, ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: pnpm run build
+      - run: tests/measure/scroll.sh ${{ matrix.engine }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scroll-${{ matrix.engine }}
+          path: measured/
+          if-no-files-found: ignore
+
+  suite:
+    name: suite, ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - rest
+          - parity-chromium-1
+          - parity-chromium-2
+          - parity-chromium-3
+          - parity-firefox-1
+          - parity-firefox-2
+          - parity-firefox-3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-browsers
+      - run: just test-node-part ${{ matrix.part }}
+      - name: Formatting, types and lint
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: |
+          rm -r tests/measure
+          just fmt-check-node
+          just lint-node
+
+  documents:
+    name: the API's documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just openapi
+      - run: git diff --exit-code
