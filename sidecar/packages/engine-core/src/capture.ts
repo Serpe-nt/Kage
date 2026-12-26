@@ -43,12 +43,16 @@ export function matchesContentType(
   });
 }
 
-/** A byte order mark is part of the body: it is kept (F566), which is what `ignoreBOM` says. */
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-function decodeUtf8(bytes: Uint8Array): string | null {
+/**
+ * UTF-8 as text, `null` for other bytes. Of a body that was `cut` the last
+ * character may be there in part and is left out then. A byte order mark is
+ * part of the body: it is kept (F566), which is what `ignoreBOM` says.
+ */
+function decodeUtf8(bytes: Uint8Array, cut: boolean): string | null {
   try {
-    return utf8.decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, {
+      stream: cut,
+    });
   } catch {
     return null;
   }
@@ -58,8 +62,11 @@ function decodeUtf8(bytes: Uint8Array): string | null {
  * Turns a response body into its contract form: at most `maxBytes` of it,
  * as text when it is valid UTF-8 and as base64 otherwise.
  *
- * A cut can fall inside a multi-byte character; up to three trailing bytes
- * are then dropped so that a text body stays text.
+ * A cut can fall inside a multi-byte character, whose bytes are then dropped
+ * so that a text body stays text. Where nothing says that the body is UTF-8
+ * (all before them is ASCII, and what follows them in `body` does not end
+ * the character), they may be a whole character of another encoding and are
+ * kept, in base64 (F614).
  *
  * @param size how many bytes the body had, where `body` is only its beginning.
  */
@@ -70,10 +77,12 @@ export function captureBody(
 ): CapturedBody {
   const kept = body.subarray(0, maxBytes);
   const truncated = size > kept.byteLength;
-  const attempts = truncated ? 4 : 1;
-  for (let trim = 0; trim < attempts && trim <= kept.byteLength; trim += 1) {
-    const text = decodeUtf8(kept.subarray(0, kept.byteLength - trim));
-    if (text !== null) {
+  const text = decodeUtf8(kept, truncated);
+  if (text !== null) {
+    const read = Buffer.byteLength(text);
+    const first = kept[read] ?? 0;
+    const character = body.subarray(read, read + (first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4));
+    if (read === kept.byteLength || read !== text.length || decodeUtf8(character, false) !== null) {
       return { bytes: size, truncated, encoding: 'utf8', data: text };
     }
   }

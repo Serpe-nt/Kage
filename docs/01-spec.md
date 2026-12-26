@@ -5121,6 +5121,9 @@ As built (the OpenAPI document is the contract):
   of more than 8 MB unpacked: the body is then Chrome's text in UTF-8, with a
   byte order mark in front where it is not plain ASCII, so that it is read
   rightly by whoever reads it.
+- A `raw_body` that is cut (`truncated`) loses nothing of what came before
+  the cut, whatever its encoding: its text ends at the last whole character
+  of the encoding the page is read in (F614).
 - Of a PDF the browser shows, `raw_body` is the file, and never the page the
   browser shows it in (F609). Chrome gives its tab a page of its own, whose
   viewer loads the file beside it, so the file is waited for: at most 5 s

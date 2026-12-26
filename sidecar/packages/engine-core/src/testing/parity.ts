@@ -2740,7 +2740,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('gives the raw body as the site sent it, in every encoding (F565, F566)', async () => {
+    it('gives the raw body as the site sent it, in every encoding (F565, F566, F614)', async () => {
       const RAW: CaptureOptions = { ...NO_CAPTURE, raw: true };
       const bytesOf = (body: PageResult['raw_body']) =>
         Buffer.from(body?.data ?? '', body?.encoding === 'base64' ? 'base64' : 'utf8').toString(
@@ -2780,6 +2780,14 @@ export function defineParitySuite(subject: ParitySubject): void {
         });
         read['flow'] = bytesOf(run.final.result.raw_body);
         sent['flow'] = await sentFor('/encoded/euc-jp');
+        // Cut behind the title's first letter: in KOI8-R it is the byte a
+        // character of UTF-8 may begin with.
+        for (const name of ['koi8', 'utf-16-marked']) {
+          const at = `/encoded/${name}`;
+          const cut = await go(context, named(at), { capture: RAW, max_body_bytes: 35 });
+          read[`${name} cut`] = [cut.raw_body?.truncated, bytesOf(cut.raw_body)];
+          sent[`${name} cut`] = [true, (await sentFor(at)).slice(0, 70)];
+        }
         await go(context, named('/encoded/kept'));
       });
       // The page the browser kept, which the site answers with a `304`.
