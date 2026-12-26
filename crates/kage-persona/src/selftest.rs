@@ -569,6 +569,7 @@ impl PersonaManager {
                 to,
             });
         }
+        self.close_while_it_cools(&updated).await;
         Ok(updated)
     }
 

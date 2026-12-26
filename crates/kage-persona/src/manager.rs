@@ -1124,7 +1124,23 @@ impl PersonaManager {
             .await;
             self.transition(updated.id, Some(transition));
         }
+        self.close_while_it_cools(&updated).await;
         Ok(updated)
+    }
+
+    /// Closes the browser of a persona that cools until a self-test passes,
+    /// unless it is in use: it reads nothing, and may still show what the
+    /// persona no longer is. One in use is closed by a later sweep, which
+    /// follows every persona, and so is one whose self-test another process
+    /// ran (F682).
+    pub(crate) async fn close_while_it_cools(&self, persona: &Persona) {
+        let waits = persona.state == PersonaState::Cooling
+            && persona
+                .cooling_reason
+                .is_some_and(CoolingReason::needs_selftest);
+        if waits && self.contexts.close_unused(persona.id).await {
+            tracing::debug!(persona = %persona.id, "the browser of a persona that cools was closed");
+        }
     }
 
     /// Applies one pool event.

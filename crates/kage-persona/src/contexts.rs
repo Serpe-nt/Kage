@@ -13,7 +13,9 @@
 //!   open (after a block, after a warm-up visit or a self-test);
 //! - when its persona is retired ([`Contexts::let_go`]): at once, or as
 //!   soon as the page it is reading is over;
-//! - when it was not used for the idle limit ([`Contexts::close_idle`]);
+//! - when it was not used for the idle limit ([`Contexts::close_idle`]), or
+//!   at once when its persona begins to cool until a self-test passes
+//!   ([`Contexts::close_unused`]);
 //! - when another persona needs the engine's slot and none is free: the
 //!   least recently used context that is not held goes, one whose persona
 //!   is not in the middle of a visit before one whose persona is;
@@ -914,6 +916,12 @@ impl Contexts {
         })
         .await;
         true
+    }
+
+    /// Closes the persona's context, unless somebody holds it or is about to.
+    /// Returns whether it was closed.
+    pub async fn close_unused(self: &Arc<Self>, persona: PersonaId) -> bool {
+        self.shut_unused(persona, Timestamp::MAX).await
     }
 
     /// Closes every context nobody holds that was not used since `before`,

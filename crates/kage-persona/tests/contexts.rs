@@ -727,6 +727,81 @@ async fn idle_contexts_are_closed_and_held_ones_never() {
     assert_eq!(closed(&harness).len(), 2);
 }
 
+/// F682: the browser of a persona whose self-test failed reads nothing until
+/// one passes. It stayed open for the idle limit.
+#[tokio::test]
+async fn a_failed_self_test_closes_the_idle_browser() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.selftest.browser.pages = vec![SelftestPageConfig {
+            id: "probe".to_owned(),
+            kind: SelftestPageKind::Probe,
+            url: "https://fixture.kage.test/probe/".to_owned(),
+        }];
+    })
+    .await;
+    let contexts = harness.manager.contexts();
+    let (_, persona) = harness.persona("DE").await;
+    let (_, other) = harness.persona("DE").await;
+    let mut open = Vec::new();
+    for persona in [&persona, &other] {
+        let endpoint = endpoint(&harness, persona).await;
+        let lease = contexts.acquire(persona, &endpoint).await.unwrap();
+        open.push(lease.context().to_string());
+        lease.keep(true);
+    }
+
+    // One that passes leaves the browser it found open.
+    for passes in [true, false] {
+        harness
+            .chromium
+            .with(|sidecar| sidecar.selftest = common::selftest_answer(passes));
+        let own_pages = pages(&harness.config.selftest.browser, false);
+        let test = harness.manager.selftest_browser(persona.id, own_pages);
+        let cools = test.await.unwrap().persona.state == PersonaState::Cooling;
+        assert_eq!(cools, !passes);
+        assert_eq!(closed(&harness), open[..usize::from(cools)]);
+    }
+    assert_eq!(contexts.open(), [other.id]);
+}
+
+/// F682: so with one whose address moved to another country: the open browser
+/// has the zone and the languages of the old one. A page under way ends first.
+#[tokio::test]
+async fn a_move_to_another_country_closes_the_browser_when_nobody_uses_it() {
+    let harness = Harness::start_with(chromium_only).await;
+    let contexts = harness.manager.contexts();
+    let (idle_proxy, idle) = harness.persona("DE").await;
+    let (busy_proxy, busy) = harness.persona("DE").await;
+    let mut leases = Vec::new();
+    for persona in [&idle, &busy] {
+        let endpoint = endpoint(&harness, persona).await;
+        leases.push(contexts.acquire(persona, &endpoint).await.unwrap());
+    }
+    let reads = leases.pop().unwrap();
+    leases.pop().unwrap().keep(true);
+
+    harness.clock.advance(SignedDuration::from_hours(25));
+    let now = harness.clock.now();
+    for proxy in [&idle_proxy, &busy_proxy] {
+        let moved = common::capital("IT", now);
+        harness.probe_ok(proxy.id, Some(moved)).await;
+    }
+    harness.manager.reconcile().await.unwrap();
+    for persona in [&idle, &busy] {
+        let reason = harness.reload(persona).await.cooling_reason;
+        assert_eq!(reason, Some(CoolingReason::GeoChanged));
+    }
+    assert_eq!(contexts.open(), [busy.id]);
+
+    // The page is over; the next sweep closes its browser.
+    reads.keep(true);
+    assert_eq!(contexts.open(), [busy.id]);
+    harness.manager.reconcile().await.unwrap();
+    assert_eq!(contexts.open(), []);
+    assert_eq!(closed(&harness).len(), 2);
+}
+
 /// F623: idle contexts are closed one after the other, and each close takes
 /// its time. One that a request takes before its turn is idle no more; it
 /// was closed under the request.
