@@ -183,6 +183,29 @@ describe('SentBodies', () => {
   });
 });
 
+describe('a tab Chrome does not attach to in time', () => {
+  it('holds no request up, and is let go of where it comes after all', async () => {
+    const { session, sent } = keeps({});
+    let attach: (session: { sessionId: string }) => void = () => undefined;
+    const slow = {
+      ...session,
+      send: (method: string, params: never) =>
+        method === 'Target.attachToTarget'
+          ? new Promise((resolve) => (attach = resolve))
+          : session.send(method as never, params),
+    } as unknown as BrowserSession;
+    const bodies = new SentBodies(slow, TAB, 50);
+    await bodies.want(true);
+    load(bodies, 'A', 6);
+    expect((await bodies.read(response('A', Buffer.from('Привет')))).body).toEqual(MARKED);
+    expect(sent).toEqual([]);
+    attach({ sessionId: 'S' });
+    await vi.waitFor(() => {
+      expect(sent).toEqual(['Target.detachFromTarget']);
+    });
+  });
+});
+
 describe('markedText', () => {
   it('marks only text that is read otherwise in another encoding', () => {
     expect(markedText(Buffer.from('plain'))).toEqual(Buffer.from('plain'));
