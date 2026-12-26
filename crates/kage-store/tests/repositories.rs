@@ -1813,6 +1813,88 @@ async fn requests_attempts_and_results_round_trip() {
     assert!(store.results().get(blocked_record.id).await.is_err());
 }
 
+/// F521: whatever status a site answers with is stored, and a zero
+/// character of a page is U+FFFD in the record, never a refused write.
+#[tokio::test]
+async fn a_sites_status_is_kept_as_it_came_and_a_zero_character_is_replaced() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let key = common::seed_key(store).await;
+    for status in [100, 600, 799, 999] {
+        let request = common::request(Some(key.id));
+        store.requests().insert(&request).await.unwrap();
+        let at = now();
+        let attempt = Attempt {
+            id: AttemptId::new(),
+            request_id: request.id,
+            n: 1,
+            persona_id: None,
+            engine: None,
+            exit: Some(Exit::Host),
+            render: Render::Http,
+            started_at: at,
+            finished_at: at,
+            status: Some(status),
+            final_url: None,
+            redirects: Vec::new(),
+            truncated: false,
+            outcome: Outcome::Ok,
+            block: None,
+            timing: Timing::default(),
+            seed: None,
+            reason: None,
+            patience_ms: None,
+            is_final: true,
+        };
+        store.attempts().insert(&attempt).await.unwrap();
+        let said = |mark: &str| FetchRecord {
+            id: ResultId::new(),
+            request_id: request.id,
+            outcome: Outcome::Ok,
+            status: Some(status),
+            headers: vec![Header {
+                name: "x-note".to_owned(),
+                value: format!("a{mark}b"),
+            }],
+            final_url: None,
+            redirects: Vec::new(),
+            truncated: false,
+            extract: Some(serde_json::json!({ "jsonld": [{ "name": format!("a{mark}b") }] })),
+            xhr: Some(serde_json::json!({ "responses": [{ "body": format!("a{mark}b") }] })),
+            artifacts: Vec::new(),
+            persona: None,
+            block: None,
+            cached: false,
+            cached_at: None,
+            reason: None,
+            visit: Visit {
+                console: Some(vec![ConsoleEntry::bounded(
+                    "log",
+                    "console",
+                    &format!("a{mark}b"),
+                    None,
+                )]),
+                ..Visit::default()
+            },
+            reading: Some(serde_json::json!({ "text": format!("a{mark}b") })),
+            created_at: at,
+        };
+        let record = said("\0");
+        store.results().insert(&record).await.unwrap();
+
+        let attempts = store.attempts().list_for_request(request.id).await;
+        assert_eq!(attempts.unwrap(), [attempt]);
+        let kept = store.results().get(record.id).await.unwrap().unwrap();
+        assert_eq!(
+            kept,
+            FetchRecord {
+                id: record.id,
+                ..said("\u{FFFD}")
+            }
+        );
+    }
+}
+
 fn job(api_key_id: ApiKeyId, idempotency_key: Option<&str>) -> Job {
     Job {
         id: JobId::new(),
