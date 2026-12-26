@@ -1,6 +1,6 @@
 name: measure
 
-# Never merged. What becomes of a print whose keys a new window takes (F572), without the fix and with it.
+# Never merged. The unit tests of a print whose keys a new window takes (F572), without the fix and with it.
 
 on:
   push:
@@ -14,66 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  print:
-    name: print (${{ matrix.fix }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        # `anyway`: the second keys alone, the first never kept back.
-        fix: [without, with, anyway]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - if: matrix.fix == 'without'
-        run: >-
-          git checkout a9de849685c0acd6860cbe3d9a0663811d880ca1 --
-          sidecar/packages/engine-firefox/src/pdf-printer.ts sidecar/packages/engine-firefox/src/context.ts
-      - if: matrix.fix == 'with'
-        run: node scripts/measure-print.mjs
-      - if: matrix.fix == 'anyway'
-        run: node scripts/measure-print.mjs press-anyway
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-browsers
-      - name: Build the sidecar
-        working-directory: sidecar
-        run: pnpm --filter @kage/contract --filter @kage/engine-core run build
-      - name: Prints with a window or a tab as the keys go out, four times each
-        working-directory: sidecar
-        run: |
-          failed=0
-          for round in 1 2 3 4; do
-            echo "round $round"
-            pnpm exec vitest run --project print -t 'F572' --silent=false || failed=1
-          done
-          exit "$failed"
-
-  neighbours:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-browsers
-      - name: Build the sidecar
-        working-directory: sidecar
-        run: pnpm run build
-      - name: Whose print a PDF is, all of it
-        working-directory: sidecar
-        run: pnpm exec vitest run --project print
-      - name: The parity tests that print
-        if: '!cancelled()'
-        working-directory: sidecar
-        run: >-
-          pnpm exec vitest run
-          --project parity-firefox-1 --project parity-firefox-2 --project parity-firefox-3
-          -t 'PDF|pdf|print|F282|F445'
-
   words:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -89,18 +29,22 @@ jobs:
         if: always()
         working-directory: sidecar
         run: pnpm run build && pnpm run typecheck && pnpm run lint
-      - name: Unit tests, without the fix (they are to fail)
-        if: always()
-        working-directory: sidecar
-        run: |
-          git fetch -q --depth=1 origin a9de849685c0acd6860cbe3d9a0663811d880ca1
-          git checkout FETCH_HEAD -- packages/engine-firefox/src/pdf-printer.ts
-          ! pnpm exec vitest run --project rest packages/engine-firefox/src/print.test.ts
-          git checkout HEAD -- packages/engine-firefox/src/pdf-printer.ts
-      - name: Unit tests, with it
+      - name: Unit tests, with the fix
         if: always()
         working-directory: sidecar
         run: >-
           pnpm exec vitest run --project rest
           packages/engine-firefox/src/print.test.ts
           packages/engine-firefox/src/print-dir.test.ts
+      - name: Unit tests, without it, those of F572 fail and the others pass
+        if: always()
+        working-directory: sidecar
+        run: |
+          git fetch -q --depth=1 origin a9de849685c0acd6860cbe3d9a0663811d880ca1
+          git checkout FETCH_HEAD -- packages/engine-firefox/src/pdf-printer.ts
+          test=packages/engine-firefox/src/print.test.ts
+          # The printer before the fix says nothing as its keys go out: that is a yes.
+          sed -i 's/if (!sent()) {/if (sent() === false) {/' "$test"
+          if git diff --quiet -- "$test"; then echo 'the test was not changed'; exit 1; fi
+          pnpm exec vitest run --project rest "$test" -t '^(?!.*F572)'
+          if pnpm exec vitest run --project rest "$test" -t 'F572'; then echo 'nothing failed'; exit 1; fi

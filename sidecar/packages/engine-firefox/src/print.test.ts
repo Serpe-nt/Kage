@@ -508,7 +508,8 @@ describe('a print whose keys a window took that came just then (F572)', () => {
   const taken = (...keys: readonly (readonly Printing[])[]) => {
     const made = printing(...keys);
     made.browser.unheard = true;
-    made.browser.opens(5);
+    // The keys go out some 60 ms after the print is asked for.
+    made.browser.opens(100);
     return made;
   };
 
@@ -565,7 +566,7 @@ describe('a print whose keys a window took that came just then (F572)', () => {
     const { browser, printer, presses } = printing([], [PAGE]);
     browser.unheard = unheard;
     if (window) {
-      browser.opens(5);
+      browser.opens(100);
     }
     await expect(printed(printer)).rejects.toThrow('wrote no PDF within');
     expect(presses()).toBe(1);
@@ -573,10 +574,22 @@ describe('a print whose keys a window took that came just then (F572)', () => {
   });
 
   it('is none where the second keys are taken too: there is no third', async () => {
-    const { browser, printer, presses } = taken([], [], [PAGE]);
-    browser.opens(2_000);
+    const browser = new FakeBrowser();
+    browser.unheard = true;
+    let presses = 0;
+    const printer = new PdfPrinter(
+      browser,
+      (sent) => {
+        presses += 1;
+        sent();
+        // Just after the key went out, each time.
+        browser.opens(20);
+        return Promise.resolve();
+      },
+      browser,
+    );
     await expect(printed(printer)).rejects.toThrow('took the keys that print it');
-    expect(presses()).toBe(2);
+    expect(presses).toBe(2);
   });
 });
 
@@ -733,8 +746,8 @@ describe('the prints of one browser, one after another (F252, the reviews of #11
           });
         }
         await pressPrint(new GatedInput(device), quick, () => {
-          sent();
           browser.begins(PAGE);
+          return sent();
         });
       },
       browser,
