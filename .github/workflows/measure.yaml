@@ -1,0 +1,70 @@
+name: measure
+
+# F567 of the http path, with and without its fix. This branch
+# only; never merged.
+
+on:
+  push:
+    branches: [claude/measure-http-lows-3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+# As in ci.yaml: the cache of its `rust` job is found by these, too.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      # Every cargo call needs them: without them nothing after this runs.
+      - id: patched
+        run: just patched-crates
+      - run: just fmt-check-rust
+      - name: The lints of what changed
+        if: ${{ !cancelled() && steps.patched.outcome == 'success' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo clippy --all-targets --all-features --locked --keep-going --package kage-http --package kage-scheduler --package kage-api -- -D warnings
+      - name: The http path
+        if: ${{ !cancelled() && steps.patched.outcome == 'success' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo test --all-features --locked --no-fail-fast --package kage-http
+      - name: The scheduler's reading of a page
+        if: ${{ !cancelled() && steps.patched.outcome == 'success' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo test --all-features --locked --no-fail-fast --package kage-scheduler --lib
+      - name: The API's answers and stored results
+        if: ${{ !cancelled() && steps.patched.outcome == 'success' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: cargo test --all-features --locked --no-fail-fast --package kage-api --lib --test fetch --test extract
+      - name: Each test is red without what it tests
+        if: ${{ !cancelled() && steps.patched.outcome == 'success' }}
+        env:
+          SQLX_OFFLINE: 'true'
+        run: bash measure/red.sh
