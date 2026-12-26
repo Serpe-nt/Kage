@@ -187,6 +187,8 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
             { "what": "screenshot", "reason": "unreadable" },
         ]))
         .unwrap(),
+        side_effects: serde_json::from_value(json!(["resize", "beforeprint", "afterprint"]))
+            .unwrap(),
         ..product.as_ref().clone()
     };
     let kept = lab
@@ -236,6 +238,11 @@ async fn a_flow_is_one_browser_attempt_paced_like_a_person_with_a_capture_per_st
     assert_eq!(
         (note.capture.as_str(), note.kind.as_str()),
         ("screenshot", "not_taken")
+    );
+    // So are the events its captures fired in the page (F583).
+    assert_eq!(
+        result.visit.side_effects,
+        ["resize", "beforeprint", "afterprint"]
     );
     // So is what it lacks (F266).
     let [part] = result.visit.missing.as_slice() else {
