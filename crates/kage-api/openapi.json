@@ -4393,7 +4393,7 @@
               "string",
               "null"
             ],
-            "description": "The name the browser would save it under, at most 255 characters:\nthe site's words, not to be trusted as a path. Null when it named\nnone."
+            "description": "The name the browser would save it under, at most 255 characters: the\none the site gives it, else the last part of its address, else one of\nthe browser's own. Not to be trusted as a path. Null when the browser\nnamed none."
           }
         }
       },
