@@ -1617,7 +1617,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   0 and 1 read what levels 2 and 3 read: a byte order mark first, which
   wins over any declaration; then the `charset` of `Content-Type`, read as
   an Encoding Standard label (`latin1` and `us-ascii` are windows-1252,
-  `sjis` is Shift_JIS); then, for HTML or a body that does not say what it
+  `sjis` is Shift_JIS), of several lines the last that names a media type
+  and in it the first `charset`, which declares nothing when no encoding
+  has that name (F567); then, for HTML or a body that does not say what it
   is, the `<meta charset>` or `<meta http-equiv="content-type">` that
   Chrome's scan for it finds: the markup is read token by token as the HTML
   tokenizer reads it, so a `<meta>` inside a comment, a script (its escaped
@@ -1627,7 +1629,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   goes on past the first 1024 bytes while the document's head lasts (it
   ends at a start tag, or an end tag, of an element a head does not hold),
   as a browser honours a late `<meta>` there; for XML, the `encoding` of
-  its declaration; then what a browser's detector guesses for the bytes:
+  its declaration, and for HTML whose `<meta>` declares nothing too, as both
+  browsers honour one there (F567); then what a browser's detector guesses for the bytes:
   Firefox's own detector (chardetng), told the site's top-level domain and
   never allowed to answer UTF-8, as neither browser takes an undeclared
   page from the web for UTF-8. An undeclared page in Shift_JIS, GBK,
