@@ -818,21 +818,31 @@ async fn the_server_syncs_the_pool_and_checks_its_health_by_itself() {
 }
 
 /// F68: under `egress.mode: direct` the pool is idle, and an operator's
-/// `kage proxy health` says so instead of probing it.
+/// `kage proxy health` and `kage proxy list --sync` say so instead of
+/// probing or syncing it. What is stored is still listed.
 #[tokio::test(flavor = "multi_thread")]
-async fn under_direct_the_idle_pool_is_not_probed() {
+async fn under_direct_the_idle_pool_is_neither_probed_nor_synced() {
     let db = TestDb::migrated().await;
     let mut env = base_env(&db);
     env.push(("KAGE__EGRESS__MODE".to_owned(), "direct".to_owned()));
+    env.push((
+        "KAGE__PROXIES__STATIC_LIST".to_owned(),
+        "198.51.100.10:8080:::DE\n".to_owned(),
+    ));
 
-    let refused = run(&env, &["proxy", "health"]).await;
+    for command in [&["proxy", "health"][..], &["proxy", "list", "--sync"]] {
+        let refused = run(&env, command).await;
 
-    assert!(!refused.status.success());
-    let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        said.contains("the pool is idle under egress.mode direct"),
-        "{said}"
-    );
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{command:?}: {said}");
+        assert!(
+            said.contains("the pool is idle under egress.mode direct"),
+            "{command:?}: {said}"
+        );
+    }
+    assert_eq!(count(&db, "proxies", "provider = 'static'").await, 0);
+    let listed = json(&env, &["proxy", "list"]).await;
+    assert_eq!(listed["proxies"], serde_json::json!([]));
 }
 
 /// F72, F73: a declared list of proxies that take no login, cut to a fifth
