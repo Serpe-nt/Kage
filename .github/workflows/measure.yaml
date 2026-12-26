@@ -1,0 +1,68 @@
+name: measure
+
+# F518, F520 and F521: the store and the API, with the fixes and without. This branch only;
+# never merged.
+
+on:
+  push:
+    branches: [claude/measure-stored-answers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-stored-answers
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # Named as ci.yaml's job is, which the cache of main is kept under.
+  rust:
+    name: the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # As the justfile exports it.
+      SQLX_OFFLINE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The migration as it was before each fix (measure/red.sh).
+          fetch-depth: 6
+      - uses: ./.github/actions/setup-rust
+        # Bounded on its own: an apt mirror once stalled it to the job limit (F207).
+        timeout-minutes: 15
+        with:
+          cache: 'false'
+      # Read and never written: the repository's caches are near their limit.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+        with:
+          save-if: 'false'
+      # Nothing compiles without it: what follows runs only after it.
+      - id: ready
+        run: just patched-crates
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: just fmt-check-rust
+      # Starts Postgres containers. To the end whatever fails.
+      - name: The tests of the store
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage-store --all-features --locked --no-fail-fast
+      - name: The tests of the API that store what a site says
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test -p kage-api --all-features --locked --no-fail-fast --test fetch --test jobs --test crawl --test extract
+      - name: Each test fails without its part of the change
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash measure/red.sh
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo clippy -p kage-store -p kage-api --all-targets --all-features --locked -- -D warnings
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: just setup-sqlx
+      - name: The migration and .sqlx agree with the queries
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: just sqlx-check
