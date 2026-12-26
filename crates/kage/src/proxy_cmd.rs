@@ -348,6 +348,13 @@ pub(crate) async fn list(
     options: &ListOptions,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
+    // Under direct the pool is idle: nothing of it is synced (F68).
+    if options.sync && config.egress.mode == EgressMode::Direct {
+        bail!(
+            "the pool is idle under egress.mode direct: it is not synced (without --sync, what is \
+             stored is listed)"
+        );
+    }
     let session = Session::open(config).await?;
     let result = list_in(&session, options, out).await;
     session.close().await;

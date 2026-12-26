@@ -974,8 +974,8 @@ All health traffic obeys pacing and never targets real target sites.
 not (`N checked: L live, D dead`), so a declared list without a provider
 API shows its live and dead proxies from the echo. It probes as the persona
 behind each proxy, as the server does (§7.4), and says how many it could
-not, for want of an http path (F488). Under `egress.mode: direct` it, and
-the admin probe, refuse: the pool is idle (F68).
+not, for want of an http path (F488). Under `egress.mode: direct` it,
+`kage proxy list --sync` and the admin probe refuse: the pool is idle (F68).
 `kage config check` prints the endpoints in force
 (`proxies.health_endpoints`).
 
