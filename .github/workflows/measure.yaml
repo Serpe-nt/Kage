@@ -1,0 +1,66 @@
+name: measure
+
+# Never merged. What the machine that wrote the fix of F574 did not run: the
+# lint, its test with and without it, and the neighbours of the layer it
+# changes. Mock sidecars, no site.
+
+on:
+  push:
+    branches: [claude/measure-admin-hangup]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-admin-hangup
+  cancel-in-progress: true
+
+env:
+  # Below the fix.
+  BEFORE: e526476dd31b145dc5e1c589440929317a7dbdf5
+
+jobs:
+  rust:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lint, tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - name: Formatting
+        if: matrix.part == 'lint'
+        run: just fmt-check-rust
+      - name: Clippy
+        if: matrix.part == 'lint' && !cancelled()
+        run: just lint-rust
+      - name: The admin calls and the layers around them, with the change
+        if: matrix.part == 'tests'
+        run: |
+          cargo test --package kage-api --all-features --locked --no-fail-fast --lib \
+            --test admin --test auth --test conformance --test security --test metrics --test openapi
+      - name: Ten more times, the new one
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          for _ in $(seq 10); do
+            cargo test --package kage-api --all-features --locked --test admin -- \
+              an_admin_call_goes_on_to_its_end_without_its_caller > run.log 2>&1 || { cat run.log; exit 1; }
+            grep --quiet '1 passed' run.log
+          done
+      - name: And without the change, where it has to fail
+        if: matrix.part == 'tests' && !cancelled()
+        run: |
+          git fetch --quiet --depth 1 origin "${BEFORE}"
+          git checkout --quiet "${BEFORE}" -- crates/kage-api/src
+          cargo test --package kage-api --all-features --locked --test admin -- \
+            an_admin_call_goes_on_to_its_end_without_its_caller 2>&1 | tee run.log || true
+          grep --quiet '^test an_admin_call_goes_on_to_its_end_without_its_caller \.\.\. FAILED' run.log
+          # For the right reason: the call left no event.
+          grep --quiet 'retire: null' run.log
