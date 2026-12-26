@@ -3889,6 +3889,50 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('says of an error page that broke off what it says of any other (F621)', async () => {
+      await withContext('half-errors', async (context) => {
+        for (const by of ['length', 'chunks']) {
+          const half = await go(context, named(`/half?by=${by}&status=404`), {
+            capture: { ...DOM, raw: true },
+          });
+          if (by === 'chunks' && subject.name === 'firefox') {
+            // Firefox itself looks for the last chunk of a `2xx` only, and
+            // says that this one ended well: what came is the page.
+            expect(half, by).toMatchObject({ status: 404, error: null });
+            expect(half.dom_html, by).toContain('<p id="first">first</p>');
+            continue;
+          }
+          expect(half, by).toMatchObject({
+            status: 404,
+            final_url: named(`/half?by=${by}&status=404`),
+            dom_html: null,
+            raw_body: null,
+            // The words Kage knows it by.
+            error: { code: 'navigation_failed', message: 'the page broke off before it was whole' },
+          });
+        }
+      });
+    });
+
+    it('says of an empty error answer a click led to no word of a page that broke off (F621)', async () => {
+      await withContext('empty-errors', async (context) => {
+        const empty = '/status/empty-403';
+        const { steps, final } = await flow(context, {
+          timeout_ms: 40_000,
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent(empty)}`) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+            { action: 'wait_for', selector: '#never', timeout_ms: 8000 },
+          ],
+        });
+        const said = JSON.stringify([steps, final]);
+        expect(steps.at(-1)?.error, said).toMatch(/^navigation_failed/);
+        expect(final.result, said).toMatchObject({ error: { code: 'navigation_failed' } });
+        expect(said).not.toContain('broke off');
+      });
+    });
+
     it('reports failures as what they are and keeps what it has', async () => {
       await withContext('failures', async (context) => {
         const slow = await go(context, named('/slow?ms=4000'), { timeout_ms: 1000 });
