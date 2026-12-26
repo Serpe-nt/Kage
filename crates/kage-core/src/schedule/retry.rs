@@ -137,6 +137,9 @@ pub struct RequestProgress {
     /// was busy with another operation (QA round three, flows-01). They are
     /// numbered and stored like the others and spend no retry.
     unmade: u32,
+    /// Of `attempts`, those that met a browser which a server before this one
+    /// left open, and that a job waits out ([`Self::record_left_open`]).
+    left_open: u32,
     used: Vec<PersonaId>,
     blocked: Vec<PersonaId>,
 }
@@ -149,6 +152,7 @@ impl RequestProgress {
             max_attempts: retries.saturating_add(1),
             attempts: 0,
             unmade: 0,
+            left_open: 0,
             used: Vec::new(),
             blocked: Vec::new(),
         }
@@ -170,8 +174,9 @@ impl RequestProgress {
     /// [`Self::resumed`], each earlier attempt marked with why it was
     /// never made, when it was not ([`Self::record_unmade`]): such an
     /// attempt is numbered, spends no retry (at most [`MAX_UNMADE`] of
-    /// them) and keeps its persona from the next attempt only for an
-    /// [`Unmade::Conflict`].
+    /// them) and keeps no persona from the next attempt. An
+    /// [`Unmade::Conflict`] spends nothing at all: the browser that was in its
+    /// way was left open by the server before, and closes by itself (F523).
     #[must_use]
     pub fn resumed_marked(
         mut self,
@@ -179,16 +184,12 @@ impl RequestProgress {
     ) -> Self {
         for (persona, outcome, unmade) in earlier {
             self.attempts = self.attempts.saturating_add(1);
-            if let Some(why) = unmade
-                && self.unmade < MAX_UNMADE
-            {
+            if unmade == Some(Unmade::Conflict) {
+                self.left_open = self.left_open.saturating_add(1);
+                continue;
+            }
+            if unmade.is_some() && self.unmade < MAX_UNMADE {
                 self.unmade = self.unmade.saturating_add(1);
-                if why == Unmade::Conflict
-                    && let Some(persona) = persona
-                    && !self.used.contains(&persona)
-                {
-                    self.used.push(persona);
-                }
                 continue;
             }
             let Some(persona) = persona else { continue };
@@ -209,7 +210,9 @@ impl RequestProgress {
 
     /// The attempts that count toward the retry budget.
     const fn counted(&self) -> u32 {
-        self.attempts.saturating_sub(self.unmade)
+        self.attempts
+            .saturating_sub(self.unmade)
+            .saturating_sub(self.left_open)
     }
 
     /// Records an attempt that was never made: the persona's context in
@@ -243,6 +246,29 @@ impl RequestProgress {
             step: Step::Retry,
             penalty: None,
         }
+    }
+
+    /// Records an attempt of a job that met a browser which a server before
+    /// this one left open: the persona's own, or those that take the sidecar's
+    /// last places. The job waits until they are closed, however often it meets
+    /// one: the attempt is numbered and is never a failure (F523). The persona
+    /// makes no other attempt until the request is taken up again.
+    pub fn record_left_open(&mut self, persona: PersonaId) -> Ruling {
+        self.attempts = self.attempts.saturating_add(1);
+        self.left_open = self.left_open.saturating_add(1);
+        if !self.used.contains(&persona) {
+            self.used.push(persona);
+        }
+        Ruling {
+            step: Step::Retry,
+            penalty: None,
+        }
+    }
+
+    /// How many attempts met such a browser, those before the request was
+    /// taken up again included.
+    pub const fn left_open(&self) -> u32 {
+        self.left_open
     }
 
     /// How many attempts were never made ([`Self::record_unmade`]).
@@ -677,15 +703,37 @@ mod tests {
         assert!(progress.attempts_left());
         assert_eq!(progress.used(), [conflicting]);
         assert_eq!(progress.blocked(), []);
-        // Taken up again after a restart: the same.
-        let resumed = RequestProgress::new(Level::Human, 0).resumed_marked([(
-            Some(conflicting),
+    }
+
+    #[test]
+    fn a_browser_left_open_costs_a_job_nothing_however_often_it_is_met() {
+        // F523: the server before left the persona's browser open.
+        let persona = PersonaId::new();
+        let mut progress = RequestProgress::new(Level::Human, 0);
+        for met in 1..=MAX_UNMADE + 2 {
+            let ruling = progress.record_left_open(persona);
+            assert_eq!((ruling.step, ruling.penalty), (Step::Retry, None));
+            assert_eq!((progress.attempts(), progress.left_open()), (met, met));
+            assert!(progress.attempts_left());
+        }
+        assert_eq!(progress.used(), [persona]);
+        // Taken up again: the browser may be closed, and the persona is asked
+        // again. What failed before counts as before.
+        let left_open = (
+            Some(persona),
             Outcome::ProviderError,
             Some(Unmade::Conflict),
-        )]);
-        assert_eq!(resumed.unmade(), 1);
-        assert_eq!(resumed.used(), [conflicting]);
+        );
+        let failed = (Some(PersonaId::new()), Outcome::Timeout, None);
+        let earlier = std::iter::repeat_n(left_open, 5).chain([failed]);
+        let resumed = RequestProgress::new(Level::Human, 1).resumed_marked(earlier);
+        assert_eq!((resumed.attempts(), resumed.left_open()), (6, 5));
+        assert_eq!(resumed.unmade(), 0);
+        assert_eq!(resumed.used(), [failed.0.unwrap()]);
         assert!(resumed.attempts_left());
+        let earlier = [left_open, failed];
+        let spent = RequestProgress::new(Level::Human, 0).resumed_marked(earlier);
+        assert!(!spent.attempts_left());
     }
 
     #[test]

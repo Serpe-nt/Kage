@@ -23,6 +23,7 @@ use kage_core::outcome::Outcome;
 use kage_core::pacing::{Distribution, PacingProfile, Uniform};
 use kage_core::persona::place;
 use kage_core::policy::PacingRequest;
+use kage_core::schedule::planner::Refusal;
 use kage_core::schedule::politeness::Courtesy;
 use kage_core::schedule::queue::Priority;
 use kage_core::schedule::selection::Network;
@@ -2156,6 +2157,113 @@ async fn an_attempt_that_met_another_servers_context_spends_no_retry() {
     assert_eq!(alone.script.seen().len(), 1, "{report:?}");
     assert_ne!(report.outcome, Outcome::Ok, "{report:?}");
     alone.shut_down().await;
+}
+
+/// F523: a server that takes over from one that was killed finds that one's
+/// browsers open in the sidecar: its personas' own, or in every place there
+/// is. They close by themselves after a while. A job's page waits for that,
+/// however often it meets one, and spends no retry.
+#[tokio::test(start_paused = true)]
+async fn a_jobs_page_waits_until_the_browsers_of_the_server_before_are_closed() {
+    let met = |reason: &'static str| {
+        AttemptOutput::failed(Outcome::ProviderError, reason, Courtesy::NotTheSite)
+    };
+    let limit = || AttemptOutput {
+        unopened: true,
+        ..met("context_limit")
+    };
+    // The personas, what the first run meets, and how long it waits then.
+    for (personas, meets, minutes) in [
+        (2, vec![met("context_conflict"), met("context_conflict")], 2),
+        (
+            8,
+            vec![met("context_conflict"), limit(), met("context_conflict")],
+            3,
+        ),
+    ] {
+        let mut world = World::new(personas, DEFAULT_DOMAINS);
+        let order = || FetchOrder {
+            priority: Priority::Job,
+            max_retries: Some(0),
+            ..browser("https://shop.example/a")
+        };
+        let many = meets.len();
+        for output in meets {
+            world.script.then(output);
+        }
+        let request = RequestId::new();
+        let (_keep, stop) = tokio::sync::watch::channel(false);
+
+        let first = world
+            .pipeline
+            .fetch_for_job(request, order(), None, stop.clone())
+            .await
+            .unwrap();
+
+        let JobFetch::Deferred(waits) = first else {
+            panic!("it waits: {first:?}");
+        };
+        assert_eq!(waits.reason, Refusal::NoPersona);
+        assert!(!waits.alone);
+        let left = waits.retry_at.unwrap() - world.now();
+        assert!(left <= SignedDuration::from_mins(minutes), "{left}");
+        assert!(left > SignedDuration::from_mins(minutes - 1), "{left}");
+        let earlier = world.backend.attempts();
+        assert_eq!(earlier.len(), many);
+        assert!(earlier.iter().all(|attempt| !attempt.is_final));
+
+        // They are open still: the same personas are asked again, and it waits.
+        tokio::time::sleep(
+            waits
+                .retry_at
+                .unwrap()
+                .duration_since(world.now())
+                .unsigned_abs(),
+        )
+        .await;
+        for _ in 0..personas {
+            world.script.then(met("context_conflict"));
+        }
+        let second = world
+            .pipeline
+            .fetch_for_job(request, order(), Some(earlier), stop.clone())
+            .await
+            .unwrap();
+        assert!(matches!(second, JobFetch::Deferred(_)), "{second:?}");
+        world.shut_down().await;
+    }
+
+    // A session has one persona: it waits at once, and reads the page.
+    let mut world = World::new(3, DEFAULT_DOMAINS);
+    let order = || FetchOrder {
+        priority: Priority::Job,
+        max_retries: Some(0),
+        pin: Some(id(1)),
+        ..browser("https://shop.example/a")
+    };
+    world.script.then(met("context_conflict")).then(ok());
+    let request = RequestId::new();
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+    let first = world
+        .pipeline
+        .fetch_for_job(request, order(), None, stop.clone())
+        .await
+        .unwrap();
+    assert!(matches!(first, JobFetch::Deferred(_)), "{first:?}");
+    tokio::time::sleep(Duration::from_mins(2)).await;
+    let earlier = Some(world.backend.attempts());
+    let second = world
+        .pipeline
+        .fetch_for_job(request, order(), earlier, stop)
+        .await
+        .unwrap();
+    let JobFetch::Finished(report) = second else {
+        panic!("it is read: {second:?}");
+    };
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert_eq!(world.script.personas(), [id(1), id(1)]);
+    assert_eq!(report.attempts.last().unwrap().n, 2);
+    world.shut_down().await;
 }
 
 /// F422: a browser that did not open asked the site nothing. On the trial
