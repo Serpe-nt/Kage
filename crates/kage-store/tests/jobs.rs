@@ -1129,6 +1129,48 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
     assert_eq!(claimed(again).await, [late.id, cancelled.id]);
 }
 
+/// F520: a cancel ends the wait after a run that failed inside, and once only:
+/// after another such run the job waits its time, however often it is asked for.
+/// What a job waits for otherwise is left as it is.
+#[tokio::test]
+async fn a_cancel_ends_the_wait_after_a_run_that_failed_once() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let start = now();
+    let jobs = db.store.jobs();
+    let again = start + SignedDuration::from_secs(30);
+    let worker = Uuid::now_v7();
+    let claimed = async |over: bool| {
+        let until = start + SignedDuration::from_mins(1);
+        let taken = if over {
+            jobs.claim_over(worker, start, until, 5, &[]).await
+        } else {
+            jobs.claim(worker, start, until, 5, &[]).await
+        };
+        taken.unwrap().len()
+    };
+    for (reason, over) in [("error", true), ("error", false), ("no_persona", true)] {
+        let one = job(key.id, start, 1);
+        jobs.create(&one, &[], start).await.unwrap();
+        assert_eq!(claimed(false).await, 1);
+        let held = Lease::new(one.id, worker);
+        jobs.release(held, Some((again, reason))).await.unwrap();
+        assert_eq!(claimed(over).await, 0, "{reason}");
+
+        let asked = jobs.request_cancel(one.id).await.unwrap().unwrap();
+        assert!(asked.cancel_requested);
+        assert_eq!(asked.paused_reason.as_deref(), Some(reason));
+        let left = (reason != "error").then_some(again);
+        assert_eq!(asked.paused_until, left, "{reason}");
+        assert_eq!(claimed(over).await, 1, "{reason}");
+
+        jobs.release(held, Some((again, "error"))).await.unwrap();
+        let asked = jobs.request_cancel(one.id).await.unwrap().unwrap();
+        assert_eq!(asked.paused_until, Some(again));
+        assert_eq!(claimed(over).await, 0, "{reason}");
+    }
+}
+
 /// F519: a job of a disabled key that nobody works is over, as a cancelled one
 /// is: either claim takes it at once, and it keeps no other job waiting.
 #[tokio::test]
