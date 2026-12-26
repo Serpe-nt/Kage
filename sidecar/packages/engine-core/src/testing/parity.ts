@@ -10157,7 +10157,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('goes back to a page with a status of its own, never to one from before the flow, and nowhere when there is none', async () => {
+    it('goes back to a page with a status of its own, never to one from before the flow, and nowhere when there is none (F633)', async () => {
       await withContext('back-more', async (context) => {
         // A page that answered 404, left for one that answered 200.
         const missing = await flow(context, {
@@ -10220,8 +10220,20 @@ export function defineParitySuite(subject: ParitySubject): void {
           title: null,
           dom_html: null,
           error: null,
+          missing: [{ what: 'dom_html', reason: 'no_document' }],
         });
         expect(unseen.final.result).toMatchObject({ final_url: 'about:blank', dom_html: null });
+        // Nor has one whose first address is a file (F633).
+        const filed = await flow(context, {
+          timeout_ms: 60_000,
+          capture: DOM,
+          actions: [{ action: 'goto', url: named('/download?first') }],
+        });
+        expect(filed.final.result).toMatchObject({
+          error: null,
+          dom_html: null,
+          missing: [{ what: 'dom_html', reason: 'no_document' }],
+        });
       });
 
       // No entry to go back to: the step says so, soon, and the flow ends,

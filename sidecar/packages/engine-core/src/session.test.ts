@@ -5529,6 +5529,43 @@ describe('a page that stops answering (F103)', () => {
     expect(tabs.fresh).toBe(3);
   });
 
+  it('gives no document where it could not be read, and says so (F633)', async () => {
+    const { driver } = scriptedDriver();
+    driver.page.content = () => Promise.reject(new Error('Execution context was destroyed'));
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const page = await navigate(new PageSession(parts), site('/a'));
+    expect(page).toMatchObject({
+      error: null,
+      dom_html: null,
+      missing: [{ what: 'dom_html', reason: 'unreadable' }],
+    });
+  });
+
+  it('says of a flow that has no page that there is no document (F633)', async () => {
+    const asks = { ...capture, dom: true, raw: true };
+    for (const actions of [
+      [{ action: 'goto', url: site('/saves-file') }],
+      [{ action: 'extract', capture: asks }],
+    ] satisfies FlowRequest['actions'][]) {
+      const { driver } = scriptedDriver();
+      const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+      const events: FlowEvent[] = [];
+      await new PageSession(parts).flow({ actions, capture: asks }, env, (event) => {
+        events.push(event);
+      });
+      const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+      expect(final, actions[0]?.action).toMatchObject({
+        error: null,
+        dom_html: null,
+        raw_body: null,
+        missing: [
+          { what: 'dom_html', reason: 'no_document' },
+          { what: 'raw_body', reason: 'no_document' },
+        ],
+      });
+    }
+  });
+
   it('says of a body left out that it was, however long the picture took after it (F464)', async () => {
     const { driver } = scriptedDriver();
     const on = new PageSession({
