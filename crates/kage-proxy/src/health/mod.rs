@@ -355,7 +355,9 @@ impl HealthChecker {
         }
     }
 
-    /// Probes one proxy now and applies the result.
+    /// Probes one proxy now and applies the result. Where it leaves by the
+    /// address an older proxy had at its last probe, that one is probed first
+    /// and its result applied: only an address it still has is shared (F651).
     ///
     /// # Errors
     ///
@@ -363,6 +365,39 @@ impl HealthChecker {
     /// the provider seals them again), the proxy is gone, or the store
     /// fails.
     pub async fn check(&self, proxy: &Proxy) -> Result<CheckResult, PoolError> {
+        let started = self.pool.clock().now();
+        let (mut id, mut report) = (proxy.id, self.look(proxy).await?);
+        // The younger ones, each waiting for the word of the next.
+        let mut waiting = Vec::new();
+        let mut unasked = Vec::new();
+        loop {
+            let older = self.pool.unconfirmed_sharer(id, &report, started).await?;
+            if let Some(older) = older.filter(|older| !unasked.contains(&older.id)) {
+                match self.look(&older).await {
+                    Ok(seen) => {
+                        waiting.push((id, report));
+                        (id, report) = (older.id, seen);
+                    }
+                    // It cannot be asked: what it said last holds.
+                    Err(error) => {
+                        tracing::warn!(proxy = %older.id, %error, "cannot probe the proxy again");
+                        unasked.push(older.id);
+                    }
+                }
+                continue;
+            }
+            let after = self.pool.record_probe(id, &report).await?;
+            let Some(younger) = waiting.pop() else {
+                let proxy = after.ok_or(PoolError::NotFound(id))?;
+                return Ok(CheckResult { proxy, report });
+            };
+            (id, report) = younger;
+        }
+    }
+
+    /// Probes one proxy now and notes when its next probe is due. What the
+    /// probe saw is still to be applied.
+    async fn look(&self, proxy: &Proxy) -> Result<ProbeReport, PoolError> {
         let started = self.pool.clock().now();
         let endpoint = self.pool.endpoint(proxy)?;
         let policy = self.geo_policy(proxy, started);
@@ -421,16 +456,7 @@ impl HealthChecker {
                 slot.geo_retry_at = None;
             }
         }
-
-        let after = self
-            .pool
-            .record_probe(proxy.id, &report)
-            .await?
-            .ok_or(PoolError::NotFound(proxy.id))?;
-        Ok(CheckResult {
-            proxy: after,
-            report,
-        })
+        Ok(report)
     }
 
     /// The live proxies a probe is for: never the host's own rows, whose

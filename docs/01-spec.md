@@ -890,7 +890,10 @@ is down, in backoff) leaves by no address now, and the address its record
 keeps from its last good probe is not compared; before, a proxy that came
 back on an address a dead proxy once had (a restarted container, a
 reassigned address) was marked by that stale address and its persona
-retired for good.
+retired for good. The older proxy may answer and have moved on all the same,
+as when addresses change over a restart: before its address counts, the health
+checker probes it again and applies what it reads, unless that was read since
+the later one's probe began (F651).
 
 Leak (exit IP equals host IP): `backoff` from any state, critical alert,
 never counts toward replacement, and sets the pool-wide `egress_unsafe`
