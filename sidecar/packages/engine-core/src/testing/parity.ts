@@ -7179,6 +7179,38 @@ export function defineParitySuite(subject: ParitySubject): void {
     const once: unknown = subject.name === 'chromium' ? expect.any(Number) : 1;
     const all = { errors: [null, null, null], keys: 'hello', presses: 2, fronts: once };
 
+    it('names a window that closes itself, in the step that opened it (F553)', async () => {
+      for (const [how, to] of [
+        ['sized', '/closes?ms=0'],
+        ['window', '/closes?ms=0'],
+        ['noopener', '/closes?ms=900'],
+      ] as const) {
+        await withContext(`closes-named-${how}`, async (context) => {
+          await site.reset();
+          const run = async (actions: FlowRequest['actions']) => {
+            const named: string[][] = [];
+            await flowOf(context, actions, (event) => {
+              if (event.type === 'step') {
+                named.push(event.opened_tabs);
+              }
+            });
+            return named;
+          };
+          const first = await run([
+            { action: 'goto', url: named(opens(how, to)) },
+            { action: 'click', selector: '#open' },
+            rest(2500),
+            rest(100),
+          ]);
+          expect([how, first.flat()]).toEqual([how, [named(to)]]);
+          expect([how, first[0], first[3]]).toEqual([how, [], []]);
+          // The next flow opened none.
+          const next = await run([{ action: 'goto', url: named('/landing') }, rest(500)]);
+          expect([how, next.flat()]).toEqual([how, []]);
+        });
+      }
+    });
+
     it('goes back to the flow’s page from a tab whose site answers late, between two that answered (F533)', async () => {
       for (const seed of [SEEDS.first, SEEDS.other]) {
         await site.reset();

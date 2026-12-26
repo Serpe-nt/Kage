@@ -672,7 +672,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     }
   }
 
-  onOpenedTab(listener: (pending: boolean) => void): void {
+  onOpenedTab(listener: (pending: boolean, tab?: DriverTab) => void): void {
     this.parts.context.on('page', (page) => {
       if (page.isClosed() && this.closedTabs.has(keptTab(page) ?? this)) {
         // One this context closed before its first document began, which
@@ -683,7 +683,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
         // A tab or a window a page opened: once it closes (the session
         // closes it outside a flow), the browser's window gets the focus back.
         page.once('close', () => void this.refocus());
-        listener(false);
+        listener(false, page);
       }
     });
     const heard = this.parts.onTabOpened(() => {
