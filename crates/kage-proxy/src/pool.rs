@@ -1223,23 +1223,28 @@ impl Pool {
                 self.settle(AlertKind::StaticListInvalid, None);
                 listed
             }
-            Err(ProviderError::InvalidList(why)) => {
-                self.raise_once(self.alert(
-                    AlertKind::StaticListInvalid,
-                    AlertSeverity::Warning,
-                    "the declared proxy list's file changed and does not parse; the last good \
-                     list stays in force",
-                    json!({ "error": why }),
-                ));
-                return Err(ProviderError::InvalidList(why).into());
-            }
             Err(error) => {
-                self.raise_once(self.alert(
-                    AlertKind::ProviderSyncFailed,
-                    AlertSeverity::Warning,
-                    "the proxy provider's list could not be read; the pool keeps what it has",
-                    json!({ "error": error.to_string() }),
-                ));
+                let (alert, message, why) = match &error {
+                    ProviderError::InvalidList(why) => (
+                        AlertKind::StaticListInvalid,
+                        "the declared proxy list's file changed and does not parse; the last \
+                         good list stays in force",
+                        why.clone(),
+                    ),
+                    ProviderError::UnreadableList(why) => (
+                        AlertKind::StaticListInvalid,
+                        "the declared proxy list's file cannot be read; the last good list \
+                         stays in force",
+                        why.clone(),
+                    ),
+                    _ => (
+                        AlertKind::ProviderSyncFailed,
+                        "the proxy provider's list could not be read; the pool keeps what it has",
+                        error.to_string(),
+                    ),
+                };
+                let details = json!({ "error": why });
+                self.raise_once(self.alert(alert, AlertSeverity::Warning, message, details));
                 return Err(error.into());
             }
         };

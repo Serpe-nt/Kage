@@ -836,7 +836,7 @@ export const PageResultSchema = z
       .array(CaptureNoteSchema)
       .max(8)
       .describe(
-        'The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox always has a note. A picture in another format than asked for has none: its `content_type` says so (F333).',
+        'The screenshot or PDF that is not what was asked for, and why: a full-page screenshot of a page larger than the browser draws holds the first part of it. The page itself is whole: `error` says nothing of it. Empty when there is nothing to say of one. A PDF of Firefox has a note where the paper, the orientation or the backgrounds are not those asked for. A picture in another format than asked for has none: its `content_type` says so (F333).',
       ),
     error: NavigationErrorSchema.nullable().describe(
       'Why the navigation did not arrive; null when it did. Whatever was captured is still present.',

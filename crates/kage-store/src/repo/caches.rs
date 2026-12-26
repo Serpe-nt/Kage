@@ -32,6 +32,21 @@ impl SiteScoutRepo<'_> {
         Ok(persona.map(PersonaId::from_uuid))
     }
 
+    /// How many sites have `persona` as their scout.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn sites_of(&self, persona: PersonaId) -> Result<u64, StoreError> {
+        let count = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM site_scouts WHERE persona_id = $1"#,
+            persona.as_uuid(),
+        )
+        .fetch_one(self.pool)
+        .await?;
+        Ok(count.unsigned_abs())
+    }
+
     /// Makes a persona the scout of a site, in place of whoever was. The
     /// site's choice is held meanwhile: it waits out a lock as what is
     /// written of an answer does.

@@ -47,6 +47,7 @@ pub mod cookies;
 pub mod echo;
 pub mod error;
 pub mod fetch;
+mod firefox_date;
 pub mod headers;
 pub mod plain;
 mod preflight;

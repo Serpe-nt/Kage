@@ -618,20 +618,28 @@ export class ContextManager {
     return idle.length;
   }
 
-  /** Stops the timer and closes everything. For shutdown. */
+  /**
+   * Stops the timer and closes everything, for a shutdown: a context an
+   * operation runs on too, which ends with its browser. One whose browser
+   * starts just then is closed once it is there; the others do not wait for it.
+   */
   async closeAll(): Promise<void> {
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
     }
-    await Promise.allSettled([
-      ...this.opening.values(),
-      ...[...this.entries.values()].flatMap((entry) => entry.replacing ?? []),
-    ]);
-    await Promise.all(
-      [...this.entries.values()].map(async (entry) => {
-        await this.remove(entry, 'shutdown')?.ended;
+    const end = async (entry: Entry): Promise<void> => {
+      await entry.replacing?.catch(() => undefined);
+      await this.remove(entry, 'shutdown')?.ended;
+    };
+    await Promise.all([
+      ...[...this.entries.values()].map(end),
+      ...[...this.opening.values()].map(async (opening) => {
+        const entry = await opening.catch(() => null);
+        if (entry !== null) {
+          await end(entry);
+        }
       }),
-    );
+    ]);
   }
 }

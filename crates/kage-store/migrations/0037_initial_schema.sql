@@ -316,7 +316,7 @@ CREATE TABLE attempts (
     render       text NOT NULL CHECK (render IN ('http', 'browser')),
     started_at   timestamptz NOT NULL,
     finished_at  timestamptz NOT NULL,
-    status       integer CHECK (status BETWEEN 100 AND 599),
+    status       integer CHECK (status BETWEEN 100 AND 999),
     final_url    text,
     outcome      text NOT NULL CHECK (outcome IN (
         'ok', 'challenge_passed', 'challenge_failed', 'captcha', 'rate_limited', 'forbidden',
@@ -365,7 +365,7 @@ CREATE TABLE results (
     outcome     text NOT NULL CHECK (outcome IN (
         'ok', 'challenge_passed', 'challenge_failed', 'captcha', 'rate_limited', 'forbidden',
         'soft_block', 'provider_error', 'timeout', 'ssrf_denied')),
-    status      integer CHECK (status BETWEEN 100 AND 599),
+    status      integer CHECK (status BETWEEN 100 AND 999),
     headers     jsonb NOT NULL,
     final_url   text,
     redirects   text[] NOT NULL,
@@ -536,13 +536,19 @@ CREATE TABLE crawl_frontier (
     lastmod              timestamptz,
     -- The job item that carries its page.
     item_id              uuid,
-    UNIQUE (job_id, url_key),
     CONSTRAINT crawl_frontier_job_seq_key UNIQUE (job_id, seq),
     CONSTRAINT crawl_frontier_skip_reason_check
         CHECK ((state = 'skipped') = (skip_reason IS NOT NULL)),
     CONSTRAINT crawl_frontier_near_duplicate_check
         CHECK ((near_duplicate_of IS NULL) = (near_duplicate_bits IS NULL))
 );
+
+-- One entry per address of a crawl, by the SHA-256 of its key: an entry of
+-- an index holds 2704 bytes at most, and a link may have 8 KiB (F520).
+-- `decode` gives the bytes of the text; `convert_to` is not immutable, so
+-- no index takes it.
+CREATE UNIQUE INDEX crawl_frontier_url_key_idx ON crawl_frontier
+    (job_id, sha256(decode(replace(url_key, '\', '\\'), 'escape')));
 
 -- The order of reading is the crawl's own (spec §13), not an order of
 -- rows: no index serves it.
@@ -587,7 +593,7 @@ CREATE TABLE webhook_attempts (
     n            integer NOT NULL CHECK (n >= 1),
     started_at   timestamptz NOT NULL,
     duration_ms  integer NOT NULL CHECK (duration_ms >= 0),
-    status       integer CHECK (status BETWEEN 100 AND 599),
+    status       integer CHECK (status BETWEEN 100 AND 999),
     -- Why the attempt failed when the receiver did not answer.
     error        text,
     PRIMARY KEY (delivery_id, n)

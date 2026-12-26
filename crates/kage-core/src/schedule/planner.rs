@@ -167,6 +167,10 @@ string_enum! {
         /// has not met. Never the planner's own answer: the pipeline gives
         /// it.
         KnownAsPlainExit => "known_as_plain_exit",
+        /// The database could not be written when the attempt was to leave:
+        /// what is not counted does not leave. With the moment to ask again.
+        /// Never the planner's own answer: the scheduler gives it (F522).
+        Store => "store",
     }
 }
 
@@ -603,7 +607,7 @@ struct Booked {
 }
 
 /// A persona that could serve a request, and when.
-#[allow(clippy::struct_excessive_bools)] // Five independent facts.
+#[allow(clippy::struct_excessive_bools)] // Six independent facts.
 #[derive(Clone, Copy)]
 struct Possible<'a> {
     view: &'a PersonaView,
@@ -615,6 +619,9 @@ struct Possible<'a> {
     /// ends, and never earlier than this.
     after: Timestamp,
     awake: bool,
+    /// Whether it sleeps and this work would wake it: it could start now, and
+    /// not of its own.
+    woken: bool,
     /// Whether it is visiting the domain and nothing but its own pacing
     /// stands between it and its next page.
     visiting: bool,
@@ -686,7 +693,8 @@ fn earlier(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
 
 /// Sets aside every persona whose proxy failed a moment ago (F108) when
 /// another could start before the first suspicion ends: one cooling after
-/// a block or waiting for its hours is no such other, and the suspect
+/// a block or waiting for its hours, or one that only this request would wake
+/// (F539), is no such other, and the suspect
 /// stays. Returns who remains, and when the work should look again: the
 /// end of the suspicion of the ones set aside.
 fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option<Timestamp>) {
@@ -695,7 +703,7 @@ fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option
     };
     let other_first = possible
         .iter()
-        .any(|one| one.suspect_until.is_none() && one.after <= cleared);
+        .any(|one| one.suspect_until.is_none() && !one.woken && one.after <= cleared);
     if !other_first {
         return (possible, None);
     }
@@ -752,6 +760,27 @@ fn leg_facts<'f>(
                 .flatten()
         })
         .collect()
+}
+
+/// Whether a job has as many visitors on the domain as it may have, among those
+/// who could go on there.
+fn has_its_visitors(work: &Work, possible: &[Possible<'_>]) -> bool {
+    work.visitors.as_ref().is_some_and(|visitors| {
+        let staying = possible
+            .iter()
+            .filter(|one| visitors.known.contains(&one.view.id) && one.barred.is_none())
+            .count();
+        staying >= usize::try_from(visitors.max.max(1)).unwrap_or(1)
+    })
+}
+
+/// When a persona that is not ready may be again: the end of its proxy's
+/// backoff, else, where that is over or nobody knows, [`UNREADY_RECHECK`] from
+/// now.
+fn back_at(view: &PersonaView, now: Timestamp) -> Timestamp {
+    view.ready_at
+        .filter(|at| *at > now)
+        .unwrap_or(now + UNREADY_RECHECK)
 }
 
 /// Whether a persona may take the work at all, ready now or not.
@@ -1123,15 +1152,16 @@ impl Planner {
         first
     }
 
-    /// When a persona that is let back to the work's sites at `free` reads
-    /// for a synchronous fetch: it is woken for one, except where the hour
-    /// is enforced.
+    /// When a persona that is let back to the work's sites at `free` reads:
+    /// it is woken for a synchronous fetch, except where the hour is enforced,
+    /// and never for a job.
     fn reads_from(&self, view: &PersonaView, work: &Work, free: Timestamp) -> Timestamp {
         let legs = work.legs.iter().map(|leg| leg.active_hours);
-        if legs
-            .chain([work.active_hours])
-            .any(|mode| mode == ActiveHoursMode::Enforce)
-        {
+        if legs.chain([work.active_hours]).any(|mode| match mode {
+            ActiveHoursMode::Ignore => false,
+            ActiveHoursMode::Enforce => true,
+            ActiveHoursMode::Prefer => work.priority != Priority::Sync,
+        }) {
             day::next_up(&view.seed, free, &view.timezone, self.days.rules())
         } else {
             free
@@ -1284,13 +1314,55 @@ impl Planner {
         // again when it ends, when the one set aside may be the first.
         let (possible, recheck) = set_suspects_aside(possible);
         let looked = self.choose(now, work, &possible, claimed, facts, (trial, &leg_trials));
-        match (looked, recheck) {
+        let looked = match (looked, recheck) {
             (Looked::Wait(at), Some(recheck)) => Looked::Wait(earlier(at, Some(recheck))),
             (Looked::Refuse(Refusal::NoPersona, Some(at)), Some(recheck)) if at > recheck => {
                 self.wait_or_give_up(work, Some(recheck), Refusal::NoPersona)
             }
             (looked, _) => looked,
+        };
+        match looked {
+            // One that is not ready now, and is known to be back sooner, is
+            // waited for as one that is ready would be (F537).
+            Looked::Refuse(Refusal::NoPersona, Some(at)) => {
+                match self.first_back(now, work, &possible, (facts, legs)) {
+                    Some(back) if back < at => {
+                        self.wait_or_give_up(work, Some(back), Refusal::NoPersona)
+                    }
+                    _ => looked,
+                }
+            }
+            looked => looked,
         }
+    }
+
+    /// When the first persona that may take the work, is not ready now and is
+    /// known to be back, may start: it is back then ([`back_at`]), it cools on
+    /// none of the work's sites and is up. One of whom nobody knows when it is
+    /// back does not count: a job that waited for it would say neither why nor
+    /// until when (F130). `None` while the domain has no room for another
+    /// visitor, or the job has the visitors it may have.
+    fn first_back(
+        &self,
+        now: Timestamp,
+        work: &Work,
+        possible: &[Possible<'_>],
+        (facts, legs): (&DomainFacts, &[&DomainFacts]),
+    ) -> Option<Timestamp> {
+        let seats = usize::try_from(work.pacing.domain_concurrency).unwrap_or(usize::MAX);
+        if self.visitors(&work.domain, now) >= seats || has_its_visitors(work, possible) {
+            return None;
+        }
+        self.personas
+            .values()
+            .filter(|view| !view.ready && view.ready_at.is_some() && fits(work, view))
+            .map(|view| {
+                let back = back_at(view, now);
+                let barred = self.barred_until(now, view, work, (facts, legs));
+                let free = barred.map_or(back, |until| until.max(back));
+                self.reads_from(view, work, free)
+            })
+            .min()
     }
 
     /// Decides one waiting request among the personas that may take it:
@@ -1381,10 +1453,11 @@ impl Planner {
         let room = visiting < usize::try_from(work.pacing.domain_concurrency).unwrap_or(usize::MAX);
         let past_room = !room
             && work.priority == Priority::Sync
-            && possible
-                .iter()
-                .filter(|one| one.visiting)
-                .all(|one| one.on_break && one.after > now + patience);
+            && possible.iter().filter(|one| one.visiting).all(|one| {
+                // The break after a burst is booked as its last page
+                // begins: until that has ended, it is on a page (F538).
+                one.on_break && !self.busy(one.view.id) && one.after > now + patience
+            });
         if room || past_room {
             // After a block, one whose own pause before the retry has not
             // ended yet competes as well: who takes the retry is decided by
@@ -1521,11 +1594,7 @@ impl Planner {
         self.personas
             .values()
             .filter(|view| !view.ready && fits(work, view))
-            .map(|view| {
-                view.ready_at
-                    .filter(|at| *at > now)
-                    .unwrap_or(now + UNREADY_RECHECK)
-            })
+            .map(|view| back_at(view, now))
             .min()
     }
 
@@ -1693,6 +1762,7 @@ impl Planner {
                 at: (!in_use).then_some(at),
                 after: at,
                 awake,
+                woken: !awake && !sleeps_through,
                 visiting: !held_back
                     && cadence.is_some_and(|cadence| self.is_visiting(view.id, cadence, now)),
                 on_break: cadence.is_some_and(|cadence| cadence.on_break),

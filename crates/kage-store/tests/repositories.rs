@@ -1375,6 +1375,7 @@ fn block() -> Block {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn a_keys_requests_are_counted_since_a_moment() {
     let db = TestDb::migrated().await;
@@ -1456,6 +1457,23 @@ async fn a_keys_requests_are_counted_since_a_moment() {
             .await
             .unwrap(),
         4
+    );
+    // F518: a flow is one page, and what it captured is none.
+    let flow = RequestId::new();
+    for spec in [
+        serde_json::json!({ "type": "flow", "steps": [] }),
+        serde_json::json!({ "flow": flow, "step": 0 }),
+    ] {
+        let mut request = common::request(Some(key.id));
+        request.spec = spec;
+        store.requests().insert(&request).await.unwrap();
+    }
+    assert_eq!(
+        requests
+            .count_for_key_since(key.id, since(48))
+            .await
+            .unwrap(),
+        5
     );
     // Another key's requests, and Kage's own, are not this key's.
     assert_eq!(
@@ -1673,6 +1691,7 @@ async fn requests_attempts_and_results_round_trip() {
                 reason: "print_unavailable".to_owned(),
             }],
             capture_notes: Vec::new(),
+            retry_at: Some(now()),
         },
         // What a crawl took from the page, until it recorded it (F49).
         reading: Some(serde_json::json!({
@@ -1811,6 +1830,88 @@ async fn requests_attempts_and_results_round_trip() {
         .await
         .unwrap();
     assert!(store.results().get(blocked_record.id).await.is_err());
+}
+
+/// F521: whatever status a site answers with is stored, and a zero
+/// character of a page is U+FFFD in the record, never a refused write.
+#[tokio::test]
+async fn a_sites_status_is_kept_as_it_came_and_a_zero_character_is_replaced() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let key = common::seed_key(store).await;
+    for status in [100, 600, 799, 999] {
+        let request = common::request(Some(key.id));
+        store.requests().insert(&request).await.unwrap();
+        let at = now();
+        let attempt = Attempt {
+            id: AttemptId::new(),
+            request_id: request.id,
+            n: 1,
+            persona_id: None,
+            engine: None,
+            exit: Some(Exit::Host),
+            render: Render::Http,
+            started_at: at,
+            finished_at: at,
+            status: Some(status),
+            final_url: None,
+            redirects: Vec::new(),
+            truncated: false,
+            outcome: Outcome::Ok,
+            block: None,
+            timing: Timing::default(),
+            seed: None,
+            reason: None,
+            patience_ms: None,
+            is_final: true,
+        };
+        store.attempts().insert(&attempt).await.unwrap();
+        let said = |mark: &str| FetchRecord {
+            id: ResultId::new(),
+            request_id: request.id,
+            outcome: Outcome::Ok,
+            status: Some(status),
+            headers: vec![Header {
+                name: "x-note".to_owned(),
+                value: format!("a{mark}b"),
+            }],
+            final_url: None,
+            redirects: Vec::new(),
+            truncated: false,
+            extract: Some(serde_json::json!({ "jsonld": [{ "name": format!("a{mark}b") }] })),
+            xhr: Some(serde_json::json!({ "responses": [{ "body": format!("a{mark}b") }] })),
+            artifacts: Vec::new(),
+            persona: None,
+            block: None,
+            cached: false,
+            cached_at: None,
+            reason: None,
+            visit: Visit {
+                console: Some(vec![ConsoleEntry::bounded(
+                    "log",
+                    "console",
+                    &format!("a{mark}b"),
+                    None,
+                )]),
+                ..Visit::default()
+            },
+            reading: Some(serde_json::json!({ "text": format!("a{mark}b") })),
+            created_at: at,
+        };
+        let record = said("\0");
+        store.results().insert(&record).await.unwrap();
+
+        let attempts = store.attempts().list_for_request(request.id).await;
+        assert_eq!(attempts.unwrap(), [attempt]);
+        let kept = store.results().get(record.id).await.unwrap().unwrap();
+        assert_eq!(
+            kept,
+            FetchRecord {
+                id: record.id,
+                ..said("\u{FFFD}")
+            }
+        );
+    }
 }
 
 fn job(api_key_id: ApiKeyId, idempotency_key: Option<&str>) -> Job {
@@ -2353,6 +2454,83 @@ async fn the_crawl_frontier_holds_one_entry_per_url_key_and_is_claimed_once() {
 /// F283: a request's domain holds an IPv6 address in its brackets, and the
 /// site's name has none. No reader of such a site was ever found, neither
 /// for the choice of its scout nor for that of its plain exit.
+/// Letters and digits that do not repeat, as a signed token has them: a
+/// text Postgres cannot make shorter.
+fn token(length: usize) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(LETTERS[usize::try_from(state % 62).unwrap()])
+        })
+        .collect()
+}
+
+/// F520: a link may be as long as an address is read (8 KiB), more than an
+/// entry of an index holds. The crawl keeps it, and still holds one entry
+/// per address.
+#[tokio::test]
+async fn a_long_address_has_its_place_in_the_crawl_frontier() {
+    let db = TestDb::migrated().await;
+    let frontier = db.store.crawl_frontier();
+    let key = common::seed_key(&db.store).await;
+    let mut crawl = job(key.id, None);
+    crawl.kind = JobKind::Crawl;
+    crawl.items_total = 0;
+    db.store.jobs().insert(&crawl).await.unwrap();
+    let at = now();
+    let mine = common::hold(&db.store, crawl.id, at).await;
+    let entry = |seq: u64, url: &str| FrontierEntry {
+        id: FrontierId::new(),
+        job_id: crawl.id,
+        seq,
+        url: url.to_owned(),
+        url_key: url.to_owned(),
+        site: "example.org".to_owned(),
+        depth: 0,
+        state: FrontierState::Queued,
+        skip_reason: None,
+        source: FrontierSource::Seed,
+        found_on: None,
+        discovered_from: None,
+        furniture: false,
+        links: Vec::new(),
+        text_links: 0,
+        spellings: Vec::new(),
+        final_url: None,
+        left_site: false,
+        content_hash: None,
+        simhash: None,
+        duplicate_of: None,
+        near_duplicate_of: None,
+        lastmod: None,
+        item_id: None,
+        created_at: at,
+        fetched_at: None,
+    };
+    let long = format!("https://example.org/a?signature={}", token(8000));
+    // Two that differ in their last character only, and two whose
+    // backslashes and letters beyond ASCII are text and nothing else.
+    let entries = [
+        entry(0, &format!("{long}a")),
+        entry(1, &format!("{long}b")),
+        entry(2, r"https://example.org/?q=\x41\"),
+        entry(3, r"https://example.org/?q=A\"),
+        entry(4, "https://example.org/?q=\u{e4}"),
+    ];
+
+    frontier.save(mine, &entries).await.unwrap();
+
+    assert_eq!(frontier.all(crawl.id).await.unwrap(), entries);
+    for (seq, known) in (5..).zip(&entries) {
+        let again = frontier.save(mine, &[entry(seq, &known.url)]).await;
+        assert!(again.unwrap_err().is_conflict(), "{seq}");
+    }
+}
+
 #[tokio::test]
 async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
     let db = TestDb::migrated().await;
@@ -2380,6 +2558,7 @@ async fn a_reader_of_a_site_named_by_its_ipv6_address_is_found() {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
     let db = TestDb::migrated().await;
@@ -2396,8 +2575,11 @@ async fn a_site_has_one_scout_and_everybody_else_who_asked_it_is_a_reader() {
 
     assert_eq!(scouts.get("example.org").await.unwrap(), None);
     assert_eq!(scouts.readers("example.org", lately).await.unwrap(), []);
+    assert_eq!(scouts.sites_of(scout.id).await.unwrap(), 0);
 
     scouts.set("example.org", scout.id, at).await.unwrap();
+    assert_eq!(scouts.sites_of(scout.id).await.unwrap(), 1);
+    assert_eq!(scouts.sites_of(reader.id).await.unwrap(), 0);
     assert_eq!(scouts.get("example.org").await.unwrap(), Some(scout.id));
     assert_eq!(scouts.get("example.net").await.unwrap(), None);
     // Said again, nothing changes: the persona has been the scout since

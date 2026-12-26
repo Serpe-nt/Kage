@@ -29,6 +29,8 @@ const LAST_WORDS_MS = 1000;
  * as long as the driver makes it, as before. A test holds it to its word.
  */
 export class BrowserProcess {
+  /** What its process ended with before it was ready; `null` while it runs, or where a signal ended it. */
+  exitCode: number | null = null;
   private child: ChildProcess | null = null;
   private bound: NodeJS.Timeout | null = null;
   private fail: (error: Error) => void = () => undefined;
@@ -82,6 +84,7 @@ export class BrowserProcess {
       child.once('exit', (code, signal) => {
         // Not one that another took the place of, nor after the release.
         if (this.child === child) {
+          this.exitCode = code;
           this.bound = setTimeout(() => {
             this.fail(
               new EngineError(
