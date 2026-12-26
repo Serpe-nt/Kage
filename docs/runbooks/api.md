@@ -1583,3 +1583,28 @@ behind a residential provider.
 | `session_not_found`, `session_persona_conflict`, `no_matching_persona`, `sessions_limited` | Sessions (above). |
 | `unavailable` | `503`: no proxy pool is configured, the server is stopping (a fetch or a job sent once the stop began; send it to another server or again after the restart), or the database could not be reached before the site was asked (a site's scout or cached result, a session, the key's carried fetches, the pages it spent today, a job's `Idempotency-Key` or the key's open jobs looked up, a session's persona checked; send it again later), or before the API key itself or a new session's site's scout could be looked up (F267; nothing was done, no session was opened). Nothing was asked of the site, and no job and no result was stored. A cancel of a job, or any `GET` under `/v1`, that the database cannot answer now, an admin's also when its event cannot be written to the audit trail: send it again later (F406, F420); one that the database has not answered by `server.request_timeout` is `408 request_timeout`. A database lost while a job itself is written is `500 internal`: it may have been stored, and sending it again with its `Idempotency-Key` says so. A database lost while a page is fetched is `500 internal`: the site may have been asked already. |
 | `internal` | `500`. The cause is in the log under `request_id`, never in the answer. |
+
+A problem document may have further members, which say what a client needs to
+act:
+
+| Member | What it says |
+|---|---|
+| `field` | The member of the body that is wrong, by its path (`actions[2].human`). |
+| `in` | `query` where `field` is a parameter of the query and not of the body. |
+| `header` | The header that is wrong or cannot be set. |
+| `item`, `step` | Which item of a batch, entry of a crawl's list (`field` names it) or step of a flow, counted from 0. |
+| `include` | The part of `include` that the level does not have. |
+| `maximum`, `maximum_s`, `minimum_ms` | The most, or the least, that is taken: a count, seconds, milliseconds. |
+| `min_level`, `level_one_engines` | The least level the site's policy takes; the engines that can read at level 1. |
+| `site` | The site whose policy or pacing refuses it. |
+| `seed`, `sitemap` | The address of a crawl that was refused. |
+| `origin` | The webhook's receiver that is not listed. |
+| `scope` | The scope the key lacks. |
+| `limit`, `retry_after_s` | The setting whose limit is reached; how many seconds to wait, as `Retry-After` says. |
+| `open_jobs` and `max_open_jobs`, `queued_items` and `max_queued_items`, `open_carried` and `max_open_carried`, `open_sessions` and `max_open_sessions` | What the key has open, and how much it may have. |
+| `job_id` | The job the `Idempotency-Key` made. |
+| `session_id` | The session that is not open, or whose persona does not fit. |
+| `constraint` | What the session's persona does not satisfy (`persona.countries`, say). |
+| `persona`, `engine`, `country` | That persona, by the name its results have, its engine and its country (null where it is not known). |
+| `reason` | Why an admin's request cannot be done: `retired`, `held` (in use now), `nothing_to_test`, `http_path_off`, `proxy_not_usable`, `egress_unsafe`, `no_provider`, `pool_idle` (`egress.mode: direct`), `not_probed`, `disabled` (a key), `other_contract` (a sidecar of another release). |
+| `kept` | After a reload that was refused: the policies before it stay in force. |

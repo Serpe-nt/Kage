@@ -7200,7 +7200,7 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/FreeForm",
-            "description": "What a client needs to act on the problem: for example `header`,\n`field`, `retry_after_s`, `constraint`."
+            "description": "What a client needs to act on the problem: for example `header`,\n`field`, `retry_after_s`, `constraint`. The runbook\n`docs/runbooks/api.md` names them all."
           },
           {
             "type": "object",

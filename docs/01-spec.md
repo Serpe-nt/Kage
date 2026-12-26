@@ -4461,7 +4461,7 @@ minute like any call.
 - Errors follow RFC 9457 problem details (`application/problem+json`) with
   a stable `code`, the request's id as `request_id`, and what a client
   needs to act as further members (`field`, `header`, `retry_after_s`,
-  `constraint`). A problem never carries an address, a persona's id or a
+  `constraint` and others; the runbook `api.md` names them all, F604). A problem never carries an address, a persona's id or a
   sidecar's words. The codes are the `ErrorCode` enumeration of the OpenAPI
   document, and every operation of the document names every status it
   answers: its own, and those of the layers around it (`401`, `403`,
