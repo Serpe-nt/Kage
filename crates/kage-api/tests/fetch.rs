@@ -2261,6 +2261,43 @@ async fn a_database_out_of_reach_before_the_site_is_asked_is_unavailable() {
     api.shut_down().await;
 }
 
+/// F683: what the pipeline looks up before it stores a new fetch (the site's
+/// scout, the personas the site knows as plain exits) answers so too. It was
+/// `500 internal`: the lookup before it is made only for a fetch that may be
+/// answered from the cache. The page is not counted against the key's day.
+#[tokio::test]
+async fn a_fetch_whose_sites_scout_cannot_be_looked_up_is_unavailable() {
+    let mut api = Api::start(2, 149, FAST).await;
+    serve(&api, "/page", page("A page")).await;
+    let limits = KeyLimits {
+        daily_page_budget: Some(1),
+        ..common::ROOMY
+    };
+    let (_, token) = api.key_with(&[Scope::Fetch], limits).await;
+    let fetch = json!({ "url": Api::url("/page"), "level": 1 });
+
+    for table in ["site_scouts", "plain_exit_sites"] {
+        cut(&api, table).await;
+        let reply = api.post(&token, "/v1/fetch", &fetch).await;
+        let problem = reply.problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+        let detail = problem["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("nothing was asked"), "{table}: {problem}");
+        heal(&api, table).await;
+        assert_eq!(count_requests(&api).await, 0, "{table}");
+    }
+    let asked = api.lab.site.received_requests().await.unwrap_or_default();
+    assert!(
+        asked.iter().all(|seen| seen.url.path() != "/page"),
+        "{asked:?}"
+    );
+
+    // The same request sent again is the one page of the key's day.
+    let reply = api.post(&token, "/v1/fetch", &fetch).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.json()["outcome"], "ok");
+    api.shut_down().await;
+}
+
 /// How many requests have no end.
 async fn count_open(api: &Api) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM requests WHERE finished_at IS NULL")

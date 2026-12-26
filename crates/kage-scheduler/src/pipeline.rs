@@ -1032,6 +1032,16 @@ struct FlowLeg {
     scout: Option<PersonaId>,
 }
 
+/// What [`Pipeline::kept_from`] looked up.
+struct KeptFrom {
+    /// The scout of the request's own site.
+    site_scout: Option<PersonaId>,
+    /// The later sites of its flow.
+    legs: Vec<FlowLeg>,
+    /// The personas one of the sites knows as a plain exit, with the site.
+    former_exits: Vec<(String, PersonaId)>,
+}
+
 /// How a request that is still under way stands.
 struct Course {
     order: FetchOrder,
@@ -1501,6 +1511,39 @@ impl Pipeline {
         Ok(legs)
     }
 
+    /// Who may not read what a request asks for: the scout of its site, the
+    /// later sites of its flow with theirs, and the personas whose address
+    /// one of them knows as a plain exit.
+    async fn kept_from(
+        &self,
+        order: &FetchOrder,
+        domain: &str,
+        site: &str,
+    ) -> Result<KeptFrom, SchedulerError> {
+        // The site's scout reads none of its pages, unless the reader is
+        // its own scout; not in a session either (QA round four's
+        // pool0-04: a session's persona was the session's, whatever else
+        // it was).
+        let site_scout = if order.scout || self.scouts.own_scout {
+            None
+        } else {
+            self.site_scout(site).await?
+        };
+        let legs = self.flow_legs(order, domain).await?;
+        let former_exits = if order.scout {
+            Vec::new()
+        } else {
+            let sites = std::iter::once(site).chain(legs.iter().map(|leg| leg.site.as_str()));
+            self.former_exits(sites.map(str::to_owned).collect())
+                .await?
+        };
+        Ok(KeptFrom {
+            site_scout,
+            legs,
+            former_exits,
+        })
+    }
+
     /// Resolves what a request is under the policies in force, and stores
     /// it.
     #[allow(clippy::too_many_lines)] // One request, every field of its course.
@@ -1527,17 +1570,23 @@ impl Pipeline {
         let policies = self.verdicts.policies().current();
         let policy = policies.domains.resolve(&domain);
         let pacing = policy.pacing_for(order.pacing.as_ref(), &policies.pacing)?;
-        // The site's scout reads none of its pages, unless the reader is
-        // its own scout; not in a session either (QA round four's
-        // pool0-04: a session's persona was the session's, whatever else
-        // it was).
         let site = kage_crawl::site::of_host(&domain);
-        let site_scout = if order.scout || self.scouts.own_scout {
-            None
-        } else {
-            self.site_scout(&site).await?
-        };
-        let legs = self.flow_legs(&order, &domain).await?;
+        // A request that is taken up again was stored when it was accepted.
+        let resumed = earlier.is_some();
+        // Before the request is stored: one that is new and whose lookup the
+        // database did not answer leaves nothing behind (F683).
+        let kept = self.kept_from(&order, &domain, &site).await;
+        let KeptFrom {
+            site_scout,
+            legs,
+            former_exits,
+        } = kept.map_err(|error| {
+            if resumed {
+                error
+            } else {
+                error.before_asking()
+            }
+        })?;
         let request = RequestRecord {
             id,
             api_key_id: order.api_key,
@@ -1552,9 +1601,7 @@ impl Pipeline {
             finished_at: None,
             outcome: None,
         };
-        // A request that is taken up again was stored when it was accepted.
-        let resumed = earlier.is_some();
-        if earlier.is_none() {
+        if !resumed {
             self.backend().save_request(&request, order.lease).await?;
         }
         let earlier = earlier.unwrap_or_default();
@@ -1601,12 +1648,6 @@ impl Pipeline {
                 .filter(|view| progress.blocked().contains(&view.id))
                 .map(|view| view.network)
                 .collect()
-        };
-        let sites = std::iter::once(&site).chain(legs.iter().map(|leg| &leg.site));
-        let former_exits = if order.scout {
-            Vec::new()
-        } else {
-            self.former_exits(sites.cloned().collect()).await?
         };
         let acted = if resumed && order.flow.is_some() {
             self.backend().acted_at(id).await?

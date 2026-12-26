@@ -253,6 +253,7 @@ fn failed(error: &SchedulerError) -> ApiError {
             ErrorCode::Unavailable,
             "the server is stopping; the request was not fetched",
         ),
+        SchedulerError::NothingAsked(met) => failed_before_asking(met),
         other => ApiError::internal(other),
     }
 }
@@ -263,7 +264,8 @@ fn failed(error: &SchedulerError) -> ApiError {
 /// is wrong with the request and nothing was fetched, so sending it again
 /// later fetches the page once (QA round four lock-01, review of #98). A
 /// failure of a fetch under way stays `internal`: the site may have been
-/// asked already.
+/// asked already, unless the pipeline says that nothing was
+/// ([`SchedulerError::NothingAsked`], F683).
 pub(crate) fn failed_before_asking(error: &SchedulerError) -> ApiError {
     if error.is_store_unreachable() {
         ApiError::new(
@@ -474,6 +476,10 @@ pub(crate) async fn fetch(
             // as (F606).
             if answer.code() == ErrorCode::Internal {
                 tokio::spawn(crate::results::end_failed(state.clone(), caller.request));
+            }
+            // Nothing was asked: no page of the budget (F683).
+            if let Some(at) = counted.filter(|_| answer.code() == ErrorCode::Unavailable) {
+                state.limits().give_page_back(caller.key.id, at);
             }
             answer
         })? {
@@ -782,6 +788,12 @@ human:
         );
         assert_eq!(
             failed_before_asking(&SchedulerError::ShuttingDown).code(),
+            ErrorCode::Unavailable
+        );
+        // F683: a fetch that was handed over, and nothing asked for it yet.
+        let met = Box::new(SchedulerError::Store(cut()));
+        assert_eq!(
+            failed(&SchedulerError::NothingAsked(met)).code(),
             ErrorCode::Unavailable
         );
     }
