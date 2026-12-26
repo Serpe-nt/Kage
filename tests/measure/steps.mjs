@@ -6,14 +6,17 @@ const [, , out, name, expected, group, engine] = process.argv;
 // for itself. The others hold what went well before as well: read, not judged.
 const { count, fail } = {
   fields: {
-    count: engine === 'firefox' ? 13 : 12,
+    count: engine === 'firefox' ? 14 : 13,
     fail: [
       'asks what has the keys',
-      ...(engine === 'firefox' ? ['clicks the option in a list'] : []),
+      ...(engine === 'firefox'
+        ? ['clicks the option in a list', 'selects all with Command']
+        : []),
     ],
   },
   // As many as there are.
   near: { count: null, fail: [] },
+  prints: { count: null, fail: [] },
 }[group] ?? { count: 1, fail: [] };
 const ran = JSON.parse(readFileSync(`${out}/${name}.json`, 'utf8'))
   .testResults.flatMap((file) => file.assertionResults)

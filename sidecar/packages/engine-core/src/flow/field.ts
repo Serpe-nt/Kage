@@ -1,8 +1,5 @@
 import { PLACE, STATE } from '../behavior/key-counts.js';
 
-/** What a field holds: one that has a single line, a text of one paragraph, or one of several; `null` for nothing. */
-export type Holds = 'line' | 'paragraph' | 'lines' | null;
-
 /** What a person sees of where their keys go, once they clicked what a `type` names (F529). */
 export interface KeysPlace {
   /** Whether a text typed now goes into what was clicked, or into the field the page went to for the click. */
@@ -12,34 +9,10 @@ export interface KeysPlace {
   /** Whether it is a date's or a time's field, which takes a text part by part. */
   readonly dated: boolean;
   /**
-   * The text in it that a new one takes the place of; `null` for a field
-   * that takes a text part by part, whose parts are typed over.
+   * Whether a text is in it that a new one takes the place of; never of a
+   * field that takes a text part by part, whose parts are typed over.
    */
-  readonly holds: Holds;
-  /** Whether the pointer is over it. */
-  readonly pointed: boolean;
-}
-
-/** Reads {@link Holds} of an element. */
-const HOLDS = `((win, at) => {
-  const text = ${STATE}(win, at)?.text ?? '';
-  if (text === '' || (at.localName === 'input' && /^(date|time|datetime-local|month|week)$/.test(at.type))) return null;
-  if (at.localName === 'input') return 'line';
-  return (at.localName === 'textarea' ? at.value : at.innerText.trim()).includes('\\n') ? 'lines' : 'paragraph';
-})`;
-
-/** Reads what the field holds that a click on an element would be for, before that click. */
-export function holdsExpression(selector: string): string {
-  return `((selector) => {
-  const element = document.querySelector(selector);
-  if (element === null) return null;
-  const named = element.closest('label')?.control ?? element;
-  const writes = (at) => at.localName === 'textarea' || at.isContentEditable || (at.localName === 'input' &&
-    !/^(button|checkbox|radio|file|submit|reset|image|color|range|hidden)$/.test(at.type));
-  const at = writes(named) ? named :
-    Array.from(named.querySelectorAll('input, textarea, [contenteditable]')).find((one) => writes(one) && one.getClientRects().length > 0);
-  return at === undefined || at.matches(':disabled') || at.readOnly === true ? null : ${HOLDS}(window, at);
-})(${JSON.stringify(selector)})`;
+  readonly filled: boolean;
 }
 
 /** The name in the driver's own world, which no page sees. */
@@ -81,7 +54,7 @@ export function keysPlaceExpression(selector: string): string {
   return `((selector) => {
   const element = document.querySelector(selector);
   const { win, at } = ${PLACE}();
-  if (!at) return { takes: false, at: '', dated: false, holds: null, pointed: false };
+  if (!at) return { takes: false, at: '', dated: false, filled: false };
   const up = (node) => node.parentNode ?? node.host ?? node.defaultView?.frameElement ?? null;
   const within = (node) => node !== null && (node === element || within(up(node)));
   const before = globalThis.${NAME};
@@ -99,8 +72,9 @@ export function keysPlaceExpression(selector: string): string {
     takes: (own || brought) && !refuses,
     at: idle ? '' : at.localName.slice(0, 40) + id,
     dated: at.localName === 'input' && /^(date|time|datetime-local)$/.test(at.type),
-    holds: ${HOLDS}(win, at),
-    pointed: at.matches(':hover'),
+    filled:
+      !(at.localName === 'input' && /^(date|time|datetime-local|month|week)$/.test(at.type)) &&
+      (${STATE}(win, at)?.text ?? '') !== '',
   };
 })(${JSON.stringify(selector)})`;
 }
@@ -108,22 +82,14 @@ export function keysPlaceExpression(selector: string): string {
 /**
  * Whether all that is in the field with the keys is selected, so that the
  * next letter takes its place. `true` where the field does not say (an
- * address's and a number's).
- *
- * @param mouse whether the mouse was to select it. An editor selects its own
- *   way with the keys, and is not asked then.
+ * address's and a number's), and in an editor, which selects its own way.
  */
-export function allSelectedExpression(mouse: boolean): string {
-  return `((mouse) => {
+export const READ_ALL_SELECTED = `(() => {
   const { win, at } = ${PLACE}();
-  const field = ['input', 'textarea'].includes(at?.localName);
-  const has = field || mouse ? ${STATE}(win, at) : null;
-  if (has === null) return true;
-  const { text, from, to } = has;
-  if (from === null) return field;
-  return field ? from === 0 && to === text.length : text.slice(from, to).trim() === text.trim();
-})(${String(mouse)})`;
-}
+  if (!['input', 'textarea'].includes(at?.localName)) return true;
+  const { text, from, to } = ${STATE}(win, at);
+  return from === null || (from === 0 && to === text.length);
+})()`;
 
 /**
  * Whether the date's or time's field with the focus holds what was typed: a

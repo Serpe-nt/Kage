@@ -2,8 +2,8 @@ name: measure
 
 # Never merged. Fields and lists without the changes and with them (F528, F529),
 # a page that goes back in front of a tab it opened, thirty times in Firefox
-# (F533), the tests about tabs, windows and keys beside them, and the units,
-# types and lint. Against the fixture site only.
+# (F533), the tests about tabs, windows and keys beside them, the prints of
+# Firefox (F564), and the units, types and lint. Against the fixture site only.
 
 on:
   push:
@@ -30,6 +30,7 @@ jobs:
           - { engine: firefox, tests: tabs-0 }
           - { engine: firefox, tests: tabs-1 }
           - { engine: firefox, tests: tabs-2 }
+          - { engine: firefox, tests: prints }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +65,12 @@ jobs:
       - uses: ./.github/actions/setup-node
       - uses: ./.github/actions/setup-browsers
       - run: just test-node-part ${{ matrix.part }}
+      - name: The contract's document
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: |
+          cd sidecar
+          pnpm --filter @kage/contract run build
+          pnpm --filter @kage/contract run check:openapi
       - name: Formatting, types and lint
         if: ${{ !cancelled() && matrix.part == 'rest' }}
         run: |

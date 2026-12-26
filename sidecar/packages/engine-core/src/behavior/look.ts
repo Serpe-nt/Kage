@@ -304,6 +304,8 @@ export function lookExpression(selector: string, at: Point | null): string {
   const isFor = (hit, x, y) => {
     if (!hit) return false;
     if (within(element, hit)) return true;
+    // The list around an option is its scroll bar there, or another option's place.
+    if (/^opt(ion|group)$/.test(element.localName)) return false;
     const owner = ownerOf(hit);
     if (owner && own && (owner === own || owner.control === own || own.control === owner)) return true;
     const common = commonOf(hit);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# steps.sh near|fields|tabs-N ENGINE: the new tests once without the changes and twice
+# steps.sh near|fields|prints|tabs-N ENGINE: the new tests once without the changes and twice
 # with them (`fields`), or the other tests once. What every step said is
 # printed and in measured/.
 set -euo pipefail
@@ -9,14 +9,15 @@ out="${root}/measured"
 mkdir -p "${out}"
 cd "${root}/sidecar"
 # The commit before a group's changes, and the files they are in.
-before='' changed=()
+before='' changed=() project="parity-${engine}-*"
 case "${group}" in
     fields)
         pattern='\(F528\)|\(F529, F532, F544\)'
-        before=bc20d0250c7068740bf767aa528f604507806c39
-        changed=(engine-core/src/flow/field.ts engine-core/src/behavior/look.ts)
+        before=4fa7eaeebfcda64fa0e80892bf928038e9efda97
+        changed=(engine-core/src/flow/field.ts engine-core/src/behavior/look.ts engine-firefox/src/context.ts)
         ;;
-    near) pattern='\(F(184|270|280|282|338|357|390|413|443|474|531|533)\)|Tab|[Pp]ress|file window|file to choose|runs the other steps of a flow' ;;
+    near) pattern='\(([^()]*, )?F(184|270|280|281|282|338|357|372|382|390|413|443|474|506|531|533|553)(, [^()]*)?\)|Tab|[Pp]ress|file window|file to choose|runs the other steps of a flow' ;;
+    prints) pattern='' project=print ;;
     tabs-*) pattern="goes back in front of a tab, ${group#tabs-}" ;;
 esac
 # tests NAME EXPECTED: `failed` or `passed`, as steps.mjs judges it.
@@ -24,7 +25,7 @@ tests() {
     local name="$1" expected="$2"
     KAGE_PARITY_NOTES="${out}/${name}.jsonl" ./node_modules/.bin/vitest run --reporter=default \
         --reporter=json --outputFile.json="${out}/${name}.json" \
-        --project "parity-${engine}-*" --testNamePattern "${pattern}" || true
+        --project "${project}" --testNamePattern "${pattern}" || true
     node "${root}/tests/measure/steps.mjs" "${out}" "${name}" "${expected}" "${group}" "${engine}" |
         tee --append "${out}/tests.txt"
 }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
+  COMMAND_KEYCODE,
   DisplayPool,
   FIRST_DISPLAY,
   keyboardLayoutOf,
@@ -276,6 +277,30 @@ describe('keyboard layouts', () => {
     expect(keyboardLayoutOf('fr', 'linux')).toBe('fr');
     expect(keyboardLayoutOf('en', 'linux')).toBe('us');
     expect(keyboardLayoutOf('ja-JP', 'linux')).toBe('us');
+  });
+
+  it('gives a display the Command key of a Mac, and leaves its other keys as they are (F529)', async () => {
+    const pool = new DisplayPool(own.isFree);
+    const rowsOf = async (commandKey: boolean) => {
+      const { number, display } = await pool.start(
+        { width: 1280, height: 800, depth: 24 },
+        { layout: 'de', commandKey },
+      );
+      const connection = await X11Connection.connect(display.name);
+      try {
+        const rows = await connection.keyboardMapping();
+        return rows.map((row) => row.filter((keysym) => keysym !== 0));
+      } finally {
+        connection.close();
+        await display.stop();
+        pool.release(number);
+      }
+    };
+    const [others = [], macs = []] = [await rowsOf(false), await rowsOf(true)];
+    const at = COMMAND_KEYCODE - 8;
+    expect(new Set(others[at])).toEqual(new Set([0xffeb]));
+    expect(new Set(macs[at])).toEqual(new Set([0xffe7]));
+    expect(macs.toSpliced(at, 1)).toEqual(others.toSpliced(at, 1));
   });
 
   it('gives a display its layout and its work area, and says so when it cannot', async () => {

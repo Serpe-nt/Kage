@@ -899,9 +899,9 @@ A flow is a script of steps in one browser, by one persona:
   a `press` on a page that is still blank, as one whose stylesheet has not
   come: give the step a longer `timeout_ms` (F555); `#go takes no text` is of a `type` into
   something that is no field, or one that is only to be read (F529). A `type`
-  replaces what the field holds: the hand clicks it, selects the old text
-  (Ctrl+A, or three quick clicks) and types;
-  an empty `text` empties the field. A page that keeps Ctrl+A for itself fails
+  replaces what the field holds: the hand clicks it, presses Ctrl+A, or
+  Cmd+A for a Firefox persona with a Mac, and types;
+  an empty `text` empties the field. A page that keeps that for itself fails
   the step, which has typed nothing then. To add to a text, send the whole of
   it. A date or
   a time is typed in the order of the persona's country, without the signs
@@ -966,9 +966,9 @@ A flow is a script of steps in one browser, by one persona:
   (F184): the step during which it opened names its address in
   `opened_tabs`, no later step acts on it (the persona's hand and keys stay
   on the flow's page, and a step whose input could not reach it fails),
-  nothing of it is captured, and it is closed when the flow ends. Where the
-  site does not answer such a tab, the flow goes back to its page after 0.7
-  to 2 s, which counts in that step's `duration_ms`. An address of more
+  nothing of it is captured, and it is closed when the flow ends. The flow
+  goes back to its page 0.7 to 2 s after the tab opened, which counts in that
+  step's `duration_ms`. An address of more
   than 8192 characters without its fragment is told of in words, with its
   origin at their end where it is an `http` or `https` one that leaves room
   for it (`an address of more than 8192

@@ -298,6 +298,7 @@ export class FirefoxEngine implements Engine {
       await makePrintDir(printDir);
       ({ number: displayNumber, display } = await this.displays.start(plan.display, {
         layout: plan.layout,
+        commandKey: plan.commandKey,
       }));
       checkBodies(driverResponses());
       // The display says that it has a desktop, so Firefox relies on one to

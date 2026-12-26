@@ -6055,7 +6055,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 400_000);
 
       it.runIf(subject.name === 'firefox')(
-        'selects a paragraph with the mouse where the persona does so',
+        'selects all with Command where the persona has a Mac',
         async () => {
           const generated = await engine.generatePersona({
             seed: SEEDS.other,
@@ -6065,27 +6065,24 @@ export function defineParitySuite(subject: ParitySubject): void {
             screen: SCREEN,
           });
           const document = generated.fingerprint as FingerprintDocument;
-          const refused = 'the page does not let the text that is in #f already be selected';
-          for (const [name, downs, presses, error] of [
-            ['filled', 'n e w', '1 2 3', null],
-            ['mail', 'n e w', '1 2 3', null],
-            ['note', 'n e w', '1 2 3', null],
-            ['editor', 'n e w', '1 2 3', null],
-            // More than one paragraph.
-            ['lines', 'Control a n e w', '1', null],
-            ['plain', 'n e w', '1', null],
-            ['caret', '', '1 2 3 1 2 3', refused],
-          ] as const) {
-            const did = await fill(name, [type('new')], undefined, document);
+          for (const name of ['filled', 'mail', 'lines', 'editor', 'keepsall'] as const) {
+            // Its keyboard is a German one: the `@` needs a modifier of its own.
+            const did = await fill(name, [type('n@\u00fc')], undefined, document);
             const heard = (id: string) =>
               new RegExp(`<pre id="${id}">([^<]*)<`).exec(did.html)?.[1]?.trim();
-            expect([name, did.errors, did.has, heard('downs'), heard('presses')]).toEqual([
+            const kept = name === 'keepsall';
+            measured('a text a Mac persona replaces', { name, held: heard('held') });
+            expect([name, did.errors, did.has]).toEqual([
               name,
-              [error],
-              error === null ? 'new|' : 'old text|',
-              downs,
-              presses,
+              [kept ? 'the page does not let the text that is in #f already be selected' : null],
+              kept ? 'old text|' : 'n@\u00fc|',
             ]);
+            // Each key, its `code` and `keyCode`, and whether Control or Alt was held.
+            expect([name, heard('held')]).toEqual([
+              name,
+              'Meta MetaLeft 224 false false;a KeyA 65 false false;',
+            ]);
+            expect(heard('downs')?.split(' ')).not.toContain('Control');
           }
         },
         240_000,
@@ -6215,6 +6212,45 @@ export function defineParitySuite(subject: ParitySubject): void {
         ] as const;
         expect(await choose(asked)).toEqual(Object.fromEntries(asked));
       }, 240_000);
+
+      it('notes what lies over the options of an open list', async () => {
+        for (const name of ['multiple', 'sized']) {
+          await withContext(`over-${name}`, async (context) => {
+            const { page: tab } = context as unknown as {
+              page: { evaluate(script: string): Promise<unknown> };
+            };
+            const over = () =>
+              tab.evaluate(`(() => {
+                const list = document.querySelector('#s').getBoundingClientRect();
+                const at = Array.from(document.querySelector('#s').options)
+                  .map((option) => option.getBoundingClientRect())
+                  .find((rect) => rect.top >= list.top && rect.bottom <= list.bottom);
+                const hits = [];
+                for (let x = at.left + 1; x < list.right; x += 2) {
+                  hits.push(Math.round(x) + ' ' + document.elementFromPoint(x, at.top + 8)?.localName);
+                }
+                return hits;
+              })()`);
+            for (const steps of [
+              [],
+              [{ action: 'hover', selector: '#s' }],
+              [{ action: 'select', selector: '#s', value: 'c' }],
+            ] as FlowRequest['actions'][]) {
+              const run = await flow(context, {
+                behavior: { seed: SEEDS.first, typos: false },
+                timeout_ms: 60_000,
+                actions: [{ action: 'goto', url: named(`/input/selects?name=${name}`) }, ...steps],
+              });
+              measured('what lies over an option', {
+                name,
+                after: steps[0]?.action ?? 'nothing',
+                error: run.steps[1]?.error ?? null,
+                over: await over(),
+              });
+            }
+          });
+        }
+      }, 120_000);
 
       it('clicks the option in a list that is open on the page', async () => {
         // Firefox draws the scroll bar over the options: a press on it moves the list.
@@ -7474,8 +7510,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           );
           const steps = run.steps.map((step) => [step.action, step.duration_ms, step.error]);
           measured('goes back in front of a tab', { part, nth, steps });
-          // A click takes some 2 s with the wait for its tab; one that went back again and again took 5.
-          if (steps.some(([, took, error]) => error !== null || Number(took) > 4000)) {
+          // A click takes some 4 s with the look at its tab; one that went back again and again takes 7.
+          if (steps.some(([, took, error]) => error !== null || Number(took) > 6000)) {
             stayed.push([nth, steps]);
           }
         }
@@ -8215,11 +8251,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
-    it('goes back at once where the tab is answered meanwhile, and reports it (F280)', async () => {
-      await withContext('empty-answers', async (context) => {
-        const run = await typesOn(context, opens('noopener', '/held?ms=300'));
-        expect(run).toMatchObject({ ...all, tabs: [named('/held?ms=300')] });
-        expect(run.away).toBeLessThan(HUMAN_BOUNDS.emptyTabMs[0]);
+    it('stays as long at a tab that shows its page, and reports it (F533)', async () => {
+      await withContext('tab-answers', async (context) => {
+        const empty = await typesOn(context, opens('noopener', '/held'));
+        expect(empty).toMatchObject(all);
+        for (const [how, to] of [
+          ['noopener', '/held?ms=300'],
+          ['noopener', '/held?ms=0'],
+          ['window', '/held?ms=0'],
+          ['sized', '/held?ms=0'],
+        ] as const) {
+          const run = await typesOn(context, opens(how, to));
+          measured('a look at a tab that shows its page', { how, to, away: run.away });
+          // A window's own page may take the focus once more as the persona is back (F282).
+          const fronts: unknown = how === 'sized' ? expect.any(Number) : once;
+          expect([how, to, run]).toEqual([
+            how,
+            to,
+            expect.objectContaining({ ...all, fronts, tabs: [named(to)] }),
+          ]);
+          // The same seed gives the same moment, whatever the tab shows.
+          expect(Math.abs(run.away - empty.away)).toBeLessThan(150);
+        }
       });
     });
 

@@ -60,6 +60,14 @@ describe('the print shortcut of a Firefox page (QA round four input-01, review o
     expect(acts).toEqual(['down Control', 'down p', 'up p', 'up Control', 'flush']);
   });
 
+  it('holds Command in its place where it is told so, and lets it up (F564)', async () => {
+    const { acts, device } = recording();
+    await withInputGrant(new InputGrant(), () =>
+      pressPrint(new GatedInput(device), quick, () => true, 'Meta'),
+    );
+    expect(acts).toEqual(['down Meta', 'down p', 'up p', 'up Meta', 'flush']);
+  });
+
   it('presses nothing for a pdf step whose grant was revoked, nor outside any request', async () => {
     const { acts, device } = recording();
     const grant = new InputGrant();
@@ -69,6 +77,14 @@ describe('the print shortcut of a Firefox page (QA round four input-01, review o
     ).rejects.toBeInstanceOf(InputRevoked);
     await expect(pressPrint(new GatedInput(device), quick)).rejects.toBeInstanceOf(InputRevoked);
     expect(acts).toEqual([]);
+  });
+
+  it('keeps the p back where it is told so, and lets Control up (F572)', async () => {
+    const { acts, device } = recording();
+    await withInputGrant(new InputGrant(), () =>
+      pressPrint(new GatedInput(device), quick, () => false),
+    );
+    expect(acts).toEqual(['down Control', 'up Control', 'flush']);
   });
 
   it('presses no p once the grant is revoked between the keys, and leaves no key down', async () => {
@@ -112,6 +128,11 @@ class FakeBrowser implements KeysFile, PrintedPage, PrintClock {
   readonly log: string[] = [];
   /** Whether the document that listens was printed since; `null` where none listens. */
   private printed: boolean | null = null;
+  /** Whether the page says that it was given no key that prints. */
+  unheard = false;
+  /** The windows that came, and how often the page was put in front. */
+  windows = 0;
+  fronted = 0;
   /** Whether the page keeps the keys from the browser. */
   keeps = false;
   /** Whether the page keeps its events from every other listener. */
@@ -178,15 +199,31 @@ class FakeBrowser implements KeysFile, PrintedPage, PrintClock {
     });
   }
 
-  ready = () => Promise.resolve();
+  /** A window comes. */
+  opens(after: number): void {
+    this.later(after, () => {
+      this.windows += 1;
+    });
+  }
+
+  ready = () => {
+    this.fronted += 1;
+    return Promise.resolve();
+  };
+  comings = () => this.windows;
   listen = () => {
     this.printed = false;
     return this.answers ? Promise.resolve() : new Promise<void>(() => undefined);
   };
-  answer = (): Promise<PrintAnswer> =>
-    Promise.resolve(
-      this.printed === null ? null : this.keeps ? 'kept' : this.printed ? 'printed' : 'open',
-    );
+  answer = (): Promise<PrintAnswer> => {
+    if (this.printed === null) {
+      return Promise.resolve(null);
+    }
+    if (this.keeps) {
+      return Promise.resolve('kept');
+    }
+    return Promise.resolve(this.printed ? 'printed' : this.unheard ? 'unheard' : 'open');
+  };
   file = (): KeysFile | null => this;
   there = () => this.data !== null;
   writing = () => this.written;
@@ -208,7 +245,9 @@ function printing(...keys: readonly (readonly Printing[])[]) {
   const browser = new FakeBrowser();
   let presses = 0;
   const press: PrintPress = (sent) => {
-    sent();
+    if (!sent()) {
+      return Promise.resolve();
+    }
     presses += 1;
     browser.log.push(`press ${String(presses)}`);
     for (const print of keys[presses - 1] ?? []) {
@@ -472,6 +511,96 @@ describe('whose print a PDF is (F262, F445)', () => {
   });
 });
 
+describe('a print whose keys a window took that came just then (F572)', () => {
+  /** A browser where the nth keys make the nth prints, and a window comes with the first. */
+  const taken = (...keys: readonly (readonly Printing[])[]) => {
+    const made = printing(...keys);
+    made.browser.unheard = true;
+    // The keys go out some 60 ms after the print is asked for.
+    made.browser.opens(100);
+    return made;
+  };
+
+  it('is made by the same keys again, once the page is in front, and is the last of its browser', async () => {
+    const { browser, printer, presses } = taken([], [PAGE], [PAGE]);
+    expect(await printed(printer)).toBe('the page');
+    expect(presses()).toBe(2);
+    expect(browser.fronted).toBe(2);
+    // The first keys may still print, for all that is known.
+    expect(printer.worn).toContain('went out twice');
+    await expect(printed(printer)).rejects.toThrow('went out twice');
+    expect(presses()).toBe(2);
+  });
+
+  it('presses no key that prints while a window is there that came after the page was in front, and the next one prints', async () => {
+    const browser = new FakeBrowser();
+    const said: boolean[] = [];
+    const printer = new PdfPrinter(
+      browser,
+      (sent) => {
+        if (said.length === 0) {
+          browser.windows += 1;
+        }
+        said.push(sent());
+        if (said.at(-1) === true) {
+          browser.begins(PAGE);
+        }
+        return Promise.resolve();
+      },
+      browser,
+    );
+    expect(await printed(printer)).toBe('the page');
+    expect(said).toEqual([false, true]);
+    expect(printer.worn).toBeNull();
+    expect(await printed(printer)).toBe('the page');
+  });
+
+  it.each([
+    ['said so though it heard no key', { ...PAGE, after: 1_000, fileAfter: 3_000 }],
+    ['may be the one Firefox writes', { ...PAGE, takes: 4_000 }],
+  ])('is not asked for again where the page %s', async (_what, print) => {
+    const { browser, printer, presses } = taken([print]);
+    // Its file alone tells of the second.
+    browser.silent = print.after === PAGE.after;
+    expect(await printed(printer)).toBe('the page');
+    expect(presses()).toBe(1);
+    expect(printer.worn).toBeNull();
+  });
+
+  it.each([
+    ['no window came', { window: false, unheard: true }],
+    ['nobody can tell what the page heard', { window: true, unheard: false }],
+  ])('is not asked for again where %s', async (_what, { window, unheard }) => {
+    const { browser, printer, presses } = printing([], [PAGE]);
+    browser.unheard = unheard;
+    if (window) {
+      browser.opens(100);
+    }
+    await expect(printed(printer)).rejects.toThrow('wrote no PDF within');
+    expect(presses()).toBe(1);
+    expect(printer.worn).toContain('ended without its file');
+  });
+
+  it('is none where the second keys are taken too: there is no third', async () => {
+    const browser = new FakeBrowser();
+    browser.unheard = true;
+    let presses = 0;
+    const printer = new PdfPrinter(
+      browser,
+      (sent) => {
+        presses += 1;
+        sent();
+        // Just after the key went out, each time.
+        browser.opens(20);
+        return Promise.resolve();
+      },
+      browser,
+    );
+    await expect(printed(printer)).rejects.toThrow('took the keys that print it');
+    expect(presses).toBe(2);
+  });
+});
+
 describe('the prints of one browser, one after another (F252, the reviews of #116)', () => {
   it('prints one page at a time', async () => {
     const { browser, printer } = printing(
@@ -625,8 +754,8 @@ describe('the prints of one browser, one after another (F252, the reviews of #11
           });
         }
         await pressPrint(new GatedInput(device), quick, () => {
-          sent();
           browser.begins(PAGE);
+          return sent();
         });
       },
       browser,

@@ -448,6 +448,11 @@ exactly as long as the pause to the next. Through the display none of that
 shows: `pointerType` is `mouse`, a wheel notch is the browser's own (114 px
 in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
 
+- A persona with a Mac has a Mac's keyboard: the left Windows key of its
+  display is Command, and Firefox takes its shortcuts with it
+  (`ui.key.accelKey` 224, Firefox's own value on a Mac), so the hand selects
+  all with Cmd+A (F529) and prints with Cmd+P (F564). Every other persona
+  keeps Ctrl.
 - The keyboard layout of the display is the persona's: `setxkbmap` with
   the layout of the request's locale and the system the persona claims,
   by language and country (`de`, `at`, `fr`, `gb`, `ca(fr)` for `fr-CA`,
@@ -606,7 +611,7 @@ baseline M5 recorded on 2026-10-09, which it replaces):
 | screenshot, viewport or full page, a flow's too | drawn from the browser side, as the page is: a blinking text cursor may be in the picture | nothing: no event, no change of its document or fields (F354) |
 | full-page screenshot of a page over 32,767 pixels a side, or 472,907,776 in all | refused by the driver before it draws, then taken of the first part, at most 32,767 pixels a side and 48,000,000 in all (1920 by 25,000); `capture_notes` says `cut` and both sizes (F333) | nothing beyond the row above |
 | screenshot as WebP | Firefox encodes PNG and JPEG only: a PNG is written and the artifact says `image/png` | nothing |
-| PDF | `Ctrl+P` on the display's keyboard; the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
+| PDF | `Ctrl+P` on the display's keyboard, `Cmd+P` for a persona with a Mac (F564); the profile prints silently into a file in the browser's own temporary directory | `beforeprint`, `afterprint`, and the two keys of the shortcut, as when a person prints |
 
 A document that did not come is stopped when its time is over: with its
 request where that is so by then (the request's own load ran out of its
@@ -698,6 +703,8 @@ What a PDF goes through:
 | before the keys | the print before has its file, within the print's 18 s | no PDF: "the print before it is still running" |
 | before the keys | the page takes the engine's listeners to the key and to `beforeprint` (asked twice) | no PDF: "the page went as it was to be printed" |
 | before the keys | the page's window has them | no PDF: "a window in front of the page has the keys that print it" |
+| before the `p` | no window and no tab came since the page's window had the keys (F572) | `Control` is let up, the page is put in front and the keys are pressed anew, once; then no PDF: "a window that came as the page was to be printed took the keys that print it" |
+| after the `p` | the page was given it, where a window or a tab came meanwhile (F572) | 1.5 s later, with no `beforeprint` and no file being written, the same; where that made the PDF it is given, and the browser prints nothing more: "the key of a print went out twice" |
 | after the `p` | the page did not keep them (`preventDefault`) | the page without a PDF: "the page kept the keys that print it from the browser" |
 | after the `p` | the key was down for less than 500 ms | the PDF is given, and the browser prints nothing more: a key held for 660 ms is given to Firefox again, whose second print would come later |
 | after the `p` | `keys-<tab>.pdf` is there, within the print's 18 s | no PDF: "Firefox wrote no PDF within 18000 ms", or, where the page began to be printed, "... made no file within ... ms: an image of its print may not have come" (F345) |
@@ -734,7 +741,7 @@ its first document began is no page's then.
 The engine hears of such a tab as Firefox opens it: Firefox tells the
 driver (`Browser.attachedToTarget` on its root session, behind the
 context), and the engine listens there too, after the driver's own
-listener, for tabs of its context. A flow then looks at the empty tab
+listener, for tabs of its context. A flow then looks at the tab
 and goes back as in Chrome (spec §10.5): `bringToFront` puts its page in
 front again. Measured on 156 with a page that reports, as they pass its
 window (with `capture`), every `blur`, `focus`, `visibilitychange`,
@@ -755,10 +762,10 @@ and the element, and the pointer come back at the same point
 Before F280 no `focus` came (0 of 4 in review), and the keys typed after
 the look went into the empty tab; they reach the page now. A tab whose
 site answered gives the same: the context puts the page in front once
-Firefox has hidden it, or after 700 ms (F533). Before that it was back after
-some 50 ms, with no `visibilitychange`, and in 5 of 30 goes the page was then
-shown without the focus, which putting it in front again did not give it;
-only another tab in front and back did. The step that waits for the look fails
+Firefox has hidden it, or after 700 ms (F533). A flow that did not look at
+such a tab was back after some 50 ms, with no `visibilitychange`, and in 5
+of 30 goes the page was then shown without the focus, which putting it in
+front again did not give it; only another tab in front and back did. The step that waits for the look fails
 where `bringToFront` fails, and where the page then has no focus. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.

@@ -47,6 +47,7 @@ import {
   type KeptHeads,
   type ReadBody,
   type SessionDriver,
+  type ShortcutKey,
   type ShownHead,
   type WindowFocus,
 } from '@kage/engine-core';
@@ -253,7 +254,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
    * Camoufox 156, the same with nobody driving it.
    */
   readonly tabReturns = false;
-  readonly selectsByMouse: boolean;
+  readonly shortcutKey: ShortcutKey;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();
@@ -291,7 +292,6 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   readonly downloads: Downloads;
 
   constructor(private readonly parts: FirefoxContextParts) {
-    this.selectsByMouse = parts.applied.claimed_os === 'macos';
     this.downloads = new Downloads(parts.log, {
       directory: parts.downloadDir,
       cancel: (id) => cancelById(parts.context, id),
@@ -308,13 +308,14 @@ export class FirefoxContext implements EngineContext, SessionDriver {
             throw new PrintUnavailable('a window in front of the page has the keys that print it');
           }
         },
+        comings: () => this.comings(),
         listen: () => this.current.evaluate(LISTEN_TO_PRINT),
         answer: () => this.current.evaluate<PrintAnswer>(PRINT_ANSWER),
       },
       // Through the gate, as every key of the persona's: a `pdf` step whose
       // time ran out presses nothing once its grant is revoked (review of #96).
       async (sent) => {
-        await pressPrint(new GatedInput(await this.device()), sleep, sent);
+        await pressPrint(new GatedInput(await this.device()), sleep, sent, this.shortcutKey);
       },
     );
     // From every tab, the open one and those pages opened. Firefox writes a
@@ -327,6 +328,8 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     });
     this.browserVersion = parts.browserVersion;
     this.applied = parts.applied;
+    // As the launch plan has the browser take it.
+    this.shortcutKey = parts.applied.claimed_os === 'macos' ? 'Meta' : 'Control';
     this.current = parts.page;
     this.listen(parts.page);
     this.pageSession = new PageSession({
