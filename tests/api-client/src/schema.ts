@@ -2011,6 +2011,8 @@ export interface components {
              *     `server_errors` (the site paused itself with its own 5xx and
              *     timeouts, at any level: the pause ends after the fetch would have
              *     waited; `retry_at` is its end),
+             *     `store` (the database could not be written as the site was to be
+             *     asked, and nothing was asked of it: ask again at `retry_at`),
              *     `egress_unsafe`,
              *     `bandwidth_exhausted`, `proxy_failed`, `proxy_refused` (the
              *     persona's proxy refused the tunnel to the target: nothing was
