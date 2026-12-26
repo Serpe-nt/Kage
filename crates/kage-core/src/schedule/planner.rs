@@ -951,6 +951,17 @@ impl Planner {
             .is_some_and(|run| run.busy.is_some())
     }
 
+    /// Whether the persona is making an attempt that reads the site: its own
+    /// domain, or a later site of a flow.
+    fn busy_on(&self, persona: PersonaId, site: &str) -> bool {
+        let grant = self.runs.get(&persona).and_then(|run| run.busy);
+        grant
+            .and_then(|grant| self.grants.get(&grant))
+            .is_some_and(|grant| {
+                grant.domain.as_deref() == Some(site) || grant.legs.iter().any(|leg| leg == site)
+            })
+    }
+
     fn engine_load(&self, engine: Engine) -> u32 {
         self.per_engine.get(&engine).copied().unwrap_or(0)
     }
@@ -1463,8 +1474,11 @@ impl Planner {
             && work.priority == Priority::Sync
             && possible.iter().filter(|one| one.visiting).all(|one| {
                 // The break after a burst is booked as its last page
-                // begins: until that has ended, it is on a page (F538).
-                one.on_break && !self.busy(one.view.id) && one.after > now + patience
+                // begins: until that has ended, it is on a page (F538). One
+                // that reads another site meanwhile is on its break (F618).
+                one.on_break
+                    && !self.busy_on(one.view.id, &work.domain)
+                    && one.after > now + patience
             });
         if room || past_room {
             // After a block, one whose own pause before the retry has not
@@ -1823,7 +1837,9 @@ impl Planner {
         let patience = signed(self.rules.visitor_wait);
         if priority == Priority::Sync
             && others.iter().all(|(visitor, cadence)| {
-                !self.busy(*visitor) && cadence.on_break && cadence.next_at > now + patience
+                !self.busy_on(*visitor, &leg.domain)
+                    && cadence.on_break
+                    && cadence.next_at > now + patience
             })
         {
             return Seat::Open;
