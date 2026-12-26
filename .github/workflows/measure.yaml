@@ -1,0 +1,62 @@
+name: measure
+
+# Compiles and tests claude/fix-retire-scouts before its pull request, never
+# merged. The jobs run beside each other.
+
+on:
+  push:
+    branches: [claude/measure-retire-scouts]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-retire-scouts
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just fmt-check-rust
+      - run: just lint-rust
+        if: ${{ !cancelled() }}
+
+  tests:
+    name: the retire command
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 15
+      - run: just patched-crates
+      - run: cargo test --package kage --all-features --locked --no-fail-fast --test proxy_cli
+      - name: The new test fails without the count
+        if: ${{ !cancelled() }}
+        run: |
+          sed -i 's/site_scouts()\.sites_of(persona\.id)\.await?,/site_scouts().sites_of(persona.id).await?.min(0),/' crates/kage/src/proxy_retire_cmd.rs
+          git diff --exit-code && { echo "nothing was taken out"; exit 1; }
+          cargo test --package kage --all-features --locked --no-run --test proxy_cli
+          test=the_sites_a_retired_proxy_was_an_exit_of_are_counted_for_a_scout_too
+          cargo test --package kage --all-features --locked --test proxy_cli -- "$test" > out.log 2>&1 || true
+          cat out.log
+          grep -qE "^test $test \.\.\. FAILED" out.log
