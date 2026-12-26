@@ -62,6 +62,62 @@ async fn count_requests(api: &Api) -> i64 {
         .unwrap()
 }
 
+/// F567: a page with two `Content-Type` lines is read by the last, as the
+/// browsers read it, in the answer as in the stored result.
+#[tokio::test]
+async fn a_page_of_two_content_types_is_read_by_the_last() {
+    // Three proxies: one of them is the plain exit of level 0.
+    let api = Api::start(3, 149, FAST).await;
+    let html = article("The KOI shop").replace("KOI", "\u{1}");
+    let mut body = Vec::new();
+    for (at, part) in html.split('\u{1}').enumerate() {
+        if at > 0 {
+            body.extend_from_slice(b"\xf0\xd2\xc9");
+        }
+        body.extend_from_slice(part.as_bytes());
+    }
+    serve(
+        &api,
+        "/two",
+        ResponseTemplate::new(200)
+            .set_body_bytes(body)
+            .append_header("content-type", "text/plain; charset=windows-1251")
+            .append_header("content-type", "text/html; charset=koi8-r"),
+    )
+    .await;
+    let token = api.key(&[Scope::Fetch]).await;
+    let reply = api
+        .post(
+            &token,
+            "/v1/fetch",
+            &json!({
+                "url": Api::url("/two"), "level": 0,
+                "include": ["raw", "headers", "extract"],
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let result = reply.json();
+    assert_eq!(result["outcome"], "ok", "{result}");
+    let lines = result["headers"].as_array().unwrap().iter();
+    let lines = lines.filter(|header| header["name"] == "content-type");
+    assert_eq!(lines.count(), 2, "{result}");
+    let id = result["id"].as_str().unwrap();
+    let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+    for result in [&result, &stored] {
+        let text = result["raw_body"].as_str().unwrap();
+        assert!(text.contains("<h1>The При shop</h1>"), "{text}");
+        assert!(result["extract"].is_object(), "{result}");
+    }
+    // The stored body is served as what it was read as.
+    let artifact = result["artifacts"]["raw_body"].as_str().unwrap();
+    let kept = api.get(&token, &format!("/v1/artifacts/{artifact}")).await;
+    assert_eq!(
+        kept.header("content-type"),
+        Some("text/html; charset=koi8-r")
+    );
+}
+
 #[tokio::test]
 async fn a_page_is_fetched_on_the_http_path_and_found_again_by_its_id() {
     let mut api = Api::start(2, 149, FAST).await;

@@ -1606,12 +1606,9 @@ impl Crawl {
         // the body the plain client of level 0 read (F99: that one was not
         // looked at, and every sitemap at level 0 was unreadable), read in
         // the encoding its `Content-Type` or its declaration names (F172).
-        let content_type = last.and_then(|last| {
-            last.headers
-                .iter()
-                .find(|header| header.name.eq_ignore_ascii_case("content-type"))
-                .map(|header| header.value.clone())
-        });
+        // Of several lines the one a browser goes by counts (F567).
+        let content_type =
+            last.and_then(|last| kage_http::content_type::content_type_of(&last.headers));
         let read = last.and_then(AttemptOutput::sent_body).and_then(|body| {
             // A panic is this file's failure, as in reading it (F456).
             let parse = || sitemap::parse_typed(&body, content_type.as_deref(), limits).ok();

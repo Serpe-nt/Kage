@@ -127,14 +127,10 @@ fn crawl_reading(last: &AttemptOutput, page: Option<&Page>, document: bool) -> C
 /// Whether a response says it is an HTML document. One that does not say
 /// what it is is taken for one: a browser showed it as a page.
 pub(super) fn is_html(headers: &[Header]) -> bool {
-    let Some(content_type) = headers
-        .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("content-type"))
-    else {
+    let Some(content_type) = kage_http::content_type::content_type_of(headers) else {
         return true;
     };
     let mime = content_type
-        .value
         .split(';')
         .next()
         .unwrap_or_default()
@@ -415,6 +411,10 @@ mod tests {
             assert!(!is_html(&typed(value)), "{value:?}");
         }
         assert!(is_html(&[]));
+        // Of two lines the last is the one a browser goes by (F567).
+        let two = |first, last| [typed(first), typed(last)].concat();
+        assert!(is_html(&two("text/plain", "text/html")));
+        assert!(!is_html(&two("text/html", "text/plain")));
     }
 
     #[tokio::test]

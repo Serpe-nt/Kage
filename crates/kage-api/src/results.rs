@@ -10,6 +10,7 @@
 //! `404`, as if it were not there. A key with the `admin` scope reads all.
 //! Results and artifacts are kept for `artifacts.retention_days`.
 
+use std::borrow::Cow;
 use std::io;
 
 use axum::Json;
@@ -79,12 +80,8 @@ fn included(request: &RequestRecord) -> Included {
 }
 
 /// The `Content-Type` of a stored result's main response.
-fn content_type_of(record: &FetchRecord) -> Option<&str> {
-    record
-        .headers
-        .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("content-type"))
-        .map(|header| header.value.as_str())
+fn content_type_of(record: &FetchRecord) -> Option<Cow<'_, str>> {
+    kage_http::content_type::content_type_of(&record.headers)
 }
 
 /// The stored document and body of a result, as text.
@@ -118,7 +115,7 @@ pub(crate) async fn bodies(
                     .final_url
                     .as_deref()
                     .and_then(|url| url::Url::parse(url).ok());
-                let content_type = content_type_of(record).map(str::to_owned);
+                let content_type = content_type_of(record).map(Cow::into_owned);
                 let truncated = record.truncated;
                 kage_http::aside::read(bytes.len(), move || {
                     kage_http::charset::text_of_cut_from(
