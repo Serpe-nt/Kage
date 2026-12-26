@@ -1044,6 +1044,10 @@ function rig(
     ear?: KeyEar;
     /** Until when, from the rig's start, the browser gives the page no input (F421). */
     heldUntil?: number;
+    /** The box the page scrolls in, its document standing still (F530). */
+    inBox?: Box;
+    /** Whether something else takes the wheel at a point of the window (F530). */
+    taken?: (at: Point) => boolean;
   } = {},
 ) {
   const log: string[] = [];
@@ -1063,6 +1067,11 @@ function rig(
     return Math.round(glideFrom + (target - glideFrom) * done);
   };
   const viewport = { width: 1200, height: 800 };
+  const { inBox } = options;
+  const reaches = ({ x, y }: Point) =>
+    options.taken?.({ x, y }) !== true &&
+    (inBox === undefined ||
+      (x > inBox.x && x < inBox.x + inBox.width && y > inBox.y && y < inBox.y + inBox.height));
   const scrollHeight = options.scrollHeight ?? 4000;
   const notch = options.notchPx ?? 114;
   const boxes = options.boxes ?? {};
@@ -1090,7 +1099,7 @@ function rig(
       return Promise.resolve();
     },
     wheelNotch: (direction) => {
-      if (drawing()) {
+      if (drawing() && reaches({ x: pointer.x, y: pointer.y - 90 })) {
         glideFrom = shown();
         glideStart = now;
         target = Math.max(
@@ -1140,11 +1149,17 @@ function rig(
   const metrics = (): SurfaceMetrics => ({
     origin: { x: 0, y: 90 },
     viewport,
-    scrollY: shown(),
-    scrollHeight,
+    ...(inBox === undefined
+      ? { scrollY: shown(), scrollHeight }
+      : {
+          scrollY: 0,
+          scrollHeight: viewport.height,
+          box: { over: inBox, at: shown(), end: scrollHeight - viewport.height },
+        }),
   });
   const surface: PageSurface = {
     metrics: () => Promise.resolve(metrics()),
+    wheelReaches: (points) => Promise.resolve(points.map(reaches)),
     visibleWords: () => Promise.resolve(180),
     boxOf: (selector) => {
       const box = boxes[selector];
@@ -1200,6 +1215,94 @@ function rig(
     },
   };
 }
+
+describe('a hand that scrolls to a depth, wherever the page is (F530)', () => {
+  const wheel = (log: readonly string[]) => log.filter((line) => line.startsWith('wheel'));
+  const way = 6000 - 800;
+
+  it('goes up to a depth above, and to the very top', async () => {
+    for (const hand of SEEDS.slice(0, 8)) {
+      const { human, log, scrollY } = rig({ scrollHeight: 6000, hand });
+      expect(await human.scrollTo(0.9)).toBe('depth');
+      const low = scrollY();
+      log.length = 0;
+      expect(await human.scrollTo(0.4)).toBe('depth');
+      expect(scrollY()).toBeLessThan(low);
+      expect(Math.abs(scrollY() - way * 0.4)).toBeLessThan(114);
+      expect(wheel(log)[0]).toBe('wheel up');
+      expect(await human.scrollTo(0)).toBe('depth');
+      expect(scrollY()).toBe(0);
+    }
+  });
+
+  it('does not take back a flick that went past the depth, down or up', async () => {
+    // One notch goes further than what counts as there: a hand that turned back would never end.
+    for (const hand of SEEDS.slice(0, 8)) {
+      const { human, scrollY } = rig({ scrollHeight: 6000, notchPx: 400, hand });
+      expect(await human.scrollTo(0.7)).toBe('depth');
+      expect(Math.abs(scrollY() - way * 0.7)).toBeLessThan(400);
+      expect(await human.scrollTo(0.2)).toBe('depth');
+      expect(Math.abs(scrollY() - way * 0.2)).toBeLessThan(400);
+      expect(human.counts.notches).toBeLessThan(60);
+    }
+  });
+
+  it('goes up for no reader who only means to read on', async () => {
+    const { human, log } = rig({ scrollHeight: 6000 });
+    await human.scrollTo(0.9);
+    log.length = 0;
+    expect(await human.scrollTo(0.2, Number.POSITIVE_INFINITY, undefined, false)).toBe('depth');
+    expect(log).toEqual([]);
+  });
+
+  it('turns the wheel over the box a page scrolls in, down and up', async () => {
+    const inBox = { x: 700, y: 60, width: 480, height: 700 };
+    const { human, log, scrollY, pointer } = rig({ scrollHeight: 6000, inBox });
+    expect(await human.scrollTo(0.6)).toBe('depth');
+    expect(Math.abs(scrollY() - way * 0.6)).toBeLessThan(114);
+    expect(pointer().x).toBeGreaterThan(700);
+    expect(pointer().x).toBeLessThan(1180);
+    expect(human.counts.moves).toBe(1);
+    expect(log[0]).toMatch(/^move/);
+    expect(await human.scrollTo(0)).toBe('depth');
+    expect(scrollY()).toBe(0);
+    // The pointer is there already.
+    expect(human.counts.moves).toBe(1);
+  });
+
+  it('takes the pointer off what took the wheel, once a flick moved nothing', async () => {
+    // A box in the middle of the page, over which the mouse comes to rest.
+    const taken = ({ x, y }: Point) => x > 150 && x < 1050 && y > 100 && y < 700;
+    for (const inBox of [undefined, { x: 0, y: 0, width: 1200, height: 800 }]) {
+      const { human, log, scrollY, pointer } = rig({
+        scrollHeight: 6000,
+        taken,
+        ...(inBox === undefined ? {} : { inBox }),
+      });
+      expect(await human.scrollTo(0.8)).toBe('depth');
+      expect(scrollY()).toBeGreaterThan(way * 0.8 - 40);
+      expect(taken({ x: pointer().x, y: pointer().y - 90 })).toBe(false);
+      expect(human.counts.moves).toBe(2);
+      // One flick there, no more.
+      const second = log.findLastIndex((line, at) => line.startsWith('move') && at > 0);
+      const lost = wheel(log.slice(0, second)).length;
+      expect(lost).toBeGreaterThan(0);
+      expect(lost).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('says that the page goes no further where nothing lets the wheel through', async () => {
+    const all = rig({ scrollHeight: 6000, taken: () => true });
+    expect(await all.human.scrollTo(0.8)).toBe('page');
+    expect(all.human.counts.moves).toBe(1);
+    expect(all.human.counts.notches).toBeLessThanOrEqual(12);
+    // A page that stands still wherever the wheel is turned is left alone after one place more.
+    const still = rig({ scrollHeight: 6000, notchPx: 0, taken: ({ x }) => x > 150 });
+    expect(await still.human.scrollTo(0.8)).toBe('page');
+    expect(still.human.counts.moves).toBe(2);
+    expect(still.human.counts.notches).toBeLessThanOrEqual(18);
+  });
+});
 
 describe('a hand that goes to what a person sees (F526, F527)', () => {
   const go = { x: 300, y: 300, width: 140, height: 70 };
@@ -2616,7 +2719,9 @@ describe('a persona at its mouse and keyboard', () => {
     expect(read.scrollY()).toBeGreaterThanOrEqual((12_000 - 800) * 0.8 - 40);
     // Already there: no wheel is turned, and it is the depth all the same.
     const notches = read.human.counts.notches;
-    expect(await read.human.scrollTo(0.5)).toBe('depth');
+    expect(await read.human.scrollTo(0.5, Number.POSITIVE_INFINITY, undefined, false)).toBe(
+      'depth',
+    );
     expect(read.human.counts.notches).toBe(notches);
 
     // The time ran out first, well short of the depth.

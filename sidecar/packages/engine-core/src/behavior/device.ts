@@ -177,6 +177,18 @@ export interface SurfaceMetrics {
   readonly scrollY: number;
   /** Height of the whole document. */
   readonly scrollHeight: number;
+  /** The box the page is read in, where the document itself does not scroll (F530). */
+  readonly box?: ScrollBox | null;
+}
+
+/** A box that fills its page's window and scrolls in place of the document. */
+export interface ScrollBox {
+  /** The part of it the window shows, in viewport pixels. */
+  readonly over: Box;
+  /** How far it is scrolled, from its top. */
+  readonly at: number;
+  /** How far it can be. */
+  readonly end: number;
 }
 
 /**
@@ -185,6 +197,11 @@ export interface SurfaceMetrics {
  */
 export interface PageSurface {
   metrics(): Promise<SurfaceMetrics>;
+  /**
+   * Whether the wheel, turned at each of these points of the window, scrolls
+   * the page (or the box it is read in), and not something else there (F530).
+   */
+  wheelReaches?(points: readonly Point[], way: 'up' | 'down'): Promise<readonly boolean[]>;
   /** Words of text inside the viewport right now. */
   visibleWords(): Promise<number>;
   /**

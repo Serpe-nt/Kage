@@ -6171,6 +6171,89 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 120_000);
     });
 
+    describe('scrolls to where it is asked, on any page that scrolls (F530)', () => {
+      const scrolls = (name: string) => named(`/scrolls?name=${name}`);
+      /** Where the page says it is: how far down of what it can be scrolled. */
+      const placeIn = (dom: string | null | undefined) =>
+        Number(/<output id="at"[^>]*>([^<]*)</.exec(dom ?? '')?.[1] ?? Number.NaN);
+      /** Scrolls to each depth in turn, and says where the page was after each. */
+      const placesOf = async (name: string, depths: readonly number[], human = true) =>
+        withContext(`scrolls-${name}-${String(human)}`, async (context) => {
+          const { steps } = await flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 150_000,
+            actions: [
+              { action: 'goto', url: scrolls(name) },
+              ...depths.flatMap((depth): FlowAction[] => [
+                { action: 'scroll', depth, timeout_ms: 60_000, human },
+                { action: 'wait_for', ms: 700 },
+                { action: 'extract', capture: DOM },
+              ]),
+            ],
+          });
+          const places = steps
+            .filter((step) => step.action === 'extract')
+            .map((step) => placeIn(step.capture?.dom_html));
+          const errors = steps.map((step) => step.error).filter((error) => error !== null);
+          measured('a scroll step', { name, human, depths, places, errors });
+          expect(errors).toEqual([]);
+          expect(places).toHaveLength(depths.length);
+          return places;
+        });
+      const near = (places: readonly number[], depths: readonly number[]) => {
+        for (const [nth, depth] of depths.entries()) {
+          expect(Math.abs((places[nth] ?? Number.NaN) - depth), String(nth)).toBeLessThan(0.05);
+        }
+      };
+
+      it('goes up to a place above, and to the very top', async () => {
+        const places = await placesOf('long', [0.9, 0.3, 0]);
+        near(places, [0.9, 0.3, 0]);
+        expect(places[2]).toBe(0);
+      }, 200_000);
+
+      it('scrolls the box a page scrolls in, down and up, by hand and by the driver', async () => {
+        for (const human of [true, false]) {
+          const places = await placesOf('app', [0.8, 0.2, 0], human);
+          near(places, [0.8, 0.2, 0]);
+          expect(places[2]).toBe(0);
+        }
+      }, 300_000);
+
+      it('goes on past boxes that take the wheel, in a flow and in a visit', async () => {
+        near(await placesOf('boxes', [0.8, 0.1]), [0.8, 0.1]);
+        await withContext('scrolls-visit', async (context) => {
+          for (const name of ['boxes', 'app']) {
+            const { behavior, error } = await go(context, scrolls(name), {
+              dwell_ms: 500,
+              behavior: {
+                seed: SEEDS.first,
+                scroll_depth: 0.8,
+                patience_ms: 60_000,
+                wander: false,
+              },
+            });
+            measured('a visit of a page with boxes', { name, behavior });
+            expect(error).toBeNull();
+            expect(behavior?.scroll_ended_by, name).toBe('depth');
+            expect(behavior?.scroll_reached, name).toBeGreaterThan(0.75);
+            expect(behavior?.scroll_reached, name).toBeLessThan(0.87);
+          }
+        });
+      }, 300_000);
+
+      it('reads on from where an address opened the page, and does not go up', async () => {
+        await withContext('scrolls-named-place', async (context) => {
+          const { behavior } = await go(context, `${scrolls('long')}#low`, {
+            dwell_ms: 500,
+            behavior: { seed: SEEDS.first, scroll_depth: 0.2, patience_ms: 20_000, wander: false },
+          });
+          expect(behavior).toMatchObject({ notches: 0, scroll_ended_by: 'depth' });
+          expect(behavior?.scroll_reached).toBeGreaterThan(0.5);
+        });
+      }, 60_000);
+    });
+
     it('keeps a tab its page opened behind the flow’s page, reports it, and closes it with the flow (F184)', async () => {
       await site.reset();
       const opened = named('/opener/new');

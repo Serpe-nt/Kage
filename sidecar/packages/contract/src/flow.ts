@@ -108,7 +108,11 @@ export const ScrollActionSchema = step('scroll', 'ScrollAction', 'Scroll the pag
     .number()
     .min(0)
     .max(1)
-    .describe('How far down to end, as a share of the document height.'),
+    .describe(
+      'Where to end, as a share of the document height: 0 is the top, 1 the end. The page is ' +
+        'scrolled down or up to it; where the document stands still and the page scrolls in a ' +
+        'box that fills its window, that box is.',
+    ),
 });
 export const WaitForActionSchema = step(
   'wait_for',

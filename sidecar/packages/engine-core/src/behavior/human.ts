@@ -226,6 +226,8 @@ const LOOK_AGAIN_MS = 120;
 const BAR_TURNS = 3;
 /** How often a point is drawn for an element that shows in part, before the hand takes the part nearest its middle. */
 const AIMS = 8;
+/** How many places of the page the hand has in mind when it takes the pointer off what took the wheel. */
+const PLACES_ASIDE = 80;
 /** Most turns of the wheel one element may take: a bound, not a behavior. */
 const REVEAL_FLICKS = 60;
 /** No time to wait: what cannot be done at once fails. */
@@ -913,9 +915,14 @@ export class Human {
   }
 
   /**
-   * Scrolls down to a depth of the document with the wheel, a flick at a
-   * time, resting after each for as long as the text that came into view
-   * takes this persona to skim, and now and then scrolling back a little.
+   * Scrolls to a depth of the document with the wheel, down or up to it, a
+   * flick at a time, resting after each for as long as the text that came
+   * into view takes this persona to skim, and now and then scrolling back a
+   * little. Where the document stands still and the page scrolls in a box,
+   * that box is scrolled (F530).
+   *
+   * A flick that moves nothing may have gone to something else under the
+   * pointer (a list, a map): the pointer goes off it before the next.
    *
    * @param depth where to end, as a share of the scrollable height.
    * @param deadline a time of the clock after which no further flick starts
@@ -925,6 +932,8 @@ export class Human {
    *   another document ({@link Human.onNewPage}), after which the page is
    *   looked at again before the next turn. It draws nothing from the
    *   request's stream when it does nothing.
+   * @param upToo whether it goes up to a depth above where the page is; a
+   *   reader who only means to read on is there already.
    * @returns why the scrolling ended. A depth that was reached with the
    *   last flick before the deadline counts as reached.
    */
@@ -932,17 +941,25 @@ export class Human {
     depth: number,
     deadline = Number.POSITIVE_INFINITY,
     between?: () => Promise<boolean>,
+    upToo = true,
   ): Promise<ScrollOutcome> {
     const { surface, profile } = this.parts;
     const random = this.stream;
     await this.seeing();
     let metrics = await surface.metrics();
-    await this.overPage(metrics);
+    if (metrics.box == null) {
+      await this.overPage(metrics);
+    }
     let stuck = false;
+    // Which way it goes is settled once: a flick that went past the depth is not taken back.
+    let way: 'up' | 'down' | null = null;
     for (let count = 0; count < MAX_FLICKS; count += 1) {
-      const scrollable = Math.max(0, metrics.scrollHeight - metrics.viewport.height);
-      const remaining = scrollable * depth - metrics.scrollY;
-      if (remaining < Math.max(8, this.notchPx / 3)) {
+      const { at, end: scrollable } = Human.scrolled(metrics);
+      const target = scrollable * depth;
+      way ??= upToo && target < at ? 'up' : 'down';
+      const remaining = way === 'down' ? target - at : at - target;
+      // The top of a page is where the wheel turns no further, not a little below it.
+      if (remaining < (way === 'up' && target === 0 ? 1 : Math.max(8, this.notchPx / 3))) {
         // A document that ends inside its window has no depth to reach.
         return scrollable === 0 ? 'page' : 'depth';
       }
@@ -959,25 +976,35 @@ export class Human {
           await this.seeing();
         }
         metrics = await surface.metrics();
-        if (another) {
+        if (another && metrics.box == null) {
           await this.overPage(metrics);
         }
         continue;
       }
-      const before = metrics.scrollY;
-      const notches = await this.flick('down', remaining);
+      const turned = this.counts.notches;
+      if (metrics.box == null) {
+        await this.flick(way, remaining);
+      } else {
+        await this.turnOver({ over: metrics.box.over, way, by: remaining }, metrics);
+      }
+      const notches = this.counts.notches - turned;
       metrics = await surface.metrics();
-      const moved = metrics.scrollY - before;
+      const now = Human.scrolled(metrics).at;
+      const moved = way === 'down' ? now - at : at - now;
       if (moved <= 0) {
         // The page does not scroll any further (or at all), or it drew
-        // nothing while the wheel turned: once it draws, one more flick
-        // tells the two apart.
-        if (stuck) {
+        // nothing while the wheel turned, or something under the pointer
+        // took the wheel: once it draws, with the pointer off that, one
+        // more flick tells them apart.
+        const again = stuck;
+        stuck = true;
+        if (!again) {
+          await this.seeing();
+          metrics = await surface.metrics();
+        }
+        if (!(await this.offWhatTookIt(way, metrics)) && again) {
           return 'page';
         }
-        stuck = true;
-        await this.seeing();
-        metrics = await surface.metrics();
         continue;
       }
       stuck = false;
@@ -989,7 +1016,7 @@ export class Human {
       const rest = readingPause(await surface.visibleWords(), profile, random);
       await this.clock.sleep(Math.min(rest, left()));
       if (scrollsBack(profile, random) && this.clock.now() < deadline) {
-        await this.flick('up', this.notchPx * random.uniform(0.5, 2));
+        await this.flick(way === 'down' ? 'up' : 'down', this.notchPx * random.uniform(0.5, 2));
         const settle = random.uniform(350, 1100);
         await this.clock.sleep(Math.min(settle, left()));
         metrics = await surface.metrics();
@@ -997,6 +1024,47 @@ export class Human {
     }
     // The bound on the flicks: a page that grows as fast as it is scrolled.
     return 'deadline';
+  }
+
+  /** How far the page is scrolled, or the box it is read in, and how far it can be. */
+  private static scrolled({ box, scrollY, scrollHeight, viewport }: SurfaceMetrics): {
+    at: number;
+    end: number;
+  } {
+    return box ?? { at: scrollY, end: Math.max(0, scrollHeight - viewport.height) };
+  }
+
+  /**
+   * Takes the pointer off what takes the wheel for itself, to a place near
+   * by where the wheel scrolls the page.
+   *
+   * @returns whether it moved: not where the wheel scrolls the page already, or does so nowhere.
+   */
+  private async offWhatTookIt(way: 'up' | 'down', metrics: SurfaceMetrics): Promise<boolean> {
+    const { surface } = this.parts;
+    const { origin, viewport } = metrics;
+    const pointer = await this.position();
+    const from = { x: pointer.x - origin.x, y: pointer.y - origin.y };
+    const [reaches] = (await surface.wheelReaches?.([from], way)) ?? [];
+    if (reaches !== false) {
+      return false;
+    }
+    const random = this.stream;
+    const on = metrics.box?.over ?? { x: 0, y: 0, ...viewport };
+    const places = Array.from({ length: PLACES_ASIDE }, () => ({
+      x: on.x + on.width * random.uniform(0.02, 0.97),
+      y: on.y + on.height * random.uniform(0.05, 0.95),
+    }));
+    const free = (await surface.wheelReaches?.(places, way)) ?? [];
+    const away = ({ x, y }: Point) => Math.hypot(x - from.x, y - from.y);
+    const [place] = places
+      .filter((_, nth) => free[nth] === true)
+      .sort((one, other) => away(one) - away(other));
+    if (place === undefined) {
+      return false;
+    }
+    await this.moveToScreen({ x: origin.x + place.x, y: origin.y + place.y }, 60);
+    return true;
   }
 
   /**

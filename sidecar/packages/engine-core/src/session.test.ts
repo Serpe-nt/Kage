@@ -1450,7 +1450,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           return Promise.resolve();
         },
       },
-      mouse: { wheel: refuse('driver wheel') },
+      mouse: { move: refuse('driver move'), wheel: refuse('driver wheel') },
       on: (event: string, listener: (value: never) => void) => {
         listeners.set(event, [...(listeners.get(event) ?? []), listener]);
         return page;
@@ -7946,11 +7946,14 @@ describe('a visit whose page does more than close its consent dialog on the answ
         if (expression.includes('const here = (anchor)')) {
           return Promise.resolve({ x: 600, y: 300, width: 120, height: 40 });
         }
-        if (expression.includes('elementFromPoint')) {
-          return Promise.resolve(true);
-        }
         if (expression.includes('iw: innerWidth')) {
           return Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 });
+        }
+        if (expression.includes('overscrollBehaviorY')) {
+          return Promise.resolve([]);
+        }
+        if (expression.includes('elementFromPoint')) {
+          return Promise.resolve(true);
         }
         if (expression.includes('createTreeWalker')) {
           on.words();

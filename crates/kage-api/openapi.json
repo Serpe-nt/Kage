@@ -7680,7 +7680,7 @@
           "depth": {
             "type": "number",
             "format": "double",
-            "description": "How far down to end, as a share of the document's height.",
+            "description": "Where to end, as a share of the document's height: 0 is the top, 1 the end.\nThe page is scrolled down or up to it; where the document stands still and\nthe page scrolls in a box that fills its window, that box is.",
             "maximum": 1,
             "minimum": 0
           },

@@ -923,6 +923,10 @@ A flow is a script of steps in one browser, by one persona:
   (`click`, `hover`, `type`, `press`, `scroll`, `select`, `back`); `goto`
   and the steps that only read (`wait_for`, `assert`, `extract`,
   `screenshot`, `pdf`) take none (jobs-09).
+- `scroll` goes down or up to its `depth`, 0 being the top, by hand at a
+  reader's pace either way: a long page may need a longer `timeout_ms`, and a
+  step whose time ends first is `ok` where it got to. An app whose page
+  stands still and scrolls in a box is scrolled in that box.
 - `press` takes the keys a page hears. The keys the browser takes for
   itself are refused with `validation_failed`, which names the step: `F1`,
   `F3`, `F6`, `F7`, `F10`, `F11`, `F12` and `ContextMenu`, whatever is
