@@ -167,6 +167,10 @@ string_enum! {
         /// has not met. Never the planner's own answer: the pipeline gives
         /// it.
         KnownAsPlainExit => "known_as_plain_exit",
+        /// The database could not be written when the attempt was to leave:
+        /// what is not counted does not leave. With the moment to ask again.
+        /// Never the planner's own answer: the scheduler gives it (F522).
+        Store => "store",
     }
 }
 
