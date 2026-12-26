@@ -131,6 +131,22 @@ sandbox="$("${compose[@]}" exec -T browser-firefox node --input-type=module - < 
     || fail "the Firefox hardening check failed"
 echo "    ${sandbox}"
 
+# Told to stop, and killed: neither may keep a persona out of its profile.
+for engine in chromium firefox; do
+    for end in stop kill; do
+        echo "==> a persona opens its browser again after its browser-${engine} container was replaced (${end})"
+        reopened() {
+            "${compose[@]}" exec -T "browser-${engine}" node --input-type=module - "$1" < tests/e2e/reopened.mjs
+        }
+        before="$(reopened open)" || fail "the persona's browser did not open"
+        "${compose[@]}" "${end}" "browser-${engine}" > /dev/null 2>&1
+        "${compose[@]}" up --detach --wait --wait-timeout 120 --no-deps --force-recreate \
+            "browser-${engine}" > /dev/null 2>&1 || fail "browser-${engine} did not come back"
+        after="$(reopened close)" || fail "the persona's browser did not open again"
+        echo "    before: ${before}; after: ${after}"
+    done
+done
+
 echo "==> postgres accepts connections"
 "${compose[@]}" exec -T postgres pg_isready --username kage --dbname kage
 

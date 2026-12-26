@@ -4157,3 +4157,49 @@ async fn a_page_taken_up_again_has_the_headers_its_origin_may_have() {
     work.stop().await;
     api.shut_down().await;
 }
+
+/// Letters and digits that do not repeat, as a signed token has them: a
+/// text Postgres cannot make shorter.
+fn token(length: usize) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(LETTERS[usize::try_from(state % 62).unwrap()])
+        })
+        .collect()
+}
+
+/// F520: one long link, a signed one for example, is a link like another:
+/// the crawl reads it and the pages after it.
+#[tokio::test]
+async fn a_long_link_is_read_and_stops_no_crawl() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let long: &'static str = format!("/long?signature={}", token(6000)).leak();
+    let site = [
+        leaf("/", &[long, "/b"]),
+        leaf("/long", &["/after"]),
+        leaf("/after", &[]),
+        leaf("/b", &[]),
+    ];
+    serve(&api, &site, Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "defaults": { "level": 1 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let read = paths(&api.job_items(&token, &id).await);
+    assert_eq!(read, ["/", long, "/after", "/b"]);
+    work.stop().await;
+    api.shut_down().await;
+}

@@ -269,7 +269,9 @@ http:
   # Longest one attempt may take: every redirect hop and the body together.
   timeout: 30s
   # Longest the setup of one connection may take: tunnel and TLS handshake.
-  connect_timeout: 15s
+  # Must be longer than forwarder.connect_timeout, so that a proxy that does
+  # not answer counts as the proxy's failure and not as the site's.
+  connect_timeout: 25s
   # How long an unused connection is kept open for the next request.
   idle_connection_timeout: 5m
   # Redirect hops followed before the attempt fails. Every hop passes the
@@ -598,6 +600,7 @@ forwarder:
   # The forwarder as the sidecars reach it, by a name or an IPv4 address.
   advertise: http://kage:8899
   # Longest the connection to a persona's proxy and its answer may take.
+  # Must be shorter than http.connect_timeout.
   connect_timeout: 20s
   # A relayed connection on which nothing moved for this long is closed.
   idle_timeout: 10m

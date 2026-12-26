@@ -343,6 +343,46 @@ pub(crate) fn from_str<T: DeserializeOwned + Send>(text: &str) -> Result<T, Stri
     on_a_deep_stack(|| Figment::from(document).extract().map_err(explain))
 }
 
+/// The same for a document that is one list, `list`, of entries that hold
+/// credentials: the message names the entry by its number, from 1, and the
+/// key. A key the entry does not take is not said, since it may be a
+/// credential whose own key was left out.
+pub(crate) fn entries_from_str<T: DeserializeOwned + Send>(
+    text: &str,
+    list: &str,
+) -> Result<T, String> {
+    let document = Yaml::read(text)?;
+    on_a_deep_stack(|| {
+        Figment::from(document)
+            .extract()
+            .map_err(|error| in_an_entry(&error, list))
+    })
+}
+
+/// What is wrong in a document of one list, and where.
+fn in_an_entry(error: &figment::Error, list: &str) -> String {
+    let what = problem(&error.kind);
+    let mut keys: Vec<&str> = error.path.iter().map(String::as_str).collect();
+    if let Kind::UnknownField(name, _) = &error.kind
+        && keys.last() == Some(&name.as_str())
+    {
+        keys.pop();
+    }
+    let mut keys = keys.into_iter();
+    if keys.next() != Some(list) {
+        return what;
+    }
+    let Some(entry) = keys.next().and_then(|index| index.parse::<usize>().ok()) else {
+        return format!("{list}: {what}");
+    };
+    let mut said = format!("entry {}: ", entry.saturating_add(1));
+    for key in keys {
+        said.push_str(key);
+        said.push_str(": ");
+    }
+    said + &what
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
