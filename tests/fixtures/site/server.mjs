@@ -840,6 +840,22 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ),
     );
   },
+  // Two fields close below each other and a button that sends them: a list the
+  // browser opens under the first lies over the second (F512). The page
+  // reports what it sends.
+  '/entries': (_req, res) =>
+    html(
+      res,
+      page(
+        'Entries',
+        `<form action="/landing"><input id="who" name="who" type="text" style="display:block;width:420px;height:36px"><input id="count" name="count" type="text" style="display:block;width:420px;height:36px"><button id="send" style="display:block;margin-top:240px;width:200px;height:48px">Send</button></form><script>
+document.querySelector('form').addEventListener('submit', () => {
+  const [who, count] = ['#who', '#count'].map((field) => document.querySelector(field).value);
+  navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'entries', who, count }));
+});
+</script>`,
+      ),
+    ),
   // A page whose button has the browser show a dialog of its own, in a window
   // of the display's that is no page's: a file (`file`) or a colour to choose
   // (F282); a link and a button open a tab or a window (`/landing`, the window's by `to`) besides. With

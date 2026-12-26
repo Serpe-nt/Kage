@@ -417,6 +417,12 @@ version's date is the day, in UTC, its tag was made.
   browser's address bar kept them, so a flow whose first step at its page was
   `press` pressed the key there. The first page is a fresh tab now, as every
   later one was, and as in Firefox.
+- **A form filled a second time in Chrome gets each text in its own field
+  (F512).** Chrome kept what a persona had typed into a form, and its list of
+  those entries opened over the field below: it took the click meant for that
+  field and filled in the earlier entry, another caller's among them. The next
+  text went on in the field above, and the step said `ok`. Chrome keeps and
+  offers no entries now.
 - **A popup in Chrome has the size and the place its page asks for (F506).** It
   opened as large as the whole browser, and the page could not move it.
 - **Level 1 asks for a page's stylesheets and scripts as Firefox does (F489).**

@@ -6746,6 +6746,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('fills a form again as the first time, though the browser could offer what was typed before (F512)', async () => {
+      await withContext('entries', async (context) => {
+        // The second name begins the first: a list of entries would show it.
+        for (const [who, count] of [
+          ['rowan.work', '11'],
+          ['rowan', '12500'],
+          ['rowan.w', '7'],
+        ] as const) {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: named('/entries') },
+            { action: 'type', selector: '#who', text: who },
+            { action: 'type', selector: '#count', text: count },
+            { action: 'click', selector: '#send' },
+            rest(1000),
+          ]);
+          const sent = (await site.reports()).filter((report) => report['page'] === 'entries');
+          expect(sent.map((report) => [report['who'], report['count']])).toEqual([[who, count]]);
+        }
+      });
+    });
+
     it('opens a window as large as its page asks for, and lets the page move it (F506)', async () => {
       await withContext('sized-and-moved', async (context) => {
         const looking = async () => {
