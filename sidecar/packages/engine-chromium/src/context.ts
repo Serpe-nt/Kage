@@ -224,6 +224,8 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   readonly holdsFirstPaint = true;
   /** Chrome reads an answer with `no-store` only as the page's script does (F543). */
   readonly unreadUntold = true;
+  /** Chrome shows the colours to choose from over the page (F544). */
+  readonly pickerTakesKeys = true;
   readonly browserVersion: string;
   readonly applied: AppliedIdentity;
   readonly console = new ConsoleLog();

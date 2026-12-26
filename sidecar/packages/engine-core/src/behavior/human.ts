@@ -780,12 +780,13 @@ export class Human {
    *
    * @param until as {@link Human.click} has it. Without it the caller looks
    *   at what the pointer rests on itself, and the element only has to be there.
+   * @param first as {@link Human.click} has it.
    */
-  async hover(selector: string, until?: number): Promise<void> {
+  async hover(selector: string, until?: number, first = false): Promise<void> {
     // Nobody points at a page a tab is in front of (F280).
     await this.uncovered();
     if (until !== undefined) {
-      await this.reach(selector, until);
+      await this.reach(selector, until, first);
       return;
     }
     const { box, metrics } = await this.reveal(selector);
@@ -809,7 +810,7 @@ export class Human {
    * where the wheel does that, and waited for otherwise: once the pointer
    * is there, as many a page shows a button only then.
    */
-  private async reach(selector: string, until: number): Promise<void> {
+  private async reach(selector: string, until: number, first: boolean): Promise<void> {
     let turned = 0;
     for (let there = false; ;) {
       const { box, metrics, look } = await this.reveal(selector, until);
@@ -824,7 +825,9 @@ export class Human {
       let last = look;
       if (free || !there) {
         there = true;
-        await this.pointAt(this.aimAt(box, takes), box, metrics);
+        const part = first ? (look?.first ?? null) : null;
+        const point = part === null ? this.aimAt(box, takes) : planClickPoint(part, this.stream);
+        await this.pointAt(point, part ?? box, metrics);
         last = await this.under(selector);
         if (last?.on === true) {
           return;
@@ -869,12 +872,13 @@ export class Human {
    *
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
+   * @param first whether the hand is to type there: of a date's or a time's field it clicks the first part (F544).
    * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
    */
-  async click(selector: string, until = AT_ONCE): Promise<void> {
+  async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
     for (;;) {
       await this.shows(selector, until);
-      await this.hover(selector, until);
+      await this.hover(selector, until, first);
       try {
         const pressed = await this.pressButton(async () => {
           const look = await this.under(selector);
@@ -1605,6 +1609,14 @@ export class Human {
     );
   }
 
+  /**
+   * Shuts the window of a field's own that lies over the page (F544). The
+   * page is not asked for the key: that window takes it.
+   */
+  async shutPicker(): Promise<void> {
+    await this.chord([], 'Escape', false);
+  }
+
   /** The physical key a key is pressed on: modifiers by their name. */
   private physicalOf(key: string): string {
     return key === 'Shift' || key === 'AltGraph' || key.startsWith('Dead:')
@@ -1676,10 +1688,11 @@ export class Human {
   /**
    * Presses a key while holding others, as for a keyboard shortcut.
    *
+   * @param page whether the key is for the page, which is asked then whether it was given it.
    * @throws {BehaviorError} `tab_left` when it was a `Tab` that left the page; `unheard` when the
    *   page was not given the key.
    */
-  async chord(modifiers: readonly string[], key: string): Promise<void> {
+  async chord(modifiers: readonly string[], key: string, page = true): Promise<void> {
     const { cover } = this.parts;
     let random = this.stream;
     let lost = false;
@@ -1688,7 +1701,7 @@ export class Human {
       try {
         const sent: SentKey[] = [];
         const watched = await this.pressChord(modifiers, key, random, sent, async () => {
-          hearing = await this.parts.ear?.begin();
+          hearing = page ? await this.parts.ear?.begin() : undefined;
         });
         const { at } = sent.at(-1) ?? { at: 0 };
         if (key === 'Tab' && (await this.tabLeft(at, () => this.interrupted(watched)))) {

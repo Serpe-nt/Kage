@@ -623,6 +623,22 @@ const SELECT_PAGES = {
   grows: `<select id="s" name="s" onmousedown="this.options[0].after(new Option('new', 'new'))">${optionsOf([[''], ['a'], ['b'], ['c']])}</select>`,
 };
 
+/** Fields a `type` goes to (F529, F532, F544): each is `#f`, and the page writes down what is in every one. */
+const FIELD_PAGES = {
+  plain: '<input id="f">',
+  locked: '<input id="f" value="kept" readonly>',
+  // Locked against what a browser fills in by itself: a click opens it.
+  opens: '<input id="f" readonly onfocus="setTimeout(() => f.removeAttribute(\'readonly\'), 300)">',
+  words: '<div id="f" style="width:300px;height:40px">No field at all</div>',
+  within: '<div id="f" style="padding:10px;width:300px"><input name="q"></div>',
+  // What only looks like a field brings the field itself.
+  brings: '<div id="f" style="width:300px;height:40px;background:#eee" onclick="own.hidden = false; own.focus()">Search</div><input id="own" hidden>',
+  hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
+  date: '<input id="f" type="date">',
+  time: '<input id="f" type="time">',
+  colour: '<input id="c" type="color"><input id="f" style="display:block;margin-top:40px"><button id="b" type="button" onclick="this.textContent = \'pressed\'">Go</button>',
+};
+
 const SEEN_PAGES = {
   // What a person can press, and what lies over it is no obstacle.
   plain: '<button id="t">Go</button>',
@@ -1493,6 +1509,19 @@ addEventListener('mousedown', (event) => {
       ),
     );
   },
+  '/input/fields': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'Fields',
+        `${FIELD_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<input id="last" style="display:block;margin-top:60px"><pre id="has"></pre>
+<script>
+const tell = () => { has.textContent = Array.from(document.querySelectorAll('input'), (one) => one.value).join('|'); };
+addEventListener('input', tell);
+tell();
+</script>`,
+      ),
+    ),
   '/input/selects': (_req, res, url) =>
     html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
   '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[a-z]*$/.test(value)).join('+')}</pre>`)),
