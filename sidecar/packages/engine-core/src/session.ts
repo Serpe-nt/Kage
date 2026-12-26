@@ -359,6 +359,14 @@ export interface SessionDriver {
    */
   front(): Promise<void>;
   /**
+   * Whether another tab may be in front of the open one with nobody told of
+   * it (F531): Chrome shows a tab again that a page uses again by its name,
+   * says nothing of it, and lets every page say that it has the focus. True
+   * while there is such a tab, one the browser has not reported included. An
+   * engine whose page knows whether it has the focus has no need of it.
+   */
+  mayBeBehind?(): boolean;
+  /**
    * Whether a modal dialog of the browser's own (a file to choose) is all
    * that keeps the open tab from the keys while it is open (F282): the page
    * has no focus then, as in a person's browser, however often it is put in
@@ -2679,9 +2687,11 @@ export class PageSession {
     const { driver } = this.parts;
     let others = driver.otherTabs();
     if (others.every((tab) => tabs.fronted.has(tab)) && (await this.inFront())) {
-      return 0;
-    }
-    if (others.length === 0) {
+      if (driver.mayBeBehind?.() !== true) {
+        return 0;
+      }
+      // One of them may have been used again: a page in front already is told nothing by this.
+    } else if (others.length === 0) {
       const until = Date.now() + TAB_REPORT_MS;
       while (others.length === 0 && !tabs.covered && Date.now() < until) {
         await sleep(FRONT_REST_MS);
@@ -2838,6 +2848,26 @@ export class PageSession {
       this.closes(tabs);
     }
     return there;
+  }
+
+  /**
+   * Sees, right before the button goes down in a flow, that the press is
+   * for its page: a message of the browser's own is closed, and the page is
+   * put in front of a tab it may have used again since the step began (F531).
+   *
+   * @returns as {@link PageSession.messageCleared}.
+   */
+  private async pressable(): Promise<boolean> {
+    const tabs = this.flowTabs;
+    if (tabs === null) {
+      return false;
+    }
+    const cleared = await this.messageCleared(tabs);
+    const { driver } = this.parts;
+    if (driver.otherTabs().length > 0 || driver.mayBeBehind?.() === true) {
+      await this.keepFront();
+    }
+    return cleared;
   }
 
   /**
@@ -5437,13 +5467,12 @@ export class PageSession {
         cover: {
           on: () => this.covering() !== null || this.behindDialog(),
           lifted: () => this.covering()?.lifted() ?? this.closeVisitDialog(),
-          cleared: visit
-            ? () => this.visitMessageCleared()
-            : async () => this.flowTabs !== null && (await this.messageCleared(this.flowTabs)),
+          cleared: visit ? () => this.visitMessageCleared() : () => this.pressable(),
           came: () => this.parts.driver.comings?.() ?? 0,
           cameAt: (nth) => this.parts.driver.cameAt?.(nth),
           // The browser may give the keys to a window the display knows nothing new of.
           elsewhere: async () => !(await this.inFront()),
+          mayBe: () => this.flowTabs !== null && this.parts.driver.mayBeBehind?.() === true,
           tabReturns: this.parts.driver.tabReturns ?? true,
           random: () =>
             (this.flowTabs ?? this.visitTabs)?.random() ??

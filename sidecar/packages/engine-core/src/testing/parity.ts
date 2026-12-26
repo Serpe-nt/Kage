@@ -6071,6 +6071,106 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 120_000);
     });
 
+    describe('a tab a page uses again by its name (F531)', () => {
+      /** Runs the steps on the page, and says what each of the pages there heard. */
+      const heardOn = async (name: string, steps: FlowRequest['actions']) => {
+        await site.reset();
+        const run = await withContext(`named-tab-${name}`, (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 120_000,
+            actions: [
+              { action: 'goto', url: named('/named-tab') },
+              ...steps,
+              { action: 'wait_for', ms: 500 },
+            ],
+          }),
+        );
+        const reports = (await site.reports()).filter((report) => report['page'] === 'opener');
+        const by = (who: string, type: string, key: string) =>
+          reports
+            .filter((report) => report['who'] === who && report['type'] === type)
+            .sort((one, other) => Number(one['nth']) - Number(other['nth']))
+            .map((report) => String(report[key]));
+        const heard = (who: string) => [
+          by(who, 'mousedown', 'into'),
+          by(who, 'keydown', 'key').join(''),
+        ];
+        const found = {
+          errors: run.steps.map((step) => step.error).filter((error) => error !== null),
+          own: heard('opener'),
+          tab: heard('opened'),
+          frame: heard('frame'),
+          // What the page is told of its focus and of being shown, and its presses between.
+          told: reports
+            .filter((report) => report['who'] === 'seen')
+            .sort((one, other) => Number(one['at']) - Number(other['at']))
+            .map((report) => `${String(report['type'])}@${String(report['target'])}`),
+        };
+        measured('a tab used again by its name', { name, ...found });
+        return found;
+      };
+      const click = (id: string) => ({ action: 'click', selector: `#${id}` }) as const;
+      const rest = (ms: number) => ({ action: 'wait_for', ms }) as const;
+      const none = [[], ''];
+
+      it('hears nothing of the flow, whose steps stay on its page', async () => {
+        for (const how of ['link', 'script', 'late']) {
+          const found = await heardOn(how, [
+            ...[click(how), rest(2000), click('count'), click(how)],
+            // The tab `late` shows comes while the hand is on its way.
+            ...(how === 'late' ? [] : [rest(1500)]),
+            click('count'),
+            { action: 'type', selector: '#q', text: 'lantern' },
+            { action: 'press', key: 'a' },
+          ]);
+          expect({ how, ...found, told: null }).toEqual({
+            how,
+            errors: [],
+            own: [[how, 'count', how, 'count', 'q'], 'lanterna'],
+            tab: none,
+            frame: none,
+            told: null,
+          });
+        }
+      }, 240_000);
+
+      it('makes the flow tell the page nothing where it is not used again', async () => {
+        const found = await heardOn('once', [
+          ...[click('script'), rest(2000), click('count'), rest(500), click('count')],
+          { action: 'type', selector: '#q', text: 'lantern' },
+          ...[click('frame'), { action: 'press', key: 'a' } as const],
+        ]);
+        expect({ ...found, told: null }).toEqual({
+          errors: [],
+          own: [['script', 'count', 'count', 'q'], 'lantern'],
+          tab: none,
+          frame: [['inner'], 'a'],
+          told: null,
+        });
+        // From the first press after the page is back to the one that gives the frame the focus.
+        const from = found.told.indexOf('mousedown@count');
+        const to = found.told.indexOf('mousedown@q');
+        expect(from).toBeGreaterThan(0);
+        expect(to).toBeGreaterThan(from);
+        const page = found.told.slice(from, to).filter((told) => /@(window|#document)$/.test(told));
+        expect(page).toEqual([]);
+      }, 120_000);
+
+      it('fails a text whose letters it had, or the page has them all', async () => {
+        // The field's first key shows the tab again.
+        const { errors, own } = await heardOn('typing', [
+          ...[click('script'), rest(2000)],
+          { action: 'type', selector: '#own', text: 'lantern' },
+        ]);
+        if (errors.length === 0) {
+          expect(own[1]).toBe('lantern');
+        } else {
+          expect(errors[0]).toMatch(/^something came in front of the page as the text was typed: /);
+        }
+      }, 120_000);
+    });
+
     it('keeps a tab its page opened behind the flow’s page, reports it, and closes it with the flow (F184)', async () => {
       await site.reset();
       const opened = named('/opener/new');

@@ -3791,6 +3791,37 @@ describe('a tab a flow’s page opens (F184)', () => {
     expect(run.final.ok).toBe(true);
   });
 
+  it('is put behind the page again before every step that acts, where nobody tells of one used again (F531)', async () => {
+    for (const tells of [true, false]) {
+      const { session: on, tabs, driver } = session();
+      if (!tells) {
+        // The page says that it has the focus whatever is in front of it.
+        driver.mayBeBehind = () => tabs.opened.some((entry) => !entry.closed);
+      }
+      const fronts: number[] = [];
+      const actions: FlowRequest['actions'] = [
+        { action: 'goto', url: site('/a') },
+        { action: 'click', selector: '#blank-terms', human: false },
+        { action: 'wait_for', ms: 10 },
+        { action: 'click', selector: 'a[href="https://www.example.org/b"]', human: false },
+      ];
+      let ok: boolean | null = null;
+      await on.flow({ actions, capture }, env, (event) => {
+        if (event.type === 'step') {
+          fronts.push(tabs.fronts);
+        } else if (event.type === 'final') {
+          ({ ok } = event);
+        }
+      });
+      expect(ok).toBe(true);
+      // Nothing is asked of a browser with no other tab.
+      expect(fronts[0]).toBe(0);
+      const [opened = 0, later = 0] = [fronts[2], fronts[3]];
+      expect(opened).toBeGreaterThan(0);
+      expect(later > opened).toBe(!tells);
+    }
+  });
+
   it('is told of in words where its address is too long to name, and keeps the flow’s answer whole (F293)', async () => {
     const { session: on } = session();
     const long = 'x'.repeat(MAX_URL_LENGTH);

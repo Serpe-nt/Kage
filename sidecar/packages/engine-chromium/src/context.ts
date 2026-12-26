@@ -464,6 +464,15 @@ export class ChromiumContext implements EngineContext, SessionDriver {
   }
 
   /**
+   * Chrome shows a tab a page uses again by its name in front of the page,
+   * and neither the browser process nor the page tells of it (F531): the
+   * driver has every page say that it has the focus.
+   */
+  mayBeBehind(): boolean {
+    return this.parts.targets.besides(this.tab.targetId).length > 0;
+  }
+
+  /**
    * How many tabs and windows a page opened so far. Chrome loses a key it is
    * given as it opens one, and tells of it up to some 80 ms later (F357).
    */
