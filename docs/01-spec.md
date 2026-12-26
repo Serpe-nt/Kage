@@ -1859,9 +1859,11 @@ that arrived there or waits there fails (F516: Firefox shows what came as
 if it were whole and gave it as `ok`, and Chrome never ends the load and
 gave `timeout` once the request's time was over). An answer that says
 neither how long it is nor comes in chunks ends with its connection: what
-came is the page. Where nothing came of one over HTTP/1 but its head, Firefox
-does not tell whether that head was whole (it shows an empty page where the
-connection ended inside a header line): that is `navigation_failed` too. A
+came is the page. A connection that ended inside the head is
+`navigation_failed` too. Firefox shows an empty page there, and so does
+Chrome over plain `http`: how many bytes came is held against the head the
+browser read. An empty page is one only where its head is whole and written
+as servers write it. A
 navigation the browser broke off because the site's answer holds no page
 is no failure (F116, F120): a `204` or `205`
 (the tab stays on what it showed, and nothing of that is returned) is

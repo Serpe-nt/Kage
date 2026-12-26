@@ -235,6 +235,21 @@ export function measureCuts(
         handOn(message);
       };
     }
+    if (name === 'chromium') {
+      const side = (driven as any)._connection.toImpl(driven)._browser._connection._transport;
+      const handOn = side.onmessage;
+      side.onmessage = (message: any) => {
+        const { requestId, type, statusCode, headersText, response, dataLength, encodedDataLength, errorText } = message.params ?? {};
+        if (message.method === 'Network.requestWillBeSent' && type === 'Document') {
+          asked.add(requestId);
+        } else if (asked.has(requestId) && /^Network.(responseReceived|dataReceived|loading)/.test(message.method)) {
+          console.log(
+            `   raw ${String(message.sessionId).slice(0, 4)} ${message.method} ${JSON.stringify({ statusCode, headersText, status: response?.status, soFar: response?.encodedDataLength, dataLength, encodedDataLength, errorText })}`,
+          );
+        }
+        handOn(message);
+      };
+    }
     const visit = async (url: string) => {
       words.length = 0;
       const began = Date.now();

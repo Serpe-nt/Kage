@@ -6,6 +6,7 @@ import { CutAnswers } from './cut-answers.js';
 interface Case {
   readonly cause?: string;
   readonly status?: number;
+  readonly statusText?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly fromCache?: boolean;
   readonly fromServiceWorker?: boolean;
@@ -25,6 +26,7 @@ function endOf(made: Case, answers = new CutAnswers(), requestId = '7'): DriverM
     params: {
       requestId,
       status: made.status ?? 200,
+      statusText: made.statusText ?? 'OK',
       fromCache: made.fromCache ?? false,
       fromServiceWorker: made.fromServiceWorker ?? false,
       headers: Object.entries(made.headers ?? { 'Content-Length': '2000' }).map((line) => ({
@@ -59,7 +61,33 @@ describe('a page whose answer ended before it was whole (F516)', () => {
     ['right after its head', { transferSize: 200, encodedBodySize: 0 }],
     ['an error page', { status: 503 }],
     ['packed, as sent', { headers: { 'content-length': '1001', 'content-encoding': 'br' } }],
-    ['nothing but a head that says no length', { headers: { date: 'today' }, encodedBodySize: 0 }],
+    // As measured on Camoufox 156, straight and through a tunnel.
+    ...[0, 39].flatMap((opened): [string, Case][] => [
+      [
+        `with a status line that broke off, after ${opened} bytes`,
+        { statusText: 'O', headers: {}, encodedBodySize: 0, transferSize: 14 + opened },
+      ],
+      [
+        `with a head that broke off in a name, after ${opened} bytes`,
+        {
+          headers: { Date: 'Sat, 26 Dec 2026 00:00:00 GMT' },
+          encodedBodySize: 0,
+          transferSize: 64 + opened,
+        },
+      ],
+      [
+        `with a head that broke off in a value, after ${opened} bytes`,
+        {
+          headers: { 'Content-Type': 'text/html; char' },
+          encodedBodySize: 0,
+          transferSize: 46 + opened,
+        },
+      ],
+      [
+        `with a head that broke off after a line, after ${opened} bytes`,
+        { headers: { 'Content-Type': 'text/html' }, encodedBodySize: 0, transferSize: 42 + opened },
+      ],
+    ]),
   ])('is told as failed: %s', (_what, made) => {
     expect(endOf(made)).toEqual(FAILED);
   });
@@ -68,6 +96,14 @@ describe('a page whose answer ended before it was whole (F516)', () => {
     ['a whole one', { encodedBodySize: 2000 }],
     ['one longer than it said', { encodedBodySize: 2001 }],
     ['one without a length', { headers: {} }],
+    ...[78, 117].map((transferSize): [string, Case] => [
+      `an empty one with its whole head, ${transferSize} bytes`,
+      {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' },
+        encodedBodySize: 0,
+        transferSize,
+      },
+    ]),
     ['an empty one of HTTP/2', { headers: {}, encodedBodySize: 0, protocolVersion: 'h2' }],
     ['an empty error answer', { status: 403, headers: {}, encodedBodySize: 0 }],
     ['one whose length is no number', { headers: { 'content-length': '2000, 2000' } }],

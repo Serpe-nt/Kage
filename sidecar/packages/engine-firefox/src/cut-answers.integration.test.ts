@@ -28,6 +28,8 @@ const PAGE = '<!doctype html><title>Whole</title><p>whole</p>';
 const ANSWERS: Readonly<Record<string, string>> = {
   '/in-a-line': 'HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 00:00:00 GMT\r\nContent-Ty',
   '/after-a-line': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n',
+  // An empty page: its head is whole.
+  '/empty': 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n',
   // Its end is its connection's, and it came.
   '/whole': `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n${PAGE}`,
 };
@@ -66,7 +68,7 @@ describe('an answer whose head broke off (F516)', { timeout: 180_000 }, () => {
     }
   }, 120_000);
 
-  it('is no empty page', async () => {
+  it('is no empty page, and an empty page is one', async () => {
     const screen = { min_width: 1920, max_width: 1920, min_height: 1080, max_height: 1080 };
     const languages = ['en-US', 'en'];
     const { fingerprint } = await engine.generatePersona({
@@ -119,6 +121,7 @@ describe('an answer whose head broke off (F516)', { timeout: 180_000 }, () => {
           error: { code: 'navigation_failed' },
         });
       }
+      expect(await visit('/empty')).toMatchObject({ status: 200, error: null });
       const whole = await visit('/whole');
       expect(whole.error).toBeNull();
       expect(whole.dom_html).toContain('<p>whole</p>');

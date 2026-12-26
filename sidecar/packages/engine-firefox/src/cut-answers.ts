@@ -5,7 +5,8 @@
  * shows what came as if it were the page. Of an answer in chunks its driver
  * says that it failed; of one that came short of its `Content-Length` it
  * says that it ended well, and only the bytes that came tell (F516). A head
- * that broke off it takes as far as it came, and shows an empty page.
+ * that broke off it takes as far as it came, and shows an empty page: there
+ * too only their number tells.
  */
 import type { DriverMessage } from '@kage/engine-core';
 
@@ -14,6 +15,13 @@ const CUT_SHORT = 'NS_ERROR_NET_PARTIAL_TRANSFER';
 
 /** The most answers kept: a tab that closes meanwhile never says how its own ended. */
 const KEPT = 256;
+
+/**
+ * How long the forwarder's word is that a tunnel is open (`HTTP/1.1 200
+ * Connection established`, kage-scheduler's `forwarder.rs`). Firefox counts it
+ * with the first answer that comes through the tunnel.
+ */
+const TUNNEL_OPENED = 39;
 
 /** One header line. */
 interface Line {
@@ -28,6 +36,7 @@ interface Told {
   readonly fromCache?: boolean;
   readonly fromServiceWorker?: boolean;
   readonly status?: number;
+  readonly statusText?: string;
   readonly headers?: readonly Line[];
   readonly transferSize?: number;
   readonly encodedBodySize?: number;
@@ -35,18 +44,25 @@ interface Told {
 }
 
 /**
- * How many bytes the site said that its page has, as sent; `unsaid` where the
- * page ends with its connection. `null` where what came is not to be held
- * against anything.
+ * How many bytes the site said that its page has, as sent; where the page ends
+ * with its connection, how many its head has. `null` where what came is not to
+ * be held against anything.
  */
-type Length = number | 'unsaid' | null;
+type Length = number | { readonly head: number } | null;
+
+/** How many bytes the head has that Firefox read, written as servers write one, to its empty line. */
+function headSize({ status = 0, statusText = '', headers = [] }: Told): number {
+  const lines = headers.map(({ name, value }) => `${name}: ${value}`);
+  return [`HTTP/1.1 ${status} ${statusText}`, ...lines, '', ''].join('\r\n').length;
+}
 
 /**
  * The length an answer has by its head. It is `null` for one without a page,
  * for a part of one, for one the site did not give just now, and for one in
  * chunks, whose end the browser itself knows.
  */
-function lengthOf({ fromCache, fromServiceWorker, status = 0, headers = [] }: Told): Length {
+function lengthOf(told: Told): Length {
+  const { fromCache, fromServiceWorker, status = 0, headers = [] } = told;
   const holdsPage = (status >= 200 && status < 204) || status >= 400;
   if (!holdsPage || fromCache === true || fromServiceWorker === true) {
     return null;
@@ -59,22 +75,28 @@ function lengthOf({ fromCache, fromServiceWorker, status = 0, headers = [] }: To
   const length = valueOf('content-length')?.trim();
   if (length === undefined) {
     // Of an empty error answer Firefox shows a page of its own (F189).
-    return status < 400 ? 'unsaid' : null;
+    return status < 400 ? { head: headSize(told) } : null;
   }
   return /^\d+$/.test(length) ? Number(length) : null;
 }
 
-/** Whether less came of an answer than its head said, or only a head that may have broken off. */
+/** Whether less came of an answer than its head said, or only a head, and that not whole. */
 function cameShort(length: Length, end: Told): boolean {
   const { transferSize = 0, encodedBodySize, protocolVersion = '' } = end;
   // Nothing at all came over the network of one it had already.
   if (length === null || encodedBodySize === undefined || transferSize === 0) {
     return false;
   }
-  return length === 'unsaid'
-    ? // Of no body and no word of one, only HTTP/2 and later say that it is meant so.
-      encodedBodySize === 0 && /^http\/1/i.test(protocolVersion)
-    : encodedBodySize < length;
+  if (typeof length === 'number') {
+    return encodedBodySize < length;
+  }
+  // HTTP/2 and later have no head that breaks off. One written in a way no
+  // server is known to write it counts as broken off: its page is empty.
+  return (
+    encodedBodySize === 0 &&
+    /^http\/1/i.test(protocolVersion) &&
+    ![length.head, length.head + TUNNEL_OPENED].includes(transferSize)
+  );
 }
 
 /** The answers to the tabs' own requests for a page, of one browser. */

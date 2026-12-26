@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: [firefox, chromium]
-        fix: [without, with]
+        fix: [with]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,34 +59,20 @@ jobs:
           pnpm exec vitest run
           --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
           -t F516
-
-  neighbours:
-    name: neighbours (${{ matrix.engine }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [firefox, chromium]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: ./.github/actions/setup-browsers
-      - name: Build the sidecar
-        working-directory: sidecar
-        run: pnpm run build
-      - name: What a failed, empty, redirected or saved page came to before
+      - name: The real Chrome's heads that break off, and what else hears its messages
+        if: always() && matrix.engine == 'chromium'
         working-directory: sidecar
         run: >-
-          pnpm exec vitest run
-          --project parity-${{ matrix.engine }}-1 --project parity-${{ matrix.engine }}-2 --project parity-${{ matrix.engine }}-3
-          -t 'F516|F389|F390|F189|F200|F102|F120|F192|F201|F225|F261|F273|F276|F290|F300|F338|F351|reports failures|flow-01|crawl-02|b85-01|class-02|no content|service worker'
-      - name: The bodies of a real Camoufox's answers
-        if: matrix.engine == 'firefox' && !cancelled()
+          pnpm exec vitest run --project rest
+          packages/engine-chromium/src/cut-heads.integration.test.ts
+          packages/engine-chromium/src/engine.integration.test.ts
+      - name: The real Camoufox's answers and heads that break off
+        if: always() && matrix.engine == 'firefox'
         working-directory: sidecar
-        run: pnpm exec vitest run --project rest packages/engine-firefox/src/bounded-body.integration.test.ts packages/engine-firefox/src/cut-answers.integration.test.ts
+        run: >-
+          pnpm exec vitest run --project rest
+          packages/engine-firefox/src/bounded-body.integration.test.ts
+          packages/engine-firefox/src/cut-answers.integration.test.ts
 
   words:
     runs-on: ubuntu-24.04
@@ -100,7 +86,7 @@ jobs:
         run: rm sidecar/packages/engine-*/src/cut-measure.integration.test.ts sidecar/packages/engine-core/src/testing/cut-measure.ts
       - name: Format, and what it would change
         working-directory: sidecar
-        run: pnpm run format > /dev/null; git diff --exit-code -- packages
+        run: pnpm run format > /dev/null; git diff --exit-code --diff-filter=M -- packages
       - name: Types and lint
         if: always()
         working-directory: sidecar
@@ -112,5 +98,6 @@ jobs:
           pnpm exec vitest run --project rest
           packages/engine-core/src/session.test.ts
           packages/engine-firefox/src/cut-answers.test.ts
+          packages/engine-chromium/src/cut-heads.test.ts
           packages/engine-firefox/src/bounded-body.test.ts
           packages/engine-firefox/src/answer-log.test.ts
