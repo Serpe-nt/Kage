@@ -1134,7 +1134,10 @@ pub(crate) fn pacing_of(
         (Some(_), Some(_)) => Err(invalid(
             "give a profile's name or a custom profile, not both".to_owned(),
         )),
-        (None, None) => Ok(None),
+        (None, None) => Err(invalid(
+            "give a profile's name or a custom profile; leave `pacing` out for the policy's own"
+                .to_owned(),
+        )),
         (Some(name), None) => {
             if profiles.get(name).is_none() {
                 let known: Vec<&str> = profiles.names().collect();
@@ -2161,13 +2164,16 @@ fast:
             code(json!({ "url": url, "pacing": { "custom": broken } })),
             ErrorCode::InvalidPacing
         );
-        // Neither is no wish.
-        assert!(
-            planned_ok(json!({ "url": url, "pacing": {} }))
-                .order
-                .pacing
-                .is_none()
-        );
+        // One that names neither asks for nothing: refused, not ignored
+        // (F617). None at all is the policy's pacing.
+        for empty in [json!({}), json!({ "profile": null, "custom": null })] {
+            let refused = refused(json!({ "url": url, "pacing": empty }));
+            assert_eq!(refused.code(), ErrorCode::InvalidPacing);
+            assert!(refused.detail().contains("custom"), "{}", refused.detail());
+        }
+        for left_out in [json!({ "url": url }), json!({ "url": url, "pacing": null })] {
+            assert!(planned_ok(left_out).order.pacing.is_none());
+        }
     }
 
     #[test]

@@ -1554,7 +1554,7 @@ behind a residential provider.
 | `level_needs_http`, `level_kind_conflict`, `level_include_conflict` | What was asked does not fit the level: a method, a body or headers at level 2 or 3; a `fetch` or `xhr` at another level than 1; an `include` part that needs a browser at level 0 or 1. They were `render_needs_http`, `render_kind_conflict` and `render_include_conflict` in 1.x. |
 | `session_needs_persona` | A session named at level 0, which has no persona. |
 | `request_kind_needs_referer`, `preflight_required`, `mixed_content` | A script's request without its page, one whose preflight Kage cannot send as the browser does (a Chrome persona), or one of a page on `https` for plain `http`, which no browser sends. |
-| `timeout_too_short`, `invalid_pacing` | `minimum_ms` says the least; a pacing profile that does not exist or leaves D9's bounds. |
+| `timeout_too_short`, `invalid_pacing` | `minimum_ms` says the least; a pacing profile that does not exist or leaves D9's bounds, or a `pacing` that names neither a `profile` nor a `custom` one, or both. |
 | `cache_ttl_too_long` | `cache_ttl_s` is more than the site's results may be served for; `maximum_s` says the most. |
 | `job_not_found` | `404`: no such job among those this key made (an operator's key reads every key's). |
 | `idempotency_key_reused` | `409`: the `Idempotency-Key` made another job within the last day; `job_id` names it. |
