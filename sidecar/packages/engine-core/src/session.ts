@@ -5904,6 +5904,7 @@ export class PageSession {
         profile: this.profile,
         tempo: this.tempo,
         random: new SeededRandom(this.parts.personaSeed, `behavior:${requestSeed}`),
+        rest: (ms) => this.rest(ms),
         ...(this.parts.driver.ear === undefined ? {} : { ear: this.parts.driver.ear }),
         cover: {
           on: () => this.covering() !== null || this.behindDialog(),

@@ -117,6 +117,8 @@ export interface HumanParts {
   /** The stream of this request. */
   readonly random: SeededRandom;
   readonly clock?: Clock;
+  /** Waits out the rest of a dwell, and no longer than the page is there (F647); absent: by the clock, to its end. */
+  readonly rest?: (ms: number) => Promise<unknown>;
   readonly cover?: Cover;
   /** Hears which keys the page was given, where the browser can say. */
   readonly ear?: KeyEar;
@@ -1907,7 +1909,7 @@ export class Human {
       const left = end - this.clock.now();
       const pause = random.uniform(profile.wander[0], profile.wander[1]) * 1000;
       if (!options.wander || pause >= left) {
-        await this.clock.sleep(left);
+        await (this.parts.rest?.(left) ?? this.clock.sleep(left));
         return;
       }
       await this.clock.sleep(pause);
