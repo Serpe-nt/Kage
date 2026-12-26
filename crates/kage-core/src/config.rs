@@ -191,13 +191,15 @@ pub enum ConfigError {
         /// The secret's variable.
         env: &'static str,
     },
-    /// The file named by a `_FILE` variable could not be read.
-    #[error("{env}_FILE: cannot read {}: {source}", path.display())]
+    /// The file named by a `_FILE` variable could not be read. The path is
+    /// not said: it is the secret itself where that was written there (F511).
+    #[error(
+        "{env}_FILE names a file that cannot be read: {source} (it takes the path of a file \
+         that holds the secret, never the secret itself)"
+    )]
     SecretFile {
         /// The secret's variable.
         env: &'static str,
-        /// The file it names.
-        path: PathBuf,
         /// The I/O error.
         source: std::io::Error,
     },
@@ -979,11 +981,8 @@ fn env_key(name: &str) -> Result<String, ConfigError> {
 }
 
 fn read_secret_file(env: &'static str, path: &Path) -> Result<String, ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|source| ConfigError::SecretFile {
-        env,
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let text =
+        std::fs::read_to_string(path).map_err(|source| ConfigError::SecretFile { env, source })?;
     let text = text.strip_suffix('\n').unwrap_or(&text);
     let text = text.strip_suffix('\r').unwrap_or(text);
     Ok(text.to_owned())
@@ -1629,29 +1628,33 @@ reputation:
     }
 
     #[test]
-    fn an_unreadable_secret_file_names_the_variable_and_the_path() {
-        let error = Config::load(
-            None,
-            env(&[
-                ("KAGE__DATABASE__URL_FILE", "/nonexistent/database_url"),
-                ("KAGE__SIDECAR__TOKEN", TOKEN),
-                ("KAGE__SECRETS__MASTER_KEY", MASTER),
-            ]),
-        )
-        .unwrap_err();
-
-        assert!(matches!(
-            error,
-            ConfigError::SecretFile {
-                env: "KAGE__DATABASE__URL",
-                ..
+    fn an_unreadable_secret_file_names_the_variable_and_never_the_path() {
+        // F511: what stands there may be the secret, written into the wrong
+        // variable.
+        for (name, value) in [
+            ("KAGE__WEBSHARE__API_KEY_FILE", "hunter2"),
+            ("KAGE__REPUTATION__ABUSEIPDB_KEY_FILE", "hunter2"),
+            (
+                "KAGE__LIST_URL__SOURCES_FILE",
+                "https://vendor.example/hunter2",
+            ),
+            (
+                "KAGE__PROXIES__STATIC_LIST_FILE",
+                "198.51.100.10:8080:u:hunter2",
+            ),
+        ] {
+            let error = Config::load(None, with(&[(name, value)])).unwrap_err();
+            assert!(
+                matches!(&error, ConfigError::SecretFile { env, .. } if name.starts_with(env)),
+                "{name}: {error:?}"
+            );
+            let said = error.to_string();
+            let start = format!("{name} names a file that cannot be read: ");
+            assert!(said.starts_with(&start), "{said}");
+            for said in [said, format!("{error:?}")] {
+                assert!(!said.contains("hunter2"), "{said}");
             }
-        ));
-        assert!(
-            error
-                .to_string()
-                .starts_with("KAGE__DATABASE__URL_FILE: cannot read /nonexistent/database_url")
-        );
+        }
     }
 
     #[test]
