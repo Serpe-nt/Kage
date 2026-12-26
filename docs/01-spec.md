@@ -929,7 +929,9 @@ in its result (`kage proxy list --sync`).
 By the operator's word (F343, F344): `kage proxy retire` shows the live
 proxies that no list in force names, those of a former provider and those
 the configured one's list does not hold, with the persona that would end and
-the number of sites whose plain exit each is, and changes nothing.
+the number of sites whose plain exit each is and of those whose scout its
+persona is (their level 0 leaves through it where they have no plain exit of
+their own, §25), and changes nothing.
 `--confirm <n>` retires them, and is refused when they are not `n`; ids
 narrow it. While the configured provider's list cannot be read nothing can be
 retired. Left out unless named by id: everything when the list is empty, and
