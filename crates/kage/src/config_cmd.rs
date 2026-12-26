@@ -108,6 +108,13 @@ fn proxies(config: &Config, static_proxies: usize) -> serde_json::Value {
             plain_exits.join(", ")
         ));
     }
+    if kage_proxy::declared_list_is_empty(config) {
+        warnings.push(
+            "the declared proxy list names no proxy: none is added, and none the pool has is \
+             retired on its word; a list in a file is read again at every sync"
+                .to_owned(),
+        );
+    }
     // By name: where a list is served is a secret.
     let sources = kage_proxy::list_sources(config);
     let undeclared: Vec<&str> = sources
@@ -367,6 +374,19 @@ mod tests {
             "https://ipv4.webshare.io/"
         );
         assert_eq!(webshare["proxies"]["warnings"], serde_json::json!([]));
+
+        // A file without an entry is a declared list, and said (F508).
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("proxies.txt");
+        std::fs::write(&file, "").unwrap();
+        let empty = report(&[("KAGE__PROXIES__STATIC_LIST_FILE", file.to_str().unwrap())]);
+        assert_eq!(empty["proxies"]["provider"], "static");
+        assert_eq!(empty["proxies"]["static_proxies"], 0);
+        let said = empty["proxies"]["warnings"].to_string();
+        assert!(
+            said.contains("the declared proxy list names no proxy"),
+            "{said}"
+        );
 
         // A static list is counted, and never printed.
         let output = run(

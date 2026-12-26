@@ -268,6 +268,20 @@ impl PersonaRepo<'_> {
         .collect()
     }
 
+    /// Whether any persona still has something to end: it is live, or it is
+    /// retired and its profile is not deleted yet (F510).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn any_to_end(&self) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM personas WHERE profile_deleted_at IS NULL) AS "found!""#,
+        )
+        .fetch_one(self.pool)
+        .await?)
+    }
+
     /// Retired personas whose profile directory is still to be archived:
     /// retired at or before `retired_by`, oldest first.
     ///

@@ -16,7 +16,7 @@ the same in the window, in every iframe and in every worker.
 |---|---|
 | operating system, `User-Agent`, Client Hints | the Chrome in the image: Linux x86_64 (ADR 0009) |
 | screen and window size | the persona's own Xvfb display, sized from its fingerprint |
-| work area (`screen.avail*`) | the display announces a desktop's top bar of 32 px (the `_NET_WORKAREA` hint) and the window sits below it, as a maximized window on GNOME does |
+| work area (`screen.avail*`) | the display announces a desktop's top bar of 32 px (the `_NET_WORKAREA` hint) and the window sits below it, as a maximized window on GNOME does; its place is written into the profile (`browser.window_placement`) before each start, since the switches `--window-position` and `--window-size` would hold for every popup too (F506) |
 | a window on the whole screen | the display gives it to a window that asks, and the window's place back afterwards (engine-core `x11/desktop.ts`), as a window manager does; the hand then finds the page from the top of the screen, not below the bar |
 | keyboard (`KeyboardEvent.code` against `key`) | the display's layout, set from the persona's locale, its language and country together (`fr-CA` on Canadian French, `fr-CH` on Swiss French; F243), with `setxkbmap` |
 | time zone | `TZ` of the browser process, the persona's zone |
@@ -57,7 +57,7 @@ and the echo.
 | `--disable-blink-features=AutomationControlled` | the driver's `--remote-debugging-pipe` turns Chrome's automation flag on; without this `navigator.webdriver` is `true` |
 | `--test-type` (Kage's) | suppresses Chrome's startup bars, among them the one about the switch above ("an unsupported command-line flag", 56 px of the viewport on every start); it changed nothing a page reads |
 | `--disable-features=MediaRouter,DialMediaRouteProvider,OptimizationHints` (Kage's) | known tells kept on purpose (below) |
-| the window, `--lang`, the GL switches | the persona (above) |
+| `--lang`, the GL switches | the persona (above) |
 | `--proxy-server`, `--proxy-bypass-list=<-loopback>`, `--user-data-dir`, `--remote-debugging-pipe`, `about:blank` | the driver's connection and the proxy |
 
 Left to Chrome since 1.0.2, among others: `ThirdPartyStoragePartitioning`,
@@ -110,6 +110,7 @@ review.
 | Cast discovery off (`MediaRouter`, `DialMediaRouteProvider`) | nobody measured: `PresentationRequest.getAvailability()` and Remote Playback answer the same | no page can start multicast discovery on the sidecar's network |
 | the pointer leaves the page (`pointerleave`, `mouseout`) while the page stays visible, focused and drawn at 60 frames a second, as when a tab it opened is in front of it | a page that listens to the pointer | the driver's focus emulation (`Emulation.setFocusEmulationEnabled`), which has every tab believe it has the focus; not of the engine's own doing (F280) |
 | two documents both say they have the focus: the page and a tab that loaded behind it | a same-origin opener that compares them | the driver's focus emulation, as above (F280) |
+| a window a page opened has no title bar: its page can begin at the very top of the work area (`screenY` 32), where GNOME's and Xfce's window managers put it 24 to 37 pixels lower | a page that opens a window and reads its place | no window manager runs on the persona's display, and nothing else draws one (F506) |
 | `history.length` counts the driver's `about:blank` start page | nobody: the same as for a person who opened a new tab and typed | — |
 | every request starts in a fresh tab (F96): the page that was open sees `blur`, `visibilitychange` and `pagehide` as its tab closes, and the next page a window with the same values | the page that is left, which could record it; a person who opens a new tab does the same to the page they leave | a persona's tab must hold nothing of another request (spec §10.5, §16.5); only a crawl's pages share a tab |
 | a character the persona's layout has no key for and no dead key makes (`ñ` on a German layout, Cyrillic, emoji) is typed on a spare key lent before the text: the page sees its own `key` with an empty `code` | a page's key listener | no key of the layout gives it; a real person would use an input method; up to 2.0.4 Chrome named such a key `"\u0000"` and held it 0 to 29 ms (QA round three, browser-07), and after that every key lent after Chrome's first key on the display was still `"\u0000"`: Chrome reads the key map only at its first key and when the display announces a new keyboard, which lending a text's spare keys and giving them back now do (QA round four typing-01, #105) |
@@ -442,7 +443,8 @@ and which form the persona is on. Answered, it is one query per page;
 refused, Chrome asks again with a growing pause. It leaves through the
 persona's proxy, or under `egress.mode: direct` from the host's own
 address. A page without a form asks nothing, and Camoufox makes no such
-call. Unlike the table's traffic it is not idle: it is made per page read
+call. Chrome neither keeps what is typed into a form nor offers it later
+(F512). Unlike the table's traffic it is not idle: it is made per page read
 and carries what the page holds. The owner kept it on 2026-11-08
 (`docs/security-review.md`, T9; QA round three, bgcalls-01).
 
@@ -612,6 +614,13 @@ longer one is ended, and the log says `a message of the browser is longer
 than the sidecar reads`, with the persona and the number of bytes. Its
 running request fails, and the next one starts the browser again on the
 same profile. Every other browser goes on.
+
+All browsers of a sidecar share one more limit
+(`engine-core/src/message-room.ts`): once their messages that have not
+ended yet have more than 192 MB together, only the longest is read on, and
+the pipes of the others with more than 16 MB wait. Nothing is lost, and
+their browsers wait as they write. The next one goes on when that message
+ended, when its browser ended or is closed, or when it sent nothing for 5 s.
 
 Should the sidecar's main thread stop for another reason, its watchdog ends
 the process after `SIDECAR_STALL_MS` (30 s) without a heartbeat, the log says

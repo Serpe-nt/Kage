@@ -700,7 +700,9 @@ declared list is a secret (`KAGE__PROXIES__STATIC_LIST`, env or `_FILE`, never t
 config file) because it holds passwords. Its line form is
 `host:port:username:password[:country[:locale]]`, and `host:port` or
 `host:port:::country[:locale]` for a proxy that knows the host by its
-address and takes no login (F73); its YAML form a
+address and takes no login (F73). A line that begins with `#` is a
+comment; a `#` behind a space in an entry is refused, since it may be a
+comment or part of a password (F509). Its YAML form is a
 `proxies:` list of entries with `host`, `port`, `username`, `password` (or
 `url: http://user:pass@host:port`, percent-decoded, `http` only; user name
 and password both or neither: half a login is refused), `id`
@@ -715,7 +717,9 @@ never its content. A proxy without a login is sent no
 `Proxy-Authorization` by the forwarder, a probe or a self-test, never an
 empty one; what a browser is given is the forwarder's credential, as for
 any proxy (§7.5), so nothing a site sees differs. A list from a `_FILE` is
-read again at every sync; a
+read again at every sync; one without an entry, a file cut to nothing too,
+is a declared list of no proxy, on whose word nothing is retired (§7.3), and
+`kage serve` warns of it at start (F508); a
 version that does not parse is `ProviderError::InvalidList`, the pool keeps
 what it has, and `static_list_invalid` is raised once. The entries are
 **declared identities** (§6.1): an entry without a country carries no
@@ -756,7 +760,9 @@ picks Webshare when its key is set, else the declared list, else the lists
 at a URL, else none. Without a
 provider `kage serve` still starts, warns, and keeps health-checking stored
 proxies (a leak must not go unseen because a key went missing) but never
-syncs or replaces.
+syncs or replaces. With every proxy retired it still ends their personas and
+deletes the profiles when their time has come (§6.3), and runs nothing of the
+pool once that is done (F510).
 
 A changed provider (F343): the former one's live proxies stay in use and
 nothing syncs, replaces or retires them by itself; a replacement it was
@@ -1594,7 +1600,9 @@ one job's, begun once and ended once (QA round three's flows-03).
   byte order mark, its `Content-Type` or its XML declaration, else UTF-8
   (§13). A cut `<meta>` declares nothing, as in a browser. A body with no
   `Content-Type` is text when it begins as markup does, has a byte order
-  mark or is UTF-8 (MIME sniffing); `raw_body` is null for other bytes.
+  mark or is UTF-8 (MIME sniffing); `raw_body` is null for other bytes,
+  and for a body a Firefox persona's browser does not hand over because it
+  is too large once unpacked (§16.5).
   Where the two browsers differ, level 0 follows one of them: a `<meta>`
   inside `<noscript>` counts in Chrome's scan (it runs with scripting off)
   and not in Firefox's, and level 0 reads as Chrome; Chrome's tokenizer
@@ -1909,11 +1917,11 @@ part the request asked for. `missing` names each with a stable reason:
 `no_document` (a file or no content came, so there is no document to read,
 picture or print), `unreadable` (a picture the browser could not draw at
 all among them), `not_kept` (the browser no longer held the
-body), `print_unavailable` (a flow's final PDF the browser could not
-print, or a page's whose print waited for an image that did not come,
-F345, that kept the keys of the print, or that went as it
-was printed, F445), `timeout` (the request's time was
-over before the body was read) and `download_held` (a file, above).
+body, or it is too large to be read), `print_unavailable` (a flow's final
+PDF the browser could not print, or a page's whose print waited for an
+image that did not come, F345, that kept the keys of the print, or that went
+as it was printed, F445), `timeout` (the request's time was over before the
+body was read) and `download_held` (a file, above).
 A navigation that failed lists none: its error says why. A picture that
 was cut and a PDF made without an option are there, so `missing` names
 neither; `capture_notes` does (below).
@@ -2912,7 +2920,8 @@ step or navigation that asked for it; of a flow's final page it is left
 out, and the rest of the page is kept, its `side_effects` with the
 print's events where the keys went out and its `capture_notes` with why.
 So it is for a navigation of its own where the page's print is known to
-have begun and its file did not come in 10 s or more (F345): Firefox makes
+have begun and its file did not come in 10 s or more, what the print waited
+before its keys included (F345, F463): Firefox makes
 the file of a print that loads images of its own once they came, so the
 print waits for it within its time (some 16 s of 18; in a flow no longer
 than 4 s past the flow's budget, in a navigation than 20 s past its own
@@ -4806,6 +4815,29 @@ As built (the OpenAPI document is the contract):
   a key it does not find, and a body under a compression dictionary
   (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
   (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05).
+- A body takes little memory whatever its size unpacked, in both engines.
+  Chrome's driver keeps none that is too large (a page's above some 16 MB
+  unpacked, a script's answer above some 20 MB), and it is left out.
+  Firefox's keeps none of more than 10 MiB as sent (F334), and unpacks one
+  whole, at some thirty times its size in memory, so the Firefox engine
+  asks it only for one whose unpacked size is known: up to 8 MB always, up
+  to 16 MB where the browser's HTTP cache does not hold it, and 16 MB at
+  one time over all browsers of the sidecar (one of up to 256 kB waits for
+  no other). Any other is read from that
+  cache, from the disk, no further than its limit (`max_body_bytes`,
+  `xhr.max_bytes`), and is cut there. One the cache does not hold (the
+  answer to a `POST`, one with `Cache-Control: no-store`, one it did not
+  take), or holds in an entry that may be another answer's, is left
+  out, and so is one whose turn does not come in time: `raw_body` is null, has
+  no artifact and is named in `missing` (F266), a script's answer has
+  `bytes: null` and no body, and with Firefox the sidecar's log has a warning.
+  The page itself is not affected.
+  Only a browser that takes over 1 GB more than such a body needs is ended,
+  as one is that writes too long a message: its running request fails with
+  `provider_error` and is retried as after any such failure, by another
+  persona, whose browser believes no size told on that site for a day, and so
+  is not ended for it too; a flow ends as any whose browser ended
+  (`browser_ended`, and `flow_acted` where it had acted, F388).
 - `dom_html` and `raw_body` are inline when `include` asks; the http path
   (levels 0 and 1) has no document, so `dom` is refused there
   (`level_include_conflict`) and its body is `raw_body`.
@@ -5478,7 +5510,8 @@ conflict with its `_FILE` form. Required for every command except
 optional. Startup fails on a missing required secret. A static list given
 as `KAGE__PROXIES__STATIC_LIST_FILE` keeps its path
 (`proxies.static_list_file`, set by the loader only) and is read again at
-every sync (§7.1). `database.url` names only the parameters the driver
+every sync (§7.1); a file without an entry in it is a declared list all the
+same, where any other secret's empty file is no value (F508). `database.url` names only the parameters the driver
 reads (`sslmode`, `application_name`, `options` and the rest of sqlx's
 list): another is refused at load, naming the parameter and never its
 value, which the driver would have written to the log (F133). A URL key
@@ -5487,7 +5520,13 @@ of `server.cors_allowed_origins`, `webhooks.allowed_origins` or
 `webhooks.private_origins` (F133); a refused entry is named by its place
 (`webhooks.allowed_origins[1]`), never repeated (QA round three api-07);
 so is a warm-up site (`personas.warmup.sites[0]`), which carries no
-credentials either (QA round four api-01). An origin of either webhook
+credentials either (QA round four api-01). **No refusal of a setting repeats
+its value** (F511): a missing space in `kage.yaml` makes a secret part of a
+text. It names the key and says what was found and what was expected, both
+by their kind (`webshare: found a text, expected a section`), for the policy
+files too; a key that reads as no name is not said either. A section of the
+file that holds something else is refused even where a variable sets one of
+its keys, which would have replaced it. An origin of either webhook
 list on a port the browsers refuse is refused at load, and a job's
 webhook URL on one is `422 ssrf_denied` whatever list its origin is on:
 being the operator's own lifts the address check, not G3's port (QA round

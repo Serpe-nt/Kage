@@ -40,6 +40,7 @@ import {
   CHROME_SWITCHES,
   ChromiumEngine,
   LOOPBACK_THROUGH_PROXY,
+  PANEL_HEIGHT,
   chromeUserAgentOf,
   detectHost,
   launchPlan,
@@ -444,6 +445,32 @@ describe('a persona keeps its state and its values', () => {
     expect((await visit('returning')).dom_html).toContain('visits: 2');
     expect(headerOf(await lastRequest('/'), 'cookie')).toBe('visits=1');
     expect((await visit('somebody-else')).dom_html).toContain('visits: 1');
+  });
+
+  it('has its window on the whole work area at each open, whatever a page opened before (F506)', async () => {
+    const { width, height } = linux.native.screen;
+    for (const open of ['a new profile', 'the profile again']) {
+      await withContext('window-place', async (context) => {
+        await context.flow(
+          {
+            actions: [
+              { action: 'goto', url: named('/opens?how=moved&to=/landing') },
+              { action: 'click', selector: '#open', human: false },
+              { action: 'wait_for', ms: 1500 },
+            ],
+            capture: NO_CAPTURE,
+            timeout_ms: 60_000,
+          },
+          env,
+          () => undefined,
+        );
+        const { page } = context as unknown as {
+          page: { evaluate(script: string): Promise<unknown> };
+        };
+        const shown = await page.evaluate('[screenX, screenY, outerWidth, outerHeight]');
+        expect([open, shown]).toEqual([open, [0, PANEL_HEIGHT, width, height - PANEL_HEIGHT]]);
+      });
+    }
   });
 
   it('generates the same fingerprint for the same seed', async () => {
