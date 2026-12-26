@@ -500,7 +500,7 @@ pub struct SubresourceReport {
 }
 
 fn is_html(fetched: &Fetched) -> bool {
-    fetched.header("content-type").is_some_and(|value| {
+    fetched.content_type().is_some_and(|value| {
         let media = value.split(';').next().unwrap_or_default().trim();
         media.eq_ignore_ascii_case("text/html")
             || media.eq_ignore_ascii_case("application/xhtml+xml")
