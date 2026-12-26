@@ -435,3 +435,111 @@ fn a_refused_value_names_its_key_and_where_it_came_from() {
         }
     }
 }
+
+#[test]
+fn a_refused_setting_is_named_and_its_value_is_not_repeated() {
+    // F511: a space is missing after a key, so its section is one text.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("kage.yaml");
+    let from_file = format!(" (from {})", file.display());
+    for (text, extra, begins) in [
+        (
+            "webshare:\n  api_key:hunter2\n",
+            None,
+            "webshare: found a text, expected a section",
+        ),
+        (
+            "proxies:\n  198.51.100.7:8080:user:hunter2\n",
+            None,
+            "proxies: found a text, expected a section",
+        ),
+        (
+            "list_url:\n  https://lists.test/hunter2\n",
+            None,
+            "list_url: found a text, expected a section",
+        ),
+        (
+            "server:\n  \"bind:hunter2\": 1\n",
+            None,
+            "server.(no name): unknown key, expected one of ",
+        ),
+        ("webshare:hunter2\n", None, ""),
+        // A variable that sets a key of the section replaced the text: what
+        // stood there was dropped without a word.
+        (
+            "database:\n  max_connections:hunter2\n",
+            None,
+            "database: found a text, expected a section",
+        ),
+        (
+            "webshare:\n  - hunter2\n",
+            Some(("KAGE__WEBSHARE__API_KEY", "key")),
+            "webshare: found a list, expected a section",
+        ),
+        (
+            "personas:\n  warmup: hunter2\n",
+            Some(("KAGE__PERSONAS__WARMUP__VISITS__MAX", "7")),
+            "personas.warmup: found a text, expected a section",
+        ),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let message = refused(Config::load(Some(&file), with(extra.as_slice())));
+        assert!(message.starts_with(begins), "{text}: {message}");
+        assert!(message.ends_with(&from_file), "{text}: {message}");
+        assert!(!message.contains("hunter2"), "{text}: {message}");
+    }
+    // A section with nothing in it is none that was lost.
+    std::fs::write(&file, "database:\n  # max_connections: 5\n").unwrap();
+    let empty = Config::load(Some(&file), with(&[]));
+    assert!(empty.is_ok(), "{empty:?}");
+
+    for (name, value, says) in [
+        (
+            "KAGE__WEBHOOKS__ALLOWED_ORIGINS",
+            "https://ops:hunter2@hooks.test",
+            "webhooks.allowed_origins: found a text, expected a list",
+        ),
+        (
+            "KAGE__URLS__TRAILING_SLASH",
+            "hunter2",
+            "urls.trailing_slash: found another name, expected one of `",
+        ),
+        (
+            "KAGE__SERVER__BIND",
+            "hunter2",
+            "server.bind: invalid socket address syntax",
+        ),
+        (
+            "KAGE__CACHE__MAX_TTL",
+            "hunter2",
+            "cache.max_ttl: found a text, expected a duration such as",
+        ),
+        (
+            "KAGE__JOBS__MAX_ITEMS",
+            "hunter2",
+            "jobs.max_items: found a text, expected a whole number",
+        ),
+        (
+            "KAGE__JOBS__MAX_ITEMS",
+            "-4111",
+            "jobs.max_items: found a number, expected a whole number",
+        ),
+        // Taken by the reading and refused by the checks after it.
+        (
+            "KAGE__SELFTEST__BROWSER__PAGES",
+            "[{id=\"own\",kind=\"echo\",url=\"ops:hunter2@echo.test\"}]",
+            "selftest.browser.pages[0]: the url is not an http(s) URL",
+        ),
+        (
+            "KAGE__DATABASE__URL",
+            "postgres://kage:12?hunter2@db/kage",
+            "database.url: the parameter number 1 is not one",
+        ),
+    ] {
+        let message = refused(Config::load(None, with(&[(name, value)])));
+        assert!(message.starts_with(says), "{name}={value}: {message}");
+        for given in ["hunter2", "4111"] {
+            assert!(!message.contains(given), "{name}={value}: {message}");
+        }
+    }
+}

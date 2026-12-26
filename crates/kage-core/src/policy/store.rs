@@ -703,12 +703,13 @@ rules:
                 .unwrap()
                 .ends_with(DOMAINS_FILE)
         );
+        // The key, and not what stands there (F511).
+        let said = raised[0].details["error"].as_str().unwrap();
         assert!(
-            raised[0].details["error"]
-                .as_str()
-                .unwrap()
-                .contains("sideways")
+            said.contains("example.org.min_level: found a text"),
+            "{said}"
         );
+        assert!(!said.contains("sideways"), "{said}");
 
         // Fixing the file brings the store back in step, with no new alert.
         std::fs::write(

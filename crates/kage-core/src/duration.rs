@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use serde::de::Unexpected;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Why a duration string was rejected.
@@ -193,11 +194,13 @@ impl<'de> Deserialize<'de> for HumanDuration {
             type Value = HumanDuration;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a duration such as \"30m\", \"2h\" or \"500ms\"")
+                f.write_str("a duration such as \"30m\", \"2h\" or \"500ms\", at most 3650d")
             }
 
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                value.parse().map_err(E::custom)
+                value
+                    .parse()
+                    .map_err(|_| E::invalid_value(Unexpected::Str(value), &self))
             }
 
             // A bare `0` in YAML arrives as a number.
@@ -205,18 +208,14 @@ impl<'de> Deserialize<'de> for HumanDuration {
                 if value == 0 {
                     Ok(HumanDuration::default())
                 } else {
-                    Err(E::custom(DurationParseError::InvalidUnit(
-                        value.to_string(),
-                    )))
+                    Err(E::invalid_value(Unexpected::Unsigned(value), &self))
                 }
             }
 
             fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
                 match u64::try_from(value) {
                     Ok(value) => self.visit_u64(value),
-                    Err(_) => Err(E::custom(DurationParseError::InvalidNumber(
-                        value.to_string(),
-                    ))),
+                    Err(_) => Err(E::invalid_value(Unexpected::Signed(value), &self)),
                 }
             }
         }

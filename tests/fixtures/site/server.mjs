@@ -213,8 +213,8 @@ const OPENER_PAGE = page(
 <p><input id="q" style="display:block;width:520px;height:48px;font-size:24px"></p>
 ${openerRecorder('opener')}`,
 );
-/** How `/opens` asks for its window, by its `how`: a tab, or a window of its own size. */
-const FEATURES = { noopener: 'noopener', sized: 'width=500,height=400', 'sized-noopener': 'noopener,width=500,height=400' };
+/** How `/opens` asks for its window, by its `how`: a tab, or a window of its own size, which `moved` moves. */
+const FEATURES = { noopener: 'noopener', sized: 'width=500,height=400', moved: 'width=500,height=400', 'sized-noopener': 'noopener,width=500,height=400' };
 
 const OPENER_NEW_PAGE = page(
   'Opened',
@@ -823,7 +823,7 @@ addEventListener('fetch', (event) => {
       page(
         'Opens',
         `${opener}<p><a id="onward" href="${asked('next', '/landing')}">Onward</a></p><p><input id="q" style="width:520px;height:48px"></p>${asked('tall', '') === '' ? '' : '<div style="height:3000px"></div>'}${openerRecorder('opener')}<script>
-const open = () => window.open(${JSON.stringify(to)}, '_blank'${FEATURES[how] === undefined ? '' : `, '${FEATURES[how]}'`});
+const open = () => { const opened = window.open(${JSON.stringify(to)}, '_blank'${FEATURES[how] === undefined ? '' : `, '${FEATURES[how]}'`}); ${how === 'moved' ? 'setTimeout(() => opened.moveTo(300, 200), 500);' : ''} };
 ${asked('on', '') === 'key' ? "document.querySelector('#q').addEventListener('keydown', () => opens(), { once: true });" : ''}
 const opens = () => ${after > 0 ? `setTimeout(open, ${after})` : 'open()'};
 document.querySelector('button')?.addEventListener('click', opens);
@@ -840,6 +840,22 @@ let was = ''; setInterval(() => { const now = document.visibilityState + String(
       ),
     );
   },
+  // Two fields close below each other and a button that sends them: a list the
+  // browser opens under the first lies over the second (F512). The page
+  // reports what it sends.
+  '/entries': (_req, res) =>
+    html(
+      res,
+      page(
+        'Entries',
+        `<form action="/landing"><input id="who" name="who" type="text" style="display:block;width:420px;height:36px"><input id="count" name="count" type="text" style="display:block;width:420px;height:36px"><button id="send" style="display:block;margin-top:240px;width:200px;height:48px">Send</button></form><script>
+document.querySelector('form').addEventListener('submit', () => {
+  const [who, count] = ['#who', '#count'].map((field) => document.querySelector(field).value);
+  navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'entries', who, count }));
+});
+</script>`,
+      ),
+    ),
   // A page whose button has the browser show a dialog of its own, in a window
   // of the display's that is no page's: a file (`file`) or a colour to choose
   // (F282); a link and a button open a tab or a window (`/landing`, the window's by `to`) besides. With
