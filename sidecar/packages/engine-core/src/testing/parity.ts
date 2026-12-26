@@ -6494,7 +6494,7 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     /** Every tab of the browser by the address it shows: a tab whose site has not answered shows nothing. */
     const tabsOf = (context: EngineContext) => subject.tabsOf(context);
-    /** Firefox's: the display of its windows. */
+    /** The display of the browser's windows. */
     const displayOf = (context: EngineContext) =>
       X11Connection.connect((context as unknown as { parts: { display: string } }).parts.display);
     /** The windows of the display but the menus and lists, bottom first. */
@@ -6744,6 +6744,62 @@ export function defineParitySuite(subject: ParitySubject): void {
           expect(run.away).toBeLessThan(longest + 200);
         });
       }
+    });
+
+    it('fills a form again as the first time, though the browser could offer what was typed before (F512)', async () => {
+      await withContext('entries', async (context) => {
+        // The second name begins the first: a list of entries would show it.
+        for (const [who, count] of [
+          ['rowan.work', '11'],
+          ['rowan', '12500'],
+          ['rowan.w', '7'],
+        ] as const) {
+          await site.reset();
+          await flowOf(context, [
+            { action: 'goto', url: named('/entries') },
+            { action: 'type', selector: '#who', text: who },
+            { action: 'type', selector: '#count', text: count },
+            { action: 'click', selector: '#send' },
+            rest(1000),
+          ]);
+          const sent = (await site.reports()).filter((report) => report['page'] === 'entries');
+          expect(sent.map((report) => [report['who'], report['count']])).toEqual([[who, count]]);
+        }
+      });
+    });
+
+    it('opens a window as large as its page asks for, and lets the page move it (F506)', async () => {
+      await withContext('sized-and-moved', async (context) => {
+        const looking = async () => {
+          const display = await displayOf(context);
+          try {
+            await vi.waitFor(
+              async () => {
+                const shown = await Promise.all(
+                  (await windowsOn(display)).map((window) => display.windowState(window)),
+                );
+                const moved = shown.find(({ x, y }) => x === 300 && y === 200);
+                expect(moved, JSON.stringify(shown)).toMatchObject({ width: 500 });
+                // The page's 400 rows, and the browser's own above them.
+                expect(moved?.height).toBeGreaterThan(400);
+                expect(moved?.height).toBeLessThan(500);
+              },
+              { timeout: 20_000, interval: 100 },
+            );
+          } finally {
+            display.close();
+            await tell(context);
+          }
+        };
+        await Promise.all([
+          flowOf(context, [
+            { action: 'goto', url: named(opens('moved', '/landing')) },
+            press,
+            awaited(),
+          ]),
+          looking(),
+        ]);
+      });
     });
 
     it('goes back to the flow’s page from a window of its own size, and types there (F281)', async () => {

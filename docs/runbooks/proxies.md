@@ -167,7 +167,7 @@ proxies:
 ```
 
 The line form is Webshare's list download with Kage's two optional fields,
-one proxy per line, `#` for a comment:
+one proxy per line. A line that begins with `#` is a comment:
 
 ```text
 198.51.100.10:8080:username:password
@@ -177,6 +177,12 @@ one proxy per line, `#` for a comment:
 198.51.100.14:8080:::DE
 ```
 
+- **A comment in the line form has a line of its own.** Behind an entry it is
+  refused, since Kage cannot tell it from a password: `#` belongs to a
+  password (`pa#ss`, `#pass`). Only a password with a space right before its
+  `#` needs the YAML form, in quotes. In the YAML form `# …` after a value is
+  a comment, as YAML has it. Comments and blank lines above the list, and the
+  byte order mark some editors write, change nothing in either form.
 - **A proxy without a login**, which your vendor lets this host use by its
   address: leave user name and password both out (`host:port`, or in YAML
   neither field, or a `url` without them). With a country the line form
@@ -245,7 +251,9 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   without them the entries are only waited for (a command counts its own
   one sync): put back what went by mistake. An
   **empty** list retires nothing (`provider_list_suspect`): a file that was
-  just truncated looks the same.
+  just truncated looks the same. The server starts on an empty file too and
+  warns that the list names no proxy; it takes the first entry at the next
+  sync.
 
 ### A list at a URL
 
@@ -578,7 +586,7 @@ Kage syncs the pool with one provider, the configured one. After you change
   and nothing retires them by itself: a key that went missing for a day must
   not end your personas. Nothing syncs them either: a changed password does
   not reach them, and nobody replaces one that dies. `kage proxy list`, the
-  log at start and `former_provider` in `GET /v1/admin/proxies` say how many
+  log at start and `former_provider` in `GET /v1/admin/pool` say how many
   there are. When you no longer rent them, retire them.
 - A replacement the former provider was still working on is given up once
   another provider is configured; the proxy is back in `backoff`. With none
@@ -607,7 +615,8 @@ those (`kage proxy retire <proxy-id> --confirm 1`), and the output says which
 went.
 A running server ends the personas at its next sweep
 (`personas.sweep_interval`), and sites whose plain exit went choose another
-one.
+one. A server that was down ends them when it starts, also where no provider
+is left, and deletes their profiles after `personas.retention_days`.
 
 - **A plan or list cut by more than half**: no sync believes such a list
   (`provider_list_suspect`), and dead proxies in it can hold
@@ -617,7 +626,8 @@ one.
   the ids.
 - **While the list cannot be read** nothing can be retired: it may name a
   former provider's proxies too, and those keep their personas.
-- **Without a provider** every proxy of the pool is a former one's.
+- **Without a provider** every proxy of the pool is a former one's. A list
+  file you named is a provider, even while it is empty.
 - A proxy the list still names is refused, since the next sync would add it
   again with a new persona. Take it off the list instead.
 

@@ -506,7 +506,12 @@ pub(crate) struct XhrView {
     /// The responses that matched the request's filter: each with `url`,
     /// `method`, `kind` (`xhr` or `fetch`), `status`, `content_type`,
     /// `bytes`, `truncated`, and its body as `body` (text, when it is at
-    /// most 256 kB) or as `body_artifact` (an artifact's id).
+    /// most 256 kB) or as `body_artifact` (an artifact's id). `bytes` is
+    /// null where the body could not be had, as for one too large for the
+    /// browser to hand over: for a Chrome persona above some 20 MB
+    /// unpacked; for a Firefox persona above 16 MB unpacked, above 10 MiB
+    /// as sent, or of a size the browser does not tell, where its cache
+    /// does not hold it either.
     #[schema(value_type = Vec<FreeForm>)]
     pub(crate) responses: Vec<Value>,
     /// Matching responses that were not kept because the page had more
@@ -635,7 +640,11 @@ pub(crate) struct FetchResult {
     /// bytes, always. For a file a browser saved instead of showing a page
     /// (the reason `download`, levels 2 and 3) it is that file, with
     /// `include: ["dom"]` too: there is no document then, and `download`
-    /// names the file.
+    /// names the file. Null, with no artifact, for a body too large
+    /// for the browser to hand over, which does not affect the page: for a
+    /// Chrome persona above some 16 MB unpacked; for a Firefox persona above
+    /// 16 MB unpacked, above 10 MiB as sent, or of a size the browser does
+    /// not tell, where its cache does not hold it either.
     pub(crate) raw_body: Option<String>,
     /// Whether the body of the main response was cut at `max_body_bytes`
     /// (the request's, or `http.max_body_bytes` of the configuration):
@@ -934,7 +943,8 @@ pub(crate) struct MissingView {
     /// Why, a stable name. `no_document`: the site answered with a file or
     /// with no content, so there was no page to read, picture or print.
     /// `unreadable`: the page did not let itself be read or pictured.
-    /// `not_kept`: the browser no longer held the body.
+    /// `not_kept`: the browser no longer held the body, or it is too large
+    /// to be read.
     /// `print_unavailable`: the browser could not print the page.
     /// `timeout`: the time of the request was over before the body was read.
     /// `download_held`: the browser held the file back for a person to

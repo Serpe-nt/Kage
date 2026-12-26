@@ -927,11 +927,123 @@ F178 case, which asks a real Camoufox for the kept body (plain and
 gzipped), shows that a new build still writes the format this reads. Run
 it when Camoufox moves.
 
+## Large bodies and messages
+
+Firefox's driver unpacks a response's body whole, inside the browser's own
+process, and takes some thirty times its unpacked size in memory for it
+(measured: 100 MB took 2.7 GB). The engine
+(`engine-firefox/src/bounded-body.ts`) therefore learns the unpacked size
+first and then takes the first of these that applies:
+
+1. Up to 8 MB, or not packed at all: the driver is asked. Never for a body
+   with several codings, which it undoes one by one, each whole, nor for one
+   of more than 10 MiB as sent, packed or not, of which it keeps nothing
+   (F334).
+2. In the browser's HTTP cache (`cache2/entries`): the entry is read from
+   the disk as a stream, unpacked where it is packed, no further than the
+   request's limit. Only the entry of that very answer counts (below).
+3. Up to 16 MB: the driver is asked.
+4. Otherwise the body is left out, and the log says `a body is left out`,
+   with `packed_bytes` and, where it is known, `bytes`. The result has
+   `raw_body: null`, named in `missing` (`not_kept`, or `timeout` where it did
+   not come within its time), or a script's answer with `bytes: null`. A
+   result that lacks its raw body is not put into the response cache.
+
+The driver is asked for 16 MB at one time over all browsers of the sidecar,
+and each browser has one body in that line; more waits for its turn, 10 s at
+most, and is left out after that. One of up to 256 kB waits for none, only
+for a picture or a print of its own page.
+
+The size is the browser's own (`decodedBodySize` of its timing entries),
+read in the driver's isolated world, which a page cannot look into. For the
+answers of scripts an observer collects them there, only while a request has
+`capture.xhr`. A size of 0, or the same as sent, says nothing (another
+site's answer without `Timing-Allow-Origin` or CORS, or a coding the browser
+did not undo) and counts as unknown. Of a body that was cut, `bytes` is the
+least it has where the browser did not tell its size in time.
+
+The engine takes a size only where it is certain which answer it is of: the
+browser has to list as many answers of that address and length as the driver
+saw end, for the document that asked. The size of a compressed answer is unknown
+
+- where a script asked the address with `OPTIONS` (the driver tells of
+  none), or the browser has seen more than 65,536 addresses asked so;
+- where a service worker gave it; the driver has no body of one in any case,
+  nor is it looked for in the cache;
+- where a worker asked for it (the page's list has none of its answers);
+- where another request for the same address broke off, went through a
+  redirect that led nowhere or was answered `304`, unless the address is of
+  the document's own origin (a sandboxed one has none), no request for it was
+  redirected, and the browser told of every answer it had;
+- where the browser hides the size of any answer of the address, or lists one
+  that had none (a request that broke off before its answer, a `204`);
+- where it lists more answers of the address than the driver saw end;
+- where one address had more than 256 answers in a document, or the document
+  more than 4,096 answers or addresses;
+- in a document the browser brought back from its history, and in the first
+  page of a frame whose empty document had asked for something;
+- where the answer ended before the driver told of its page, on any but the
+  first page of a tab or frame;
+- where the page does not answer in time: 3 s, and 0.5 s where the cache has
+  the body.
+
+An address may have an entry of another answer, an older or a newer one. So
+an entry is read only
+(`engine-firefox/src/answer-log.ts`) where its head has the answer's `Date`,
+`ETag`, `Last-Modified`, `Content-Length` and `Content-Encoding`, and
+
+- for an answer of the site: its file was made while the answer was under way,
+  or up to a second after it, and no other answer of the address with the same
+  head was;
+- for one of the browser's cache: its file was there as the request began, and
+  the site was not asked for the address since, nor within a second before;
+  and where the browser heard the site give an answer with that head, it was
+  one only, and this is its file. So the second of two requests made shortly
+  after each other has no body where it needs the cache; of two made at once
+  neither may have one, since the browser finishes their entry some seconds
+  later.
+
+It is looked at again once it was read. Two answers of one address that are
+as long as each other, say the same of themselves and were under way at once
+cannot be told apart, and neither is read; nor are two such entries, one for
+requests with cookies and one for those without (for an answer of the cache,
+two as long as each other, whatever they say); nor any entry on a file
+system that does not say when a file was made (ext4, XFS, Btrfs and overlay
+do). The comparison covers the answers the driver tells the sidecar of.
+
+Where the size came from that list, the browser's own memory is watched
+while its driver unpacks the body (`engine-firefox/src/body-guard.ts`),
+since the list is no count of the driver's own. Once it takes 1 GB more than as
+that body was asked for, and forty times the bytes asked for since (24 MB of
+them count at most), that browser is ended, and the log says `a
+body takes far more memory than its size`, with `bytes` (what it took) and
+`asked_bytes`. The running request fails (`aborted`, so the attempt ends
+`provider_error`: no block, nothing booked against the site, and the persona
+does not cool), and the next one starts the browser again on the same profile.
+A page request with a retry left is tried again by another persona, as after
+any such end. A flow ends as any whose browser ended (`browser_ended`): it is
+tried again only where it had not yet clicked, typed or done anything else on
+a page, and else its result says `flow_acted` (F388). The next persona on the site
+keeps its browser: for a day, or until the sidecar starts again, no size told
+on a page of that site is believed, by the host the request named or a flow's
+`goto` steps do, and by the one the tab showed. A body that needs such a size
+is read from the cache or left out. This holds for every persona that comes to
+the site, and for the exact host only.
+
+One such line is a page to look at, not a fault of the host. Honest pages stay
+far below: only growth while such a body is being unpacked counts, and with
+twelve large WebGL scenes on the page that was 670 MB where 1280 are allowed.
+A picture or a print of the page may take over 1 GB, so the two are kept
+apart: it waits up to 3 s for such bodies under way, and no other is begun
+while it is taken, for up to 30 s. One that takes longer to unpack goes on
+beside the picture, and is still watched.
+
 One message from the browser to the sidecar has a limit, 64 MiB
 for an event and 192 MiB for the answer to a command
 (`engine-core/src/driver-pipe.ts`, shared with Chromium): a browser that
 writes a longer one is ended, and the next request starts it again
-(`engine-chromium.md` has the log line). The driver lets go of a response's
+(`engine-chromium.md` has the log line, and the limit of all browsers'
+messages together). The driver lets go of a response's
 body once it was read (`engine-core/src/driver-body.ts`, shared too): with a
 driver that would not, no context opens (`browser_launch_failed`, "the
 driver is not the one Kage knows").
