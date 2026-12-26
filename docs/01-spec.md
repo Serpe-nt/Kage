@@ -5058,7 +5058,8 @@ the checks of a synchronous fetch (the problem names it as `item`), every
 open and its persona one every item may use, and a webhook's receiver must
 be one the operator listed. At most `jobs.max_items` items (10 000), at
 most 100 steps. An `Idempotency-Key` (1 to 255 visible ASCII characters)
-names the job it made for `jobs.idempotency_ttl` (a day) per API key: the
+names the job it made for `jobs.idempotency_ttl` (a day, at most
+`jobs.retention_days`: it goes with the job; F594) per API key: the
 same request again, whatever the order of its members, is answered with
 that job; another request under the key is `409 idempotency_key_reused`.
 What is compared is a keyed fingerprint of the body, because the body

@@ -389,6 +389,13 @@ pub(super) fn validate(jobs: &JobsConfig, webhooks: &WebhooksConfig) -> Result<(
     if jobs.idempotency_ttl.get() < Duration::from_secs(1) {
         return Err("jobs.idempotency_ttl must be at least 1s".to_owned());
     }
+    if jobs.idempotency_ttl.get() > jobs.retention() {
+        return Err(
+            "jobs.idempotency_ttl must be at most jobs.retention_days: a key goes with the job \
+             it names"
+                .to_owned(),
+        );
+    }
     if jobs.wind_down.get() > MAX_WIND_DOWN {
         return Err(format!(
             "jobs.wind_down must be at most {}: no page takes longer",
@@ -703,6 +710,14 @@ mod tests {
             )
             .contains("jobs.idempotency_ttl")
         );
+        // No longer than the job it names is kept (F594).
+        let days = |ttl, retention_days| JobsConfig {
+            idempotency_ttl: HumanDuration::new(Duration::from_hours(ttl * 24)),
+            retention_days,
+            ..jobs
+        };
+        assert_eq!(validate(&days(14, 14), &webhooks), Ok(()));
+        assert!(refused(days(15, 14), &webhooks).contains("at most jobs.retention_days"));
 
         for origin in [
             "app:3000",

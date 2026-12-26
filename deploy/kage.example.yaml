@@ -641,7 +641,8 @@ jobs:
   lease: 1m
   # How often the worker looks for jobs to take up.
   poll_interval: 2s
-  # How long an Idempotency-Key names the job it made.
+  # How long an Idempotency-Key names the job it made: at most
+  # retention_days, since the key goes with the job.
   idempotency_ttl: 1d
   # How long a server that stops waits for the pages that are being read
   # (an item of a job, a page of a crawl, a fetch that is carried on)
