@@ -75,9 +75,11 @@ pub(crate) struct PurgeRequest {
 /// Delete a key's stored results before their retention ends (spec §19):
 /// its fetches with their results and attempts, its finished jobs with
 /// their items, and the rows of everything they kept (documents, bodies,
-/// screenshots, PDFs), whose files go with the artifact store's next
-/// sweep. A job that is still being worked is left alone: cancel it first.
-/// The key itself, its sessions and its audit trail stay.
+/// screenshots, PDFs). From then on nobody can read them; their files go
+/// with the first sweep (`artifacts.sweep_interval`) that finds them an
+/// hour old. A job that is still being worked stays, with the pages it
+/// waits for, and loses the results it has: to delete all of it, cancel it
+/// first. The key itself, its sessions and its audit trail stay.
 #[utoipa::path(
     post,
     path = "/v1/admin/purge",
