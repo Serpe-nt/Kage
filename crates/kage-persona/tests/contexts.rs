@@ -18,13 +18,16 @@ use kage_browser::{BrowserError, Navigation};
 use kage_core::config::{
     DelayRange, GapConfig, SelftestPageConfig, SelftestPageKind, VisitRange, WarmupSite,
 };
-use kage_core::domain::{ClaimedOs, Engine, Persona, ProxyEndpoint};
+use kage_core::domain::{ClaimedOs, Engine, Persona, ProxyEndpoint, SessionId};
 use kage_core::duration::HumanDuration;
 use kage_core::ids::PersonaId;
 use kage_core::outcome::Outcome;
 use kage_core::persona::mix::MixEntry;
 use kage_core::persona::place;
+use kage_persona::contexts::Contexts;
+use kage_persona::manager::{PersonaManager, PersonaParts, REASON_OPERATOR};
 use kage_persona::selftest::{Verdict, pages};
+use kage_persona::sidecar::Sidecars;
 use kage_persona::{BrowserGate, Held, Judged, Permit, PersonaError, Purpose, Via};
 use kage_proxy::Clock;
 use serde_json::json;
@@ -72,7 +75,6 @@ async fn a_personas_context_is_held_by_one_piece_of_work_at_a_time() {
     )
     .await;
     assert!(second.is_err());
-    assert!(!contexts.close_of(persona.id).await);
     assert_eq!(contexts.close_all().await, 0);
 
     // Given back, it stays open: the next piece of work finds the
@@ -100,9 +102,227 @@ async fn a_personas_context_is_held_by_one_piece_of_work_at_a_time() {
     next.keep(false);
 
     // A persona that leaves has its window closed, once.
-    assert!(contexts.close_of(persona.id).await);
-    assert!(!contexts.close_of(persona.id).await);
-    assert_eq!(closed(&harness).len(), 2);
+    for _ in 0..2 {
+        let gone = harness.manager.retire(persona.id, REASON_OPERATOR).await;
+        assert!(!gone.unwrap().is_live());
+        assert_eq!(closed(&harness).len(), 2);
+    }
+}
+
+/// Waits until no browser is open.
+async fn all_closed(contexts: &Contexts) {
+    let closed = async {
+        while !contexts.open().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(20), closed).await;
+    assert!(waited.is_ok(), "still open: {:?}", contexts.open());
+}
+
+/// F649: the browser of a persona that was retired during a page stayed
+/// open, with that page running, until it had been idle for five minutes.
+#[tokio::test]
+async fn a_persona_retired_during_its_page_has_its_browser_closed_once_the_page_is_over() {
+    let harness = Harness::start_with(chromium_only).await;
+    let (_, persona) = harness.persona("DE").await;
+    let contexts = harness.manager.contexts();
+    let endpoint = endpoint(&harness, &persona).await;
+    let lease = contexts.acquire(&persona, &endpoint).await.unwrap();
+    let context = lease.context().to_string();
+
+    harness
+        .manager
+        .retire(persona.id, REASON_OPERATOR)
+        .await
+        .unwrap();
+
+    // The page under way is not cut.
+    assert_eq!(contexts.open(), [persona.id]);
+    assert_eq!(closed(&harness), Vec::<String>::new());
+    // It ends in the middle of a visit, and an operation that was cut off
+    // runs in the browser for a moment longer.
+    harness.chromium.with(|sidecar| sidecar.busy_closes = 1);
+    lease.keep(true);
+    all_closed(contexts).await;
+    assert_eq!(closed(&harness), [context]);
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.busy_closes), 0);
+
+    // Work that was given the persona before opens none again.
+    assert!(contexts.hold(persona.id).await.is_none());
+    let late = contexts.acquire(&persona, &endpoint).await;
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == persona.id));
+    let late = harness.manager.egress(&persona, Via::Http).await;
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == persona.id));
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.opened.len()), 1);
+
+    // An attempt that gave its page up closes the browser itself: it does
+    // not wait for what still runs there.
+    let (_, persona) = harness.persona("DE").await;
+    let endpoint = self::endpoint(&harness, &persona).await;
+    let lease = contexts.acquire(&persona, &endpoint).await.unwrap();
+    let context = lease.context().to_string();
+    let gone = harness.manager.retire(persona.id, REASON_OPERATOR).await;
+    gone.unwrap();
+    harness.chromium.with(|sidecar| sidecar.busy_closes = 1);
+    lease.close().await;
+    assert_eq!(contexts.open(), [persona.id]);
+    all_closed(contexts).await;
+    assert_eq!(closed(&harness).last(), Some(&context));
+}
+
+/// F649: a new persona was sent through its proxy while the browser of the
+/// one before still had its page open there.
+#[tokio::test]
+async fn a_new_persona_waits_until_the_browser_before_it_is_closed() {
+    let harness = Harness::start_with(chromium_only).await;
+    let (_, old) = harness.persona("DE").await;
+    let contexts = harness.manager.contexts();
+    let old_endpoint = endpoint(&harness, &old).await;
+    let page = contexts.acquire(&old, &old_endpoint).await.unwrap();
+    let context = page.context().to_string();
+
+    harness.clock.advance(SignedDuration::from_secs(1));
+    let new = harness.manager.regenerate(old.id).await.unwrap();
+
+    // By either way it has: both wait for the page.
+    let sent: Vec<_> = [Via::Http, Via::Browser]
+        .into_iter()
+        .map(|via| {
+            let (manager, new) = (Arc::clone(&harness.manager), new.clone());
+            tokio::spawn(async move { manager.egress(&new, via).await.map(|_| ()) })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(sent.iter().all(|sent| !sent.is_finished()));
+    assert_eq!(closed(&harness), Vec::<String>::new());
+
+    page.keep(false);
+    for sent in sent {
+        let sent = tokio::time::timeout(Duration::from_secs(20), sent).await;
+        sent.unwrap().unwrap().unwrap();
+        assert_eq!(contexts.open(), []);
+    }
+    assert_eq!(closed(&harness), [context]);
+}
+
+/// F649: a browser its sidecar never gives back keeps the address silent for
+/// a while and not for good. The page may take one second here, a call of the
+/// sidecar five.
+#[tokio::test]
+async fn a_new_persona_does_not_wait_for_good() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.browser.timeout = HumanDuration::from_secs(1);
+        config.sidecar.timeout = HumanDuration::from_secs(5);
+    })
+    .await;
+    let (_, old) = harness.persona("DE").await;
+    let contexts = harness.manager.contexts();
+    let old_endpoint = endpoint(&harness, &old).await;
+    let page = contexts.acquire(&old, &old_endpoint).await.unwrap();
+    harness.clock.advance(SignedDuration::from_secs(1));
+    let new = harness.manager.regenerate(old.id).await.unwrap();
+    let sent = async || harness.manager.egress(&new, Via::Http).await.map(|_| ());
+    let waited_in_vain = |sent: &Result<(), PersonaError>| matches!(sent, Err(PersonaError::Held { persona, held: Held::PersonaBusy }) if *persona == new.id);
+
+    // One request waits no longer than a page may take.
+    assert!(waited_in_vain(&sent().await));
+
+    // The page is over for Kage, and the browser is busy for ever.
+    harness
+        .chromium
+        .with(|sidecar| sidecar.busy_closes = usize::MAX);
+    page.keep(false);
+    assert!(waited_in_vain(&sent().await));
+    let free = async {
+        while let Err(error) = sent().await {
+            assert!(waited_in_vain(&Err(error)));
+        }
+    };
+    let free = tokio::time::timeout(Duration::from_secs(60), free).await;
+    assert!(free.is_ok());
+    assert_eq!(contexts.open(), []);
+    assert_eq!(closed(&harness), Vec::<String>::new());
+}
+
+/// F649: `kage persona retire` and `regenerate` run in a process of their
+/// own, which knows of no browser of the server's.
+#[tokio::test]
+async fn a_browser_whose_persona_another_process_retired_is_closed() {
+    let harness = Harness::start_with(chromium_only).await;
+    let (_, first) = harness.persona("DE").await;
+    let contexts = harness.manager.contexts();
+    let process = || {
+        PersonaManager::new(PersonaParts {
+            store: harness.store().clone(),
+            pool: harness.pool.clone(),
+            sidecars: Sidecars::from_config(&harness.config).unwrap(),
+            http: harness.http.clone(),
+            alerts: harness.alerts.clone(),
+            config: harness.config.clone(),
+            echo_trust_anchor: None,
+        })
+        .unwrap()
+    };
+    let command = process();
+    // A session has the first one, and is in the middle of its visit.
+    let sessions = harness.manager.sessions();
+    let key = harness.api_key("shop").await;
+    let session = SessionId::new("basket").unwrap();
+    let pinned = sessions
+        .open(key, Some(session.clone()), |persona| persona.id == first.id)
+        .await
+        .unwrap();
+    assert_eq!(pinned.persona.id, first.id);
+    let first_endpoint = endpoint(&harness, &first).await;
+    let lease = contexts.acquire(&first, &first_endpoint).await.unwrap();
+    let mut expected = vec![lease.context().to_string()];
+    lease.keep(true);
+
+    // Replaced: its browser goes before the new one is sent anywhere, and
+    // the session, which could be used for minutes yet, holds nothing back.
+    harness.clock.advance(SignedDuration::from_secs(1));
+    let second = command.regenerate(first.id).await.unwrap();
+    assert_eq!(contexts.open(), [first.id]);
+    let second_endpoint = endpoint(&harness, &second).await;
+    assert_eq!(closed(&harness), expected);
+    assert_eq!(contexts.open(), []);
+    assert_eq!(sessions.resolve(key, &session).await.unwrap(), None);
+    // The server may have given work to the first one just before, the
+    // session's next page as well: it opens no browser again.
+    let late = harness.manager.egress(&first, Via::Browser).await;
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == first.id));
+    let late = contexts.acquire(&first, &first_endpoint).await;
+    assert!(matches!(late, Err(PersonaError::Retired(id)) if id == first.id));
+
+    // Retired, with nobody after it yet: the server's next sweep closes it,
+    // and no other's. This process was never told: the store says so.
+    let (_, other) = harness.persona("DE").await;
+    let other_endpoint = endpoint(&harness, &other).await;
+    let lease = contexts.acquire(&other, &other_endpoint).await.unwrap();
+    lease.keep(true);
+    let lease = contexts.acquire(&second, &second_endpoint).await.unwrap();
+    expected.push(lease.context().to_string());
+    lease.keep(true);
+    command.retire(second.id, REASON_OPERATOR).await.unwrap();
+    harness.manager.reconcile().await.unwrap();
+    assert_eq!(closed(&harness), expected);
+    assert_eq!(contexts.open(), [other.id]);
+
+    // A server that started since and took up the browser it found closes it
+    // the same way.
+    let restarted = process();
+    let (_, other_endpoint) = restarted.egress(&other, Via::Browser).await.unwrap();
+    let taken = restarted.contexts().acquire(&other, &other_endpoint).await;
+    let lease = taken.unwrap();
+    assert!(lease.reused());
+    expected.push(lease.context().to_string());
+    lease.keep(true);
+    command.retire(other.id, REASON_OPERATOR).await.unwrap();
+    restarted.reconcile().await.unwrap();
+    assert_eq!(closed(&harness), expected);
+    assert_eq!(restarted.contexts().open(), []);
 }
 
 #[tokio::test]
@@ -305,8 +525,8 @@ async fn a_browser_that_starts_or_closes_for_nobody_any_more_is_still_kages() {
 }
 
 /// #76's review: while Kage waits for what a cut attempt left running on a
-/// context, it holds the context, so that no other persona's room, no idle
-/// close and no close of a retired persona takes it. The sidecar would
+/// context, it holds the context, so that no other persona's room and no
+/// idle close takes it. The sidecar would
 /// refuse to close it, busy, and Kage would forget a context that still
 /// fills the sidecar; the next open of another persona then failed
 /// `context_limit`.
@@ -331,7 +551,6 @@ async fn a_context_held_for_its_wait_is_nobodys_victim() {
 
     let held = contexts.hold(first.id).await.unwrap();
     assert!(held.reused());
-    assert!(!contexts.close_of(first.id).await);
     assert_eq!(contexts.close_all().await, 0);
     let waiting = tokio::spawn({
         let contexts = Arc::clone(&contexts);

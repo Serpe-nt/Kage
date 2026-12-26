@@ -83,7 +83,7 @@ use kage_http::{
     CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
     PlainClient, PlainSpec, Refusal, RequestKind, aside,
 };
-use kage_persona::{ContextRuns, PersonaError, PersonaManager, Via, probe_context};
+use kage_persona::{ContextRuns, Held, PersonaError, PersonaManager, Via, probe_context};
 use kage_proxy::PoolError;
 use kage_store::repo::Lease;
 use tokio::task::JoinSet;
@@ -2219,7 +2219,8 @@ fn kept_out(
 /// The reason of an attempt whose persona's context ran another operation
 /// in its sidecar until the attempt gave up waiting: nothing was asked of
 /// the site, and the pipeline counts it against nothing (QA round three,
-/// flows-01).
+/// flows-01). Also of one that waited in vain for the browser of the persona
+/// before its own on the proxy to be closed (F649).
 pub const CONTEXT_BUSY: &str = "context_busy";
 
 /// Asks the sidecar for an operation on a context, waited for as long as
@@ -2289,6 +2290,11 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
         PersonaError::Retired(_) | PersonaError::NotFound(_) => ("persona_gone", true),
         PersonaError::Browser(browser) if browser.is_context_conflict() => (CONTEXT_CONFLICT, true),
         PersonaError::Browser(browser) if browser.is_context_busy() => (CONTEXT_BUSY, true),
+        // The persona before it on its proxy still reads a page (F649).
+        PersonaError::Held {
+            held: Held::PersonaBusy,
+            ..
+        } => (CONTEXT_BUSY, true),
         PersonaError::Browser(browser) if browser.is_at_capacity() => (CONTEXT_LIMIT, true),
         PersonaError::Browser(browser) if browser.is_unreachable() => ("sidecar_unreachable", true),
         // The other engine's sidecar may be of this release.
@@ -5378,6 +5384,20 @@ mod tests {
             let refused = PathExecutor::unavailable(&of(StoreError::Unnamed));
             assert_eq!(refused.reason.as_deref(), Some("persona_error"));
         }
+    }
+
+    /// F649: an attempt that waited in vain for the browser of the persona
+    /// before is one never made: it counts against no site and no proxy.
+    #[test]
+    fn a_persona_whose_address_is_not_free_yet_is_an_attempt_never_made() {
+        let waited = PathExecutor::unopened(&super::PersonaError::Held {
+            persona: kage_core::ids::PersonaId::new(),
+            held: super::Held::PersonaBusy,
+        });
+        assert_eq!(waited.reason.as_deref(), Some(super::CONTEXT_BUSY));
+        assert_eq!(waited.courtesy, Courtesy::NotTheSite);
+        assert_eq!(waited.outcome(), Outcome::ProviderError);
+        assert!(waited.unopened);
     }
 
     #[test]

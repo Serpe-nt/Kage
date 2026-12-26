@@ -221,6 +221,7 @@ impl PersonaManager {
             contexts: Arc::new(Contexts::new(
                 parts.sidecars.clone(),
                 parts.config.scheduler.max_contexts_per_engine,
+                parts.config.sidecar.timeout.get(),
                 Arc::clone(&clock),
             )),
             egress: Arc::new(DirectEgress),
@@ -488,17 +489,21 @@ impl PersonaManager {
 
     /// A live persona's proxy, and the endpoint its browser or its http
     /// client is given for it: the forwarder under the persona's own
-    /// credential when there is one, else the proxy itself.
+    /// credential when there is one, else the proxy itself. Waits while the
+    /// browser of the persona that had the proxy before is still open
+    /// ([`Contexts::come_after`]), `browser.timeout` at most.
     ///
     /// # Errors
     ///
-    /// As [`Self::route`].
+    /// As [`Self::route`] and [`Contexts::come_after`].
     pub async fn egress(
         &self,
         persona: &Persona,
         via: Via,
     ) -> Result<(Proxy, ProxyEndpoint), PersonaError> {
         let (proxy, upstream) = self.route(persona).await?;
+        let within = self.config.browser.timeout.get();
+        self.contexts.come_after(persona, within).await?;
         let endpoint = self.egress.endpoint(persona, &upstream, via);
         Ok((proxy, endpoint))
     }
@@ -1120,9 +1125,9 @@ impl PersonaManager {
         }
         // No probe presents as a persona that is gone, from this moment.
         self.directory.record(&persona);
-        // Its browser has nothing left to do. One that is held by an
-        // attempt is closed by whoever holds it.
-        self.contexts.close_of(id).await;
+        // Its browser has nothing left to do. One that reads a page is
+        // closed as soon as that is over (F649).
+        self.contexts.let_go(id).await;
         let sessions = self.store.sessions().delete_for_persona(id).await?;
         self.http.forget_persona(id).await;
         let cookies = self.store.http_cookies().delete_for_persona(id).await?;
@@ -1184,7 +1189,7 @@ impl PersonaManager {
     /// Brings the personas in step with the pool as the store has it: a
     /// persona whose proxy is gone is retired, every other one follows its
     /// proxy's state and place, and a usable proxy without a persona gets
-    /// one.
+    /// one. The browser of a persona that another process retired is closed.
     ///
     /// # Errors
     ///
@@ -1200,7 +1205,15 @@ impl PersonaManager {
             .map(|proxy| (proxy.id, proxy))
             .collect();
         let mut covered = HashSet::new();
-        for persona in self.store.personas().list_live().await? {
+        // Read before the personas: one that is made meanwhile is not taken
+        // for one that is gone.
+        let open = self.contexts.open();
+        let live = self.store.personas().list_live().await?;
+        let ids: HashSet<PersonaId> = live.iter().map(|persona| persona.id).collect();
+        for gone in open.into_iter().filter(|id| !ids.contains(id)) {
+            self.contexts.let_go(gone).await;
+        }
+        for persona in live {
             if let Some(proxy) = proxies.get(&persona.proxy_id) {
                 covered.insert(proxy.id);
                 // A persona of a row this installation does not leave

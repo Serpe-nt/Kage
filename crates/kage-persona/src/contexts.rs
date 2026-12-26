@@ -11,6 +11,8 @@
 //!
 //! - by its holder, when the persona has no reason to keep its browser
 //!   open (after a block, after a warm-up visit or a self-test);
+//! - when its persona is retired ([`Contexts::let_go`]): at once, or as
+//!   soon as the page it is reading is over;
 //! - when it was not used for the idle limit ([`Contexts::close_idle`]);
 //! - when another persona needs the engine's slot and none is free: the
 //!   least recently used context that is not held goes, one whose persona
@@ -28,7 +30,7 @@
 //! it takes a lease; in a process without a scheduler (a CLI command) there
 //! is no gate and the lease is all there is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -40,10 +42,12 @@ use kage_browser::contract::{
 };
 use kage_browser::{BrowserError, Navigation, SidecarClient};
 use kage_core::domain::{Engine, Persona, ProxyEndpoint};
-use kage_core::ids::PersonaId;
+use kage_core::ids::{PersonaId, ProxyId};
 use kage_core::outcome::Outcome;
 use kage_proxy::Clock;
+use tokio::runtime::Handle;
 use tokio::sync::{Notify, OwnedMutexGuard};
+use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -93,6 +97,11 @@ pub const PROBE_ORIGIN: &str = "https://context-probe.invalid";
 /// than the sidecar client's own timeout (330 s by default), and an
 /// unreachable one only after its connection retries.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often the browser of a retired persona is asked to close again while
+/// its sidecar calls it busy: an attempt that was cut off leaves its page
+/// running there.
+const CLOSE_AGAIN: Duration = Duration::from_secs(1);
 
 /// What a persona's context runs, as a probe of it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +190,8 @@ pub enum Purpose<'a> {
 /// waits and asks again; nothing here is an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
-    /// The persona is making an attempt.
+    /// The persona is making an attempt, or the one before it on its proxy
+    /// still is.
     PersonaBusy,
     /// No browser session is free, or the last one is wanted by real work.
     NoSession,
@@ -285,9 +295,22 @@ struct State {
     /// from the moment it is asked, long before it answers (F525).
     starting: HashMap<PersonaId, Engine>,
     locks: HashMap<PersonaId, Arc<tokio::sync::Mutex<()>>>,
+    /// The persona that used each proxy last, with when it was made.
+    tenants: HashMap<ProxyId, (PersonaId, Timestamp)>,
+    /// The personas that are gone for good: their browsers are closed as
+    /// they are free, and none is opened again (F649).
+    retired: HashSet<PersonaId>,
 }
 
 impl State {
+    /// The context of a persona when it is open and nobody holds it. It is
+    /// held from then on, for whoever closes it.
+    fn take_free(&mut self, persona: PersonaId) -> Option<(Engine, Uuid)> {
+        let open = self.open.get_mut(&persona).filter(|open| !open.held)?;
+        open.held = true;
+        Some((open.engine, open.context))
+    }
+
     /// How many places of an engine are taken: by the open contexts and by
     /// those that are being opened.
     fn taken(&self, engine: Engine) -> usize {
@@ -340,6 +363,10 @@ pub struct Contexts {
     sidecars: Sidecars,
     /// Contexts one engine's sidecar holds at once.
     capacity: usize,
+    /// How long a busy sidecar is asked to close the browser of a persona
+    /// that is gone. One that is busy still is forgotten: its address goes
+    /// on, and the browser is left to the sidecar's idle limit.
+    close_within: Duration,
     clock: Arc<dyn Clock>,
     state: Mutex<State>,
     /// Signalled whenever a lease is given back or a context is closed.
@@ -394,7 +421,8 @@ impl Lease {
 
     /// Gives the context back and leaves it open. `visiting` says whether
     /// the persona is in the middle of a visit: such a context is the last
-    /// to be closed for another persona's sake.
+    /// to be closed for another persona's sake. The context of a persona that
+    /// was retired meanwhile is closed.
     pub fn keep(mut self, visiting: bool) {
         self.returned = true;
         self.contexts.give_back(self.persona, visiting);
@@ -425,11 +453,13 @@ impl Drop for Lease {
 
 impl Contexts {
     /// The contexts of the two sidecars, at most `capacity` open per
-    /// engine.
-    pub fn new(sidecars: Sidecars, capacity: u32, clock: Arc<dyn Clock>) -> Self {
+    /// engine. `call` is how long a call of a sidecar may take: whatever a
+    /// context runs is over by then.
+    pub fn new(sidecars: Sidecars, capacity: u32, call: Duration, clock: Arc<dyn Clock>) -> Self {
         Self {
             sidecars,
             capacity: usize::try_from(capacity.max(1)).unwrap_or(usize::MAX),
+            close_within: call,
             clock,
             state: Mutex::new(State::default()),
             freed: Notify::new(),
@@ -456,18 +486,59 @@ impl Contexts {
             .count()
     }
 
-    fn give_back(&self, persona: PersonaId, visiting: bool) {
+    fn give_back(self: &Arc<Self>, persona: PersonaId, visiting: bool) {
         let now = self.clock.now();
-        if let Some(open) = self.state().open.get_mut(&persona) {
-            open.held = false;
-            open.visiting = visiting;
-            open.last_used = now;
-        }
+        let gone = {
+            let mut state = self.state();
+            if let Some(open) = state.open.get_mut(&persona) {
+                open.held = false;
+                open.visiting = visiting;
+                open.last_used = now;
+            }
+            let retired = state.retired.contains(&persona);
+            retired.then(|| state.take_free(persona)).flatten()
+        };
         self.freed.notify_waiters();
+        // Without a runtime the process is ending.
+        if let (Some((engine, context)), Ok(runtime)) = (gone, Handle::try_current()) {
+            let contexts = Arc::clone(self);
+            let closing = async move { contexts.shut(persona, engine, context).await };
+            runtime.spawn(closing.in_current_span());
+        }
     }
 
-    async fn shut(&self, persona: PersonaId, engine: Engine, context: Uuid) {
-        if let Err(error) = self.sidecars.of(engine).close_context(context).await {
+    /// Closes a context. That of a persona that is gone may still run what a
+    /// cut attempt left there: it is closed later then, and nobody waits.
+    async fn shut(self: &Arc<Self>, persona: PersonaId, engine: Engine, context: Uuid) {
+        let tried = self.sidecars.of(engine).close_context(context).await;
+        let busy = tried.as_ref().is_err_and(BrowserError::is_context_busy);
+        if busy && self.state().retired.contains(&persona) {
+            let contexts = Arc::clone(self);
+            let closing = async move { contexts.shut_later(persona, engine, context).await };
+            tokio::spawn(closing.in_current_span());
+        } else {
+            self.forget(persona, context, tried.err());
+        }
+    }
+
+    /// Asks a busy sidecar to close the context of a persona that is gone
+    /// until it does. Forgotten while its page runs on, the browser would
+    /// stay beside its successor's.
+    async fn shut_later(&self, persona: PersonaId, engine: Engine, context: Uuid) {
+        let until = Instant::now() + self.close_within;
+        let failed = loop {
+            tokio::time::sleep(CLOSE_AGAIN).await;
+            match self.sidecars.of(engine).close_context(context).await {
+                Ok(_) => break None,
+                Err(error) if error.is_context_busy() && Instant::now() < until => {}
+                Err(error) => break Some(error),
+            }
+        };
+        self.forget(persona, context, failed);
+    }
+
+    fn forget(&self, persona: PersonaId, context: Uuid, failed: Option<BrowserError>) {
+        if let Some(error) = failed {
             tracing::warn!(%persona, %context, %error, "a context could not be closed");
         }
         let mut state = self.state();
@@ -510,7 +581,8 @@ impl Contexts {
     /// A sidecar error when the context cannot be opened:
     /// `context_conflict` when it is open with other parameters than these
     /// (another process opened it), `context_limit` when the sidecar is
-    /// full of contexts Kage does not know.
+    /// full of contexts Kage does not know. [`PersonaError::Retired`] for a
+    /// persona that is gone.
     pub async fn acquire(
         self: &Arc<Self>,
         persona: &Persona,
@@ -527,6 +599,9 @@ impl Contexts {
             let freed = self.freed.notified();
             let evict = {
                 let mut state = self.state();
+                if state.retired.contains(&persona.id) {
+                    return Err(PersonaError::Retired(persona.id));
+                }
                 let known = state.open.contains_key(&persona.id);
                 if known || state.taken(persona.engine) < self.capacity {
                     state.starting.insert(persona.id, persona.engine);
@@ -577,7 +652,7 @@ impl Contexts {
     /// Opening is idempotent: an open context with these parameters is
     /// returned as it is, one the sidecar closed by itself is opened again.
     async fn open_and_book(
-        &self,
+        self: &Arc<Self>,
         persona: PersonaId,
         engine: Engine,
         request: &OpenContextRequest,
@@ -618,12 +693,16 @@ impl Contexts {
     /// is nobody's victim and no idle or retired persona's close takes it:
     /// the sidecar would refuse to close it, busy, and Kage would forget a
     /// context that still fills the sidecar. `None` when Kage knows no
-    /// open context of the persona. Waits while another lease holds it.
+    /// open context of the persona, or closes it because the persona is
+    /// gone. Waits while another lease holds it.
     pub async fn hold(self: &Arc<Self>, persona: PersonaId) -> Option<Lease> {
         let lock = Arc::clone(self.state().locks.entry(persona).or_default());
         let alone = lock.lock_owned().await;
         let (context, engine) = {
             let mut state = self.state();
+            if state.retired.contains(&persona) {
+                return None;
+            }
             let open = state.open.get_mut(&persona)?;
             open.held = true;
             (open.context, open.engine)
@@ -642,40 +721,113 @@ impl Contexts {
         })
     }
 
+    /// Lets a persona go that was retired: none of its work gets a browser
+    /// any more, and the one that is open is closed, now or, when somebody
+    /// holds it, as soon as it is given back (F649).
+    pub async fn let_go(self: &Arc<Self>, persona: PersonaId) {
+        let free = {
+            let mut state = self.state();
+            state.retired.insert(persona);
+            state.take_free(persona)
+        };
+        if let Some((engine, context)) = free {
+            let contexts = Arc::clone(self);
+            to_its_end(async move { contexts.shut(persona, engine, context).await }).await;
+        }
+    }
+
+    /// Waits until the browser of the persona that had `persona`'s proxy
+    /// before is closed, `within` at most, and has it closed as soon as it is
+    /// free: no site sees two visitors at one address at once. A proxy has
+    /// one persona at a time, so the earlier one is gone, whoever retired it
+    /// (`kage persona retire` does so in a process of its own; F649).
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaError::Retired`] when `persona` is the earlier one;
+    /// [`PersonaError::Held`] with [`Held::PersonaBusy`] when the browser is
+    /// open still after `within`.
+    pub async fn come_after(
+        self: &Arc<Self>,
+        persona: &Persona,
+        within: Duration,
+    ) -> Result<(), PersonaError> {
+        match tokio::time::timeout(within, self.one_before_gone(persona)).await {
+            Ok(gone) => gone,
+            Err(_) => Err(PersonaError::Held {
+                persona: persona.id,
+                held: Held::PersonaBusy,
+            }),
+        }
+    }
+
+    async fn one_before_gone(self: &Arc<Self>, persona: &Persona) -> Result<(), PersonaError> {
+        let me = (persona.created_at, persona.id);
+        loop {
+            let freed = self.freed.notified();
+            let before = {
+                let mut state = self.state();
+                if state.retired.contains(&persona.id) {
+                    return Err(PersonaError::Retired(persona.id));
+                }
+                let tenant = state.tenants.get(&persona.proxy_id).copied();
+                let other = tenant.filter(|(id, _)| *id != persona.id);
+                if other.is_some_and(|(id, made)| (made, id) > me) {
+                    return Err(PersonaError::Retired(persona.id));
+                }
+                // From here on it opens none, so none is missed below.
+                state.retired.extend(other.map(|(id, _)| id));
+                let open = other
+                    .map(|(id, _)| id)
+                    .filter(|id| state.open.contains_key(id) || state.starting.contains_key(id));
+                if open.is_none() {
+                    let tenant = (persona.id, persona.created_at);
+                    state.tenants.insert(persona.proxy_id, tenant);
+                }
+                open
+            };
+            let Some(before) = before else {
+                return Ok(());
+            };
+            tracing::debug!(persona = %persona.id, %before, "waiting for the browser of the persona before");
+            self.let_go(before).await;
+            freed.await;
+        }
+    }
+
     /// Closes the persona's context, unless somebody holds it, is about to,
     /// or used it since `before`. Returns whether it was closed.
-    async fn shut_unused(&self, persona: PersonaId, before: Timestamp) -> bool {
+    async fn shut_unused(self: &Arc<Self>, persona: PersonaId, before: Timestamp) -> bool {
         // Whoever has the persona's lock has its context, or is just taking
         // it. Kept until the context is closed, so that nobody takes it
         // meanwhile (F623).
         let lock = Arc::clone(self.state().locks.entry(persona).or_default());
-        let Ok(_alone) = lock.try_lock() else {
+        let Ok(alone) = lock.try_lock_owned() else {
             return false;
         };
-        let unused = self
-            .state()
-            .open
-            .get(&persona)
-            .filter(|open| !open.held && open.last_used <= before)
-            .map(|open| (open.engine, open.context));
+        let unused = {
+            let mut state = self.state();
+            let open = state.open.get(&persona);
+            open.is_some_and(|open| open.last_used <= before)
+                .then(|| state.take_free(persona))
+                .flatten()
+        };
         let Some((engine, context)) = unused else {
             return false;
         };
-        self.shut(persona, engine, context).await;
+        let contexts = Arc::clone(self);
+        to_its_end(async move {
+            contexts.shut(persona, engine, context).await;
+            drop(alone);
+        })
+        .await;
         true
-    }
-
-    /// Closes the context of a persona when it is open and nobody holds
-    /// it: for a persona that was retired or blocked. Returns whether one
-    /// was closed.
-    pub async fn close_of(&self, persona: PersonaId) -> bool {
-        self.shut_unused(persona, Timestamp::MAX).await
     }
 
     /// Closes every context nobody holds that was not used since `before`,
     /// one after the other: one that is taken before its turn stays open.
     /// Returns how many were closed.
-    pub async fn close_idle(&self, before: Timestamp) -> usize {
+    pub async fn close_idle(self: &Arc<Self>, before: Timestamp) -> usize {
         let idle: Vec<PersonaId> = self
             .state()
             .open
@@ -692,7 +844,7 @@ impl Contexts {
 
     /// Closes every context nobody holds: at the hard stop and at
     /// shutdown. Returns how many.
-    pub async fn close_all(&self) -> usize {
+    pub async fn close_all(self: &Arc<Self>) -> usize {
         self.close_idle(Timestamp::MAX).await
     }
 }

@@ -99,7 +99,12 @@ The scheduled runs are unchanged: an inconclusive run cools nobody down.
 
 - **retire.** The persona is gone for good: its sessions end and its http
   cookies are deleted at once. Its proxy gets a new persona at the server's
-  next sweep (one minute), which inherits nothing. A `kage persona retire`
+  next sweep (one minute), which inherits nothing. A page it is reading is
+  not cut; its browser is closed when that is over, and the new persona sends
+  nothing before. One that a killed server left open is closed by the sidecar
+  (`SIDECAR_CONTEXT_IDLE_MS`, 6 min in compose) when its persona was retired
+  before the next server used it; nothing it sends is relayed.
+  A `kage persona retire`
   or `regenerate` stopped half way (Ctrl-C), or a server that died in the
   middle, can leave some of that in the store: the persona is `retired` but
   has no `persona_retired` event, and `kage persona show <id>` may still
