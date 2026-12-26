@@ -872,7 +872,7 @@ export class Human {
    *
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
-   * @param first whether the hand is to type there: of a date's or a time's field it clicks the first part (F544).
+   * @param first whether the hand is to type there: it clicks {@link ElementLook.first} where there is one (F529, F544).
    * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
    */
   async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
