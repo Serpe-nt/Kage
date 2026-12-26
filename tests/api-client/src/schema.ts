@@ -2184,8 +2184,9 @@ export interface components {
             max_body_bytes?: number | null;
             /**
              * Format: int32
-             * @description How often the flow is run again by another persona after a block.
-             *     Default: the policy's (2).
+             * @description How often the flow is run again by another persona after a block or
+             *     another failure that may be tried again. Default: the policy's (2).
+             *     In a session it is not, whatever is said here.
              */
             max_retries?: number | null;
             pacing?: components["schemas"]["PacingField"] | null;
@@ -2194,7 +2195,8 @@ export interface components {
             screenshot?: components["schemas"]["ScreenshotField"] | null;
             /**
              * @description An open session of this key: its persona runs the flow, and no
-             *     other; a flow in a session is never run again after a block.
+             *     other; a flow in a session is not run again by itself, whatever ended
+             *     it.
              */
             session_id?: string | null;
             /**

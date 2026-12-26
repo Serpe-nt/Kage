@@ -935,6 +935,15 @@ A flow is a script of steps in one browser, by one persona:
   the flow and is not tried again. So is a later site's timeout or server
   error: that site's own pause holds the next flow that goes there (F162). A
   fetch redirected to another site's wall is booked the same way (F187).
+- A flow in a session is not run again by itself, whatever ends it and
+  whatever `max_retries` says: a wall, a timeout, a browser that ended. No
+  other persona may run it, and whether to send it again is yours to say. It
+  ends with the reason that stopped it (`browser_ended`, say), and not with
+  `flow_acted` where it had clicked or typed: look at its steps before you send
+  it again, and what a step that was cut short sent may have arrived. After
+  `interrupted` (the server stopped) the steps say nothing: look at the site.
+  One whose server was killed is taken up after the restart as any flow is
+  ([fetching.md](fetching.md#stopping-the-server)).
 - A flow whose tab closed before it was done ends `tab_closed` and is not
   tried again: in Firefox a page can close the tab itself (F336).
 - A flow that has clicked, typed, pressed a key or selected is never run
@@ -944,10 +953,11 @@ A flow is a script of steps in one browser, by one persona:
   `flow_acted` beside the outcome that stopped it, and its attempt says why.
   What it sent may have arrived: look at the site, or at what the steps
   captured, before you send the job again. A flow that only opened, scrolled or
-  read pages is repeated as a page is.
+  read pages is repeated as a page is, outside a session.
 - An attempt with `flow_not_permitted` sent no click: before the first one
   Kage writes down that the flow acts, and the write did not come through in
-  10 s. Look at the database, not at the site. The flow is tried again.
+  10 s. Look at the database, not at the site. The flow is tried again, outside
+  a session.
 - A flow that captured more than Kage reads of it (128 MiB, "What a fetch
   costs, and what a request may shorten") ends `answer_too_large` and is
   not tried again. All its items end with that reason and a `step.ok` of

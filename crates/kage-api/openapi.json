@@ -5397,7 +5397,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How often the flow is run again by another persona after a block.\nDefault: the policy's (2).",
+            "description": "How often the flow is run again by another persona after a block or\nanother failure that may be tried again. Default: the policy's (2).\nIn a session it is not, whatever is said here.",
             "maximum": 10,
             "minimum": 0
           },
@@ -5450,7 +5450,7 @@
               "string",
               "null"
             ],
-            "description": "An open session of this key: its persona runs the flow, and no\nother; a flow in a session is never run again after a block.",
+            "description": "An open session of this key: its persona runs the flow, and no\nother; a flow in a session is not run again by itself, whatever ended\nit.",
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9_.-]{1,64}$"
           },
