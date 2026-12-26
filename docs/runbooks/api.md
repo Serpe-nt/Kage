@@ -134,7 +134,9 @@ result afterwards. The id of every fetch is also in `X-Request-Id`.
 the browser had it), `raw` (the main response's body as text, read in the
 encoding a browser takes for it: its byte order mark, the `charset` of its
 `Content-Type`, its `<meta charset>`, else UTF-8 or windows-1252; the
-artifact keeps the bytes as they came), `headers`,
+artifact keeps the bytes as they came, or, for a page of a Chrome persona
+that Chrome hands over only as text, that text in UTF-8 with a byte order
+mark in front), `headers`,
 `extract` (what the page says, below), `xhr` (the responses the page's
 scripts fetched), `screenshot`, `pdf`, `console`.
 Without it a fetch returns `dom` and `headers` at level 2 and 3, `raw`

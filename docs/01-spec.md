@@ -4926,6 +4926,19 @@ As built (the OpenAPI document is the contract):
   a key it does not find, and a body under a compression dictionary
   (`dcb`, `dcz`: its decoding needs the dictionary) give `raw_body: null`
   (`docs/runbooks/engine-firefox.md`) (QA round three, browser-05).
+- `raw_body` of a browser's page is read from the bytes the site sent, only
+  their `Content-Encoding` undone, and `artifacts.raw_body` keeps those
+  bytes, a byte order mark included (F565, F566). Chrome's driver hands a
+  document over as text Chrome has already read, so the Chromium engine asks
+  Chrome's network process for the bytes, which keeps them for it
+  (`Network.configureDurableMessages`, on a debugger session of the tab's
+  own and only where `raw` is asked for): nothing is requested again and no
+  page takes part. Chrome has none of a document its network did not bring
+  (one a service worker answered), none where what the page loads pushed
+  the document out before it had ended, and none is asked for of a document
+  of more than 8 MB unpacked: the body is then Chrome's text in UTF-8, with a
+  byte order mark in front where it is not plain ASCII, so that it is read
+  rightly by whoever reads it.
 - A body takes little memory whatever its size unpacked, in both engines.
   Chrome's driver keeps none that is too large (a page's above some 16 MB
   unpacked, a script's answer above some 20 MB), and it is left out.

@@ -639,7 +639,9 @@ pub(crate) struct FetchResult {
     /// `Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with
     /// `include: ["raw"]`, and on the http path with `include: ["dom"]`
     /// too. Null when the body is not text: `artifacts.raw_body` has its
-    /// bytes, always. For a file a browser saved instead of showing a page
+    /// bytes, always. Where Chrome has a page only as text (one a service
+    /// worker answered, one above 8 MB unpacked), that artifact is the text
+    /// in UTF-8 with a byte order mark in front. For a file a browser saved instead of showing a page
     /// (the reason `download`, levels 2 and 3) it is that file, with
     /// `include: ["dom"]` too: there is no document then, and `download`
     /// names the file. Null, with no artifact, for a body too large
@@ -1019,7 +1021,8 @@ fn bodies_of_page(page: &PageResult) -> Bodies {
     // The body is read in the encoding a browser takes for it, as the http
     // path's and a stored result's are (F100): the sidecar sends bytes that
     // happen to be UTF-8 as text and others as base64, which says nothing
-    // of what the page declared.
+    // of what the page declared. Text a browser had already read has a byte
+    // order mark in front, which wins over that (F565).
     let content_type = page
         .headers
         .iter()

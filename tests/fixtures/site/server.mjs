@@ -576,7 +576,46 @@ const queryPage = () =>
     'latin1',
   );
 
+/**
+ * Pages whose very bytes are the test's (F565, F566): each is `word` in its
+ * encoding, in a page of plain ASCII, and is titled so by a browser that
+ * reads it rightly.
+ */
+const inBytes = (word, head = '') =>
+  Buffer.concat([
+    Buffer.from(`<!doctype html><html><head>${head}<title>`),
+    Buffer.from(word, 'hex'),
+    Buffer.from('</title></head><body><h1>Bytes</h1></body></html>'),
+  ]);
+const inUtf16 = (text) => Buffer.from(`<!doctype html><html><head><title>${text}</title></head><body></body></html>`, 'utf16le');
+const PRIVET_KOI8 = 'f0d2c9d7c5d4';
+const MARK = Buffer.from('efbbbf', 'hex');
+const encodedPages = {
+  koi8: ['text/html; charset=koi8-r', inBytes(PRIVET_KOI8)],
+  'koi8-gzip': ['text/html', inBytes(PRIVET_KOI8, '<meta charset="koi8-r">'), 'gzip'],
+  'euc-jp': ['text/html; charset=euc-jp', inBytes('c6fccbdcb8ec')],
+  gb18030: ['text/html; charset=gb18030', inBytes('d6d0cec495328236')],
+  'iso-2022-jp': ['text/html; charset=iso-2022-jp', inBytes('1b2442467c4b5c386c1b2842')],
+  'utf-16-marked': ['text/html', Buffer.concat([Buffer.from('fffe', 'hex'), inUtf16('Привет')])],
+  'utf-16be': ['text/html; charset=utf-16be', inUtf16('Привет').swap16()],
+  'utf-8-marked': ['text/html; charset=windows-1252', Buffer.concat([MARK, inBytes('d09fd180d0b8d0b2d0b5d182')])],
+  'utf-8-broken': ['text/html; charset=utf-8', inBytes('d09fff')],
+};
+const encodedPage = ([type, body, coding]) => (_req, res) =>
+  send(res, 200, type, coding === 'gzip' ? gzipSync(body) : body, coding === undefined ? {} : { 'content-encoding': coding });
+
 const routes = {
+  ...Object.fromEntries(Object.entries(encodedPages).map(([name, sent]) => [`/encoded/${name}`, encodedPage(sent)])),
+  // One a browser keeps and asks for again (F178).
+  '/encoded/kept': (req, res) => {
+    const kept = { etag: '"e1"', 'cache-control': 'no-cache' };
+    if (req.headers['if-none-match'] === '"e1"') {
+      res.writeHead(304, kept);
+      res.end();
+      return;
+    }
+    send(res, 200, 'text/html; charset=koi8-r', inBytes(PRIVET_KOI8), kept);
+  },
   '/legacy/scripted': (_req, res) => send(res, 200, 'text/html', scriptedPage()),
   '/legacy/late-meta': (_req, res) => send(res, 200, 'text/html', lateMetaPage()),
   '/legacy/undeclared-utf8': (_req, res) => send(res, 200, 'text/html', undeclaredUtf8Page()),
