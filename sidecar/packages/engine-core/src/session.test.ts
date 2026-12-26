@@ -1450,7 +1450,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           return Promise.resolve();
         },
       },
-      mouse: { wheel: refuse('driver wheel') },
+      mouse: { move: refuse('driver move'), wheel: refuse('driver wheel') },
       on: (event: string, listener: (value: never) => void) => {
         listeners.set(event, [...(listeners.get(event) ?? []), listener]);
         return page;
@@ -5162,7 +5162,7 @@ describe('a page that stops answering (F103)', () => {
       log: silentLog,
       readLimitMs,
     };
-    return { session: new PageSession(parts), tabs, driven };
+    return { session: new PageSession(parts), tabs, driven, driver };
   };
   const navigate = (on: PageSession, url: string, change: Partial<NavigateRequest> = {}) =>
     on.navigate({ url, wait: { until: 'load' }, capture, ...change }, env);
@@ -6288,6 +6288,82 @@ describe('a page that stops answering (F103)', () => {
         expect(failed?.duration_ms ?? Infinity, which).toBeLessThan(1000);
       }
     }
+  });
+
+  it('turns the driver’s wheel until the page is there, where one turn does not take it that far (F530)', async () => {
+    const { session: on, driver } = session(5000);
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    const turns: number[] = [];
+    let scrollY = 0;
+    // The browser moves by no more than a window's height at a time, up and down.
+    const wheel = (_x: number, y: number) => {
+      turns.push(Math.round(y));
+      scrollY += Math.max(-800, Math.min(800, y));
+      return Promise.resolve();
+    };
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression.includes('iw: innerWidth')
+          ? Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 })
+          : evaluate(expression),
+      mouse: { move: () => Promise.resolve(), wheel },
+    });
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          ...[0.75, 0.75, 0].map((depth) => ({ action: 'scroll', depth, human: false }) as const),
+        ],
+        capture,
+      },
+      env,
+      (event) => {
+        events.push(event);
+      },
+    );
+    expect(events.flatMap((event) => (event.type === 'step' ? [event.error] : []))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    // Down in three turns, one that has nowhere to go, and up in three.
+    expect(turns).toEqual([2400, 1600, 800, 0, -2400, -1600, -800]);
+  });
+
+  it('turns the driver’s wheel no more on a page that goes its own way (F530)', async () => {
+    const { session: on, driver } = session(5000);
+    const page = driver.page;
+    const evaluate = page.evaluate.bind(page);
+    let turns = 0;
+    let scrollY = 1000;
+    // Each turn is answered with a way in the other direction.
+    const wheel = () => {
+      turns += 1;
+      scrollY -= 100;
+      return Promise.resolve();
+    };
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        expression.includes('iw: innerWidth')
+          ? Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 })
+          : evaluate(expression),
+      mouse: { move: () => Promise.resolve(), wheel },
+    });
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          { action: 'scroll', depth: 0.75, human: false },
+        ],
+        capture,
+      },
+      env,
+      () => undefined,
+    );
+    expect(turns).toBe(1);
   });
 
   const FF_PAGE = site('/a');
@@ -7915,11 +7991,14 @@ describe('a visit whose page does more than close its consent dialog on the answ
         if (expression.includes('const here = (anchor)')) {
           return Promise.resolve({ x: 600, y: 300, width: 120, height: 40 });
         }
-        if (expression.includes('elementFromPoint')) {
-          return Promise.resolve(true);
-        }
         if (expression.includes('iw: innerWidth')) {
           return Promise.resolve({ iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 });
+        }
+        if (expression.includes('const page = boxOfPage()')) {
+          return Promise.resolve([]);
+        }
+        if (expression.includes('elementFromPoint')) {
+          return Promise.resolve(true);
         }
         if (expression.includes('createTreeWalker')) {
           on.words();

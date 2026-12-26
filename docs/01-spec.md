@@ -2416,7 +2416,14 @@ of a stream and keep the profile and its id (the review of #115 did, with
   the wheel turned while it draws none, which a new document on a slow
   machine does for half a second and more. A flick that moves nothing is
   turned once more after the page has drawn before the page counts as
-  one that does not go further. Chrome holds a new page back until it has
+  one that does not go further; where something else under the pointer
+  takes the wheel (a list, a frame, a map), the pointer first goes to a
+  place near by where the wheel scrolls the page. Where the document
+  stands still and the page scrolls in a box that fills at least a third
+  of its window, the wheel is turned over that box, and depth and result
+  are the box's (F530). A visit only scrolls down: a page that opened
+  further down, at a place its address names, is read on from there.
+  Chrome holds a new page back until it has
   painted something, for about half a second at most, and drops the moves,
   presses and keys that come meanwhile; before those a step waits for the
   first paint, or for 0.65 s after the page loaded where it paints nothing,
@@ -2791,7 +2798,9 @@ than the step's time (its `timeout_ms`, or what is left of the flow's
 budget) fails the step at once and says so (jobs-11). A human
 `scroll` goes on as long as its step has time, less two seconds for the
 flick that is under way: a page too long for the step is scrolled as far as
-that and the step succeeds (a longer `timeout_ms` scrolls further). A human
+that and the step succeeds (a longer `timeout_ms` scrolls further). It goes up
+as well as down, at the same pace, and scrolls the box of a page that scrolls
+in one, as the driver's does (F530). A human
 `type` longer than its step's time fails the step, and stops at its next
 key (never between a dead key and its letter): no key goes down after
 that, every key down comes up, and only the keys lent for its own text
