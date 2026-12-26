@@ -277,7 +277,10 @@ pub(crate) struct PacingField {
     pub(crate) custom: Option<PacingProfile>,
 }
 
-/// The lifecycle point a browser waits for.
+/// The lifecycle point a browser waits for. `network_idle` is the load
+/// event and then no request of the page for half a second, counted as for
+/// the flow step `wait_for`: where the site leaves a request unanswered, the
+/// render ends with `timeout`, and a `selector` is the better wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WaitUntilField {
@@ -288,7 +291,7 @@ pub(crate) enum WaitUntilField {
     /// The load event.
     #[default]
     Load,
-    /// No request for half a second.
+    /// The load event, then no request for half a second.
     NetworkIdle,
 }
 
