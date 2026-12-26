@@ -1305,6 +1305,12 @@ ${
       givenUp += 1;
     });
   },
+  // Files with names (F546): one the header names twice, for old browsers and
+  // for new ones, one only its address does, and one nothing names.
+  '/named-files/header': (_req, res) =>
+    send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': "attachment; filename=\"resume.bin\"; filename*=UTF-8''r%C3%A9sum%C3%A9.bin" }),
+  '/named-files/%C3%9Cbersicht.bin': (_req, res) => send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': 'attachment' }),
+  '/named-files/': (_req, res) => send(res, 200, 'application/octet-stream', 'file body', { 'content-disposition': 'attachment' }),
   // A page that opens an endless file, or what `to` names, in a tab it tells nothing of itself.
   '/downloads/popup': (_req, res, url) =>
     html(res, page('Opens a file', `<p><a id="file" target="_blank" rel="noopener" href="${attribute(url.searchParams.get('to') ?? '/download?endless&popup')}" style="display:block;width:420px;height:90px">A file in a tab of its own</a></p>`)),
