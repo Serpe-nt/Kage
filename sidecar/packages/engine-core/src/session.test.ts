@@ -6182,6 +6182,65 @@ describe('a page that stops answering (F103)', () => {
     }
   });
 
+  it('writes nothing of a capture whose step ran out of time, and leaves the final page as it is (F557)', async () => {
+    const { driver } = scriptedDriver();
+    let taken: () => void = () => undefined;
+    const taking = new Promise<void>((resolve) => {
+      taken = resolve;
+    });
+    // The step's picture is there only while the flow reads its final page.
+    Object.assign(driver, {
+      screenshot: async () => {
+        await taking;
+        return { data: Buffer.from('png'), sideEffects: [], format: 'png' };
+      },
+    });
+    const { page } = driver;
+    const content = page.content.bind(page);
+    page.content = async (...args) => {
+      taken();
+      await sleep(200);
+      return content(...args);
+    };
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+      readLimitMs: 10_000,
+    });
+    const written: string[] = [];
+    const artifacts = {
+      write: (name: string) => {
+        written.push(name);
+        return Promise.resolve({ path: name, bytes: 3, sha256: '', content_type: 'image/png' });
+      },
+    } as unknown as ArtifactWriter;
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: site('/a') },
+          {
+            action: 'extract',
+            capture: { ...capture, dom: false, screenshot: { full_page: false, format: 'png' } },
+            timeout_ms: 300,
+          },
+        ],
+        capture: { ...capture, dom: true },
+      },
+      { artifacts, defaultArtifactPrefix: 'sidecar/test' },
+      (event) => events.push(event),
+    );
+    expect(events.flatMap((event) => (event.type === 'step' ? [event.error] : []))).toEqual([
+      null,
+      expect.stringMatching(/^extract did not finish within/),
+    ]);
+    const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+    expect(final?.dom_html).not.toBeNull();
+    expect([written, final?.documents_truncated]).toEqual([[], false]);
+  });
+
   it('takes a read that waits for the next document past the limit for a timeout of where the tab was sent, not a stuck renderer (flow-01)', async () => {
     const { session: on, tabs } = session(1000);
     const dead = site('/dead');

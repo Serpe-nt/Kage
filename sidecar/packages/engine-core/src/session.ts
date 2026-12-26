@@ -6531,8 +6531,14 @@ export class PageSession {
     // page where the document it asked for was a file. No script can change
     // where a document was loaded from, so that an address the page shows
     // besides is one a script only wrote (F53).
-    const whichShown = () =>
-      this.read<{ from: string | null; born: number }>(READ_SHOWN, hold).catch(() => null);
+    // What a step that is over reads is noted nowhere: the flow's last page is read by then (F557).
+    const whichShown = async () => {
+      const shown = await this.read<{ from: string | null; born: number }>(READ_SHOWN, hold).catch(
+        () => null,
+      );
+      this.mine();
+      return shown;
+    };
     const listing = loaded && !this.entering;
     if (listing) {
       // From the first look on, any document may be the one that is read.
@@ -6658,6 +6664,8 @@ export class PageSession {
         },
       );
       if (shot !== null) {
+        // Nobody would ever fetch the file of a step that is over (F557).
+        this.mine();
         sideEffects.push(...shot.sideEffects);
         if (shot.cut !== undefined) {
           notes.push({ capture: 'screenshot', kind: 'cut', message: shot.cut });
@@ -6708,6 +6716,7 @@ export class PageSession {
         return unlessUnanswering(thrown);
       });
       if (printed !== null) {
+        this.mine();
         sideEffects.push(...printed.sideEffects);
         if (printed.ignored !== undefined) {
           notes.push({ capture: 'pdf', kind: 'options_ignored', message: printed.ignored });
@@ -6722,6 +6731,7 @@ export class PageSession {
     // The page may have moved while it was read: what was read is then of a
     // document this cannot tell from the others (the review of #124's
     // follow-up).
+    this.mine();
     if (listing && (movedAlready || this.documentsSince.at(-1) !== listed)) {
       this.documentsCut = true;
     } else if (listing && this.unreadable(hold) === null) {
@@ -6826,14 +6836,16 @@ export class PageSession {
         lacks('pdf', pdf !== null, printRefused ? 'print_unavailable' : 'unreadable');
       }
     }
+    const httpVersion =
+      response === null || unanswering !== null
+        ? null
+        : await this.wholeBy(() => driver.protocolOf(response), until, hold).catch(() => null);
+    this.mine();
     return {
       url,
       final_url: finalUrl,
       status: shownHead?.status ?? response?.status() ?? replacedStatus ?? unshown?.status ?? null,
-      http_version:
-        response === null || unanswering !== null
-          ? null
-          : await this.wholeBy(() => driver.protocolOf(response), until, hold).catch(() => null),
+      http_version: httpVersion,
       headers,
       redirects,
       // A page that stopped answering while it was read is reported as
