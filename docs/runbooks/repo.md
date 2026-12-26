@@ -564,8 +564,11 @@ While `main` is past X.Y, a fix of it is released from `release/X.Y`
    ```
 2. The fix, the version and its section of `CHANGELOG.md` go in by a pull
    request against `release/X.Y`. A branch from before ADR 0025 takes
-   `release.yaml` and `scripts/check-release-tag.sh` from `main` with it:
-   the workflow runs as the tagged commit has it.
+   `release.yaml`, `scripts/check-release-tag.sh` and
+   `scripts/check-pushed-layers.sh` from `main` with it: the workflow runs as
+   the tagged commit has it. A branch of 2.1 or older also leaves out that
+   workflow's step "The patched crates in the SBOM": it has neither the
+   patches nor the script.
 3. `ci` does not run on the merge commit: it runs on pushes to `main` alone.
    The pull request's own run counts, where the merge has the very tree it
    ran on:
