@@ -132,7 +132,7 @@ enum Signal {
     /// Another job that lost a worker waits for this one: it is given back
     /// once its pages under way are finished (F449).
     Yield,
-    /// A cancel was asked for.
+    /// A cancel was asked for, or the job's key was disabled.
     Cancel,
     /// The server is stopping.
     Shutdown,
@@ -863,6 +863,9 @@ struct Work {
     /// Whether the job lost a worker and has ended no item since: another such
     /// job may wait for it (F449).
     fallen: Arc<AtomicBool>,
+    /// Whether the job's key was disabled while it was worked: it stops as by
+    /// a cancel (F519).
+    key_off: Arc<AtomicBool>,
 }
 
 impl Work {
@@ -878,6 +881,27 @@ impl Work {
     /// Whether another job may be waiting for this one to get on (F449).
     fn is_waited_for(&self) -> bool {
         self.fallen.load(Ordering::SeqCst) && *self.state.jobs().kept_waiting.borrow()
+    }
+
+    /// Whether the job's key is disabled, as the store says now. Once it is
+    /// known the store is not asked again; what cannot be read is asked for at
+    /// the next beat.
+    async fn is_key_off(&self) -> bool {
+        if self.key_off.load(Ordering::SeqCst) {
+            return true;
+        }
+        let off = match self.state.store().api_keys().get(self.key.id).await {
+            Ok(key) => key.is_some_and(|key| !key.is_active()),
+            Err(error) => {
+                tracing::debug!(job = %self.job, %error, "a job's key could not be read");
+                false
+            }
+        };
+        if off {
+            tracing::info!(job = %self.job, key = %self.key.id, "the key of a job was disabled: the job is stopped");
+            self.key_off.store(true, Ordering::SeqCst);
+        }
+        off
     }
 
     /// How long a page of the job waits in the scheduler for its persona.
@@ -1550,8 +1574,9 @@ fn hold_lease(
 }
 
 /// Keeps a job's lease while it is worked, and reads what the job's row
-/// says: a cancel, or that the job is another worker's by now. Also keeps
-/// the job's session in use.
+/// says: a cancel, or that the job is another worker's by now. A key that was
+/// disabled stops the job as a cancel does (F519). Also keeps the job's
+/// session in use.
 async fn keep_lease(
     work: Work,
     signal: watch::Sender<Signal>,
@@ -1601,7 +1626,14 @@ async fn keep_lease(
         let failed_before = std::mem::replace(&mut failing, renewed.is_err());
         match renewed {
             Ok(Some(job)) if job.cancel_requested => raise(&signal, Signal::Cancel),
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => {
+                // Behind a lock it is asked again at the next beat, so that the
+                // lease is renewed in time.
+                let off = tokio::time::timeout(patience, work.is_key_off()).await;
+                if off.unwrap_or(false) {
+                    raise(&signal, Signal::Cancel);
+                }
+            }
             Ok(None) => {
                 raise(&signal, Signal::Lost);
                 return;
@@ -1891,6 +1923,9 @@ impl Runner {
             }
             (None, state) => state,
         };
+        // Stopped as by a cancel, it says what stopped it (F519).
+        let key_off = self.work.key_off.load(Ordering::SeqCst);
+        let error = error.or(key_off.then_some(KEY_DISABLED));
         let now = self.now();
         let crawl = webhook::crawl_of(self.store(), &job).await?;
         let ended = self
@@ -3076,6 +3111,7 @@ async fn run_job(
         session,
         under_way: Arc::default(),
         fallen: Arc::new(AtomicBool::new(job.lost_leases > 0)),
+        key_off: Arc::default(),
     };
     // What the row said when it was claimed holds from the first moment:
     // a paused job is claimed for its cancel, and must not be given back
@@ -3209,7 +3245,8 @@ async fn claim_jobs(
         for run in taken_up {
             runners.spawn(run);
         }
-        // A job that was cancelled, or whose deadline came, while nobody
+        // A job that was cancelled, whose key was disabled (F519), or whose
+        // deadline came, while nobody
         // worked it (queued behind the limit, or paused) is ended now,
         // whatever the limit says: it fetches nothing more, and its end is
         // not to wait for a slot that a job of hours holds (F109, F321).
@@ -3469,6 +3506,7 @@ async fn carried(
         session: session_of(&job.spec),
         under_way: Arc::default(),
         fallen: Arc::default(),
+        key_off: Arc::default(),
     };
     let (signal_tx, signal) = watch::channel(Signal::Run);
     let (_never, stopping) = watch::channel(false);

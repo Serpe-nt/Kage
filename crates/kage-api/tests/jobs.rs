@@ -2315,6 +2315,98 @@ async fn a_job_waits_where_it_must_and_ends_when_it_may_wait_no_longer() {
     api.shut_down().await;
 }
 
+/// F519: a key that is disabled while its job runs stops the job, as a cancel
+/// does: the page under way is finished, and no other is asked for.
+#[tokio::test]
+async fn a_disabled_key_stops_its_running_job_as_a_cancel_does() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    let work = api.work();
+    let order = batch_of(&[Api::url("/held/1"), Api::url("/held/2")]);
+    let (id, _, answer) = under_way(&api, &order).await;
+    let pool = api.lab.store().pool().clone();
+    let states = "SELECT state FROM job_items WHERE job_id = $1::uuid ORDER BY seq";
+
+    sqlx::query("UPDATE api_keys SET disabled_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The lease is renewed every second, and the page is held until this has
+    // been seen.
+    let mut now: Vec<String> = Vec::new();
+    for _ in 0..400 {
+        now = sqlx::query_scalar(states)
+            .bind(&id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        if now[1] == "cancelled" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(now, ["running", "cancelled"]);
+    answer.go();
+
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    let done = api.job_until(&auditor, &id, ended).await;
+    assert_eq!(done["state"], "cancelled", "{done}");
+    assert_eq!(done["error"], "key_disabled");
+    assert_eq!(done["cancel_requested"], false);
+    assert_eq!(done["items"]["succeeded"], 1);
+    assert_eq!(asked(&api, "/held").await, ["/held/1"]);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// F519: a job that nobody works, paused for a day or queued behind the limit,
+/// ends as soon as its key is disabled, as after a cancel.
+#[tokio::test]
+async fn a_disabled_key_ends_its_waiting_jobs_at_once() {
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.jobs.max_running = 1;
+    })
+    .await;
+    let work = api.work();
+    // The one place there is stays taken until the others have ended.
+    let (held, token, answer) = page_under_way(&api).await;
+    let (key, theirs) = api
+        .key_with(&[Scope::Jobs, Scope::Fetch], common::ROOMY)
+        .await;
+    let mut waiting = Vec::new();
+    for number in [2, 3] {
+        let order = batch_of(&[Api::url(&format!("/held/{number}"))]);
+        let reply = api.post(&theirs, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        waiting.push(reply.json()["id"].as_str().unwrap().to_owned());
+    }
+    let pool = api.lab.store().pool().clone();
+    sqlx::query(
+        "UPDATE jobs SET state = 'paused', paused_reason = 'no_persona',
+                paused_until = now() + interval '1 day'
+         WHERE id = $1::uuid",
+    )
+    .bind(&waiting[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("UPDATE api_keys SET disabled_at = now() WHERE id = $1")
+        .bind(key.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    for id in &waiting {
+        let done = api.job_until(&auditor, id, ended).await;
+        assert_eq!(done["state"], "failed", "{done}");
+        assert_eq!(done["error"], "key_disabled");
+    }
+    read_once(&api, &token, &held, answer).await;
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F514: a session's fetch that outlasted its wall time was read by any
 /// persona once another worker took its job up, also after the session was
 /// ended. The job is the session's as the fetch was.

@@ -1129,6 +1129,61 @@ async fn a_run_that_failed_is_not_repeated_at_once_for_a_job_that_is_over() {
     assert_eq!(claimed(again).await, [late.id, cancelled.id]);
 }
 
+/// F519: a job of a disabled key that nobody works is over, as a cancelled one
+/// is: either claim takes it at once, and it keeps no other job waiting.
+#[tokio::test]
+async fn a_waiting_job_of_a_disabled_key_is_claimed_as_one_that_is_over() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let off = common::api_key("off", &[Scope::Jobs]);
+    db.store.api_keys().insert(&off).await.unwrap();
+    let start = now();
+    let jobs = db.store.jobs();
+    let made = |key: ApiKeyId, second: i64| job(key, start + SignedDuration::from_secs(second), 1);
+    let (paused, queued) = (made(off.id, 0), made(off.id, 1));
+    let (other, fallen) = (made(key.id, 2), made(key.id, 3));
+    for one in [&paused, &queued, &other, &fallen] {
+        jobs.create(one, &[], start).await.unwrap();
+    }
+    for id in [paused.id, other.id] {
+        sqlx::query(
+            "UPDATE jobs SET state = 'paused', paused_reason = 'no_persona',
+                    paused_until = now() + interval '1 day' WHERE id = $1",
+        )
+        .bind(id.as_uuid())
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    }
+    for (id, lost) in [(queued.id, 4), (fallen.id, 1)] {
+        sqlx::query("UPDATE jobs SET lost_leases = $2 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(lost)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+    }
+    let ids = |taken: Vec<Job>| taken.iter().map(|job| job.id).collect::<Vec<_>>();
+    // The lease of each claim is over as the next one is made.
+    let at = |second: i64| start + SignedDuration::from_secs(second);
+    let over = async |now: Timestamp| {
+        let taken = jobs.claim_over(Uuid::now_v7(), now, now, 5, &[]);
+        ids(taken.await.unwrap())
+    };
+    assert_eq!(over(start).await, []);
+    let kept = async || jobs.held_back(start, &[]).await.unwrap();
+    assert_eq!(kept().await, Some((queued.id, 1)));
+    let disabled = db.store.api_keys().set_disabled(off.id, Some(start)).await;
+    assert!(disabled.unwrap());
+    assert_eq!(kept().await, None);
+
+    // Past the limit, and with a place free: there the job of the other key
+    // that lost a worker is claimed beside them.
+    assert_eq!(over(at(1)).await, [paused.id, queued.id]);
+    let taken = jobs.claim(Uuid::now_v7(), at(2), at(2), 5, &[]);
+    assert_eq!(ids(taken.await.unwrap()), [paused.id, queued.id, fallen.id]);
+}
+
 #[tokio::test]
 async fn the_counters_of_a_job_move_with_its_items_and_never_twice() {
     let db = TestDb::migrated().await;
