@@ -123,6 +123,8 @@ interface Run {
 }
 
 async function scenario(engineName: 'chromium' | 'firefox'): Promise<void> {
+  // Both engines ask the one site for the same addresses.
+  seen.length = 0;
   const failed: string[] = [];
   const unmet: string[] = [];
   let held = 0;
