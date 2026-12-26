@@ -6306,7 +6306,8 @@ gzip-compressed on disk.
   `sidecar_contexts_open{engine}`,
   `sidecar_navigation_duration_seconds{engine,outcome}`,
   `sidecar_context_opens_total{engine,result}` (`opened`, `reused`,
-  `refused`, `failed`), `sidecar_context_closes_total{engine,reason}`
+  `refused`, which one answered `context_busy` is too, `failed`),
+  `sidecar_context_closes_total{engine,reason}`
   (`requested`, `idle`, `failed`, `shutdown`),
   `sidecar_browser_recycles_total{engine}`,
   `sidecar_selftests_total{engine,result}` (`passed`, `failed`,

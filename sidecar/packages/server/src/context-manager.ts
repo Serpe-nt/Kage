@@ -98,6 +98,10 @@ interface Entry extends ManagedContext {
   permit: Permit | null;
 }
 
+/** How an open that threw is counted: a persona whose browser still closes may be asked for again, and nothing failed (F266, F556). */
+const notOpened = (error: unknown): 'refused' | 'failed' =>
+  error instanceof EngineError && error.code === 'context_busy' ? 'refused' : 'failed';
+
 /** A canonical form of a value: object keys sorted, so equal requests hash equally. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -209,7 +213,7 @@ export class ContextManager {
         try {
           await this.replace(existing, due);
         } catch (error) {
-          this.events.opened('failed');
+          this.events.opened(notOpened(error));
           throw error;
         }
         // The session it had ended with its browser: what is there is what
@@ -268,7 +272,7 @@ export class ContextManager {
       this.events.opened('opened');
       return { managed: entry, reused: false };
     } catch (error) {
-      this.events.opened('failed');
+      this.events.opened(notOpened(error));
       throw error;
     } finally {
       this.opening.delete(request.persona_id);
