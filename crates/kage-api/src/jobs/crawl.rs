@@ -470,7 +470,7 @@ async fn check_sitemaps(crawl: &CrawlJob, rules: &CrawlRules, checks: Checks<'_>
         let input = json!({ "url": sitemap.as_str(), "level": level });
         let request: FetchRequest = crate::extract::typed_value(input).map_err(at)?;
         plan(&request, &checks.policies.pacing).map_err(at)?;
-        guard(sitemap, checks.config.security.ssrf(), checks.resolver)
+        guard(sitemap, &checks.config.ssrf(), checks.resolver)
             .await
             .map_err(|denial| at(url_refused(&denial)))?;
         let key = normalize(sitemap, &rules.normalize);
@@ -529,13 +529,9 @@ async fn plan_seeds(
             CacheUse::Fill,
         )
         .map_err(|error| at(error, index))?;
-        guard(
-            &one.order.url,
-            checks.config.security.ssrf(),
-            checks.resolver,
-        )
-        .await
-        .map_err(|denial| at(url_refused(&denial), index))?;
+        guard(&one.order.url, &checks.config.ssrf(), checks.resolver)
+            .await
+            .map_err(|denial| at(url_refused(&denial), index))?;
         let key = normalize(&one.order.url, &rules.normalize);
         if rules.scope.judge_seed(&key).is_err() {
             return Err(at(

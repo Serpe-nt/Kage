@@ -82,6 +82,11 @@ pub struct LabNames {
     pub asked: Mutex<Vec<String>>,
     /// Names that have moved into the private network since.
     pub moved: Mutex<Vec<String>>,
+    /// Names of the operator's own network, which are this machine.
+    pub here: Mutex<Vec<String>>,
+    /// The names the configuration lets be private, as the resolver of
+    /// `kage serve` knows them.
+    listed: Vec<String>,
 }
 
 #[async_trait]
@@ -89,13 +94,19 @@ impl HopResolver for LabNames {
     async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.asked.lock().unwrap().push(host.to_owned());
         let moved = self.moved.lock().unwrap().iter().any(|name| name == host);
+        let here = self.here.lock().unwrap().iter().any(|name| name == host);
         match host {
+            _ if here => Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
             name if moved || name == HIDDEN => Ok(vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))]),
             name if name.ends_with(".kage.test") => {
                 Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
             }
             _ => Err(format!("{host} is not a name of the lab")),
         }
+    }
+
+    fn may_be_private(&self, host: &str) -> bool {
+        self.listed.iter().any(|name| name == host)
     }
 }
 
@@ -1127,7 +1138,10 @@ impl Lab {
                 .with_plain_exit(config.egress.plain_exit()),
         );
         // Under `security.resolve_on_host` the host's lookups are the lab's.
-        let names = Arc::new(LabNames::default());
+        let names = Arc::new(LabNames {
+            listed: config.egress.private_names().to_vec(),
+            ..LabNames::default()
+        });
         let mut settings = ForwarderSettings::from_config(&config);
         if config.security.resolve_on_host {
             settings.resolver = Arc::<LabNames>::clone(&names);

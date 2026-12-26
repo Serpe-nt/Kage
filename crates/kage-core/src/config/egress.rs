@@ -122,8 +122,10 @@ pub struct DirectEgressConfig {
     #[serde(default)]
     pub engines: Option<Vec<Engine>>,
     /// Exact host names that may resolve to a private or loopback address
-    /// under `direct` (the operator's own network). Link-local, metadata
-    /// and multicast addresses are refused for every name.
+    /// under `direct` (the operator's own network), a name no public site
+    /// has among them (`nas.home.arpa`, `printer`; F613). Link-local,
+    /// metadata and multicast addresses are refused for every name, and
+    /// `localhost`, `localdomain` and what is under them for every list.
     #[serde(default)]
     pub private_names: Vec<String>,
 }
@@ -159,6 +161,15 @@ impl EgressConfig {
         self.plain_user_agent
             .as_deref()
             .unwrap_or(DEFAULT_PLAIN_USER_AGENT)
+    }
+
+    /// The names of `direct.private_names` that count: none under
+    /// `proxies`, where nothing may reach the operator's own network.
+    pub fn private_names(&self) -> &[String] {
+        match self.mode {
+            EgressMode::Direct => &self.direct.private_names,
+            EgressMode::Proxies => &[],
+        }
     }
 
     /// Whether a name may resolve to a private or loopback address under
