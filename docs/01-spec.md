@@ -1749,7 +1749,13 @@ site and gives a breaker's trial back, up to three such attempts per
 request, after which they count as failures. So does an attempt whose
 persona's proxy (either path, F366) or cookie jar (the http path) could
 not be read because the database could not be reached
-(`store_unavailable`, which asked the site nothing; review of #98). After `context_busy` and
+(`store_unavailable`, which asked the site nothing; review of #98). A job's
+page is not failed by the browsers a server before left open, its persona's
+(`context_conflict`) or those that take every place of the sidecar
+(`context_limit`): when three of its attempts met one, or no other persona is
+left to ask, it waits (`no_persona`) a minute for each attempt that met one so
+far, ten at most, and is taken up again; a sidecar closes a browser nobody uses
+after two minutes (F523). After `context_busy` and
 `store_unavailable` the persona takes the next attempt, which waits
 again; after `context_conflict`, which a second open answers the same at
 once, the next attempt goes to another persona. A context still busy at the third
@@ -5283,7 +5289,8 @@ stand: Postgres lets the lock go with the session of a server that was killed,
 so the next one starts at once. The persona's context may still run the
 operation of the server that was killed, or be open with that server's
 parameters: the first attempts of the new server wait for it or count against
-nothing (`context_busy`, `context_conflict`, §10.1), and a page whose retry may
+nothing (`context_busy`, `context_conflict`, §10.1; a job's page waits until
+that server's browsers are closed, F523), and a page whose retry may
 not have the domain's one visitor waits for that visit to end and is looked at
 again then, so that no item stays `running` with nothing in flight (QA round
 three, lock-01: a crawl's page stayed so for good). An item names the request
