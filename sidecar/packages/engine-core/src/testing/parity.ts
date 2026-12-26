@@ -6075,7 +6075,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 180_000);
 
       it('waits for a veil to go and for a button to come, and follows one that moved', async () => {
-        const names = ['moved', 'veil', 'late'];
+        const names = ['moved', 'veil', 'late', 'grey'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 
@@ -6088,6 +6088,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           left: '#t lies out of sight to the left',
           right: '#t lies out of sight to the right',
           foot: '#t is covered by <div#other>',
+          greyed: '#t is disabled',
         };
         const found = await clicksOn(Object.keys(why), 6000);
         expect(found).toEqual(
