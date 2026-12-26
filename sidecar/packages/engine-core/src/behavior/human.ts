@@ -1112,6 +1112,8 @@ export class Human {
       }
       this.lastInput = null;
       let sent: SentKey[] = [];
+      // Whether the field took the wrong key that went out last.
+      let slipped: (() => Promise<boolean>) | undefined;
       // The modifiers the next key is typed with, which came up for a cover.
       let lifted: string[] = [];
       let started = this.clock.now();
@@ -1185,6 +1187,18 @@ export class Human {
         }
         if (action.action === 'down') {
           await stillThere();
+          if (action.slip === true) {
+            const from = this.clock.now();
+            slipped = await hearing?.slip?.();
+            started += this.clock.now() - from;
+          } else if (action.key === 'Backspace' && slipped !== undefined) {
+            const took = await slipped();
+            slipped = undefined;
+            if (!took) {
+              // Nothing came of the wrong key: there is nothing to take back (F532).
+              continue;
+            }
+          }
           const press = async (key: string) => {
             // The plan keeps `Shift` and `AltGraph` up a moment before they go
             // down again; a release the machine sent late keeps it too.

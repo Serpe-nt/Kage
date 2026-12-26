@@ -191,6 +191,16 @@ const heardOf = (turn: string, keys: readonly (string | null)[]) => `((turn, key
  */
 export type KeyJudge = (turn: string, keys: readonly (string | null)[], sure: number) => string;
 
+/** Notes what is in the field, or says whether that changed since. */
+const slipOf = (turn: string, asks: boolean) => `((turn, asks) => {
+  const begun = window.${NAME};
+  if (begun?.turn !== turn) return true;
+  const now = ${STATE}(begun.win, begun.field);
+  const was = begun.slip;
+  if (!asks) begun.slip = now;
+  return !asks || !was || !now || now.text !== was.text || now.from !== was.from;
+})(${JSON.stringify(turn)}, ${JSON.stringify(asks)})`;
+
 /** Forgets what was noted for this typing. */
 const endOf = (turn: string) => `((turn) => {
   if (window.${NAME}?.turn === turn) {
@@ -265,6 +275,14 @@ export class KeyCounts implements KeyEar {
         }
         const said = one.document.evaluate<HeardKeys>(this.judge(turn, keys, sure));
         return (await inTime(said)) ?? { is: 'unknown' };
+      },
+      slip: async () => {
+        if (one?.at !== 'field') {
+          return () => Promise.resolve(true);
+        }
+        const ask = (asks: boolean) => inTime(one.document.evaluate<boolean>(slipOf(turn, asks)));
+        await ask(false);
+        return async () => (await ask(true)) !== false;
       },
       end: () => {
         for (const document of asked) {
