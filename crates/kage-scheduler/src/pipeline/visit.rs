@@ -124,12 +124,7 @@ pub(super) fn of(
                 )
             }))
         }),
-        side_effects: page.map_or_else(Vec::new, |page| {
-            page.side_effects
-                .iter()
-                .map(|effect| effect.as_str().to_owned())
-                .collect()
-        }),
+        side_effects: page.map_or_else(Vec::new, side_effects),
         download: page
             .filter(|_| readable)
             .and_then(|page| page.download.as_ref())
@@ -140,6 +135,14 @@ pub(super) fn of(
             .map_or_else(Vec::new, capture_notes),
         retry_at: None,
     }
+}
+
+/// The events the captures of a page fired in it.
+pub(super) fn side_effects(page: &PageResult) -> Vec<String> {
+    page.side_effects
+        .iter()
+        .map(|effect| effect.as_str().to_owned())
+        .collect()
 }
 
 /// What the sidecar says the page lacks of what it was asked for.
