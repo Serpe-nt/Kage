@@ -371,6 +371,23 @@ async fn limits_scope_and_failures_shape_what_is_fetched() {
     assert!(!paths(&world.site).await.contains(&"/never.js".to_owned()));
 }
 
+/// An asset's redirect is read as a page's: its `Location` in Latin-1 is
+/// asked for by its own bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_assets_location_that_is_no_utf8_is_asked_for_by_its_bytes() {
+    let world = World::start().await;
+    let at = "/latin";
+    serve(&world.site, at, html("<script src=/moved.js></script>")).await;
+    let to = http::HeaderValue::from_bytes(b"/r\xE9al.js").unwrap();
+    let moved = ResponseTemplate::new(302).insert_header("location", to);
+    serve(&world.site, "/moved.js", moved).await;
+    let factory = factory(&world.echo);
+    let client = world.client(&factory, "chrome_149");
+    client.fetch(&page_with_assets(at)).await.unwrap();
+    let asked = paths(&world.site).await;
+    assert!(asked.contains(&"/r%E9al.js".to_owned()), "{asked:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_page_fetched_with_get_has_assets() {
     let world = World::start().await;
