@@ -253,7 +253,7 @@ async fn work_without_a_bound_is_not_cut() {
             ..Deleted::default()
         }
     );
-    let gone = store.requests().delete_before(now(), None, false).await;
+    let gone = store.requests().delete_before(now(), None).await;
     assert_eq!(gone.unwrap(), (1, 0));
     store.response_cache().delete_expired(now()).await.unwrap();
     store.sessions().delete_expired(now()).await.unwrap();

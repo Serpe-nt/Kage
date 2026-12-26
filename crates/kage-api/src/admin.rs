@@ -78,9 +78,9 @@ pub(crate) struct PurgeRequest {
 /// their items, and the rows of everything they kept (documents, bodies,
 /// screenshots, PDFs). From then on nobody can read them; their files go
 /// with the first sweep (`artifacts.sweep_interval`) that finds them an
-/// hour old. A job that is still being worked stays, with the pages it
-/// waits for, and loses the results it has: to delete all of it, cancel it
-/// first. The key itself, its sessions and its audit trail stay.
+/// hour old. A job that has not ended is left alone, with every result it
+/// has by then: to delete it as well, cancel it first and purge once it has
+/// ended. The key itself, its sessions and its audit trail stay.
 #[utoipa::path(
     post,
     path = "/v1/admin/purge",
@@ -114,8 +114,8 @@ pub(crate) async fn purge(
         ));
     }
     let store = state.store();
-    // The jobs that have ended go whole; of those that have not, and of
-    // the fetches that are no job's, every result there is.
+    // The jobs that have ended go whole, and the fetches that are no job's;
+    // a job that has not ended keeps what it has (F605).
     let ended = store
         .jobs()
         .delete_finished(before, Some(id))
@@ -123,7 +123,7 @@ pub(crate) async fn purge(
         .map_err(|error| ApiError::internal(&error))?;
     let (requests, artifacts) = store
         .requests()
-        .delete_before(before, Some(id), true)
+        .delete_before(before, Some(id))
         .await
         .map_err(|error| ApiError::internal(&error))?;
     let (requests, jobs, artifacts) = (

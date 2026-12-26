@@ -1133,7 +1133,7 @@ pub async fn sweep(state: &ApiState, now: Timestamp) -> Result<(u64, u64), Store
     let (requests, _) = state
         .store()
         .requests()
-        .delete_before(before(config.artifacts.retention()), None, false)
+        .delete_before(before(config.artifacts.retention()), None)
         .await?;
     let expired = state.store().response_cache().delete_expired(now).await?;
     if expired > 0 {

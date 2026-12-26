@@ -1916,7 +1916,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(
         db.store
             .requests()
-            .delete_before(cutoff, Some(key.id), false)
+            .delete_before(cutoff, Some(key.id))
             .await
             .unwrap(),
         (1, 1)
@@ -1955,7 +1955,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(
         db.store
             .requests()
-            .delete_before(cutoff, None, false)
+            .delete_before(cutoff, None)
             .await
             .unwrap(),
         (1, 1)
@@ -1982,7 +1982,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(
         db.store
             .requests()
-            .delete_before(everything, Some(key.id), false)
+            .delete_before(everything, Some(key.id))
             .await
             .unwrap(),
         (1, 1)
@@ -1992,9 +1992,9 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(count(&db.store, "requests").await, 1);
     assert_eq!(count(&db.store, "artifacts").await, 1);
 
-    // A purge takes the results a running job has so far as well, but
-    // never the request one of its items waits on, and never one that has
-    // not ended: both are still somebody's work.
+    // A purge leaves the results a running job has so far (F605), as it
+    // leaves the request one of its items waits on, also one that is not the
+    // job's yet, and one that has not ended: all are still somebody's work.
     let open = db
         .store
         .job_items()
@@ -2004,7 +2004,6 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
         .remove(0);
     let mut waited_on = common::request(Some(key.id));
     waited_on.created_at = old;
-    waited_on.job_id = Some(running.id);
     db.store.requests().insert(&waited_on).await.unwrap();
     let held = common::hold(&db.store, running.id, start).await;
     assert!(
@@ -2020,12 +2019,14 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
     assert_eq!(
         db.store
             .requests()
-            .delete_before(everything, Some(key.id), true)
+            .delete_before(everything, Some(key.id))
             .await
             .unwrap(),
-        (1, 1)
+        (0, 0)
     );
     assert!(db.store.jobs().get(running.id).await.unwrap().is_some());
+    assert_eq!(count(&db.store, "results").await, 1);
+    assert_eq!(count(&db.store, "artifacts").await, 1);
     for kept in [waited_on.id, under_way.id] {
         assert!(db.store.requests().get(kept).await.unwrap().is_some());
     }
@@ -2036,8 +2037,7 @@ async fn retention_and_the_purge_delete_a_keys_results_with_what_they_kept() {
             .requests()
             .delete_before(
                 everything + SignedDuration::from_hours(2 * 24),
-                Some(key.id),
-                true
+                Some(key.id)
             )
             .await
             .unwrap(),
