@@ -1057,7 +1057,8 @@ pub(crate) async fn items(
 /// finished, so at most one more item per visitor ends after the cancel.
 /// A flow stops at the step under way: the step is finished and no other
 /// begins; its items are `cancelled`. The answer is the job as it stands;
-/// it is `cancelled` once what was under way is over. A job that has
+/// it is `cancelled` once the pages under way are over, and a flow's job
+/// without a wait for its step. A job that has
 /// ended is answered as it ended. A cancel may be sent again: it changes
 /// nothing more.
 #[utoipa::path(

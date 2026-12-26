@@ -171,7 +171,10 @@ pub(crate) struct DeliveryView {
     pub(crate) last_status: Option<u16>,
     /// Why the last attempt failed when the receiver did not answer:
     /// `timeout`, `connect`, `tls` (the handshake was refused either way),
-    /// `unresolved`, `address_denied`, …
+    /// `unresolved`, `address_denied`, `transport`; or why it was not asked:
+    /// `origin_not_allowed` (its origin is no longer in
+    /// `webhooks.allowed_origins`), `secret_unreadable` (the master key is
+    /// another), …
     pub(crate) last_error: Option<String>,
     /// When the event happened.
     #[schema(value_type = String, format = DateTime)]
@@ -346,7 +349,8 @@ pub(crate) struct StepView {
     pub(crate) paced_ms: Option<u64>,
     /// Why it failed.
     pub(crate) error: Option<String>,
-    /// The addresses of the tabs the flow's page opened while the step ran
+    /// The addresses of the tabs the flow's page opened that the browser
+    /// reported while the step ran
     /// (a link with `target=_blank`, a window a click opened). One of more
     /// than 8192 characters goes without its fragment; where it is still
     /// longer, words that are no address stand in its place, with its origin

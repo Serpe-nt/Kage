@@ -107,7 +107,8 @@ pub enum PoolError {
     Crypto(#[from] CryptoError),
     /// No proxy provider is configured.
     #[error(
-        "no proxy provider is configured: set KAGE__WEBSHARE__API_KEY or KAGE__PROXIES__STATIC_LIST"
+        "no proxy provider is configured: set KAGE__WEBSHARE__API_KEY, KAGE__PROXIES__STATIC_LIST \
+         or KAGE__LIST_URL__SOURCES"
     )]
     NoProvider,
     /// There is no such proxy.
