@@ -1202,7 +1202,8 @@ persona could ever take is refused without one. A persona whose attempt failed
 at its proxy leaves its visit and, for 5 minutes or until an attempt of it is
 answered, is set aside for another persona that could start before those 5
 minutes end; one cooling after a block, at its daily cap or asleep is no such
-other, and the persona is taken. Work that waits for another looks again when
+other, and the persona is taken, but one that sleeps itself is set aside for
+another sleeper (F619). Work that waits for another looks again when
 the 5 minutes end (F108). A healthy probe of the proxy does not end them
 (§7.4). Score = country preference match (+3) + no visit to this domain in the
 last hour (+2) + low load (+1) + previous `ok` on this domain (+1); an awake

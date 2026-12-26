@@ -4039,6 +4039,42 @@ fn a_persona_whose_proxy_failed_once_goes_before_one_that_would_be_woken() {
 }
 
 #[test]
+fn at_night_a_healthy_sleeper_goes_before_one_whose_proxy_failed() {
+    // F619: 03:00 in Berlin, all are asleep and a synchronous request wakes
+    // one. The one whose proxy failed is the best by its country, and is set
+    // aside for the others all the same, until the suspicion ends.
+    let night = "2026-07-14T01:00:00Z".parse::<Timestamp>().unwrap();
+    let mut views = personas(3);
+    for view in &mut views[1..] {
+        view.country = "FR".parse().ok();
+    }
+    let order = || Work {
+        active_hours: ActiveHoursMode::Prefer,
+        prefer_countries: vec!["DE".parse().unwrap()],
+        ..sync("example.org")
+    };
+    let facts = facts_for(&["example.org"]);
+    let mut planner = Planner::new(rules(), Seed::from_u64(5));
+    planner.set_personas(views);
+    planner.submit(order(), night);
+    let (left, first) = first_dispatch(&mut planner, &facts, night);
+    assert_eq!((first.persona, first.woken), (id(0), true));
+    let failed = left + secs(1);
+    let failure = Completion {
+        courtesy: Courtesy::NotTheSite,
+        blocked: false,
+        proxy_failed: true,
+    };
+    assert!(planner.complete(first.grant, failed, failure));
+
+    let asked = failed + secs(30);
+    planner.submit(order(), asked);
+    let (_, next) = first_dispatch(&mut planner, &facts, asked);
+    assert!(next.woken);
+    assert_ne!(next.persona, id(0));
+}
+
+#[test]
 fn work_set_aside_from_a_suspect_persona_looks_again_when_the_suspicion_ends() {
     // F108, review: the other persona is reading another site, so the work
     // waits for it, and only an attempt's end would plan again. The

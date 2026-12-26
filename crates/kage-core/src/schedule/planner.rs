@@ -693,17 +693,20 @@ fn earlier(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
 
 /// Sets aside every persona whose proxy failed a moment ago (F108) when
 /// another could start before the first suspicion ends: one cooling after
-/// a block or waiting for its hours, or one that only this request would wake
-/// (F539), is no such other, and the suspect
-/// stays. Returns who remains, and when the work should look again: the
-/// end of the suspicion of the ones set aside.
+/// a block or waiting for its hours is no such other, and the suspect stays.
+/// Nor is one that only this request would wake (F539), while a suspect that
+/// is awake could start by then: where that one sleeps too, a healthy sleeper
+/// goes before it (F619). Returns who remains, and when the work should look
+/// again: the end of the suspicion of the ones set aside.
 fn set_suspects_aside(possible: Vec<Possible<'_>>) -> (Vec<Possible<'_>>, Option<Timestamp>) {
     let Some(cleared) = possible.iter().filter_map(|one| one.suspect_until).min() else {
         return (possible, None);
     };
-    let other_first = possible
-        .iter()
-        .any(|one| one.suspect_until.is_none() && !one.woken && one.after <= cleared);
+    let mut in_time = possible.iter().filter(|one| one.after <= cleared);
+    let suspect_up = in_time
+        .clone()
+        .any(|one| one.suspect_until.is_some() && !one.woken);
+    let other_first = in_time.any(|one| one.suspect_until.is_none() && !(one.woken && suspect_up));
     if !other_first {
         return (possible, None);
     }
