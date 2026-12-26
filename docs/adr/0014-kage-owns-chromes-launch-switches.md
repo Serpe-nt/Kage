@@ -67,7 +67,8 @@ and the launch times out) and the AutomationControlled switch.
 3. **`--test-type`** is added: it suppresses Chrome's startup bars, the
    one for the AutomationControlled switch among them, and measurably
    nothing a page reads (the reference page, CreepJS and the active field
-   trials are those of a Chrome without it).
+   trials are those of a Chrome without it). Added on 2026-12-26 (F580):
+   `--hide-crash-restore-bubble`, against "Restore pages?" over the page.
 4. **Kept off, as known tells:** `OptimizationHints` (no model is ever
    downloaded through a persona's proxy; a model of the AI APIs can be
    gigabytes), `MediaRouter` and `DialMediaRouteProvider` (no page can

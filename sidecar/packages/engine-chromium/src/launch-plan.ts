@@ -215,6 +215,11 @@ export const KAGE_SWITCHES: readonly string[] = [
   // page reads (measured with the reference page, CreepJS and the active
   // field trials).
   '--test-type',
+  // Without it Chrome asks over the page's top right whether to restore its
+  // pages, at every start after one that did not end by itself, and takes the
+  // clicks there (F580). Chrome also counts such a start as any other then: a
+  // minute later it drops the session cookies nobody used for seven days.
+  '--hide-crash-restore-bubble',
   // Off on purpose, each a known tell: the built-in AI APIs answer
   // `unavailable` instead of downloading models through the proxy, and a
   // page cannot start Cast discovery (multicast) on the sidecar's network.

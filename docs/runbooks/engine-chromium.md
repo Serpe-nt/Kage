@@ -56,6 +56,7 @@ and the echo.
 | `--disable-background-networking` | Google's background services stay quiet through the persona's proxy (a known tell for Google's properties, below) |
 | `--disable-blink-features=AutomationControlled` | the driver's `--remote-debugging-pipe` turns Chrome's automation flag on; without this `navigator.webdriver` is `true` |
 | `--test-type` (Kage's) | suppresses Chrome's startup bars, among them the one about the switch above ("an unsupported command-line flag", 56 px of the viewport on every start); it changed nothing a page reads |
+| `--hide-crash-restore-bubble` (Kage's) | "Restore pages?" would lie over the page's top right at every start after a browser that did not end by itself, and take the hand's clicks. Chrome counts such a start as any other then: a minute later it drops the session cookies nobody used for seven days (F580); it changed nothing else a page reads |
 | `--disable-features=MediaRouter,DialMediaRouteProvider,OptimizationHints` (Kage's) | known tells kept on purpose (below) |
 | `--lang`, the GL switches | the persona (above) |
 | `--proxy-server`, `--proxy-bypass-list=<-loopback>`, `--user-data-dir`, `--remote-debugging-pipe`, `about:blank` | the driver's connection and the proxy |

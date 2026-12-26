@@ -396,6 +396,7 @@ describe('launchPlan', () => {
       '--disable-background-networking',
       '--disable-blink-features=AutomationControlled',
       '--test-type',
+      '--hide-crash-restore-bubble',
       '--disable-features=MediaRouter,DialMediaRouteProvider,OptimizationHints',
     ]);
     // What patchright-core 1.63.0 itself defines as its default switches,
