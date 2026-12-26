@@ -518,7 +518,8 @@ export interface paths {
          *     finished, so at most one more item per visitor ends after the cancel.
          *     A flow stops at the step under way: the step is finished and no other
          *     begins; its items are `cancelled`. The answer is the job as it stands;
-         *     it is `cancelled` once what was under way is over. A job that has
+         *     it is `cancelled` once the pages under way are over, and a flow's job
+         *     without a wait for its step. A job that has
          *     ended is answered as it ended. A cancel may be sent again: it changes
          *     nothing more.
          */
@@ -1542,7 +1543,10 @@ export interface components {
             /**
              * @description Why the last attempt failed when the receiver did not answer:
              *     `timeout`, `connect`, `tls` (the handshake was refused either way),
-             *     `unresolved`, `address_denied`, …
+             *     `unresolved`, `address_denied`, `transport`; or why it was not asked:
+             *     `origin_not_allowed` (its origin is no longer in
+             *     `webhooks.allowed_origins`), `secret_unreadable` (the master key is
+             *     another), …
              */
             last_error: string | null;
             /**
@@ -1997,10 +2001,12 @@ export interface components {
             persona: components["schemas"]["PersonaView"] | null;
             /**
              * @description The body of the main response as text, read in the encoding a
-             *     browser takes for it (its byte order mark, the `charset` of its
-             *     `Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with
-             *     `include: ["raw"]`, and on the http path with `include: ["dom"]`
-             *     too. Null when the body is not text: `artifacts.raw_body` has its
+             *     browser takes for it: its byte order mark, the `charset` of its
+             *     `Content-Type`, its `<meta>` or XML declaration, else what its bytes
+             *     look like to a browser (windows-1252, `Shift_JIS` and others). JSON is
+             *     UTF-8 without a byte order mark that says otherwise, and so is XML that
+             *     declares nothing. With `include: ["raw"]`.
+             *     Null when the body is not text: `artifacts.raw_body` has its
              *     bytes, always. Where Chrome has a page only as text (one a service
              *     worker answered, one above 8 MB unpacked), that artifact is the text
              *     in UTF-8 with a byte order mark in front. For a file a browser saved instead of showing a page
@@ -2125,7 +2131,8 @@ export interface components {
          *     acceptance), its breaker, its pacing and its hours. A flow whose page turns
          *     out to be a wall is a blocked attempt, booked to the site that showed the
          *     wall: the persona leaves, and another one runs the flow again from its
-         *     first step, inside the policy's retry budget (never in a session). A step
+         *     first step, inside the policy's retry budget (never in a session), unless
+         *     it had clicked, typed, pressed a key or selected (`flow_acted`). A step
          *     that fails on a page that is no wall is the script's failure and is not
          *     retried. The job's items are the steps, in order, and one last item for the
          *     page the flow ended on.
@@ -3472,7 +3479,8 @@ export interface components {
             /** @description Whether the step succeeded; null while it has not run. */
             ok: boolean | null;
             /**
-             * @description The addresses of the tabs the flow's page opened while the step ran
+             * @description The addresses of the tabs the flow's page opened that the browser
+             *     reported while the step ran
              *     (a link with `target=_blank`, a window a click opened). One of more
              *     than 8192 characters goes without its fragment; where it is still
              *     longer, words that are no address stand in its place, with its origin

@@ -133,7 +133,9 @@ result afterwards. The id of every fetch is also in `X-Request-Id`.
 `include` chooses what comes back and what is kept: `dom` (the document as
 the browser had it), `raw` (the main response's body as text, read in the
 encoding a browser takes for it: its byte order mark, the `charset` of its
-`Content-Type`, its `<meta charset>`, else UTF-8 or windows-1252; the
+`Content-Type`, its `<meta charset>` or XML declaration, else what its bytes
+look like to a browser, windows-1252 or `Shift_JIS` for example; JSON, and XML
+that declares nothing, is UTF-8; the
 artifact keeps the bytes as they came, or, for a page of a Chrome persona
 that Chrome hands over only as text, that text in UTF-8 with a byte order
 mark in front), `headers`,
@@ -1271,6 +1273,9 @@ attempts it took, and the status, the error and the time of the last one
 Kage refused (F208), `unresolved`, `address_denied` or `transport`); every
 attempt is kept in the store (`webhook_attempts`), and
 `kage_webhook_deliveries_total{event,result}` counts them.
+Two errors say that the receiver was not asked: `origin_not_allowed`, its
+origin is no longer in `webhooks.allowed_origins`, and `secret_unreadable`,
+the master key is another than when the job was made.
 
 ### Retention and the purge
 

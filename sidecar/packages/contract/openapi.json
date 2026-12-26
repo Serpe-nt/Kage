@@ -313,7 +313,7 @@
             }
           },
           "409": {
-            "description": "Error codes: `context_limit`, `context_conflict`, `context_busy`.",
+            "description": "Error codes: `context_limit`, `context_conflict`, `context_busy`, `browser_major_mismatch`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -397,6 +397,16 @@
           },
           "404": {
             "description": "Error codes: `context_not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error codes: `context_busy`.",
             "content": {
               "application/json": {
                 "schema": {

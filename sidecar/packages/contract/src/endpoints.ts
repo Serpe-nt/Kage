@@ -131,6 +131,7 @@ export const ENDPOINTS = {
       'context_limit',
       'context_conflict',
       'context_busy',
+      'browser_major_mismatch',
       'browser_launch_failed',
       'not_implemented',
     ],
@@ -142,7 +143,7 @@ export const ENDPOINTS = {
     summary: 'Close a context and flush its profile to disk.',
     request: null,
     response: { status: 204, schema: null, media: null, description: 'The context is closed.' },
-    errors: ['context_not_found'],
+    errors: ['context_not_found', 'context_busy'],
   },
   navigate: {
     operation: 'navigate',

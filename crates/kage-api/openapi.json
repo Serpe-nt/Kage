@@ -2247,7 +2247,7 @@
           "jobs"
         ],
         "summary": "Stop a job.",
-        "description": "What waits is cancelled at once; an item that waits for its persona is\ntaken out of the queue; a page that is being fetched at this moment is\nfinished, so at most one more item per visitor ends after the cancel.\nA flow stops at the step under way: the step is finished and no other\nbegins; its items are `cancelled`. The answer is the job as it stands;\nit is `cancelled` once what was under way is over. A job that has\nended is answered as it ended. A cancel may be sent again: it changes\nnothing more.",
+        "description": "What waits is cancelled at once; an item that waits for its persona is\ntaken out of the queue; a page that is being fetched at this moment is\nfinished, so at most one more item per visitor ends after the cancel.\nA flow stops at the step under way: the step is finished and no other\nbegins; its items are `cancelled`. The answer is the job as it stands;\nit is `cancelled` once the pages under way are over, and a flow's job\nwithout a wait for its step. A job that has\nended is answered as it ended. A cancel may be sent again: it changes\nnothing more.",
         "operationId": "cancel_job",
         "parameters": [
           {
@@ -4359,7 +4359,7 @@
               "string",
               "null"
             ],
-            "description": "Why the last attempt failed when the receiver did not answer:\n`timeout`, `connect`, `tls` (the handshake was refused either way),\n`unresolved`, `address_denied`, …"
+            "description": "Why the last attempt failed when the receiver did not answer:\n`timeout`, `connect`, `tls` (the handshake was refused either way),\n`unresolved`, `address_denied`, `transport`; or why it was not asked:\n`origin_not_allowed` (its origin is no longer in\n`webhooks.allowed_origins`), `secret_unreadable` (the master key is\nanother), …"
           },
           "last_status": {
             "type": [
@@ -5237,7 +5237,7 @@
               "string",
               "null"
             ],
-            "description": "The body of the main response as text, read in the encoding a\nbrowser takes for it (its byte order mark, the `charset` of its\n`Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with\n`include: [\"raw\"]`, and on the http path with `include: [\"dom\"]`\ntoo. Null when the body is not text: `artifacts.raw_body` has its\nbytes, always. Where Chrome has a page only as text (one a service\nworker answered, one above 8 MB unpacked), that artifact is the text\nin UTF-8 with a byte order mark in front. For a file a browser saved instead of showing a page\n(the reason `download`, levels 2 and 3) it is that file, with\n`include: [\"dom\"]` too: there is no document then, and `download`\nnames the file. Null, with no artifact, for a body too large\nfor the browser to hand over, which does not affect the page: for a\nChrome persona above some 16 MB unpacked; for a Firefox persona above\n16 MB unpacked, above 10 MiB as sent, or of a size the browser does\nnot tell, where its cache does not hold it either."
+            "description": "The body of the main response as text, read in the encoding a\nbrowser takes for it: its byte order mark, the `charset` of its\n`Content-Type`, its `<meta>` or XML declaration, else what its bytes\nlook like to a browser (windows-1252, `Shift_JIS` and others). JSON is\nUTF-8 without a byte order mark that says otherwise, and so is XML that\ndeclares nothing. With `include: [\"raw\"]`.\nNull when the body is not text: `artifacts.raw_body` has its\nbytes, always. Where Chrome has a page only as text (one a service\nworker answered, one above 8 MB unpacked), that artifact is the text\nin UTF-8 with a byte order mark in front. For a file a browser saved instead of showing a page\n(the reason `download`, levels 2 and 3) it is that file, with\n`include: [\"dom\"]` too: there is no document then, and `download`\nnames the file. Null, with no artifact, for a body too large\nfor the browser to hand over, which does not affect the page: for a\nChrome persona above some 16 MB unpacked; for a Firefox persona above\n16 MB unpacked, above 10 MiB as sent, or of a size the browser does\nnot tell, where its cache does not hold it either."
           },
           "reason": {
             "type": [
@@ -5335,7 +5335,7 @@
       },
       "FlowJob": {
         "type": "object",
-        "description": "A flow: a script of steps one persona performs in its browser, as one\nvisit, at level 2 or 3.\n\nThe persona arrives by a typed navigation, stays on every page it comes\nto for a while with its pointer moving, and pauses between its actions\nas a person does, so a flow takes longer than its steps: plan about ten\nseconds for every page it visits. Every `goto` meets the policy of its\nown site as a fetch of that address would: its floor (`min_level`, at\nacceptance), its breaker, its pacing and its hours. A flow whose page turns\nout to be a wall is a blocked attempt, booked to the site that showed the\nwall: the persona leaves, and another one runs the flow again from its\nfirst step, inside the policy's retry budget (never in a session). A step\nthat fails on a page that is no wall is the script's failure and is not\nretried. The job's items are the steps, in order, and one last item for the\npage the flow ended on.",
+        "description": "A flow: a script of steps one persona performs in its browser, as one\nvisit, at level 2 or 3.\n\nThe persona arrives by a typed navigation, stays on every page it comes\nto for a while with its pointer moving, and pauses between its actions\nas a person does, so a flow takes longer than its steps: plan about ten\nseconds for every page it visits. Every `goto` meets the policy of its\nown site as a fetch of that address would: its floor (`min_level`, at\nacceptance), its breaker, its pacing and its hours. A flow whose page turns\nout to be a wall is a blocked attempt, booked to the site that showed the\nwall: the persona leaves, and another one runs the flow again from its\nfirst step, inside the policy's retry budget (never in a session), unless\nit had clicked, typed, pressed a key or selected (`flow_acted`). A step\nthat fails on a page that is no wall is the script's failure and is not\nretried. The job's items are the steps, in order, and one last item for the\npage the flow ended on.",
         "required": [
           "level",
           "actions"
@@ -8131,7 +8131,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The addresses of the tabs the flow's page opened while the step ran\n(a link with `target=_blank`, a window a click opened). One of more\nthan 8192 characters goes without its fragment; where it is still\nlonger, words that are no address stand in its place, with its origin\nwhere it is an `http` or `https` one that leaves room for it:\n`an address of more than 8192 characters at https://ads.example`.\nSuch a tab is the flow's: no later step acts on it, nothing of it is\ncaptured, and it is closed when the flow ends. Empty when the step\nopened none."
+            "description": "The addresses of the tabs the flow's page opened that the browser\nreported while the step ran\n(a link with `target=_blank`, a window a click opened). One of more\nthan 8192 characters goes without its fragment; where it is still\nlonger, words that are no address stand in its place, with its origin\nwhere it is an `http` or `https` one that leaves room for it:\n`an address of more than 8192 characters at https://ads.example`.\nSuch a tab is the flow's: no later step acts on it, nothing of it is\ncaptured, and it is closed when the flow ends. Empty when the step\nopened none."
           },
           "paced_ms": {
             "type": [

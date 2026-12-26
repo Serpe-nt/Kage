@@ -635,10 +635,12 @@ pub(crate) struct FetchResult {
     /// document is `raw_body` there.
     pub(crate) dom_html: Option<String>,
     /// The body of the main response as text, read in the encoding a
-    /// browser takes for it (its byte order mark, the `charset` of its
-    /// `Content-Type`, its `<meta>`, else UTF-8 or windows-1252); with
-    /// `include: ["raw"]`, and on the http path with `include: ["dom"]`
-    /// too. Null when the body is not text: `artifacts.raw_body` has its
+    /// browser takes for it: its byte order mark, the `charset` of its
+    /// `Content-Type`, its `<meta>` or XML declaration, else what its bytes
+    /// look like to a browser (windows-1252, `Shift_JIS` and others). JSON is
+    /// UTF-8 without a byte order mark that says otherwise, and so is XML that
+    /// declares nothing. With `include: ["raw"]`.
+    /// Null when the body is not text: `artifacts.raw_body` has its
     /// bytes, always. Where Chrome has a page only as text (one a service
     /// worker answered, one above 8 MB unpacked), that artifact is the text
     /// in UTF-8 with a byte order mark in front. For a file a browser saved instead of showing a page

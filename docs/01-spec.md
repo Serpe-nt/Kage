@@ -4893,7 +4893,9 @@ else the request may name:
 | `cache_ttl_s`, `extract` | yes | yes | yes | yes |
 | `timeout_ms` at least | 1 000 | 1 000 | 15 000 | 15 000 |
 
-"refused" is `validation_failed` naming the field. A level below the
+"refused" is `validation_failed` naming the field. So is a `screenshot`,
+`pdf`, `xhr` or `extract` setting whose part `include` does not ask for, at
+every level: levels 0 and 1 take only that of `extract`. A level below the
 site's `min_level` is `level_below_policy`, never raised; level 1 is
 `level_unavailable` where no engine that the request's `persona.engines`
 and the site's policy allow has a verified http profile for its
