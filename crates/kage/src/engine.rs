@@ -19,8 +19,9 @@
 //!   nothing of the budget.
 //!
 //! `kage serve` runs all of it until shutdown; `kage fetch` runs it for
-//! one request.
+//! one request, and ends it early when it is told to stop.
 
+use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,11 +31,14 @@ use std::time::Duration;
 use anyhow::Context;
 use kage_core::alert::AlertSink;
 use kage_core::config::{Config, EgressMode};
+use kage_core::ids::PersonaId;
 use kage_core::policy::PolicyStore;
 use kage_core::schedule::budget::{Budget, BudgetRules};
 use kage_core::schedule::planner::Refusal;
 use kage_core::seed::Seed;
-use kage_persona::{BrowserGate, Egress, PersonaManager};
+use kage_persona::{
+    BrowserGate, ContextRuns, Egress, PROBE_TIMEOUT, PersonaManager, probe_context,
+};
 use kage_proxy::Pool;
 use kage_scheduler::{
     Archive, AttemptExecutor, Backend, Bandwidth, Forwarder, ForwarderSettings, Ledger,
@@ -52,6 +56,10 @@ use crate::persona_cmd;
 /// How often the engine looks after itself: the leak flag reaches the
 /// forwarder and idle browsers are closed.
 const TEND_EVERY: Duration = Duration::from_secs(5);
+
+/// How often a command that was told to stop cuts what its fetch still
+/// asks for, and asks whether the browser it left is free.
+const STOP_AGAIN: Duration = Duration::from_secs(1);
 
 /// Why nothing may leave, as the forwarder is told.
 #[derive(Debug, Default)]
@@ -367,9 +375,73 @@ impl Engine {
         let _ = self.signals.quiesce.send(true);
     }
 
+    /// Ends the fetch of a command that was told to stop (F675), as a server
+    /// that waits for nothing ends its pages: what waits for a persona is
+    /// refused with `shutting_down`, a page under way is cut and written down
+    /// as `interrupted`. Returns what the fetch came to.
+    pub(crate) async fn cut_short<T>(&self, fetching: impl Future<Output = T>) -> T {
+        self.quiesce();
+        tokio::select! {
+            biased;
+            fetched = fetching => fetched,
+            never = self.cut_what_begins() => match never {},
+        }
+    }
+
+    /// Cuts every page under way, again and again: an attempt granted just
+    /// before the signal may begin only after the first cut.
+    async fn cut_what_begins(&self) -> Infallible {
+        loop {
+            self.pipeline.wind_down(Duration::ZERO).await;
+            tokio::time::sleep(STOP_AGAIN).await;
+        }
+    }
+
+    /// Stops as [`Self::stop`] does, after a fetch was cut short whose last
+    /// attempt was `persona`'s: the page it left runs on in the browser until
+    /// its time is over, and the sidecar closes no context that runs
+    /// something. It is waited for, `within` at most, so that the browser does
+    /// not stay open with nobody to use it. The forwarder is gone by then: a
+    /// page that is still loading ends soon.
+    pub(crate) async fn stop_after_a_cut(mut self, persona: Option<PersonaId>, within: Duration) {
+        self.end_tasks().await;
+        // Before the wait, which a second signal ends with the process.
+        self.write_counts().await;
+        if let Some(persona) = persona {
+            let closed = tokio::time::timeout(within, self.close_once_free(persona)).await;
+            if closed.is_err() {
+                tracing::warn!(
+                    %persona,
+                    "the browser was still busy: it is left to the sidecar's idle limit"
+                );
+            }
+        }
+        self.finish().await;
+    }
+
+    /// Closes the persona's context, where one is open, once it runs nothing.
+    async fn close_once_free(&self, persona: PersonaId) {
+        // Waits for whoever holds it, and for a browser that is starting.
+        let Some(lease) = self.personas.contexts().hold(persona).await else {
+            return;
+        };
+        let sidecar = self.personas.sidecars().of(lease.engine());
+        while probe_context(sidecar, lease.context(), PROBE_TIMEOUT).await == ContextRuns::Operation
+        {
+            tokio::time::sleep(STOP_AGAIN).await;
+        }
+        lease.close().await;
+    }
+
     /// Stops everything: what waits is refused, the browsers this process
     /// opened are closed, and what the forwarder counted is written.
     pub(crate) async fn stop(mut self) {
+        self.end_tasks().await;
+        self.finish().await;
+    }
+
+    /// Ends the scheduler, the forwarder and what else runs beside them.
+    async fn end_tasks(&mut self) {
         self.quiesce();
         let _ = self.signals.shutdown.send(true);
         for task in self.tasks.drain(..) {
@@ -380,10 +452,18 @@ impl Engine {
                 );
             }
         }
+    }
+
+    /// Closes the browsers nobody holds and writes what the forwarder counted.
+    async fn finish(&self) {
         let closed = self.personas.contexts().close_all().await;
         if closed > 0 {
             tracing::info!(closed, "browser contexts closed");
         }
+        self.write_counts().await;
+    }
+
+    async fn write_counts(&self) {
         if let Err(error) = self.bandwidth.flush().await {
             tracing::warn!(%error, "the last bandwidth counts could not be written");
         }

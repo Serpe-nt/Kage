@@ -71,6 +71,13 @@ impl Cli {
     /// Runs the binary to its end without blocking the runtime that serves
     /// the mock sidecars, the proxies and the site.
     async fn run(&self, arguments: &[&str]) -> Output {
+        let mut command = self.command(arguments);
+        tokio::task::spawn_blocking(move || command.output().expect("cannot run the kage binary"))
+            .await
+            .unwrap()
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kage"));
         command.env_clear();
         // Coverage runs collect profiles from the child process through this.
@@ -79,9 +86,7 @@ impl Cli {
         }
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
         command.arg("--config").arg(&self.config).args(arguments);
-        tokio::task::spawn_blocking(move || command.output().expect("cannot run the kage binary"))
-            .await
-            .unwrap()
+        command
     }
 
     /// Runs a fetch with `--json` that must succeed, and returns the
@@ -500,4 +505,172 @@ async fn fetch_returns_what_the_page_says_and_the_cache_answers_the_second_time(
     assert_eq!(text(&refused.stdout), "");
     assert_eq!(lab.received("/read").await.len(), 2);
     lab.shut_down().await;
+}
+
+/// A `kage fetch` that is told to stop while it runs (F675).
+#[cfg(unix)]
+mod told_to_stop {
+    use std::process::{Child, Command, Output, Stdio};
+    use std::time::{Duration, Instant};
+
+    use kage_core::domain::{AuditEvent, AuditOutcome};
+    use kage_core::ids::RequestId;
+    use kage_core::outcome::Outcome;
+    use serde_json::Value;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::common::lab::{FAST, Lab, SITE};
+    use super::{Cli, text};
+
+    /// How long whatever a test waits for may take.
+    const SOON: Duration = Duration::from_secs(60);
+
+    fn start(cli: &Cli, arguments: &[&str]) -> Child {
+        cli.command(arguments)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// What Ctrl-C sends.
+    fn interrupt(child: &Child) {
+        let sent = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    async fn end_of(child: Child) -> Output {
+        tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// Waits until the sidecar was asked for `pages` pages in all.
+    async fn page_under_way(lab: &Lab, pages: usize) {
+        let until = Instant::now() + SOON;
+        while lab.chromium.with(|sidecar| sidecar.navigated.len()) < pages {
+            assert!(Instant::now() < until, "no page was asked for");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn fetches_audited(lab: &Lab) -> Vec<AuditEvent> {
+        let mut events = lab.store().audit_events().list(None, 50).await.unwrap();
+        events.retain(|event| event.action == "fetch");
+        events
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_is_told_to_stop_ends_its_request_and_says_so() {
+        let mut lab = Lab::start(2, 149, FAST).await;
+        Mock::given(method("GET"))
+            .and(path("/slow"))
+            .respond_with(ResponseTemplate::new(200).set_delay(SOON * 5))
+            .mount(&lab.site)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = Cli::new(&lab, dir.path());
+        let url = format!("http://{SITE}/slow");
+        let kept = dir.path().join("page.html");
+        std::fs::write(&kept, "from before").unwrap();
+
+        let child = start(
+            &cli,
+            &[
+                "fetch",
+                &url,
+                "--level",
+                "1",
+                "--timeout",
+                "120s",
+                "--json",
+                "--output",
+                kept.to_str().unwrap(),
+            ],
+        );
+        let until = Instant::now() + SOON;
+        while lab.received("/slow").await.is_empty() {
+            assert!(Instant::now() < until, "the site was not asked");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        interrupt(&child);
+        let told = Instant::now();
+        let output = end_of(child).await;
+        assert!(told.elapsed() < Duration::from_secs(30));
+
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(document["outcome"], "provider_error", "{document}");
+        assert_eq!(document["reason"], "interrupted");
+        // One attempt: what was cut is not tried again.
+        assert_eq!(document["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "from before");
+        let request: RequestId = serde_json::from_value(document["request_id"].clone()).unwrap();
+        let stored = lab.store().requests().get(request).await.unwrap().unwrap();
+        assert_eq!(stored.outcome, Some(Outcome::ProviderError));
+        let audited = fetches_audited(&lab).await;
+        assert_eq!(audited.len(), 1);
+        assert_eq!(audited[0].outcome, AuditOutcome::Failure);
+        assert_eq!(audited[0].target.as_deref(), Some(url.as_str()));
+        lab.shut_down().await;
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_is_told_to_stop_closes_its_browser_once_it_is_free() {
+        let mut lab = Lab::start(2, 149, FAST).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = Cli::new(&lab, dir.path());
+        let url = format!("http://{SITE}/page");
+        let fetch = ["fetch", url.as_str(), "--level", "3", "--timeout", "120s"];
+
+        // The page runs on in the browser after its caller hung up, and the
+        // sidecar closes no context that runs something.
+        let runs_on = Duration::from_secs(12);
+        lab.chromium
+            .with(|sidecar| sidecar.page_delay = Some(runs_on));
+        let child = start(&cli, &fetch);
+        page_under_way(&lab, 1).await;
+        interrupt(&child);
+        let output = end_of(child).await;
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("waiting for the browser to close"),
+            "{}",
+            text(&output.stderr)
+        );
+        let (open, closed, refused) = lab.chromium.with(|sidecar| {
+            (
+                sidecar.contexts.len(),
+                sidecar.closed.len(),
+                sidecar.refused_busy.len(),
+            )
+        });
+        assert!(refused > 0, "the browser was never busy");
+        assert_eq!((open, closed), (0, 1));
+
+        // Told again while it waits: it leaves at once, with its request
+        // ended and its audit event written.
+        lab.chromium
+            .with(|sidecar| sidecar.page_delay = Some(SOON * 5));
+        let child = start(&cli, &fetch);
+        page_under_way(&lab, 2).await;
+        interrupt(&child);
+        let until = Instant::now() + SOON;
+        while fetches_audited(&lab).await.len() < 2 {
+            assert!(Instant::now() < until, "no audit event was written");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // It listens again right after the event.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        interrupt(&child);
+        let told = Instant::now();
+        let output = end_of(child).await;
+        assert!(told.elapsed() < Duration::from_secs(10));
+        assert_eq!(output.status.code(), Some(130), "{}", text(&output.stderr));
+        lab.shut_down().await;
+    }
 }

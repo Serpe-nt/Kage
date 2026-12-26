@@ -281,6 +281,9 @@ pub struct SidecarState {
     pub forgets_permits: bool,
     /// How long the next flows take to answer.
     pub flow_delay: Option<Duration>,
+    /// How long the next pages take to answer; the context is busy for as
+    /// long, whether its caller waited or hung up (F675).
+    pub page_delay: Option<Duration>,
     /// Run when the next page or flow is asked for, then dropped.
     pub on_flow: Option<OnFlow>,
     pub exported: Vec<Value>,
@@ -659,7 +662,14 @@ impl SidecarResponder {
         asked["context_id"] = json!(context);
         asked["in_browser"] = json!(state.in_browser.get(context).cloned().unwrap_or_default());
         state.navigated.push(asked);
-        ResponseTemplate::new(200).set_body_json(page)
+        let mut answer = ResponseTemplate::new(200).set_body_json(page);
+        if let Some(delay) = state.page_delay {
+            answer = answer.set_delay(delay);
+            state
+                .busy_until
+                .insert(context.to_owned(), std::time::Instant::now() + delay);
+        }
+        answer
     }
 
     /// Walks a flow: a `goto` moves to its URL, a `back` to the page
@@ -958,6 +968,7 @@ impl MockSidecar {
             gives_up: false,
             forgets_permits: false,
             flow_delay: None,
+            page_delay: None,
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),
             closing: 0,
