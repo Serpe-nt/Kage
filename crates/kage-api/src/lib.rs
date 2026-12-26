@@ -278,12 +278,16 @@ fn keyed() -> OpenApiRouter<ApiState> {
         .routes(routes!(admin::rotate_key))
         .routes(routes!(admin::purge))
         .routes(routes!(admin::list_audit))
+        // Below the deadline: a call that is answered `408` goes on, and its
+        // event says how it ended (F574).
+        .layer(from_fn(auth::audit))
         .layer(from_fn(deadline));
     // A probe and a self-test take as long as the network takes.
     let admin_slow = OpenApiRouter::new()
         .routes(routes!(admin::selftest_persona))
-        .routes(routes!(admin::check_proxy));
-    let admin = admin_quick.merge(admin_slow).layer(from_fn(auth::audit));
+        .routes(routes!(admin::check_proxy))
+        .layer(from_fn(auth::audit));
+    let admin = admin_quick.merge(admin_slow);
 
     let reading = OpenApiRouter::new()
         .routes(routes!(results::result))

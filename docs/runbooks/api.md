@@ -1314,6 +1314,8 @@ An admin call that the key's own limits refuse (`429 rate_limited` or
 `concurrency_limited`) is there too, `denied`, with the status, the code
 and the `limit` in its details: what a leaked key tried is on the trail
 even where the limiter stopped it.
+A call goes on to its end when its caller hangs up or is answered `408
+request_timeout`; the trail then says how it ended.
 `GET /v1/admin/audit` reads it, newest first (`limit` up to 200,
 `cursor` from `next_cursor`); what was done at the command line is in the
 same trail with the actor `cli`. A command whose event cannot be written
