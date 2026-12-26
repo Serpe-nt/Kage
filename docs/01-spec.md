@@ -3174,10 +3174,10 @@ whose site has not answered, and one answered after 300 ms; Camoufox heard
 exactly that once the two statements were out, driven and not. Up to
 ADR 0021 Juggler kept the page focused and shown: one `focus`, at the
 document, as it was put in front, no `blur` and no `visibilitychange`. A tab
-answered at once gives the same in Chrome (F184); in Firefox the pressed
-element, the document and the window hear a `blur` at the press and a
-`focus` some 50 ms later, as the page is put in front again, before the
-browser has hidden it (no `visibilitychange`).
+answered at once gives the same in Chrome (F184). In Firefox the persona goes
+back from it once the browser has hidden the page for it, after some 300 ms
+and 700 ms at most, so that the page hears the same as of the others: a page
+put in front before that could be left shown and without the focus (F533).
 
 A window of its own size (`window.open` with a `width` or a `height`) is
 put behind the page in the same way (F281). Such a window opens at the

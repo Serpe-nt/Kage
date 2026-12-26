@@ -754,8 +754,11 @@ and the element, and the pointer come back at the same point
 (`pointerenter`, `mouseenter`, `mouseover`; not in every look, F287).
 Before F280 no `focus` came (0 of 4 in review), and the keys typed after
 the look went into the empty tab; they reach the page now. A tab whose
-site answered gives the `blur` at the press and the `focus` some 50 ms
-later, with no `visibilitychange`. The step that waits for the look fails
+site answered gives the same: the context puts the page in front once
+Firefox has hidden it, or after 700 ms (F533). Before that it was back after
+some 50 ms, with no `visibilitychange`, and in 5 of 30 goes the page was then
+shown without the focus, which putting it in front again did not give it;
+only another tab in front and back did. The step that waits for the look fails
 where `bringToFront` fails, and where the page then has no focus. Like the
 list, this is not the driver's public interface: without it the log says
 so as the context opens, and a flow does not go back from such a tab.
