@@ -489,9 +489,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     const reading = <T>(value: T): Promise<T> =>
       stuck ? never : committing !== null ? committing.then(() => value) : Promise.resolve(value);
     const mainFrame = { url: () => address };
-    // What the page's own load waits for, and the end of its network's use.
+    // What the page's own load waits for.
     let loads: Promise<void> = Promise.resolve();
-    let rests: Promise<void> = Promise.resolve();
     let complete = true;
     tabs.sendOn = (to, fails = false, stays = false) => {
       const asked = answer(to).request();
@@ -578,6 +577,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       emit('request', there.request());
       return () => {
         emit('response', there);
+        emit('requestfinished', there.request());
       };
     };
     tabs.reports = emit;
@@ -1100,9 +1100,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             }
           }
           if (ends === 'late') {
-            rests = sleep(400).then(() => {
-              tabs.asks(site('/api/last'))();
-            });
+            const last = tabs.asks(site('/api/last'));
+            setTimeout(last, 900);
+            setTimeout(() => {
+              emit('requestfinished', response.request());
+            }, 60);
           }
           if (ends === 'crash') {
             loads = sleep(60).then(() => Promise.reject(new Error('Page crashed')));
@@ -1348,9 +1350,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
               ),
             )
           : sleep(tabs.appears).then(() => null),
-      waitForLoadState: (state, { timeout }) =>
+      waitForLoadState: (_state, { timeout }) =>
         Promise.race([
-          state === 'networkidle' ? rests : loads,
+          loads,
           sleep(timeout).then(() => Promise.reject(new Error(`Timeout ${timeout}ms exceeded`))),
         ]),
       // A page that has loaded and holds no text: every other read finds nothing.
