@@ -164,6 +164,12 @@ export interface Hearing {
    *   surely reached the page with their letters; none unless said.
    */
   heard(keys: readonly (string | null)[], sure?: number): Promise<HeardKeys>;
+  /**
+   * Notes what is in the field before a wrong key goes there. What it gives
+   * says later whether the field changed since: one that takes no such sign
+   * shows none (F532). Yes also where nobody can tell.
+   */
+  slip?(): Promise<() => Promise<boolean>>;
   /** Hears no more, and forgets what it heard. Waits for nothing. */
   end(): void;
 }

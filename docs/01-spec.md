@@ -2553,7 +2553,10 @@ of a stream and keep the profile and its id (the review of #115 did, with
   German letters' it was for every layout up to F244 (QA round four
   typing-04: on AZERTY a slip `y` for `s`); a German persona's typos are
   the ones they were, draw for draw, and a letter on a key the table does
-  not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A line
+  not have (`m` on AZERTY, `ö` in Germany) is typed without typos. A field
+  that refuses the wrong key (digits only, or full) shows nothing of it, and
+  then nothing is taken back: the hand looks whether the field changed before
+  its `Backspace` (F532; up to it a right letter went). A line
   break is one `Enter`, `\r\n` too (typing-02: two). A capital lent a key
   (below) is lent its small letter's key, which carries both, and typed
   with `Shift`, as a hand types it (F244), also where the small letter has
