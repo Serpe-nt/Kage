@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Unexpected;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Render;
@@ -118,7 +119,7 @@ impl<'de> Deserialize<'de> for Level {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let number = u64::deserialize(deserializer)?;
         Self::from_number(number).ok_or_else(|| {
-            serde::de::Error::custom(format!("{number} is not a level: a level is 0, 1, 2 or 3"))
+            serde::de::Error::invalid_value(Unexpected::Unsigned(number), &"a level: 0, 1, 2 or 3")
         })
     }
 }

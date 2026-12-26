@@ -46,42 +46,38 @@ for tables in iptables ip6tables; do
     done
 done
 
-# Some runners have a relay of their own to GitHub on this machine: a name of
-# GitHub's is an address of loopback there, which a try is let through to.
-# Seen on 2026-12-25: api.github.com was 127.0.0.2 on two of the machines.
-# So is whatever serves the web on loopback before the first try has begun.
-relays="$({
-    getent ahostsv4 api.github.com github.com codeload.github.com | awk '$1 ~ /^127\./ { print $1 }'
-    ss --no-header --listening --tcp --numeric | awk '$4 ~ /^127\..*:(80|443)$/ { sub(/:[0-9]+$/, "", $4); print $4 }'
-} | sort --unique || true)"
-for relay in ${relays}; do
-    echo "a relay to GitHub on this machine, closed to the tries: ${relay}"
-    sudo iptables --insert OUTPUT --protocol tcp --match multiport --dports 80,443 --destination "${relay}" --match owner --gid-owner qa3 --jump REJECT
-done
-
-# Closed? Shown at an address of GitHub's that is not this machine's, and at
-# each relay: both answered the runner itself.
+# Some of GitHub's machines have a relay to GitHub on an address of their own
+# (api.github.com is 127.0.0.2 there). A try may talk to its machine, so that
+# one is closed to it by name. `reached` is where a try must not get to.
+reached=(127.0.0.1)
 github=''
-name=''
-for name in api.github.com github.com codeload.github.com; do
-    github="$(getent ahostsv4 "${name}" | awk '$1 !~ /^127\./ { print $1; exit }' || true)"
-    [ -z "${github}" ] || break
+for name in api.github.com github.com ghcr.io registry-1.docker.io; do
+    for address in $(getent ahostsv4 "${name}" | cut -d ' ' -f 1 | sort -u); do
+        case "${address}" in
+        127.0.0.1) ;;
+        127.*)
+            case " ${reached[*]} " in *" ${address} "*) continue ;; esac
+            echo "a relay of the machine's own: ${name} is ${address}"
+            sudo iptables --insert OUTPUT --destination "${address}" --match owner --gid-owner qa3 --jump REJECT
+            reached+=("${address}")
+            ;;
+        *) if [ -z "${github}" ]; then github="${address}" away="${name}"; reached+=("${address}"); fi ;;
+        esac
+    done
 done
-[ -n "${github}" ] || { echo "::error::no address of GitHub's outside this machine is known, so nothing can be shown" >&2; exit 1; }
-reached() { # NAME ADDRESS: whether a try gets an answer there
-    sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups \
-        curl --silent --output /dev/null --max-time 5 --resolve "$1:443:$2" "https://$1"
-}
-proof="${name}=${github}"
-for relay in ${relays}; do proof="${proof} api.github.com=${relay}"; done
-for one in ${proof}; do
-    if reached "${one%%=*}" "${one#*=}"; then
-        echo "::error::a try could reach the network" >&2
-        ip route get "${one#*=}" >&2
-        ip -4 route show >&2
-        sudo iptables --list OUTPUT --verbose --numeric >&2
-        exit 1
-    fi
+# Closed? An address that is there for certain, and is not this machine's.
+[ -n "${github}" ] || { echo "::error::no address outside is known, so nothing can be shown" >&2; exit 1; }
+as_try() { sudo setpriv --reuid "$(id -u)" --regid qa3 --init-groups "$@"; }
+for address in "${reached[@]}"; do
+    for name in api.github.com "${away}"; do
+        if as_try curl --silent --output /dev/null --max-time 5 --resolve "${name}:443:${address}" "https://${name}"; then
+            echo "::error::a try could reach the network: ${name} at ${address}" >&2
+            ip route get "${address}" >&2
+            ip -4 route show >&2
+            sudo iptables --list OUTPUT --verbose --numeric >&2
+            exit 1
+        fi
+    done
 done
 if [ "${KIND}" = stack ] && docker run --rm --entrypoint node kage-browser-chromium:dev --eval \
     "const s = require('node:net').connect(443, '${github}', () => process.exit(0)); s.on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)"; then

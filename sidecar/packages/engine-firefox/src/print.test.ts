@@ -376,6 +376,22 @@ describe('whose print a PDF is (F262, F445)', () => {
     expect(browser.now()).toBeLessThanOrEqual(19_100);
   });
 
+  it.each([
+    ['for an image', { given: 'up' }],
+    ['for the end of its file', { takes: 60_000 }],
+  ] as const)(
+    'takes another browser to do no better where it waited %s and before its keys, too (F463)',
+    async (_for, how) => {
+      const { browser, printer } = printing([{ ...PAGE, ...how }]);
+      await browser.wait(9_000);
+      // Asked for 9 s ago: less than 10 s are left once the keys are out.
+      await expect(
+        withInputGrant(new InputGrant(), () => printer.print(undefined, 0)),
+      ).rejects.toMatchObject({ sent: true, began: true });
+      expect(browser.now()).toBeLessThanOrEqual(18_100);
+    },
+  );
+
   it('is never a file that was there before its keys', async () => {
     const { browser, printer } = printing([{ ...PAGE, takes: 300 }]);
     browser.begins({ data: 'a print of before', after: 0 });

@@ -87,7 +87,8 @@ const PRINT_LEAST_MS = 2_000;
 
 /**
  * After how long a wait for a print's images another browser is taken to do
- * no better (F345). A print that waited for the one before it had less.
+ * no better (F345). What the print waited before its turn came counts
+ * (F463); one that waited for the print before it had less.
  */
 const PRINT_IMAGES_MS = 10_000;
 
@@ -306,6 +307,8 @@ export class PdfPrinter {
     const { clock } = this;
     const deadline = askedAt + this.budgetMs;
     const imagesBy = askedAt + imagesMs;
+    /** What went by before the print was this one's to make (F463). */
+    const spentMs = clock.now() - askedAt;
     const grant = currentGrant();
     /** Fails a print that nobody waits for any more. */
     const asked = () => {
@@ -349,7 +352,9 @@ export class PdfPrinter {
             `Firefox wrote no PDF within ${String(this.budgetMs)} ms`,
             press.sent !== null,
             // As long as another browser would wait for its images.
-            printing && press.sent !== null && clock.now() - press.sent >= PRINT_IMAGES_MS,
+            printing &&
+              press.sent !== null &&
+              clock.now() - press.sent + spentMs >= PRINT_IMAGES_MS,
           );
         }
         await clock.wait(PRINT_LOOK_MS);
@@ -443,7 +448,7 @@ export class PdfPrinter {
           throw new PrintUnavailable(
             `Firefox began to print the page and made no file within ${String(waited)} ms: an image of its print may not have come`,
             true,
-            waited >= PRINT_IMAGES_MS,
+            waited + spentMs >= PRINT_IMAGES_MS,
           );
         }
         return null;
