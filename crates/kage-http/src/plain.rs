@@ -52,9 +52,9 @@ use crate::client::{ClientFactory, HopResolver, HttpSettings};
 use crate::cookies::{CookieContext, CookieJar};
 use crate::error::{HttpError, Stage, from_wreq};
 use crate::fetch::{
-    Fetched, Guard, Hop, HopRules, REDIRECT_BODY_BYTES, Trail, add, carried_across_origins_plain,
-    check_addresses, check_hop, continues_as_get, millis, read_body, redirect_location,
-    version_name, without_body_headers,
+    Fetched, Guard, Hop, HopRules, Trail, add, carried_across_origins_plain, check_addresses,
+    check_hop, continues_as_get, drained, millis, read_body, redirect_location, version_name,
+    without_body_headers,
 };
 use crate::headers::CallerHeaders;
 use crate::site;
@@ -416,8 +416,9 @@ impl PlainClient {
                 break (incoming.response, first_byte);
             };
             // The body of a redirect is read only so far that the
-            // connection is free for the next hop.
-            let _ = read_body(incoming.response, REDIRECT_BODY_BYTES, started, deadline).await;
+            // connection is free for the next hop, and no longer than that is
+            // worth (F567).
+            drained(incoming.response, started, deadline, &self.settings).await;
             trail.follow(&location)?;
             if continues_as_get(status, &method) {
                 method = Method::GET;
