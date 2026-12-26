@@ -5968,6 +5968,100 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(pressed).toEqual(thin);
     });
 
+    describe('types where a person sees a caret (F529, F532, F544)', () => {
+      /** Does the steps on a page of fields: what the steps said, and what is in its fields then. */
+      const fill = (
+        name: string,
+        steps: FlowRequest['actions'],
+        behavior: FlowRequest['behavior'] = { seed: SEEDS.first, typos: false },
+      ) =>
+        withContext(`field-${name}`, async (context) => {
+          const run = await flow(context, {
+            behavior,
+            timeout_ms: 200_000,
+            actions: [
+              { action: 'goto', url: named(`/input/fields?name=${name}`) },
+              ...steps,
+              { action: 'extract', capture: DOM },
+            ],
+          });
+          const html = run.steps.at(-1)?.capture?.dom_html ?? run.final.result.dom_html ?? '';
+          const did = {
+            errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
+            has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
+            html,
+          };
+          measured('a text into a field', { name, errors: did.errors, has: did.has });
+          return did;
+        });
+      const type = (text: string, timeout_ms = 60_000) =>
+        ({ action: 'type', selector: '#f', text, timeout_ms }) as const;
+
+      it('says so where a field takes no text, and types into none beside it', async () => {
+        for (const [name, error, has] of [
+          ['locked', '#f takes no text: <input#f> has the keys', 'kept|'],
+          ['words', '#f takes no text', '|'],
+        ] as const) {
+          const did = await fill(name, [type('hello', 4000)]);
+          expect([name, did.errors]).toEqual([name, [error]]);
+          expect([name, `${did.has ?? ''}|`.slice(0, has.length)]).toEqual([name, has]);
+        }
+      }, 120_000);
+
+      it('types into a field that opens for the click, that is in what was named, or that the click brought', async () => {
+        for (const [name, has] of [
+          ['opens', 'hello|'],
+          ['within', 'hello|'],
+          ['brings', 'hello|'],
+        ] as const) {
+          const did = await fill(name, [type('hello')]);
+          expect([name, did.errors, did.has]).toEqual([name, [null], has]);
+        }
+      }, 180_000);
+
+      it('takes no right letter back for a wrong one the field refused', async () => {
+        const text = 'abc0def1'.repeat(50);
+        const did = await fill('hex', [type(text, 180_000)], { seed: SEEDS.first, typos: true });
+        expect(did.errors).toEqual([null]);
+        expect(did.has).toBe(`${text}|`);
+        // Without a wrong key that the field refused this would say nothing.
+        expect(Number(/<span id="refused">(\d+)</.exec(did.html)?.[1])).toBeGreaterThan(0);
+      }, 240_000);
+
+      it('types a date and a time from their first part on', async () => {
+        // The same day whichever comes first, day or month.
+        for (const [name, text, has] of [
+          ['date', '05052027', '2027-05-05'],
+          ['time', '0909', '09:09'],
+        ] as const) {
+          for (const seed of [SEEDS.first, SEEDS.other]) {
+            const did = await fill(name, [type(text)], { seed, typos: false });
+            if (name === 'time' && did.errors[0] !== null) {
+              // A clock of twelve hours wants to know which half of the day.
+              expect(did.errors[0]).toContain('does not hold the text');
+              expect(did.has).toBe('|');
+              const whole = await fill(name, [type('0909a')], { seed, typos: false });
+              expect([whole.errors, whole.has]).toEqual([[null], `${has}|`]);
+              continue;
+            }
+            expect([name, did.errors, did.has]).toEqual([name, [null], `${has}|`]);
+          }
+        }
+      }, 240_000);
+
+      it('goes on after a click on a colour', async () => {
+        const did = await fill('colour', [
+          { action: 'click', selector: '#c' },
+          type('hello'),
+          { action: 'click', selector: '#c' },
+          { action: 'click', selector: '#b' },
+        ]);
+        expect(did.errors).toEqual([null, null, null, null]);
+        expect(did.has).toBe('#000000|hello|');
+        expect(did.html).toContain('>pressed<');
+      }, 120_000);
+    });
+
     describe('chooses what a list offers (F528)', () => {
       /** Chooses on each page and sends the form where the page did not go on: the step's error, what the server got, what the page noted. */
       const choose = (asked: readonly (readonly [string, string, number?])[]) =>

@@ -135,6 +135,13 @@ import {
   type InputSeen,
 } from './flow/input-reached.js';
 import {
+  NOTE_FOCUS,
+  READ_PICKER,
+  dateTakenExpression,
+  keysPlaceExpression,
+  type KeysPlace,
+} from './flow/field.js';
+import {
   CHOICE_LIMIT_MS,
   CHOICE_LOOK_MS,
   choiceExpression,
@@ -338,6 +345,12 @@ export interface SessionDriver {
    * `PaintHolding`, F421). An engine whose browser drops none leaves it out.
    */
   readonly holdsFirstPaint?: boolean;
+  /**
+   * Whether the browser's window for a colour or a date lies over the page
+   * and takes its keys and presses until it is shut (Chrome's, F544).
+   * Firefox's is a window of the system's, which is seen to as one.
+   */
+  readonly pickerTakesKeys?: boolean;
   /**
    * Whether `Shift+Tab` gives a page the keys again that a `Tab` took out of
    * it. Where it does not, the persona does not go back: the flow has failed
@@ -7627,6 +7640,22 @@ export class PageSession {
       selectState: (selector, value) =>
         this.read<SelectState | null>(selectExpression(selector, value)),
       otherChoice: (selector, value) => this.otherChoice(selector, value),
+      noteKeys: () => this.handRead<void>(NOTE_FOCUS),
+      keysPlace: (selector) => this.handRead<KeysPlace>(keysPlaceExpression(selector)),
+      dateTaken: async (text) => {
+        if (this.sending !== null) {
+          return true;
+        }
+        // A form may go on by itself once its last part is in.
+        return this.handRead<boolean>(dateTakenExpression(text)).catch((thrown: unknown) => {
+          if (thrown instanceof PageMoved) {
+            return true;
+          }
+          throw thrown;
+        });
+      },
+      pickerOpen: async () =>
+        this.parts.driver.pickerTakesKeys === true && (await this.read<boolean>(READ_PICKER)),
       driver: {
         // Asked for after the step's waits: one given up on meanwhile acts
         // no more (the review of #116).

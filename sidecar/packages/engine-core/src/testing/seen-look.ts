@@ -19,6 +19,7 @@ export function seenLook(
     shown,
     visible: true,
     disabled: false,
+    first: null,
     inward: null,
     beside: null,
     takes: shown === null ? [] : Array.from({ length: PARTS * PARTS }, () => true),

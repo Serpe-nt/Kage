@@ -221,14 +221,17 @@ pub(crate) struct TargetStep {
     pub(crate) timeout_ms: Option<u64>,
 }
 
-/// Type text into an element.
+/// Type text into an element. The step fails, with nothing typed, where
+/// that takes no text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TypeStep {
     /// The CSS selector of the input.
     #[schema(min_length = 1, max_length = 1000)]
     pub(crate) selector: String,
-    /// The text.
+    /// The text. A date or a time is typed in the order of the persona's
+    /// country, without the signs between: `24122026` in Germany, `12242026`
+    /// in the United States; `0915`, or `0915a` on a clock of twelve hours.
     #[schema(max_length = 10_000)]
     pub(crate) text: String,
     /// See `click`.

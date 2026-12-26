@@ -10,6 +10,7 @@ import type {
 } from '@kage/contract';
 
 import { TAB_LEFT, childGrant, movesFocus, withInputGrant, type Human } from '../behavior/index.js';
+import type { KeysPlace } from './field.js';
 import type { SelectState } from './select.js';
 import type { EngineLog } from '../engine.js';
 
@@ -119,6 +120,14 @@ export interface FlowHost {
    * then, and where the page was left (F528).
    */
   otherChoice(selector: string, value: string): Promise<string | null>;
+  /** Notes what has the keys, before a click that is to put them into a field. */
+  noteKeys(): Promise<void>;
+  /** Where the keys go after that click. */
+  keysPlace(selector: string): Promise<KeysPlace>;
+  /** Whether the date's or time's field with the keys holds the text just typed (F544). */
+  dateTaken(text: string): Promise<boolean>;
+  /** Whether a window of a field's own takes the keys and lies over the page: Chrome's for a colour (F544). */
+  pickerOpen(): Promise<boolean>;
   /** That the browser ended, in the words of {@link FlowHost.tabGone}; `null` while it runs (F541). */
   browserEnded(): Promise<string | null>;
   /** The same actions done by the driver: fast, and visible to a page as not a person's. */
@@ -237,6 +246,12 @@ const STOP_GRACE_MS = 1000;
 
 /** How long before the end of its step the hand stops waiting for an element: its last look is a few answers of the page. */
 const LAST_LOOK_MS = 250;
+
+/** How long between two looks at where the keys go, in ms. */
+const KEYS_LOOK_MS = 100;
+
+/** How long the page has after a click to give the field its caret, in ms (F529). */
+const CARET_LIMIT_MS = 2_000;
 
 /**
  * Ends work that outlives its budget. The grace lets a step report its
@@ -385,6 +400,56 @@ async function inStepTime(what: string, timeout: number, act: () => Promise<void
   }
 }
 
+/** Shuts the window a field opened over the page, as a person does before they go on: its keys are no page's. */
+async function shutPicker(host: FlowHost, human: Human): Promise<void> {
+  // Once more where the first key only took back what was entered there.
+  for (let nth = 0; nth < 2 && (await host.pickerOpen()); nth += 1) {
+    await human.shutPicker();
+  }
+}
+
+/**
+ * Types a text into the field a click put the keys into. A person sees no
+ * caret in a field that is only to be read, or beside one, and types nothing
+ * there (F529): the page has a moment to give one, and the step fails where none comes.
+ */
+async function typeByHand(
+  host: FlowHost,
+  human: Human,
+  selector: string,
+  text: string,
+  signal: AbortSignal,
+  until: number,
+): Promise<void> {
+  await host.noteKeys();
+  await human.click(selector, until, true);
+  // The click may have opened a tab, which the browser shows in
+  // front: the keys are for the flow's page (F184).
+  await host.keepFront();
+  const caretBy = Math.min(until, performance.now() + CARET_LIMIT_MS);
+  let place = await host.keysPlace(selector);
+  while (!place.takes && !signal.aborted && performance.now() < caretBy) {
+    await sleep(KEYS_LOOK_MS);
+    place = await host.keysPlace(selector);
+  }
+  // The budget may have run out while the hand reached the field:
+  // then nothing is typed, and the keymap is left alone.
+  if (signal.aborted) {
+    throw new FlowStepError('the budget of the step ran out before typing began');
+  }
+  if (!place.takes) {
+    throw new FlowStepError(
+      `${selector} takes no text${place.at === '' ? '' : `: <${place.at}> has the keys`}`,
+    );
+  }
+  await human.type(text, { typos: host.typos, signal });
+  if (place.dated && !(await host.dateTaken(text))) {
+    throw new FlowStepError(
+      `${selector} does not hold the text after it was typed: the field takes a date or a time in the order of the persona's language`,
+    );
+  }
+}
+
 /**
  * Chooses an option of a select element the way a person without a mouse
  * on the list does: a click to open it, the arrow keys to the option,
@@ -425,6 +490,7 @@ async function selectByKeyboard(
   }
   await mayAct();
   stopIfOver();
+  await shutPicker(host, human);
   if (state.open) {
     await human.click(state.option, until);
   } else {
@@ -508,6 +574,7 @@ async function perform(
         const human = await host.human();
         await human.shows(action.selector, shownBy);
         await mayAct();
+        await shutPicker(host, human);
         // A click may leave the page; the next step must not run into the old one.
         return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector, shownBy));
       }
@@ -523,7 +590,9 @@ async function perform(
     case 'hover':
       await waitUntilExists(host, action.selector, timeout);
       if (humanly) {
-        await (await host.human()).hover(action.selector, shownBy);
+        const human = await host.human();
+        await shutPicker(host, human);
+        await human.hover(action.selector, shownBy);
       } else {
         await inStepTime(action.action, timeout, () => host.driver.hover(action.selector, left()));
       }
@@ -534,16 +603,8 @@ async function perform(
         const human = await host.human();
         await human.shows(action.selector, shownBy);
         await mayAct();
-        await human.click(action.selector, shownBy);
-        // The click may have opened a tab, which the browser shows in
-        // front: the keys are for the flow's page (F184).
-        await host.keepFront();
-        // The budget may have run out while the hand reached the field:
-        // then nothing is typed, and the keymap is left alone.
-        if (signal.aborted) {
-          throw new FlowStepError('the budget of the step ran out before typing began');
-        }
-        await human.type(action.text, { typos: host.typos, signal });
+        await shutPicker(host, human);
+        await typeByHand(host, human, action.selector, action.text, signal, shownBy);
       } else {
         await mayAct();
         await inStepTime(action.action, timeout, () =>

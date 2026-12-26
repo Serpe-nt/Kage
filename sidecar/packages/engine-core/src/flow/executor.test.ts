@@ -33,6 +33,7 @@ import {
   type PageMark,
 } from './executor.js';
 import { addressWalker, urlMatcher } from './url-glob.js';
+import type { KeysPlace } from './field.js';
 import type { SelectState } from './select.js';
 
 const pageResult = structuredClone(EXAMPLES['PageResult']?.[0]) as PageResult;
@@ -81,6 +82,12 @@ function rig(
     missing?: string[];
     text?: string;
     select?: Partial<SelectState> | null;
+    /** What has the keys after the click of a `type`, look by look; the field unless said. */
+    places?: KeysPlace[];
+    /** Whether a date's field holds the text afterwards. */
+    dateTaken?: boolean;
+    /** How many looks find a window of a field's own open. */
+    pickers?: number;
     /** That the browser ended meanwhile. */
     ended?: string;
     /** The value a select has after the choice in place of the one asked for. */
@@ -109,6 +116,7 @@ function rig(
     hover: (selector: string) => note('human.hover')(selector),
     type: note('human.type'),
     press: note('human.press'),
+    shutPicker: note('human.shutPicker'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
     scrollTo: (depth: number, deadline?: number) => {
       scrollDeadlines.push(deadline ?? Number.POSITIVE_INFINITY);
@@ -126,6 +134,7 @@ function rig(
       return 500;
     },
   } as unknown as Human;
+  let pickers = options.pickers ?? 0;
   const missing = new Set(options.missing ?? []);
   const host: FlowHost = {
     human: () => Promise.resolve(human),
@@ -161,6 +170,22 @@ function rig(
           : { is: 'offered', steps: 2, open: false, option: '#s > option', ...options.select },
       ),
     otherChoice: () => Promise.resolve(options.other ?? null),
+    noteKeys: () => Promise.resolve(),
+    keysPlace: () => {
+      const places = options.places ?? [];
+      return Promise.resolve(
+        (places.length > 1 ? places.shift() : places[0]) ?? {
+          takes: true,
+          at: 'input',
+          dated: options.dateTaken !== undefined,
+        },
+      );
+    },
+    dateTaken: () => Promise.resolve(options.dateTaken ?? true),
+    pickerOpen: () => {
+      pickers -= 1;
+      return Promise.resolve(pickers >= 0);
+    },
     browserEnded: () => Promise.resolve(options.ended ?? null),
     driver: {
       click: note('driver.click'),
@@ -1227,6 +1252,49 @@ describe('a flow that asks before it acts (F388)', () => {
     );
     expect([ok, error]).toEqual([false, why]);
     expect(calls.filter((call) => /^(ask|human\.(click|press))/.test(call))).toEqual([]);
+  });
+
+  it('types nothing where the page takes no text, once the step’s time is over (F529)', async () => {
+    const step = { action: 'type', selector: '#a', text: 'x', timeout_ms: 700 } as const;
+    for (const [at, why] of [
+      ['input#a', '#a takes no text: <input#a> has the keys'],
+      ['', '#a takes no text'],
+    ] as const) {
+      const locked = rig({ places: [{ takes: false, at, dated: false }] });
+      const { ok, calls, error } = await asked([step], yes, locked);
+      expect([ok, error]).toEqual([false, why]);
+      expect(calls.filter((call) => call.startsWith('human.type'))).toEqual([]);
+    }
+    // One the page opens for writing a moment after the click.
+    const places = [false, false, true].map((takes) => ({ takes, at: 'input#a', dated: false }));
+    const { ok, calls } = await asked([step], yes, rig({ places }));
+    expect(ok).toBe(true);
+    expect(calls).toContain('human.type x');
+  });
+
+  it('fails a date the field did not take (F544)', async () => {
+    const step = { action: 'type', selector: '#on', text: '12052027' } as const;
+    const { ok, error } = await asked([step], yes, rig({ dateTaken: false }));
+    expect(ok).toBe(false);
+    expect(error).toContain('#on does not hold the text');
+    // The text stays out of the error.
+    expect(error).not.toContain('2027');
+    expect((await asked([step], yes, rig({ dateTaken: true }))).ok).toBe(true);
+  });
+
+  it('shuts the window a field opened before it goes on, and not before a key of the flow’s (F544)', async () => {
+    const steps: FlowAction[] = [
+      { action: 'press', key: 'Enter' },
+      { action: 'click', selector: '#a' },
+      { action: 'hover', selector: '#a' },
+    ];
+    const { calls } = await asked(steps, yes, rig({ pickers: 1 }));
+    expect(calls.filter((call) => call.startsWith('human'))).toEqual([
+      'human.press Enter',
+      'human.shutPicker',
+      'human.click #a',
+      'human.hover #a',
+    ]);
   });
 
   it('fails keys the browser was not there to hear any more (F541)', async () => {
