@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# steps.sh new|near|fields ENGINE: the new tests once without the changes and twice
-# with them (`new`, `fields`), or the tests beside them once. What every step said is
+# steps.sh near|fields|tabs-N ENGINE: the new tests once without the changes and twice
+# with them (`fields`), or the other tests once. What every step said is
 # printed and in measured/.
 set -euo pipefail
 group="$1" engine="$2"
@@ -11,17 +11,13 @@ cd "${root}/sidecar"
 # The commit before a group's changes, and the files they are in.
 before='' changed=()
 case "${group}" in
-    new)
-        pattern='\(F553\)|\(F555\)'
-        before=bc1cf9f6526e4009f18c7007a555e772396476c0
-        changed=(engine-core/src/flow/executor.ts engine-core/src/flow/field.ts engine-core/src/session.ts engine-core/src/behavior/human.ts engine-core/src/behavior/look.ts engine-chromium/src/context.ts engine-firefox/src/context.ts)
-        ;;
     fields)
         pattern='\(F528\)|\(F529, F532, F544\)'
-        before=9a21139ceda36abe6bc9b50e972510a7c063777e
-        changed=(engine-core/src/flow/executor.ts engine-core/src/flow/field.ts engine-core/src/session.ts engine-core/src/behavior/human.ts)
+        before=bc20d0250c7068740bf767aa528f604507806c39
+        changed=(engine-core/src/flow/field.ts engine-core/src/behavior/look.ts)
         ;;
     near) pattern='\(F(184|270|280|282|338|357|390|413|443|474|531|533)\)|Tab|[Pp]ress|file window|file to choose|runs the other steps of a flow' ;;
+    tabs-*) pattern="goes back in front of a tab, ${group#tabs-}" ;;
 esac
 # tests NAME EXPECTED: `failed` or `passed`, as steps.mjs judges it.
 tests() {
@@ -35,8 +31,8 @@ tests() {
 as_it_is() {
     for file in "${changed[@]}"; do git show "HEAD:./packages/${file}" > "packages/${file}"; done
 }
-if [[ "${group}" == near ]]; then
-    tests near passed
+if [[ "${group}" != fields ]]; then
+    tests "${group}" passed
     exit
 fi
 status=0

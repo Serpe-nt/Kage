@@ -1,10 +1,9 @@
 name: measure
 
-# Never merged. A tab that closes itself, and a key on a page that shows nothing
-# yet (F553, F555): the new tests without the changes and with them, the tests
-# about tabs, windows and keys beside them, those of fields and lists without
-# and with the text that takes the place of another (F528, F529), and the units, types and lint.
-# Against the fixture site only.
+# Never merged. Fields and lists without the changes and with them (F528, F529),
+# a page that goes back in front of a tab it opened, thirty times in Firefox
+# (F533), the tests about tabs, windows and keys beside them, and the units,
+# types and lint. Against the fixture site only.
 
 on:
   push:
@@ -26,7 +25,11 @@ jobs:
       fail-fast: false
       matrix:
         engine: [chromium, firefox]
-        tests: [new, near, fields]
+        tests: [near, fields]
+        include:
+          - { engine: firefox, tests: tabs-0 }
+          - { engine: firefox, tests: tabs-1 }
+          - { engine: firefox, tests: tabs-2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

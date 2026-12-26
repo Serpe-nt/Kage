@@ -5976,23 +5976,27 @@ export function defineParitySuite(subject: ParitySubject): void {
         behavior: FlowRequest['behavior'] = { seed: SEEDS.first, typos: false },
         document = persona,
       ) =>
-        withContext(`field-${name}${document === persona ? '' : '-other'}`, async (context) => {
-          const run = await flow(context, {
-            behavior,
-            capture: DOM,
-            timeout_ms: 200_000,
-            actions: [{ action: 'goto', url: named(`/input/fields?name=${name}`) }, ...steps],
-          });
-          // The page as it stood at the end, also where a step failed.
-          const html = run.final.result.dom_html ?? '';
-          const did = {
-            errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
-            has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
-            html,
-          };
-          measured('a text into a field', { name, errors: did.errors, has: did.has });
-          return did;
-        });
+        withContext(
+          `field-${name}${document === persona ? '' : '-other'}`,
+          async (context) => {
+            const run = await flow(context, {
+              behavior,
+              capture: DOM,
+              timeout_ms: 200_000,
+              actions: [{ action: 'goto', url: named(`/input/fields?name=${name}`) }, ...steps],
+            });
+            // The page as it stood at the end, also where a step failed.
+            const html = run.final.result.dom_html ?? '';
+            const did = {
+              errors: run.steps.slice(1, steps.length + 1).map((step) => step.error),
+              has: /<pre id="has">([^<]*)<\/pre>/.exec(html)?.[1] ?? null,
+              html,
+            };
+            measured('a text into a field', { name, errors: did.errors, has: did.has });
+            return did;
+          },
+          { document },
+        );
       const type = (text: string, timeout_ms = 60_000) =>
         ({ action: 'type', selector: '#f', text, timeout_ms }) as const;
 
@@ -6086,6 +6090,16 @@ export function defineParitySuite(subject: ParitySubject): void {
         },
         240_000,
       );
+
+      it('asks what has the keys as the button goes down, not before the page gave them away', async () => {
+        for (let nth = 0; nth < 3; nth += 1) {
+          const did = await fill('keepslate', [type('hello', 4000)]);
+          expect([did.errors, did.has]).toEqual([
+            ['#f takes no text: <input#own> has the keys'],
+            '|',
+          ]);
+        }
+      }, 120_000);
 
       it('types nothing beside a text the page does not let be selected', async () => {
         const did = await fill('keepsall', [type('new')]);
@@ -6203,8 +6217,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 240_000);
 
       it('clicks the option in a list that is open on the page', async () => {
-        expect(await choose([['multiple', 'c']])).toEqual({ multiple: 'c' });
-        expect(await choose([['sized', 'g']])).toEqual({ sized: 'g' });
+        // Firefox draws the scroll bar over the options: a press on it moves the list.
+        for (const [name, value] of [
+          ['multiple', 'c'],
+          ['multiple', 'h'],
+          ['sized', 'b'],
+          ['sized', 'g'],
+        ] as const) {
+          expect(await choose([[name, value]])).toEqual({ [name]: value });
+        }
       }, 120_000);
 
       it('says why where the option cannot be chosen, or another one was', async () => {
@@ -7429,6 +7450,38 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     /** What a page is told of its focus as it loads: in Firefox that it has it (a stock one too). */
     const loaded = subject.name === 'firefox' ? ['focus@#document', 'focus@window'] : [];
+
+    for (const part of [0, 1, 2]) {
+      it(`goes back in front of a tab, ${String(part)}`, async () => {
+        const stayed: unknown[] = [];
+        for (let nth = 0; nth < 10; nth += 1) {
+          const seed = nth < 3 ? SEEDS.other : String((part * 7 + nth) % 10).repeat(64);
+          await site.reset();
+          const run = await withContext(`late-${String(part)}-${String(nth)}`, (context) =>
+            flow(context, {
+              behavior: { seed, typos: false },
+              timeout_ms: 90_000,
+              actions: [
+                { action: 'goto', url: named('/late-tab') },
+                { action: 'type', selector: '#name', text: 'ada' },
+                { action: 'click', selector: '#terms' },
+                { action: 'click', selector: '#privacy' },
+                { action: 'type', selector: '#street', text: 'lane' },
+                { action: 'click', selector: '#shipping' },
+                { action: 'type', selector: '#q', text: 'leave it' },
+              ],
+            }),
+          );
+          const steps = run.steps.map((step) => [step.action, step.duration_ms, step.error]);
+          measured('goes back in front of a tab', { part, nth, steps });
+          // A click takes some 2 s with the wait for its tab; one that went back again and again took 5.
+          if (steps.some(([, took, error]) => error !== null || Number(took) > 4000)) {
+            stayed.push([nth, steps]);
+          }
+        }
+        expect(stayed).toEqual([]);
+      }, 900_000);
+    }
 
     it('tells the page once that a window or a tab took its focus, and once that it has it again (F282)', async () => {
       // A stock Firefox 156 that nothing drives, under a window manager, says
