@@ -4395,6 +4395,10 @@ export class PageSession {
       this.left = this.document;
       this.document = newDocument();
       this.document.sentFrom = left;
+      // Chrome may show its own error page in place of this very answer (an
+      // error with nothing in it): where the tab was sent is then all that
+      // names it, as after a typed address (F582).
+      this.document.sentTo = asked.url();
       if (this.freshOnNavigation === 'once') {
         this.freshOnNavigation = 'never';
       }

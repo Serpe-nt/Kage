@@ -6390,6 +6390,50 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('names the address a click led to where the browser shows its own page in place of the answer (F582)', async () => {
+      // An error with nothing in it: also what a proxy says of a site that
+      // broke off a plain request before its answer.
+      const empty = named('/status/empty-403');
+      for (const [road, to] of [
+        ['link', empty],
+        ['redirect', named(`/guard/redirect?to=${encodeURIComponent(empty)}`)],
+      ] as const) {
+        for (const waits of [true, false]) {
+          const run = await withContext('flow-replaced-answer', (context) =>
+            flow(context, {
+              timeout_ms: 40_000,
+              capture: DOM,
+              actions: [
+                { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
+                { action: 'click', selector: '#onward', timeout_ms: 8000 },
+                ...(waits
+                  ? [{ action: 'wait_for', selector: '#never', timeout_ms: 8000 } as const]
+                  : []),
+              ],
+            }),
+          );
+          const which = `${road} ${String(waits)} ${JSON.stringify([run.steps, run.final])}`;
+          expect(run.final.result, which).toMatchObject({
+            final_url: empty,
+            status: 403,
+            title: null,
+            dom_html: null,
+            error: { code: 'navigation_failed' },
+          });
+          expect(run.final.result.documents.at(-1), which).toBe(empty);
+          const step = run.steps.find((done) => !done.ok);
+          if (waits) {
+            expect(step?.error ?? '', which).toMatch(
+              /^navigation_failed: the browser could not load /,
+            );
+          }
+          for (const said of [step?.error, run.final.result.error?.message]) {
+            expect(said ?? empty, which).toContain(empty);
+          }
+        }
+      }
+    });
+
     it('goes on with the page a click’s link was followed from where the link redirects to an app (F300)', async () => {
       const app = named(`/guard/redirect?to=${encodeURIComponent('whatsapp://send?text=hi')}`);
       const page = named(`/onward?to=${encodeURIComponent(app)}`);
