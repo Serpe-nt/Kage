@@ -26,10 +26,10 @@ version's date is the day, in UTC, its tag was made.
   at level 2 or 3 ends `provider_error` with the new reason
   `other_contract`, and the log and an admin request name both versions.
   Build and start the sidecars together with Kage.
-- **`/readyz`: `outdated_sidecars` is now `mismatched_sidecars`.** Each entry
-  has `engine`, `sidecar_contract` and `kage_contract`. Such a sidecar no
-  longer counts for `checks.sidecar`, so `/readyz` is `503` when no sidecar
-  of this release answers.
+- **`/readyz` names a sidecar of another release in the new
+  `mismatched_sidecars`.** Each entry has `engine`, `sidecar_contract` and
+  `kage_contract`. Such a sidecar no longer counts for `checks.sidecar`, so
+  `/readyz` is `503` when no sidecar of this release answers.
 - **Contract 2.0.0, for whoever calls a sidecar directly.** Fields that were
   optional for the sake of older sidecars are required, `null` where a visit
   has none: of a page `documents`, `documents_truncated`,
@@ -46,8 +46,8 @@ version's date is the day, in UTC, its tag was made.
   (`requests.acted_at`), so this holds for one whose server died as well.
   Flows that only open, scroll and read pages are repeated as before (D63,
   ADR 0026).
-- **The reason `flow_interrupted` is gone (F388).** An attempt whose browser
-  ended says `browser_ended`, whether its flow had acted or not.
+- **A flow whose browser ended says `browser_ended` (F388),** whether it had
+  acted or not.
 - **Kage reads no `robots.txt` any more (D64).** No person's browser asks for
   the file, so the request marked the address that made it. Everything about
   it is gone, and each name is refused like any unknown one: `robots` in a
@@ -66,7 +66,8 @@ version's date is the day, in UTC, its tag was made.
 - **`robots.scout_quarantine` is `egress.scout_quarantine`**, and the
   constraint of a `409 session_persona_conflict` that was `robots.scout` is
   `site.scout`.
-- The Grafana dashboard `kage-cache-robots` is `kage-cache`.
+- The Grafana dashboard `kage-cache-robots` is `kage-cache`. Grafana keeps
+  the old one, with empty panels: delete it by hand.
 - **Every stored request has a level, and the column `requests.render` is
   gone.** The level decides the path, so nothing else stored it; a query of
   your own reads `requests.level`, or `attempts.render` for the path an
@@ -169,7 +170,8 @@ version's date is the day, in UTC, its tag was made.
   - a `click`, `hover`, `type` or `select` waits until its element shows and
     nothing lies over it, for as long as the step has time (30 s unless
     said), and then fails with the reason. Close a banner with a step of its
-    own, and give a selector that matches the visible element;
+    own, and give a selector that matches the visible element. A `hover` also
+    takes a picture that its own card draws something over;
   - a `click`, `type` or `select` on a disabled control waits as well, then
     fails with `#go is disabled`;
   - a `select` fails for an option that is disabled or hidden, and where the
@@ -216,12 +218,40 @@ version's date is the day, in UTC, its tag was made.
     14 days;
   - `sessions.idle_ttl` is shorter than `jobs.lease` (F607): a session could
     end under its own job. The defaults are 10 minutes and 1 minute.
+- **`kage serve` does not start with a configuration that `kage config
+  check` refuses (F678):** an `engines.<engine>.browser_major` without a
+  profile in this build, or a `selftest.http.echo_ca_file` that cannot be
+  read. An unknown `proxies.health.profile` is refused before the database
+  is opened, and the message names the key. Run `kage config check` before
+  the upgrade.
+- **`kage selftest browser --proxy` with a page unread is `inconclusive` and
+  exits 1 (F676),** as a persona's self-test is, unless a page it read
+  failed hard. It said `passed` and exited 0.
+- **Whoever builds from source runs two commands once.** `just
+  setup-camoufox` on every machine and in every development container that
+  has the build at `/opt/camoufox`: the engine refuses the released archive
+  and answers `browser_launch_failed` (F282). It changes an installed build
+  in place and downloads nothing again. And `just patched-crates` in place
+  of `just boringssl`, before any `cargo` command of your own (F493).
+- **A `POST` is sent once (F628).** One without `max_retries` was repeated
+  as a `GET` is, by the site's policy: after a timeout, a server error or a
+  block, though the first may have arrived. It has one attempt now, at
+  levels 0 and 1, in `POST /v1/fetch`, in a batch and in a fetch that goes
+  on as a job. Where a `GET` would have been tried again the result's
+  `reason` is the new `post_not_repeated`; the attempt keeps the reason that
+  stopped it. This holds for one whose server died as well, and none is sent
+  while the database is away. Give `max_retries` where a `POST` may be
+  repeated, in the request or in the `defaults` of a batch (D66).
 - **More that a caller may have to change is under "Changed" below:** a
   redirect to another origin leaves most of a caller's headers behind
   (F307); a script's request from an `https` page to plain `http` is refused
   with `mixed_content` (F32); a synchronous fetch that no persona may read
-  for in time ends at once with `no_persona` (F285); and a crawl that
-  expired is `failed` or `partial`, not `succeeded` (F360).
+  for in time ends at once with `no_persona` (F285); a crawl that expired is
+  `failed` or `partial`, not `succeeded` (F360); and Kage does not start
+  with a declared proxy that has a user name and no password, or a host with
+  an `@` in it, with more than 1000 entries in `domains.yaml` whose
+  `consent` differs from what holds around them, or with an IPv6 address in
+  `forwarder.advertise` (F377).
 
 ### Added
 
@@ -611,9 +641,7 @@ version's date is the day, in UTC, its tag was made.
   the first of them without the flow's request: a server that stopped, or a
   database that failed, before the last one was written had the next claim
   run the whole flow again, clicks and forms included. They end in one write
-  now, and the attempt is written before them. Of a flow whose server went
-  away earlier, one that had acted ends and one that only read is run again
-  (F388, above).
+  now, and the attempt is written before them.
 - **A job does not end without its webhook event (F364).** The job's end was
   written first and the `job.completed` or `job.failed` it owes after it: a
   server that stopped between the two, or a second write that failed, left an
@@ -905,8 +933,7 @@ version's date is the day, in UTC, its tag was made.
   reason `known_as_plain_exit`; `kept_from` in `GET /v1/admin/proxies` and
   `kage persona show` name the sites. The other order is closed as well: an
   entry that loses its country is never the plain exit of a site a persona
-  read from its address. What an exit did under an earlier release
-  left no record. It is still better to add a new entry.
+  read from its address. It is still better to add a new entry.
 - **A declared list may be cut by more than half in one edit (F72).** The
   file is the operator's own word, so its entries are retired after
   `proxies.missing_syncs` syncs whatever share of the pool they are;
@@ -929,25 +956,15 @@ version's date is the day, in UTC, its tag was made.
   the persona goes back from it once its page has the focus, so the page
   hears once of one that closes as it loads too. A profile that ran the build
   as released has its `startupCache` removed at its next start.
-  **After the update, run `just setup-camoufox` once on every machine and
-  in every development container that has the build at `/opt/camoufox`,
-  and rebuild the Firefox image:** the engine refuses the released archive
-  and answers `browser_launch_failed`. The script changes an installed
-  build in place and downloads nothing again.
 - **A tab opened at a very long address no longer breaks its flow's answer
-  (F293).** `opened_tabs` says in words that such a tab was opened, where its
-  address has more than 8192 characters.
-- **A site whose tab had such a long address counts as read (F414).** Nobody
-  knew which site it was, so the persona could go on as that site's scout: one
-  address then asked for its sitemaps and read pages as a visitor. The words in
-  `opened_tabs` end on the tab's origin now, as in
-  `an address of more than 8192 characters at https://ads.example`, and the
-  API's description says so (F415).
-- **In Firefox a file that breaks off ends its request soon after (F389).** A
-  visit whose file the site hung up on waited out the request's time and
-  ended as `timeout`. It ends as `navigation_failed` now, as in Chrome. A
-  file that only pauses is waited for as before. While another file is
-  under way it stays `timeout`.
+  (F293).** `opened_tabs` says in words that such a tab was opened, where
+  its address has more than 8192 characters, and the words end on the tab's
+  origin, as in `an address of more than 8192 characters at
+  https://ads.example` (F415).
+- **In Firefox a file that breaks off ends its request soon after (F389).**
+  A visit whose file the site hung up on ended as `aborted`. It ends as
+  `navigation_failed` now, as in Chrome. A file that only pauses is waited
+  for as before. While another file is under way it stays `timeout`.
 - **In Firefox a flow goes on after a download of its page broke off (F390).**
   The browser shows a message of it in front of the page, and the flow's
   next step failed with `a window of the browser's stays in front of the
@@ -1031,7 +1048,7 @@ version's date is the day, in UTC, its tag was made.
 - **A site named by an IPv6 address has readers (F283).** The choice of its
   scout, and of its plain exit, took a persona that had read the site.
 - **A Firefox PDF holds the page it was asked for, also after another tab
-  was open (F346).** In 2.2.0 and earlier a print that such a tab had still
+  was open (F346).** In 2.2.1 and earlier a print that such a tab had still
   to finish could be taken for the page's own.
 - **A one-word refusal is pressed only where the dialog says what it
   refuses (F332).** In a dialog of no known platform, the persona presses a
@@ -1148,26 +1165,17 @@ version's date is the day, in UTC, its tag was made.
   and level 1 took it for a deletion.
 - **A cookie a site did not write in UTF-8 is left out instead of being sent
   wrongly (F409, F410).** Of a word in Latin-1 level 0 and level 1 made
-  U+FFFD and sent that back, and the browser's own such cookies reached the
-  level 1 of a Chrome persona with characters missing. Chrome sends such a
-  cookie as the site wrote it, which Kage's jar cannot, so level 0 and the
-  level 1 of a Chrome persona now go without it, and the log counts how many
-  there were. Firefox makes U+FFFD of a value itself: the level 1 of a Firefox
-  persona still sends that, and leaves a cookie out only for its name.
-- **A cookie whose `Path` holds bytes that are no UTF-8 is not handed to
-  level 1 (F428).** Chrome sends such a cookie to no page, but lists it with a
-  shorter path, and the http path of a Chrome persona would have sent it
-  there.
+  U+FFFD and sent that back. Kage's jar cannot hold such a cookie as the
+  site wrote it, so level 0 goes without it now, and the log counts how many
+  there were. Firefox makes U+FFFD of a value itself: the level 1 of a
+  Firefox persona still sends that, and leaves a cookie out only for its
+  name.
 - **A cookie without a name is sent at level 1 as the persona's browser sends
   it (F429).** After `Set-Cookie: x` Firefox sends `x=`, and it takes no
   cookie from `=x`; level 1 sent `x` for both. Chrome sends `x` for both and
   refuses one whose value looks like a cookie with a name (`=x=y`) or begins
   with a prefix such as `__Secure-`, which level 1 took. One a site ended at
   level 1 now goes in Chrome too, which refused the deletion.
-- **The level 1 of a Chrome persona takes no cookie from a header with a tab
-  inside (F430).** Chrome refuses one with a tab inside a name or a value, an
-  attribute's too, and keeps the older cookie of that name; level 1 stored it
-  and sent the tab back, as Firefox does. A Firefox persona still sends it.
 - **`kage cookies list` and `clear` take an IPv6 address as `--domain`
   (F378).** It was refused, so the cookies of a site at such an address could
   be cleared only with the whole jar. It is written with or without its
@@ -1249,10 +1257,12 @@ version's date is the day, in UTC, its tag was made.
   only. These now end soon with `navigation_failed`, and no part of the page
   is returned. Of a page with a length of which not one byte came, Firefox
   drops the head itself: `status` is `null` and there are no headers (F646).
-  A head that broke off is still taken for an empty page where the number of
-  bytes that came does not tell it from a whole one, as in Firefox where it
-  ended inside a header's name. One case is left in Firefox: an error page
-  sent in chunks that ends without its last one is given as far as it came.
+  An error answer with an empty body is whole, and is not said to have
+  broken off, however it says that it is empty (F658). A head that broke off
+  is still taken for an empty page where the number of bytes that came does
+  not tell it from a whole one, as in Firefox where it ended inside a
+  header's name. One case is left in Firefox: an error page sent in chunks
+  that ends without its last one is given as far as it came.
 - **A proxy that never answers is no longer the site's timeout (F517).** At
   levels 0 and 1 the client gave up on an `https` page before the forwarder
   could say that the proxy was silent. The attempt ended `timeout`, counted
@@ -1410,7 +1420,8 @@ version's date is the day, in UTC, its tag was made.
   after the load. A request that is never answered, or a stream, keeps it
   waiting until the time is up: wait for a `selector` there. In Chrome an
   answer with `Cache-Control: no-store` to a `fetch` counts for five seconds
-  at most.
+  at most. What a page asked for that the tab has left no longer counts,
+  also where the page itself went back to one that Chrome had kept (F681).
 - **A flow may follow as many redirects as a fetch (F570).** A flow's page
   counted one redirect too many, so that one with exactly
   `http.max_redirects` (10) redirects ended the whole flow as
@@ -1422,7 +1433,8 @@ version's date is the day, in UTC, its tag was made.
   In both browsers a UTF-8 byte order mark was lost. The artifact now holds
   the site's bytes; where Chrome has only text, it holds that text in UTF-8
   with a byte order mark. After a step back in a flow, `raw_body` is no
-  longer missing.
+  longer missing; with a Chrome persona that holds for the last two
+  documents, and `missing` says `not_kept` for an older one.
 - **Levels 0 and 1 read a page in the encoding the browsers take (F567).**
   With two `Content-Type` lines the last one counts, a `charset` nobody
   knows no longer gives way to a second one in the same line, and an HTML
@@ -1658,6 +1670,115 @@ version's date is the day, in UTC, its tag was made.
   send a form a second time by itself where the site closes the connection
   without an answer (F611). And `docs/runbooks/api.md` names every member
   that a refusal's body can have (F604).
+- **In Chrome a flow's click no longer goes to a question or a window of the
+  browser's own (F636, F637).** Chrome's question whether a site may send
+  messages or know the place, and its window for a passkey, lie over the
+  page. A step's click went to them and said `ok`; at the wrong place it
+  answered the question. The persona closes them with Escape after a short
+  look and then clicks. Where something still lies there, as "Save card?",
+  the step fails with `a window or a question of the browser's own lies over
+  …`.
+- **Firefox prints a page beside a window that opens in the last moment
+  (F665).** A window that came just after Kage had seen the page in front
+  could still take the keys that print it, and the PDF was missing after 18
+  seconds. The page is put in front of that window too now before they are
+  pressed.
+- **A `POST` without a body says so as browsers do (F663, F667).** It had no
+  `Content-Length: 0` over HTTP/1.1, at levels 0 and 1. At level 1 a
+  navigation with `POST` and no body goes out as a form without fields does,
+  with `Origin` (where the request has a `Referer`) and `Content-Type:
+  application/x-www-form-urlencoded`; a `Content-Type` of the request's own
+  is kept. The order of the headers of a form's `POST` follows Kage's own
+  captures of both browsers.
+- **Work that is sent before a fitting persona was made waits for it
+  (F659).** A batch ended `failed` within moments and a fetch got
+  `no_persona` without a `retry_at`: on a first start, while one engine's
+  sidecar was away, or just after a persona was retired. A job waits now,
+  and a fetch is told when to ask again. Where no persona could ever fit,
+  the work still ends at once.
+- **After a change of `egress.mode` new sessions go only to personas of the
+  mode in force, and `/readyz` counts only those (F648).** A session could
+  get a persona of the other mode, and every fetch in it ended `no_persona`.
+  One that is still open on such a persona has ended (`404
+  session_not_found`): open it again.
+- **The browser of a persona that is retired or regenerated during a page is
+  closed as soon as that page is over (F649).** It stayed open for up to
+  `scheduler.context_idle` (5 minutes), beside the new persona on the same
+  address. The new one sends nothing until that browser is closed. This
+  holds for `kage persona retire` and `regenerate` beside a running server
+  as well: the server closes the browser when the new persona is first used,
+  or within a minute. A request waits `browser.timeout` for that at most and
+  ends `context_busy` then, which counts against no site and no proxy.
+- **A persona is no longer retired because proxies changed addresses among
+  themselves (F651),** as over a restart. A proxy was marked
+  `proxy_exit_shared` by the address an older one had at its last probe. The
+  older one is probed again first now.
+- **A refused proxy replacement is asked for again after a pause, and said
+  once (F657).** Kage asked the provider again every ten seconds and raised
+  `replacement_failed` each time. It waits `proxies.backoff_base` at first
+  now and twice as long after each failure, up to `proxies.backoff_cap`. The
+  alert is not repeated until the proxy has answered or was replaced.
+- **`pool_capacity_low` is raised once per shortage (F653).** It came again
+  each time a dead proxy's backoff ended. It counts proxies as
+  `kage_proxy_state` does now, so one that shares an older proxy's exit
+  address counts as unusable too.
+- **A webhook event that Kage itself cannot send no longer holds up the
+  others (F656).** After a change of the master key, old events with a
+  secret that cannot be read counted as failures of their receiver, and new
+  events to it waited longer and longer.
+- **A request that waited for an equal one and got its answer costs no page
+  of the key's day (F660).** It did until the server started again. It is
+  counted while it waits.
+- **A sitemap that is named with and without a `#fragment` is asked for once
+  (F661).** With `use_sitemaps`, `/sitemap.xml` is listed as `not_read`
+  where the files a crawl names take all `crawl.max_sitemaps` places of the
+  site; it was missing from the list.
+- **The request of a page that failed inside Kage while its job was
+  cancelled or past its deadline is ended (F662)** at the job's next claim,
+  where the database cannot end it at once. It stayed open for good.
+- **A second stop signal no longer cuts a sidecar's stop short (F650).** It
+  ended the process at once, while browsers could still be writing their
+  profiles.
+- **`docker compose up --wait` ends well with the profile `echo` (F652).**
+  The echo had no health check, which Compose takes for a failure. It has
+  one now, `kage echo healthcheck`.
+- **A persona that waits for a self-test can take it (F682).** One that
+  cools after a failed self-test, or because its address moved to another
+  country, was refused its own test by Kage's forwarder, so it never came
+  back by itself.
+- **A page whose persona is retired or regenerated while it is read ends as
+  it would have (F674).** The persona may still open the connections that
+  page needs. They were refused, so the page missed what it had not loaded
+  yet, or a redirect to another host failed and counted against the site.
+  The next persona of the proxy waits for a level 1 request that is under
+  way too. A page that fails because its persona's proxy went into backoff
+  meanwhile ends `provider_error` with the reason `persona_gone`, with
+  nothing against the site.
+- **With the artifacts volume full or not writable, a result names each part
+  that could not be stored in `missing`, as `not_kept` (F673).** Such a page
+  was `ok` with nothing missing, and the next call got it from the cache
+  without its body; it stays out of the cache now. A screenshot or a PDF
+  that the sidecar cannot write costs that file and not the page.
+  `missing[].what` can now be `xhr`.
+- **In Firefox a tab that opens late no longer takes the typing's focus for
+  good (F668).** The step went on to fail with `a tab the page opened stays
+  in front of the flow's page`; now the persona comes back to its page and
+  types on.
+- **Ctrl-C or `SIGTERM` in `kage fetch` ends the request and closes its
+  browser (F675).** The request ends as `interrupted` or `shutting_down`,
+  the audit event is written, and the browser is closed once its page is
+  over. A second one leaves at once with exit code 130. The browser stayed
+  open for minutes, and the persona answered `context_conflict` until then.
+- **`POST /v1/fetch` answers `503 unavailable`, not `500 internal`, when the
+  database goes away while the fetch's sites are looked up (F683).** Nothing
+  was asked of the site, nothing is stored, and the page is not counted
+  against the key's day.
+- **`scripts/dev-secrets.sh` fills a key that stands in `deploy/.env`
+  without a value (F679),** as in a copy of `deploy/.env.example`. It left
+  it empty and said that all was there.
+- **A variable below a section that no longer exists, as
+  `KAGE__ROBOTS__TTL`, is named in the refusal (F677).** The message named
+  nothing, or blamed `kage.yaml`.
 
 ## [2.2.1] - 2026-12-25
 
