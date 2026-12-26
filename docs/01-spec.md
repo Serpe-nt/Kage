@@ -1067,6 +1067,10 @@ forwarder then
   (`security.allow_ip_targets`). The operator's own self-test hosts
   (`selftest.browser.pages`, `selftest.http.echo_url`) pass by name and
   port;
+- says that a tunnel is open in words of its own, the same for every proxy
+  (`HTTP/1.1 200 Connection established`): the Firefox sidecar has to know
+  how many bytes they are (§10.2, F645). A proxy's refusal of a tunnel goes
+  to the client as it came;
 - counts every byte in both directions per persona and per domain being
   fetched (the attempt in flight for that persona; `(idle)` outside one):
   what went to the proxy once written, what came from it once read,

@@ -93,6 +93,12 @@ use uuid::Uuid;
 /// The longest request or response head the forwarder reads.
 const HEAD_LIMIT: usize = 32 * 1024;
 
+/// What a client hears once its tunnel is open, whoever opened it. Firefox
+/// counts these bytes with the first answer that comes through the tunnel,
+/// and its sidecar takes as many off to know whether that came whole
+/// (`TUNNEL_OPENED` in `engine-firefox`'s `cut-answers.ts`; F645).
+const TUNNEL_OPENED: &[u8; 39] = b"HTTP/1.1 200 Connection established\r\n\r\n";
+
 /// How long a client may take to send its request head.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -2340,9 +2346,8 @@ impl Forwarder {
             return Ok(());
         }
         // The forwarder is the proxy here: it opens the tunnel itself.
-        let answer: &[u8] = b"HTTP/1.1 200 Connection established\r\n\r\n";
         let failed = |error: std::io::Error| Refused::Unreached(error.to_string());
-        client.write_all(answer).await.map_err(failed)?;
+        client.write_all(TUNNEL_OPENED).await.map_err(failed)?;
         self.relayed.fetch_add(1, Ordering::Relaxed);
         let _open = self.meter.open_tunnel(caller, host, port);
         if !buffer.is_empty() && !self.is_closing() {
@@ -2559,7 +2564,7 @@ impl Forwarder {
         self.meter.add_for(payer, request.len() as u64, 0);
 
         let mut answer = Vec::new();
-        let status = tokio::time::timeout(
+        let (status, end) = tokio::time::timeout(
             self.settings.connect_timeout,
             read_status(server, &mut answer),
         )
@@ -2574,15 +2579,21 @@ impl Forwarder {
             self.meter.note_kept_out((caller, by.client), host, port);
             by.asked_in_vain();
         }
-        // The proxy's own answer goes to the client as it came: a refusal
-        // of the proxy is a failed tunnel to the browser.
+        // What opens a tunnel is said in the forwarder's own words, whatever
+        // the proxy's were, with what came through it already (F645). A
+        // refusal goes to the client as it came: to the browser it is a
+        // failed tunnel.
+        let refused = tunnel_refusal(status);
+        if refused.is_none() {
+            answer.splice(..end, TUNNEL_OPENED.iter().copied());
+        }
         client.write_all(&answer).await.map_err(gone)?;
         if status == 407 {
             return Err(Refused::Upstream(
                 "the proxy refused the provider's credential".to_owned(),
             ));
         }
-        if let Some(refused) = tunnel_refusal(status) {
+        if let Some(refused) = refused {
             return Err(refused);
         }
         self.relayed.fetch_add(1, Ordering::Relaxed);
@@ -2893,12 +2904,12 @@ async fn read_head<R: AsyncRead + Unpin>(
     Ok(Some(head))
 }
 
-/// Reads a response head into `buffer` and returns its status. Everything
-/// read stays in `buffer`: it is the proxy's answer, relayed as it came.
+/// Reads a response head into `buffer` and returns its status and where it
+/// ends. Everything read stays in `buffer`, what came after the head too.
 async fn read_status<R: AsyncRead + Unpin>(
     from: &mut R,
     buffer: &mut Vec<u8>,
-) -> std::io::Result<u16> {
+) -> std::io::Result<(u16, usize)> {
     let end = fill_head(from, buffer)
         .await?
         .ok_or(std::io::ErrorKind::UnexpectedEof)?;
@@ -2906,6 +2917,7 @@ async fn read_status<R: AsyncRead + Unpin>(
         .ok()
         .and_then(|text| text.split(' ').nth(1))
         .and_then(|status| status.parse().ok())
+        .map(|status| (status, end))
         .ok_or_else(|| std::io::Error::other("not a response head"))
 }
 
