@@ -633,6 +633,10 @@ const FIELD_PAGES = {
   within: '<div id="f" style="padding:10px;width:300px"><input name="q"></div>',
   // What only looks like a field brings the field itself.
   brings: '<div id="f" style="width:300px;height:40px;background:#eee" onclick="own.hidden = false; own.focus()">Search</div><input id="own" hidden>',
+  // One that has the keys from the start: the press on what lies over it takes them, the page gives them back.
+  returns: '<div style="position:relative;width:246px"><input id="own" autofocus style="width:240px;height:40px"><div id="f" style="position:absolute;inset:0" onclick="own.focus()">Your name</div></div>',
+  // A button that leaves the keys where they are, as one over a text does.
+  keeps: '<input id="own" autofocus><button id="f" type="button" style="display:block;margin-top:40px" onmousedown="event.preventDefault()">Bold</button>',
   hex: '<input id="f" style="width:900px" onbeforeinput="if (event.data && /[^0-9a-f]/.test(event.data)) { event.preventDefault(); refused.textContent = Number(refused.textContent) + 1; }"><span id="refused">0</span>',
   date: '<input id="f" type="date">',
   time: '<input id="f" type="time">',

@@ -13,8 +13,25 @@ export interface KeysPlace {
 /** The name in the driver's own world, which no page sees. */
 const NAME = 'kageFocus';
 
-/** Notes what has the keys before the click. */
-export const NOTE_FOCUS = `(() => { globalThis.${NAME} = { at: ${PLACE}().at }; })()`;
+/**
+ * Notes what has the keys before the click, and hears from then on whether
+ * the press took them away from it: a page may give them back to the same
+ * field, as one with the focus from the start under words that lie over it.
+ */
+export const NOTE_FOCUS = `(() => {
+  globalThis.${NAME}?.stop.abort();
+  const { win, at } = ${PLACE}();
+  const stop = new AbortController();
+  const note = { at, left: false, stop };
+  globalThis.${NAME} = note;
+  const { signal } = stop;
+  let pressed = false;
+  for (const one of new Set([window, win])) {
+    one.addEventListener('pointerdown', () => { pressed = true; }, { capture: true, signal });
+  }
+  // The window's own loss of the keys leaves the element what it was.
+  at?.addEventListener('blur', () => { note.left ||= pressed && ${PLACE}().at !== at; }, { signal });
+})()`;
 
 /** Reads {@link KeysPlace}. */
 export function keysPlaceExpression(selector: string): string {
@@ -28,7 +45,7 @@ export function keysPlaceExpression(selector: string): string {
   const idle = at.localName === 'body' || at.localName === 'html';
   const own = element !== null && (within(at) || (element.closest('label')?.control ?? null) === at);
   // A click on what only looks like a field may have brought the field itself.
-  const brought = before !== undefined && before.at !== at && !idle;
+  const brought = before !== undefined && (before.at !== at || before.left) && !idle;
   const refuses =
     at.matches(':disabled') ||
     (['input', 'textarea'].includes(at.localName) && at.readOnly) ||
