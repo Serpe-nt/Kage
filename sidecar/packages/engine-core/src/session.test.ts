@@ -4210,6 +4210,7 @@ describe('a tab a flow’s page opens (F184)', () => {
     const at: number[] = [];
     driver.withheld = () => Promise.resolve(now.open);
     const dialog: NonNullable<SessionDriver['dialog']> = {
+      name: 'the window to choose a file in',
       open: () => now.open,
       giveKeys: () => {
         now.keys = now.refuses === 0;
@@ -4347,6 +4348,124 @@ describe('a tab a flow’s page opens (F184)', () => {
     );
     await sleep(3000);
     expect(made.done.filter((what) => what.startsWith('Escape'))).toEqual([]);
+  }, 20_000);
+
+  /** The same of Chrome's print preview: the page behind it stands still, and answers no read. */
+  const previewer = (readLimitMs: number) => {
+    const made = chooser();
+    const { driver, now } = made;
+    let still: () => void = () => undefined;
+    Object.assign(driver, {
+      dialog: {
+        ...driver.dialog,
+        name: 'the print preview',
+        onStill: (listener: () => void) => {
+          still = listener;
+        },
+        goTo: () => {
+          made.done.push('gone there');
+          return Promise.resolve();
+        },
+        comeBack: () => {
+          made.done.push('back');
+          return Promise.resolve();
+        },
+      },
+      withheld: undefined,
+      keys: () => Promise.resolve(!now.open),
+    });
+    const { page } = driver;
+    const evaluate = page.evaluate.bind(page);
+    const goesOn = async () => {
+      while (now.open) {
+        await sleep(20);
+      }
+    };
+    Object.assign(page, {
+      evaluate: (expression: string) =>
+        now.open ? goesOn().then(() => evaluate(expression)) : evaluate(expression),
+    });
+    const openInput = driver.openInput.bind(driver);
+    driver.openInput = async () => {
+      const device = await openInput();
+      return Object.assign(Object.create(device) as typeof device, {
+        keyDown: async (key: string) => {
+          await device.keyDown(key);
+          if (now.open) {
+            // The page prints again.
+            still();
+          }
+        },
+      });
+    };
+    const parts = { driver, personaSeed: PERSONA_SEED, selftestPages: [], log: silentLog };
+    const prints = () => {
+      made.opens();
+      still();
+    };
+    return { ...made, prints, session: new PageSession({ ...parts, readLimitMs }) };
+  };
+
+  /** How a flow ends whose second step only reads, and before which the page prints. */
+  const readBehind = async (made: ReturnType<typeof previewer>) => {
+    const events: FlowEvent[] = [];
+    const actions: FlowRequest['actions'] = [
+      { action: 'goto', url: site('/a') },
+      { action: 'extract', capture: { ...capture, dom: true } },
+    ];
+    await made.session.flow({ actions, capture }, env, (event) => {
+      events.push(event);
+      if (events.length === 1) {
+        made.prints();
+      }
+    });
+    const last = events.at(-1);
+    return last?.type === 'final' ? last.result : null;
+  };
+
+  it('closes the print preview at once and by hand, and a read under way waits for that and not for its limit (F579)', async () => {
+    const made = previewer(200);
+    expect(await readBehind(made)).toMatchObject({
+      error: null,
+      dom_html: expect.stringContaining('A page') as string,
+    });
+    // It may be over a window the page opened.
+    expect(made.done.slice(0, 3)).toEqual(['gone there', 'given', 'Escape']);
+    // The flow may be over before the persona is back.
+    await vi.waitFor(() => {
+      expect(made.done.at(-1)).toBe('back');
+    });
+    const [printed = 0, pressed = 0] = made.at;
+    // After a look at it, which is longer than a read may take.
+    expect(pressed - printed).toBeGreaterThan(300);
+    expect(pressed - printed).toBeLessThan(5000);
+  }, 20_000);
+
+  it('closes the print preview of a page that prints again and again three times, and says what keeps it (F579)', async () => {
+    const made = previewer(200);
+    made.now.reopens = 20;
+    const result = await readBehind(made);
+    expect(result?.error?.message).toContain('the print preview is open over it');
+    expect(made.done.filter((what) => what === 'Escape')).toHaveLength(3);
+  }, 30_000);
+
+  it('presses nothing in a fetch without a hand, and says what the page stands still behind (F579)', async () => {
+    const made = previewer(200);
+    const { page } = made.driver;
+    const goto = page.goto.bind(page);
+    Object.assign(page, {
+      goto: async (...asked: Parameters<typeof goto>) => {
+        const answer = await goto(...asked);
+        made.prints();
+        return answer;
+      },
+    });
+    const result = await made.session.navigate(
+      { url: site('/a'), wait: { until: 'load' }, capture },
+      env,
+    );
+    expect(result.error?.message).toContain('the print preview is open over it');
+    expect(made.done).toEqual([]);
   }, 20_000);
 
   /** The same beside the message of a file that broke off, which goes some time after its key. */
@@ -8549,6 +8668,7 @@ describe('a visit whose page does more than close its consent dialog on the answ
     /** The browser's window to choose a file in, as Firefox's context tells of it. */
     const file = { open: false, closes: true, keys: false };
     const dialog: NonNullable<SessionDriver['dialog']> = {
+      name: 'the window to choose a file in',
       open: () => file.open,
       giveKeys: () => {
         file.keys = true;

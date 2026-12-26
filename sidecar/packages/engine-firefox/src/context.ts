@@ -572,6 +572,7 @@ export class FirefoxContext implements EngineContext, SessionDriver {
   }
 
   readonly dialog = {
+    name: 'the window to choose a file in',
     open: () => this.parts.windows.held,
     giveKeys: () => this.parts.windows.giveKeys(),
     takeKeys: () => this.parts.windows.takeKeys(),

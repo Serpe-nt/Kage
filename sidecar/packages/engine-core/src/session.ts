@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 
 import {
@@ -410,11 +410,26 @@ export interface SessionDriver {
    */
   withheld?(): Promise<boolean>;
   /**
-   * That dialog, which the persona closes by hand (F292).
+   * What the browser shows of its own over the open tab, which the persona
+   * closes by hand: Firefox's window to choose a file in (F292), Chrome's
+   * print preview (F579).
    */
   readonly dialog?: {
+    /** What a step calls it that fails by it. */
+    readonly name: string;
     /** Whether one is open that keeps the open tab from input. */
     open(): boolean;
+    /**
+     * Calls `listener` as one opens behind which the page stands still: it
+     * runs no script or draws nothing, so that no read of it may be
+     * answered. The persona closes such a one at once. An engine whose page
+     * goes on leaves it out, and its dialog waits for the next act.
+     */
+    onStill?(listener: () => void): void;
+    /** Goes to the window it is open over, where that is not the open tab's: before the look at it. */
+    goTo?(): Promise<void>;
+    /** Comes back from there, whether it is closed or not. */
+    comeBack?(): Promise<void>;
     /** Gives it the keys, for the one that closes it: whether it has them. */
     giveKeys(): Promise<boolean>;
     /** Takes them from it where it is still open. */
@@ -1982,6 +1997,10 @@ interface FlowTabs {
   readonly closeByHand: (what: InTheWay) => Promise<boolean>;
   /** The closing by hand that goes on, of a file window or of a message: one at a time, as a second key would be the page's (F292, F390). */
   closing: Promise<unknown> | null;
+  /** Has the persona close the dialog the page stands still behind, in the name of the request (F579). */
+  readonly closeStill: () => void;
+  /** How often that was begun since the last step did. */
+  stills: number;
   /** Whether a message of the browser's own stayed over the page of a visit: no more is tried then (F476). */
   messageStays: boolean;
   /**
@@ -2258,6 +2277,9 @@ export class PageSession {
         this.tabOpened(pending === true, tab);
       }),
     );
+    parts.driver.dialog?.onStill?.(() => {
+      (this.flowTabs ?? this.visitTabs)?.closeStill();
+    });
   }
 
   /**
@@ -2357,6 +2379,11 @@ export class PageSession {
           what,
         ),
       closing: null,
+      // The browser tells of it in nobody's name: the hand is the request's.
+      closeStill: AsyncResource.bind(() => {
+        this.closeStill(tabs);
+      }),
+      stills: 0,
       messageStays: false,
       openedApp: false,
     };
@@ -2455,6 +2482,10 @@ export class PageSession {
       // A tab that opens from now on is one to look at anew.
       look.over = true;
       let refused = false;
+      if (this.standsStill()) {
+        // The persona is at one of them, for the dialog there.
+        await tabs.closing?.catch(() => undefined);
+      }
       if (this.flowTabs === tabs) {
         // The page is put in front of all there are.
         for (const tab of this.parts.driver.otherTabs()) {
@@ -2726,10 +2757,7 @@ export class PageSession {
       return null;
     });
     if (closed === null) {
-      log.warn(
-        { err: why },
-        'the window to choose a file in stays in front of the page of a visit',
-      );
+      log.warn({ err: why }, `${driver.dialog.name} stays in front of the page of a visit`);
       this.visitTabs = null;
     }
   }
@@ -2765,7 +2793,7 @@ export class PageSession {
         }
         if (nth >= DIALOG_CLOSINGS) {
           throw new FlowStepError(
-            `the window to choose a file in was closed ${DIALOG_CLOSINGS} times and is still in front of the flow's page`,
+            `${dialog.name} was closed ${DIALOG_CLOSINGS} times and is still in front of the flow's page`,
           );
         }
         nth += 1;
@@ -2778,6 +2806,41 @@ export class PageSession {
       this.closes(tabs);
     }
     return Date.now() - began;
+  }
+
+  /**
+   * Begins to close a dialog the page stands still behind as it opens
+   * (F579): a read or a wait under way ends only once it is gone. What
+   * comes next waits for that closing, as for any other. A page that opens
+   * one after another has {@link DIALOG_CLOSINGS} of them closed a step.
+   */
+  private closeStill(tabs: FlowTabs): void {
+    const { dialog } = this.parts.driver;
+    if (
+      dialog?.onStill === undefined ||
+      !dialog.open() ||
+      tabs.closing !== null ||
+      tabs.stills >= DIALOG_CLOSINGS
+    ) {
+      return;
+    }
+    tabs.stills += 1;
+    // One that opened meanwhile was told of already. Where a closing fails,
+    // the next step or act begins it anew and says why.
+    this.closing(tabs, () => this.closeDialogByHand(tabs, dialog)).then(
+      () => {
+        this.closeStill(tabs);
+      },
+      () => undefined,
+    );
+  }
+
+  /** Whether the page answers no read as the persona is about to close what it stands still behind (F579). */
+  private standsStill(): boolean {
+    const { dialog } = this.parts.driver;
+    return (
+      dialog?.onStill !== undefined && ((this.flowTabs ?? this.visitTabs)?.closing ?? null) !== null
+    );
   }
 
   /** Has the persona close something by hand: called only where {@link FlowTabs.closing} is `null`. */
@@ -2795,6 +2858,7 @@ export class PageSession {
   ): Promise<void> {
     let closed = false;
     try {
+      await dialog.goTo?.();
       closed = await tabs.closeByHand({
         shown: () => Promise.resolve(dialog.open()),
         ready: () => dialog.giveKeys(),
@@ -2804,6 +2868,7 @@ export class PageSession {
       if (!closed) {
         await dialog.takeKeys();
       }
+      await dialog.comeBack?.();
     }
     if (closed) {
       tabs.back();
@@ -4289,15 +4354,16 @@ export class PageSession {
           this.stopWaiting(pending);
           return;
         }
-        if (!asking) {
-          // Held, and not asked yet: the page has had no read to answer.
+        if (!asking || this.standsStill()) {
+          // Held, and not asked yet, or behind a dialog that is being
+          // closed: the page has had no read to answer.
           began = Date.now();
           rearm();
           return;
         }
         this.stopAnswering({
           code: 'timeout',
-          message: `the page did not answer a read within ${String(limit)} ms: its renderer is stuck`,
+          message: `the page did not answer a read within ${String(limit)} ms: ${this.parts.driver.dialog?.open() === true ? `${this.parts.driver.dialog.name} is open over it` : 'its renderer is stuck'}`,
         });
       };
       timer = setTimeout(expire, Math.max(0, ends().at - began));
@@ -7380,6 +7446,8 @@ export class PageSession {
             () => (tabs === null ? Promise.resolve() : this.backToVisit(tabs, answer.until)),
           );
     this.visitTabs = tabs;
+    // One may be open over a tab a request before left.
+    tabs?.closeStill();
     // The answer to a consent dialog (F89), with a stream of its own.
     const consent =
       acting !== null && behavior?.consent !== undefined
@@ -8153,7 +8221,10 @@ export class PageSession {
       extract: (options) => snapshot(options, null),
       screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),
       pdf: (options) => snapshot({ ...nothing, pdf: options }, null),
-      keepFront: (withinMs) => this.keepFront(withinMs),
+      keepFront: (withinMs) => {
+        tabs.stills = 0;
+        return this.keepFront(withinMs);
+      },
       watchInput: (action) =>
         this.watchInput(tabs, action, () => acting.current?.human.counts ?? noInput()),
       heeded: () => this.firstPaint(),

@@ -1608,6 +1608,30 @@ document.querySelector('#find').addEventListener('input', (event) => { root.data
 </script>`,
       ),
     ),
+  // A page that prints itself: `at=load` as it loads, `at=<ms>` that long
+  // after, and by its button. Others open a window that prints so, and a tab
+  // that does not. `data-heard` says what it heard, in order (F579).
+  '/input/prints': (_req, res, url) =>
+    html(
+      res,
+      page(
+        url.searchParams.get('name') === 'Receipt' ? 'Receipt' : 'Prints',
+        `<button id="print" onclick="print()">Print</button> <button id="next">Next</button>
+<button id="receipt-load" onclick="receipt('load')">Receipt</button> <button id="receipt-1200" onclick="receipt(1200)">Late receipt</button>
+<a id="beside" href="/landing" target="_blank">Terms</a><p>An invoice</p>
+<script>
+const receipt = (at) => window.open('/input/prints?name=Receipt&at=' + at, '', 'width=600,height=500');
+const root = document.documentElement;
+root.dataset.heard = '';
+for (const type of ['beforeprint', 'afterprint', 'click', 'keydown', 'keyup']) addEventListener(type, (event) => {
+  root.dataset.heard += type + (event.key ? ':' + event.key : event.target.id ? ':' + event.target.id : '') + ' ';
+}, true);
+const at = ${JSON.stringify(url.searchParams.get('at') ?? 'never')};
+if (at === 'load') print();
+else if (at !== 'never') setTimeout(() => print(), Number(at));
+</script>`,
+      ),
+    ),
   // Links of one pixel's height or width, and which of them was pressed, or
   // `beside` for a press that met none of them (F426).
   '/input/thin': (_req, res) => {

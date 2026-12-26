@@ -2440,7 +2440,18 @@ same way: as its hand begins on the page that came, before a later click, key
 or turn of the wheel, and before the page is captured; it goes on where the
 window stays (F443). In Chrome the hand closes it the same way before the next
 thing it does, on a visit too, and then looks again where it was going; a
-visit's reading ends where it stays. A step whose page does not get the focus
+visit's reading ends where it stays. Behind Chrome's print preview, which a
+page opens with `window.print()`, the page draws nothing and may answer no
+read. So the hand closes that one as it opens, also while a step only waits or
+reads, after the same look and with the same key: the page hears `afterprint`
+and that key let go, and nothing is printed. A read under way then has its ten
+seconds anew. At most three are closed so within a step (F579). A fetch with
+no hand closes none, and the next request has a tab of its own. A window the
+page opened may print too, and holds the page up as long as it can reach it
+(`window.opener`): the persona goes to that window, closes the preview there and
+comes back. The preview of a tab that cannot reach the page is left open. Whose
+a preview is Chrome says by its title, that of the tab; where two tabs have that
+title, none of it is closed. A step whose page does not get the focus
 back from another window fails, and a PDF's keys go out only once the page has
 it (F282). From when
 the display makes a window, before it is shown, a flow's hand presses no
