@@ -43,7 +43,8 @@ export function matchesContentType(
   });
 }
 
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+/** A byte order mark is part of the body: it is kept (F566), which is what `ignoreBOM` says. */
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function decodeUtf8(bytes: Uint8Array): string | null {
   try {
@@ -202,16 +203,19 @@ export class XhrCollector {
       this.droppedCount += 1;
       return;
     }
+    const body =
+      observed.body === null
+        ? null
+        : captureBody(observed.body, this.filter.max_bytes, observed.size);
     this.kept.push({
       url: observed.url,
       method: observed.method,
       kind: observed.kind,
       status: observed.status,
       content_type: mediaType(observed.contentType),
-      body:
-        observed.body === null
-          ? null
-          : captureBody(observed.body, this.filter.max_bytes, observed.size),
+      // Given as text beside the result, where a mark in front of it would
+      // keep a caller from reading its JSON.
+      body: body?.encoding === 'utf8' ? { ...body, data: body.data.replace(/^\uFEFF/, '') } : body,
     });
   }
 

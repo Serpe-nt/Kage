@@ -216,6 +216,14 @@ describe('captureBody', () => {
     expect(captureBody(body, 11)).toMatchObject({ truncated: false, data: 'aä€😀z' });
   });
 
+  it('keeps the byte order mark a body begins with (F566)', () => {
+    const marked = Buffer.from([0xef, 0xbb, 0xbf, 0xc3, 0xa4]);
+    const kept = captureBody(marked, 100);
+    expect(kept).toMatchObject({ bytes: 5, truncated: false, encoding: 'utf8' });
+    expect(Buffer.from(kept.data)).toEqual(marked);
+    expect(Buffer.from(captureBody(marked, 4).data)).toEqual(marked.subarray(0, 3));
+  });
+
   it('writes a body that is not UTF-8 as base64', () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]);
     expect(captureBody(png, 100)).toEqual({
@@ -333,6 +341,17 @@ describe('XhrCollector', () => {
       },
     ]);
     expect(collector.dropped).toBe(0);
+  });
+
+  it('gives text without the byte order mark in front of it, for whoever parses it', () => {
+    const collector = new XhrCollector({ content_types: ['*/*'], max_bytes: 10 });
+    collector.add(observed('\uFEFF{}'));
+    expect(collector.responses()[0]?.body).toEqual({
+      bytes: 5,
+      truncated: false,
+      encoding: 'utf8',
+      data: '{}',
+    });
   });
 
   it('stops at max_responses and counts what it dropped', () => {
