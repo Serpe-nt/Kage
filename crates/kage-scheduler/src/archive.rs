@@ -20,6 +20,7 @@
 //! into a result: not Kage's environment or secrets, whose content it does
 //! not know, nor a file that never ends.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read as _;
@@ -116,13 +117,12 @@ pub struct StoreArchive {
     store: ArtifactStore,
 }
 
-/// The media type of a response, from its headers.
-fn content_type_of(headers: &[Header]) -> Option<&str> {
-    headers
-        .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("content-type"))
-        .map(|header| header.value.as_str())
+/// The media type a response's body is kept under: the one a browser goes
+/// by, of several lines too (F567), and that of any bytes when it names none.
+fn content_type_of(headers: &[Header]) -> Cow<'_, str> {
+    kage_http::content_type::content_type_of(headers)
         .filter(|value| !value.trim().is_empty())
+        .unwrap_or(Cow::Borrowed("application/octet-stream"))
 }
 
 /// The bytes of a body the sidecar captured.
@@ -331,9 +331,9 @@ impl StoreArchive {
                     value: header.value.clone(),
                 })
                 .collect();
-            let content_type = content_type_of(&headers).unwrap_or("application/octet-stream");
+            let content_type = content_type_of(&headers);
             archived.artifacts.extend(
-                self.put(request, ArtifactKind::RawBody, content_type, &bytes, now)
+                self.put(request, ArtifactKind::RawBody, &content_type, &bytes, now)
                     .await,
             );
         }
@@ -403,13 +403,12 @@ impl StoreArchive {
         let mut archived = Archived::default();
         // The http path has no document but the body, and runs no script.
         if keep.raw {
-            let content_type =
-                content_type_of(&fetched.headers).unwrap_or("application/octet-stream");
+            let content_type = content_type_of(&fetched.headers);
             archived.artifacts.extend(
                 self.put(
                     request,
                     ArtifactKind::RawBody,
-                    content_type,
+                    &content_type,
                     &fetched.body,
                     now,
                 )
@@ -670,9 +669,18 @@ mod tests {
                 header("server", "x"),
                 header("Content-Type", "application/json; charset=utf-8"),
             ]),
-            Some("application/json; charset=utf-8")
+            "application/json; charset=utf-8"
         );
-        assert_eq!(content_type_of(&[header("content-type", "  ")]), None);
-        assert_eq!(content_type_of(&[]), None);
+        // Of two lines the last is the one a browser goes by (F567).
+        assert_eq!(
+            content_type_of(&[
+                header("content-type", "text/plain"),
+                header("content-type", "text/html; charset=koi8-r"),
+            ]),
+            "text/html; charset=koi8-r"
+        );
+        for none in [&[header("content-type", "  ")][..], &[]] {
+            assert_eq!(content_type_of(none), "application/octet-stream");
+        }
     }
 }

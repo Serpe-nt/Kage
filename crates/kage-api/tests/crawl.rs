@@ -3112,6 +3112,49 @@ async fn a_level_0_crawl_reads_the_sitemap_whoever_holds_sessions() {
     }
 }
 
+/// F567: a sitemap with two `Content-Type` lines is read by the last, so that
+/// an address it names in a legacy encoding is the one it names.
+#[tokio::test]
+async fn a_sitemap_of_two_content_types_is_read_by_the_last() {
+    let mut api = Api::start_with(3, 149, FAST, quick).await;
+    serve(&api, &[leaf("/", &[])], Duration::ZERO).await;
+    // The bytes of a Russian word in KOI8-R; in windows-1251 they are
+    // another.
+    let mut map =
+        b"<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>".to_vec();
+    map.extend_from_slice(Api::url("/").as_bytes());
+    map.extend_from_slice(b"\xf0\xd2\xc9</loc></url></urlset>");
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(map)
+                .append_header("content-type", "text/xml; charset=windows-1251")
+                .append_header("content-type", "application/xml; charset=koi8-r"),
+        )
+        .mount(&api.lab.site)
+        .await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "use_sitemaps": true,
+        "defaults": { "level": 0 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended).await;
+    let mut asked = asked(&api).await;
+    asked.sort();
+    assert_eq!(
+        asked,
+        ["/", "/%D0%9F%D1%80%D0%B8", "/sitemap.xml"],
+        "{done}"
+    );
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// What the lab's site was asked for: the host and path, the
 /// `X-Api-Key` and the `X-Requested-With` of each request.
 async fn asked_with(api: &Api) -> BTreeSet<(String, Option<String>, Option<String>)> {
