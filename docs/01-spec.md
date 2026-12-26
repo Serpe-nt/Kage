@@ -1522,7 +1522,10 @@ one job's, begun once and ended once (QA round three's flows-03).
   QA round three's level0-05). One more ends the attempt `provider_error`, reason
   `too_many_redirects`, not retried, at every level: a browser's chain
   that the check after the navigation finds too long ends the same way,
-  nothing of it kept (F181). A `Location` that is no UTF-8 (an old site's
+  nothing of it kept (F181). A flow's page is counted as a fetch's is, from
+  the first address that redirected, and an address no redirect led to (a
+  script moved the page) is judged but not counted (F570).
+  A `Location` that is no UTF-8 (an old site's
   Latin-1) is asked for by its own bytes (`%FC`), as both browsers do. 301,
   302 and 303 turn a `POST` into a `GET`
   without its body and the headers that describe one (`Content-Type`,

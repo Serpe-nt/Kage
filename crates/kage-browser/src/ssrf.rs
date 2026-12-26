@@ -100,8 +100,10 @@ fn is_local(url: &str) -> bool {
 /// browser's own error page, and such a page has not been anywhere. After a
 /// `goto` the site answered with no page (a `204`, a `205`, a `304` the
 /// browser kept no page for) `url` is that `goto`'s address, since the tab
-/// still shows the page before (review of #106). The check starts at the
-/// first address of the page that is not local.
+/// still shows the page before (review of #106). The check starts where the
+/// page's way began, at the first address that redirected, so that a flow may follow as many
+/// redirects as a fetch (F570), and `url` is judged for itself where the way
+/// does not name it.
 ///
 /// # Errors
 ///
@@ -111,17 +113,40 @@ pub fn check_capture(
     policy: SsrfPolicy,
     max_redirects: usize,
 ) -> Result<(), DeniedHop> {
-    let first = std::iter::once(result.url.as_str())
-        .chain(result.redirects.iter().flat_map(|redirect| {
+    let Some(start) = capture_start(result) else {
+        // What it shows is local, but the tab may have been elsewhere.
+        return check_documents(result, policy, 0);
+    };
+    check_from(start, result, policy, max_redirects)?;
+    if is_local(&result.url) {
+        return Ok(());
+    }
+    // Where the page moved on as it was read, no hop names this address.
+    let denied = |reason| DeniedHop {
+        hop: capture_hops(result).len(),
+        url: result.url.clone(),
+        reason,
+    };
+    let url =
+        Url::parse(&result.url).map_err(|_| denied(SsrfDenial::InvalidUrl(result.url.clone())))?;
+    check_url(&url, policy).map(|_| ()).map_err(denied)
+}
+
+/// Where the way to a page a flow captured began: at the address that
+/// answered with the first redirect, or at the page's own address where
+/// there was none; the first of the page's addresses that is not local.
+/// `None` where every one is.
+fn capture_start(result: &PageResult) -> Option<&str> {
+    let redirects = result.redirects.iter();
+    let asked = redirects.clone().map(|redirect| redirect.url.as_str());
+    asked
+        .take(1)
+        .chain(std::iter::once(result.url.as_str()))
+        .chain(redirects.flat_map(|redirect| {
             std::iter::once(redirect.url.as_str()).chain(redirect.location.as_deref())
         }))
         .chain(std::iter::once(result.final_url.as_str()))
-        .find(|url| !is_local(url));
-    match first {
-        Some(first) => check_from(first, result, policy, max_redirects),
-        // What it shows is local, but the tab may have been elsewhere.
-        None => check_documents(result, policy, 0),
-    }
+        .find(|url| !is_local(url))
 }
 
 /// The check of a page's chain, begun at `start`.
@@ -176,13 +201,26 @@ fn check_from(
             step(location, true)?;
         }
     }
-    step(&result.final_url, false)?;
+    // Where no redirect led to the address the page had at last, a script
+    // moved it there, or the tab still shows the page before: a hop to be
+    // judged, and no redirect that counts against the limit (F570).
+    let mut last = chain.current().clone();
+    let denied = |hop: usize, url: String, reason: SsrfDenial| DeniedHop { hop, url, reason };
+    let shown = last.join(result.final_url.trim()).map_err(|_| {
+        let url = result.final_url.clone();
+        denied(hop + 1, url.clone(), SsrfDenial::InvalidUrl(url))
+    })?;
+    if !LOCAL_SCHEMES.contains(&shown.scheme()) && !same_document(&last, &shown) {
+        hop += 1;
+        check_url(&shown, policy).map_err(|reason| denied(hop, shown.to_string(), reason))?;
+        last = shown;
+    }
     if refused_unparsed_location(result) {
         // Where the redirect pointed is unknown: the hop is named by the
         // address that answered with it, the last the browser reached.
         return Err(DeniedHop {
             hop: hop + 1,
-            url: chain.current().to_string(),
+            url: last.to_string(),
             reason: SsrfDenial::InvalidUrl(UNSAID_LOCATION.to_owned()),
         });
     }
@@ -249,15 +287,9 @@ pub fn chain_hops(result: &PageResult) -> Vec<(usize, Url)> {
 }
 
 /// [`chain_hops`] for a page a flow captured, begun where [`check_capture`]
-/// begins: at the first address of the page that is not local.
+/// begins.
 pub fn capture_hops(result: &PageResult) -> Vec<(usize, Url)> {
-    let first = std::iter::once(result.url.as_str())
-        .chain(result.redirects.iter().flat_map(|redirect| {
-            std::iter::once(redirect.url.as_str()).chain(redirect.location.as_deref())
-        }))
-        .chain(std::iter::once(result.final_url.as_str()))
-        .find(|url| !is_local(url));
-    first.map_or_else(Vec::new, |first| hops_from(first, result))
+    capture_start(result).map_or_else(Vec::new, |start| hops_from(start, result))
 }
 
 /// The hops of a page's chain begun at `start`, numbered as [`check_from`]
@@ -290,12 +322,12 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
     hops
 }
 
-/// The documents a page's tab asked for (`documents`) and that are no hop
-/// of the page's chain, numbered after those: a page a script sent the tab
-/// through may be none of them. They are checked
-/// one by one and are no redirects, so that none counts against their
-/// limit. Only web addresses: a local document asked the network for
-/// nothing, and neither did a link to an app (`tel:`, `whatsapp:`), which
+/// The documents a page's tab asked for (`documents`), and the address the
+/// page had when it was read (`url`), that are no hop of the page's chain,
+/// numbered after those: a page a script sent the tab through may be none
+/// of them. They are checked one by one and are no redirects, so that none
+/// counts against their limit. Only web addresses: a local document asked
+/// the network for nothing, and neither did a link to an app (`tel:`, `whatsapp:`), which
 /// Chrome announces and then hands on or drops; a server's redirect to
 /// another scheme is refused as a hop of the chain. One that is no address
 /// is refused by the check itself. Under `security.resolve_on_host` the
@@ -303,7 +335,7 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
 pub fn document_hops(result: &PageResult) -> Vec<(usize, Url)> {
     let mut hops = capture_hops(result);
     let chain = hops.len();
-    let listed = result.documents.iter();
+    let listed = result.documents.iter().chain(std::iter::once(&result.url));
     for url in listed.filter_map(|url| Url::parse(url).ok()) {
         let known = hops.iter().any(|(_, hop)| same_document(hop, &url));
         if !known && is_web(&url) {
@@ -1067,6 +1099,67 @@ mod tests {
         let denied = check_chain(&page, SsrfPolicy::default(), 3).unwrap_err();
         assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(3));
         assert_eq!(denied.hop, 4);
+    }
+
+    #[test]
+    fn a_page_of_a_flow_may_follow_as_many_redirects_as_a_fetch() {
+        // F570: a flow's page names the address it was read at, behind its
+        // redirects, and the way back to the first of them is no hop.
+        let hops = [
+            ("https://example.org/0", "/1"),
+            ("https://example.org/1", "/2"),
+            ("https://example.org/2", "/3"),
+        ];
+        let [first, last] = ["https://example.org/0", "https://example.org/3"];
+        // The second is what a `goto` leaves that was answered with no page.
+        for page in [result(last, &hops, last), result(first, &hops, last)] {
+            assert_eq!(check_capture(&page, SsrfPolicy::default(), 3), Ok(()));
+            let denied = check_capture(&page, SsrfPolicy::default(), 2).unwrap_err();
+            assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(2));
+            assert_eq!((denied.hop, denied.url.as_str()), (3, last));
+            let numbered: Vec<_> = super::capture_hops(&page)
+                .into_iter()
+                .map(|(hop, url)| (hop, url.to_string()))
+                .collect();
+            let asked: Vec<_> = (0..4)
+                .map(|hop| (hop, format!("https://example.org/{hop}")))
+                .collect();
+            assert_eq!(numbered, asked);
+            assert_eq!(document_hops(&page), Vec::<(usize, url::Url)>::new());
+        }
+        // Nor is it one where a script moved the page on behind them, or
+        // where the tab still shows the page before; it is judged all the
+        // same.
+        for page in [
+            result(first, &hops, "https://example.org/on"),
+            result(last, &hops, "https://example.org/on"),
+        ] {
+            assert_eq!(check_capture(&page, SsrfPolicy::default(), 3), Ok(()));
+        }
+        let moved = result(first, &hops, "https://example.org/on");
+        assert_eq!(check_chain(&moved, SsrfPolicy::default(), 3), Ok(()));
+        let moved = result(first, &hops, "http://10.0.0.5/admin");
+        for denied in [
+            check_chain(&moved, SsrfPolicy::default(), 3).unwrap_err(),
+            check_capture(&moved, SsrfPolicy::default(), 3).unwrap_err(),
+        ] {
+            assert_eq!(
+                (denied.hop, denied.url.as_str()),
+                (4, "http://10.0.0.5/admin")
+            );
+            assert!(!matches!(denied.reason, SsrfDenial::TooManyRedirects(_)));
+        }
+        // The address a page was read at is judged where no hop names it.
+        for (read_at, web) in [
+            ("http://10.0.0.5/admin", true),
+            ("file:///etc/passwd", false),
+            ("not a url", false),
+        ] {
+            let page = result(read_at, &hops, last);
+            let denied = check_capture(&page, SsrfPolicy::default(), 3).unwrap_err();
+            assert_eq!((denied.hop, denied.url.as_str()), (4, read_at));
+            assert_eq!(document_hops(&page).len(), usize::from(web), "{read_at}");
+        }
     }
 
     #[test]
