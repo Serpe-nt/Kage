@@ -187,7 +187,7 @@ async fn a_post_that_was_turned_away_is_not_sent_again_by_the_client() {
 }
 
 /// A site reads the same `POST` as if it could be copied: with its length and
-/// in one piece. One without a body says so over HTTP/2 only, as before.
+/// in one piece. One without a body says that its length is 0 (F663).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_says_its_length() {
     let proxy = TestProxy::start().await;
@@ -201,7 +201,11 @@ async fn a_post_says_its_length() {
     proxy.route("site.kage.test:80", *site.address());
     let factory = common::factory(&echo);
     for level in [0, 1] {
-        for (body, length) in [(Some(&b"a=1&b=2"[..]), "7"), (None, "0")] {
+        for (body, length) in [
+            (Some(&b"a=1&b=2"[..]), "7"),
+            (Some(&b""[..]), "0"),
+            (None, "0"),
+        ] {
             let what = format!("{body:?} at level {level}");
             let form = (&Method::POST, body);
             sent(&factory, &proxy, level, "http://site.kage.test/", form)
@@ -212,7 +216,7 @@ async fn a_post_says_its_length() {
             assert_eq!(last.body, body.unwrap_or_default(), "{what}");
             let told = last.headers.get("content-length");
             let told = told.map(|told| told.to_str().unwrap());
-            assert_eq!(told, body.map(|_| length), "{what}");
+            assert_eq!(told, Some(length), "{what}");
             assert!(!last.headers.contains_key("transfer-encoding"), "{what}");
 
             let over_h2 = common::TestEcho::url("/");

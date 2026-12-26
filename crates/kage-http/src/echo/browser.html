@@ -17,6 +17,17 @@
       path, with what the request looked like, here a navigation that came from a click on this
       page.
     </p>
+    <p>
+      Two forms, one with nothing to send and one with a field: the echo answers each with this page
+      again, which then holds what the submission looked like.
+    </p>
+    <form id="kage-form-empty" method="post" action="/browser?sent">
+      <button>Send nothing</button>
+    </form>
+    <form id="kage-form-field" method="post" action="/browser?sent">
+      <input type="hidden" name="a" value="1" />
+      <button>Send a field</button>
+    </form>
     <script type="application/json" id="kage-echo-capture">null</script>
     <script>
       (async () => {
@@ -25,8 +36,18 @@
           navigation: /*KAGE_NAVIGATION*/null,
           fetch_get: null,
           fetch_post_json: null,
+          fetch_post_empty: null,
           xhr_get: null,
+          xhr_post_empty: null,
         };
+        const xhr = (method) =>
+          new Promise((resolve, reject) => {
+            const request = new XMLHttpRequest();
+            request.open(method, '/capture/xhr');
+            request.onload = () => resolve(JSON.parse(request.responseText));
+            request.onerror = reject;
+            request.send();
+          });
         try {
           capture.fetch_get = await (await fetch('/capture/fetch')).json();
         } catch (error) {
@@ -44,19 +65,25 @@
           capture.fetch_post_json = null;
         }
         try {
-          capture.xhr_get = await new Promise((resolve, reject) => {
-            const request = new XMLHttpRequest();
-            request.open('GET', '/capture/xhr');
-            request.onload = () => resolve(JSON.parse(request.responseText));
-            request.onerror = reject;
-            request.send();
-          });
+          capture.xhr_get = await xhr('GET');
         } catch (error) {
           capture.xhr_get = null;
         }
+        try {
+          capture.fetch_post_empty = await (
+            await fetch('/capture/fetch', { method: 'POST' })
+          ).json();
+        } catch (error) {
+          capture.fetch_post_empty = null;
+        }
+        try {
+          capture.xhr_post_empty = await xhr('POST');
+        } catch (error) {
+          capture.xhr_post_empty = null;
+        }
         const element = document.getElementById('kage-echo-capture');
         element.textContent = JSON.stringify(capture);
-        element.setAttribute('data-done', '1');
+        element.setAttribute('data-done', capture.navigation?.method ?? '');
       })();
     </script>
   </body>

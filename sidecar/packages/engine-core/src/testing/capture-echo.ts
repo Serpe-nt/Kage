@@ -6,6 +6,7 @@ import path from 'node:path';
 import type {
   ClaimedOs,
   EngineName,
+  FlowEvent,
   NavigateRequest,
   PageResult,
   ScreenConstraints,
@@ -138,6 +139,8 @@ interface Observation {
 
 const SEED = 'ca97c2e04f1b3d5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2';
 const DONE = '#kage-echo-capture[data-done]';
+/** The same page as the answer to one of its forms. */
+const SUBMITTED = '#kage-echo-capture[data-done="POST"]';
 
 /** Whether a hex value is a GREASE placeholder (RFC 8701): `0a0a`, `1a1a`, … `fafa`. */
 export const isGrease = (hex: string): boolean => /^([0-9a-f])a\1a$/i.test(hex);
@@ -190,7 +193,9 @@ function published(result: PageResult): Record<string, Observation | null> {
  * authenticated proxy), and records what the echo saw: the TLS and HTTP/2
  * fingerprints and the headers of a typed navigation, `fetch()`, a JSON
  * POST, `XMLHttpRequest`, a navigation over HTTP/1.1 and a navigation that
- * followed a link (follow-ups F5 and F12 of docs/02-plan.md).
+ * followed a link (follow-ups F5 and F12 of docs/02-plan.md); and, over
+ * HTTP/2 and HTTP/1.1, the POST of a script without a body and of a form with
+ * and without a field (F663).
  *
  * @throws when the browser cannot reach or trust the echo.
  */
@@ -251,6 +256,40 @@ export async function captureEcho(
         },
         env,
       );
+    // What the form `id` of the capture page at `from` sends: the page is
+    // opened, its button clicked, and the answer read.
+    const submitted = async (from: string, id: string): Promise<Observation | null> => {
+      let final: Extract<FlowEvent, { type: 'final' }> | undefined;
+      await context.flow(
+        {
+          actions: [
+            { action: 'goto', url: from },
+            { action: 'wait_for', selector: DONE },
+            { action: 'click', selector: `#${id} button`, human: false },
+            { action: 'wait_for', selector: SUBMITTED },
+          ],
+          capture: {
+            dom: true,
+            raw: false,
+            xhr: null,
+            console: false,
+            screenshot: null,
+            pdf: null,
+          },
+          timeout_ms: 60_000,
+        },
+        env,
+        (event) => {
+          if (event.type === 'final') {
+            final = event;
+          }
+        },
+      );
+      if (final?.ok !== true) {
+        throw new Error(`the form ${id} of ${from} was not submitted`);
+      }
+      return published(final.result)['navigation'] ?? null;
+    };
     try {
       // The first request of a fresh browser: a typed navigation, with the
       // page's own fetch() and XMLHttpRequest calls after it.
@@ -280,6 +319,23 @@ export async function captureEcho(
       }
       const viaLink = JSON.parse(followed.raw_body.data) as Observation;
 
+      // The same page over HTTP/1.1, for what its script sends without a body.
+      const typedHttp1 = published(
+        await navigate(`${http1}/browser`, { wait: { until: 'load', selector: DONE } }),
+      );
+      const forms: [string, Observation | null][] = [];
+      for (const [base, suffix] of [
+        [origin, ''],
+        [http1, '_http1'],
+      ] as const) {
+        for (const what of ['empty', 'field']) {
+          forms.push([
+            `form_post_${what}${suffix}`,
+            await submitted(`${base}/browser`, `kage-form-${what}`),
+          ]);
+        }
+      }
+
       const navigation = typed['navigation'];
       if (navigation?.http2 == null) {
         throw new Error('the typed navigation did not arrive over HTTP/2');
@@ -291,6 +347,11 @@ export async function captureEcho(
         ['xhr_get', typed['xhr_get']],
         ['navigation_http1', overHttp1],
         ['navigation_link', viaLink],
+        ['fetch_post_empty', typed['fetch_post_empty']],
+        ['xhr_post_empty', typed['xhr_post_empty']],
+        ['fetch_post_empty_http1', typedHttp1['fetch_post_empty']],
+        ['xhr_post_empty_http1', typedHttp1['xhr_post_empty']],
+        ...forms,
       ] as const) {
         if (observation == null) {
           throw new Error(`the capture has no ${name}: the page could not ask the echo`);

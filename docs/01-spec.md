@@ -1483,6 +1483,10 @@ one job's, begun once and ended once (QA round three's flows-03).
   fetch metadata, `Accept-Encoding: gzip, deflate`. `Accept-Language` is
   written in the family's own format from the client's language list
   (the persona's; `en-US, en` for a client without one).
+- **A `POST` without a body** says `Content-Length: 0`, over HTTP/2 and
+  HTTP/1.1 (F663). At level 1 it stands where Chrome 155 and Firefox 156 were
+  captured putting it (`tests/fixtures/fingerprints/browser/`): where the length
+  of a body goes, but in a script's request of Firefox near its end.
 - **Caller headers** are checked against a denylist, and a denied header is
   a typed error that names it, never a silent drop. Denied: `User-Agent`,
   `Accept-Language`, `Accept-Encoding`, `Cookie`, `Authorization` (a

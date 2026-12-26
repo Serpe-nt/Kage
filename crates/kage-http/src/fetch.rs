@@ -1321,7 +1321,7 @@ impl HttpClient {
             conditional,
         })?;
         // wreq says nothing of an empty body on HTTP/1.1; a browser does.
-        if kind.is_scripted() && body.as_ref().is_some_and(Bytes::is_empty) {
+        if body.as_ref().is_some_and(Bytes::is_empty) {
             headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
         }
         Ok((headers, order))

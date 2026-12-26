@@ -38,7 +38,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use http::header::{
-    ACCEPT, ACCEPT_ENCODING, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, COOKIE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
 };
 use http::{Method, Uri};
 use jiff::Timestamp;
@@ -513,6 +513,11 @@ impl PlainClient {
             order.push((name.clone(), spelled.to_owned()));
         }
         coding::ask_for_parts_uncoded(&mut headers);
+        if *method == Method::POST && body.as_ref().is_none_or(Bytes::is_empty) {
+            // RFC 9110, 8.6: a POST without a body says so. wreq does it over
+            // HTTP/2 only (F663).
+            headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+        }
         let uri: Uri = url
             .as_str()
             .parse()
