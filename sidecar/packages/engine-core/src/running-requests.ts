@@ -12,7 +12,11 @@ export const UNREAD_LIMIT_MS = 5000;
 /** An answer that says it is no longer than this is there with its head. */
 const SHORT_ANSWER = 4096;
 
-/** What a page has open without waiting for its end: event streams, video and sound, and beacons. */
+/**
+ * What a page has open without waiting for its end: event streams, video and
+ * sound, and beacons. A WebSocket is none of them: no driver tells of it as a
+ * request.
+ */
 const UNCOUNTED: ReadonlySet<string> = new Set(['eventsource', 'media', 'ping', 'beacon']);
 
 /** How often the count is looked at. */
@@ -120,6 +124,12 @@ export class RunningRequests {
         this.leaving.delete(frame);
         this.forget(left.asked);
       }
+    });
+    page.onRestored?.(() => {
+      // It came with no answer that says so, and has asked for nothing yet:
+      // what runs is of the page that was left (F681). What no frame asked for
+      // is no page's.
+      this.forget(this.now().filter((asked) => frameOf(asked) !== null));
     });
     page.on('requestfinished', over);
     page.on('requestfailed', over);

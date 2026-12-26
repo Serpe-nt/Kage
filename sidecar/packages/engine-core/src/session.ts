@@ -294,6 +294,13 @@ export interface DriverPage {
    * the page. Nothing of what is there now was asked or logged before it.
    */
   on(event: 'framenavigated', listener: (frame: DriverFrame) => void): unknown;
+  /**
+   * Calls `listener` whenever the tab shows a page it had left, as it was, out
+   * of the browser's back/forward cache, and never for an address a script
+   * gave the page or for one of its fragments. An engine whose browser loads
+   * such a page anew (Firefox as Kage runs it) leaves it out.
+   */
+  onRestored?(listener: () => void): void;
 }
 
 /**

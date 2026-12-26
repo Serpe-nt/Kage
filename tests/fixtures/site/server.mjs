@@ -2064,6 +2064,36 @@ addEventListener('load', () => {
     const timer = setTimeout(() => send(res, 200, 'text/plain', 'ok', headers), Number(url.searchParams.get('ms') ?? '0'));
     res.on('close', () => clearTimeout(timer));
   },
+  // Two pages a link leads from one to the other (F681). The first says
+  // whether it came back as the browser had kept it. The second asks for what
+  // is not answered, and goes back by its button or, with `by=itself`, 1.5 s
+  // after its load; its other two give it another address and leave it there.
+  '/network/first': (_req, res, url) =>
+    html(
+      res,
+      page(
+        'First',
+        `<p><a id="onward" href="/network/second?by=${encodeURIComponent(url.searchParams.get('by') ?? '')}">Onward</a></p>
+<script>addEventListener('pageshow', (event) => {
+  const shown = Number(sessionStorage.getItem('shown') ?? '0') + 1;
+  sessionStorage.setItem('shown', String(shown));
+  if (shown % 2 === 0) document.body.dataset.kept = String(event.persisted);
+});</script>`,
+      ),
+    ),
+  '/network/second': (_req, res) =>
+    html(
+      res,
+      page(
+        'Second',
+        `<p><button id="back" type="button" onclick="history.back()">Back</button> <button id="push" type="button" onclick="history.pushState(null, '', '/network/second/pushed')">Push</button> <a id="part" href="#there">Part</a></p>
+<script>addEventListener('load', () => {
+  fetch('/network/answer?ms=120000').catch(() => undefined);
+  document.body.dataset.asked = '1';
+  if (new URL(location.href).searchParams.get('by') === 'itself') setTimeout(() => history.back(), 1500);
+});</script>`,
+      ),
+    ),
   '/network/events': (_req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('data: 1\n\n');

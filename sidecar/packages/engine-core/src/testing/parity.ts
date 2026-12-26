@@ -10141,6 +10141,56 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('waits for nothing of a page whose own way back led to a page the browser kept (F681)', async () => {
+      await withContext('network-restored', async (context) => {
+        const idle = (timeout_ms: number) =>
+          ({ action: 'wait_for', network_idle: true, timeout_ms }) as const;
+        // Chrome kept the page; Camoufox loads it anew.
+        const kept = subject.name === 'chromium' ? 'true' : 'false';
+        for (const by of ['click', 'itself']) {
+          const { steps } = await flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named(`/network/first?by=${by}`) },
+              { action: 'click', selector: '#onward' },
+              ...(by === 'click'
+                ? ([
+                    { action: 'wait_for', selector: 'body[data-asked]' },
+                    { action: 'click', selector: '#back' },
+                  ] as const)
+                : []),
+              { action: 'wait_for', selector: `body[data-kept="${kept}"]`, timeout_ms: 10_000 },
+              { action: 'assert', selector: '#onward' },
+              idle(8000),
+            ],
+          });
+          const said = JSON.stringify(steps);
+          expect(steps, said).toHaveLength(by === 'click' ? 7 : 5);
+          expect(
+            steps.every((step) => step.ok),
+            said,
+          ).toBe(true);
+        }
+        // Another address of the same page lets go of nothing it asked for.
+        const { steps } = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/network/second') },
+            { action: 'wait_for', selector: 'body[data-asked]' },
+            { action: 'click', selector: '#push' },
+            { action: 'click', selector: '#part' },
+            { action: 'click', selector: '#back' },
+            idle(3000),
+          ],
+        });
+        expect(steps.at(-1), JSON.stringify(steps)).toMatchObject({
+          index: 5,
+          ok: false,
+          error: 'the network was not idle within 3000 ms',
+        });
+      });
+    });
+
     it('paces a flow when asked: stays on a page before it acts, and never as long between two clicks', async () => {
       const floor = 2200;
       const run = await withContext('flow-paced', (context) =>

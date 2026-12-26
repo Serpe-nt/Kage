@@ -3044,7 +3044,9 @@ idle network is said once per document and stands from then on. A request
 runs until it failed or its answer came to its end; one the site never
 answers, or answers without an end (a stream), keeps the step waiting until
 its time is up, and it fails. Not counted are WebSockets, event streams,
-video and sound, beacons, and what a frame that is gone had asked for. An
+video and sound, beacons, what a frame that is gone had asked for, and what a
+page the tab has left had asked for, also where the tab then shows a page that
+Chrome had kept, which comes with no answer (F681). An
 answer with `Cache-Control: no-store` to a `fetch` counts in Chrome for 5 s
 at most from its beginning, or not at all where it says that it is short:
 Chrome reads such a one only as the page's script does, and tells no end of
