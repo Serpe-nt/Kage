@@ -118,6 +118,52 @@ async fn a_page_of_two_content_types_is_read_by_the_last() {
     );
 }
 
+/// F567, of a page a browser brings back: its body is read by the last of
+/// two `Content-Type` lines, and one with a byte order mark by that (F565),
+/// in the answer as in the stored result.
+#[tokio::test]
+async fn a_browsers_page_of_two_content_types_is_read_by_the_last() {
+    // `<!doctype html><title>x</title><p>`, three letters in KOI8-R, `</p>`.
+    const KOI: &str = "PCFkb2N0eXBlIGh0bWw+PHRpdGxlPng8L3RpdGxlPjxwPvDSyTwvcD4=";
+    let mut api = Api::start(1, 155, BROWSER_FAST).await;
+    let marked = "\u{feff}<!doctype html><title>x</title><p>При</p>";
+    api.lab.chromium.with(|sidecar| {
+        for (at, data, encoding, bytes) in [
+            ("/koi", KOI, "base64", 41),
+            ("/marked", marked, "utf8", marked.len()),
+        ] {
+            sidecar.pages.insert(
+                Api::url(at),
+                json!({
+                    "title": "x",
+                    "dom_html": article("x"),
+                    "headers": [
+                        { "name": "content-type", "value": "text/plain; charset=windows-1251" },
+                        { "name": "content-type", "value": "text/html; charset=koi8-r" },
+                    ],
+                    "raw_body": {
+                        "data": data, "encoding": encoding, "bytes": bytes, "truncated": false,
+                    },
+                }),
+            );
+        }
+    });
+    let token = api.key(&[Scope::Fetch]).await;
+    for at in ["/koi", "/marked"] {
+        let body = json!({ "url": Api::url(at), "level": 3, "include": ["raw"] });
+        let reply = api.post(&token, "/v1/fetch", &body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        let result = reply.json();
+        let id = result["id"].as_str().unwrap();
+        let stored = api.get(&token, &format!("/v1/results/{id}")).await.json();
+        for result in [&result, &stored] {
+            let text = result["raw_body"].as_str().unwrap_or_default();
+            assert!(text.contains("<p>При</p>"), "{at}: {result}");
+        }
+    }
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_page_is_fetched_on_the_http_path_and_found_again_by_its_id() {
     let mut api = Api::start(2, 149, FAST).await;
