@@ -6724,7 +6724,7 @@ export class PageSession {
     const listed = this.documentsSince.at(-1);
     let domHtml: string | null = null;
     let domTruncated = false;
-    let domRead = true;
+    let domRead = true as boolean;
     if (options.dom && loaded) {
       const reading = new AbortController();
       const cut = truncateText(
@@ -6735,7 +6735,7 @@ export class PageSession {
         maxBody,
       );
       reading.abort();
-      domHtml = cut.text;
+      domHtml = domRead ? cut.text : null;
       domTruncated = cut.truncated;
     }
     // The links are read as the document is: in the isolated world, all in
@@ -6999,8 +6999,15 @@ export class PageSession {
       replacedStatus >= 400 &&
       replacedStatus < 500 &&
       /^https:/i.test(finalUrl);
+    // Nor has a flow's tab one whose last `goto` was a file, or that went
+    // nowhere yet (F633).
     const withoutPage =
-      saved !== null || empty || unshown !== null || pageless !== null || emptyAnswer;
+      saved !== null ||
+      empty ||
+      unshown !== null ||
+      pageless !== null ||
+      emptyAnswer ||
+      (failure === null && !held);
     const missing: MissingPart[] = [];
     const lacks = (what: MissingPart['what'], there: boolean, reason: MissingPart['reason']) => {
       if (!there) {

@@ -2028,8 +2028,8 @@ persona, and the persona keeps visiting.
 
 **What a result lacks (F266).** A page that was reached may still lack a
 part the request asked for. `missing` names each with a stable reason:
-`no_document` (a file or no content came, so there is no document to read,
-picture or print), `unreadable` (a picture the browser could not draw at
+`no_document` (a file or no content came, or a flow's tab has no page yet, so
+there is no document to read, picture or print, F633), `unreadable` (a picture the browser could not draw at
 all among them), `not_kept` (the browser no longer held the
 body, or it is too large to be read), `print_unavailable` (a flow's final
 PDF the browser could not print, or a page's whose print waited for an
