@@ -229,6 +229,47 @@ async fn a_page_that_outlasts_the_wait_is_cut_and_written_down_as_cut() {
     again.shut_down().await;
 }
 
+/// F631: what a stop cut is made again by the same persona where no other can
+/// serve the request. One that failed of its own there is not asked again.
+#[tokio::test(start_paused = true)]
+async fn the_only_persona_makes_the_attempt_again_that_a_stop_cut() {
+    let (mut world, running) = carried(Duration::from_secs(400), "https://shop.example/a").await;
+    let request = running.request;
+    world.shut_down().await;
+    world.pipeline.wind_down(WAIT).await;
+    let given_back = running.wait().await.unwrap();
+    assert!(matches!(given_back, JobFetch::Deferred(_)));
+    let cut = world.backend.attempts();
+    assert_eq!(cut.len(), 1);
+    assert_eq!(cut[0].reason.as_deref(), Some(INTERRUPTED));
+    let who = cut[0].persona_id.unwrap();
+    let mut failed = cut.clone();
+    failed[0].reason = Some("navigation_failed".to_owned());
+
+    for (earlier, served) in [(cut, true), (failed, false)] {
+        let mut again = World::new(3, DEFAULT_DOMAINS);
+        for other in (0..3).map(common::id).filter(|other| *other != who) {
+            again.backend.remove_persona(other);
+        }
+        let (_keep, stop): (watch::Sender<bool>, Stop) = watch::channel(false);
+        let order = page("https://shop.example/a", Priority::Job);
+        let taken_up = again
+            .pipeline
+            .fetch_for_job(request, order, Some(earlier), stop)
+            .await
+            .unwrap();
+        let read = match taken_up {
+            JobFetch::Finished(report) if report.outcome == Outcome::Ok => Some(report),
+            _ => None,
+        };
+        let by: Option<Vec<_>> =
+            read.map(|read| read.attempts.iter().map(|one| one.persona_id).collect());
+        assert_eq!(by, served.then(|| vec![Some(who); 2]));
+        assert_eq!(again.script.seen().len(), usize::from(served));
+        again.shut_down().await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_fetch_whose_caller_still_waits_is_answered_with_what_was_cut() {
     // Inside its wall time a fetch is nobody's job: cut, it ends, and its
