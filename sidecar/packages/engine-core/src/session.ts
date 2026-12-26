@@ -113,6 +113,7 @@ import {
   unseenKeys,
   type BrowserCookie,
 } from './cookies.js';
+import { ArtifactPathError } from './artifacts.js';
 import type { ConsoleLog, LogSpan } from './console-log.js';
 import type { Downloads, FileRead } from './downloads.js';
 import { downloadId } from './driver-download.js';
@@ -6952,6 +6953,30 @@ export class PageSession {
     const notes: CaptureNote[] = [];
     let screenshot: ArtifactRef | null = null;
     let pdf: ArtifactRef | null = null;
+    // A file that cannot be written (the volume is full, or not writable)
+    // costs that file and nothing else of the page (F673).
+    const unwritten = new Set<CaptureNote['capture']>();
+    const write = async (
+      capture: CaptureNote['capture'],
+      file: string,
+      data: Uint8Array,
+      type: string,
+    ): Promise<ArtifactRef | null> => {
+      try {
+        return await env.artifacts.write(`${names.prefix}/${names.stamp}-${file}`, data, type);
+      } catch (thrown) {
+        if (thrown instanceof ArtifactPathError) {
+          throw thrown;
+        }
+        this.parts.log.warn(
+          { url, capture, err: thrown },
+          'a page is kept without a file that could not be written',
+        );
+        notes.push({ capture, kind: 'not_taken', message: 'the file could not be written' });
+        unwritten.add(capture);
+        return null;
+      }
+    };
     // A renderer that crashes while it paints the page, or one that does
     // not finish within the limit, leaves no artifact: the page is one that
     // does not answer, and the capture says so like any read's (F103).
@@ -6992,8 +7017,9 @@ export class PageSession {
           notes.push({ capture: 'screenshot', kind: 'cut', message: shot.cut });
         }
         const extension = shot.format === 'jpeg' ? 'jpg' : shot.format;
-        screenshot = await env.artifacts.write(
-          `${names.prefix}/${names.stamp}-screenshot.${extension}`,
+        screenshot = await write(
+          'screenshot',
+          `screenshot.${extension}`,
           shot.data,
           `image/${shot.format}`,
         );
@@ -7043,11 +7069,7 @@ export class PageSession {
         if (printed.ignored !== undefined) {
           notes.push({ capture: 'pdf', kind: 'options_ignored', message: printed.ignored });
         }
-        pdf = await env.artifacts.write(
-          `${names.prefix}/${names.stamp}-page.pdf`,
-          printed.data,
-          'application/pdf',
-        );
+        pdf = await write('pdf', 'page.pdf', printed.data, 'application/pdf');
       }
     }
     // The page may have moved while it was read: what was read is then of a
@@ -7177,13 +7199,23 @@ export class PageSession {
         );
       }
       if (options.screenshot !== null) {
-        lacks('screenshot', screenshot !== null, cutOff ? 'timeout' : 'unreadable');
+        lacks(
+          'screenshot',
+          screenshot !== null,
+          unwritten.has('screenshot') ? 'not_kept' : cutOff ? 'timeout' : 'unreadable',
+        );
       }
       if (options.pdf !== null) {
         lacks(
           'pdf',
           pdf !== null,
-          printRefused ? 'print_unavailable' : cutOff ? 'timeout' : 'unreadable',
+          printRefused
+            ? 'print_unavailable'
+            : unwritten.has('pdf')
+              ? 'not_kept'
+              : cutOff
+                ? 'timeout'
+                : 'unreadable',
         );
       }
     }

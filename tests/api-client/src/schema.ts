@@ -1992,8 +1992,11 @@ export interface components {
             level: number | null;
             /**
              * @description What `include` asked for and the result does not have though the site
-             *     answered, each with why. Empty when nothing is missing, and for a
-             *     fetch that failed: `outcome` and `reason` say why then.
+             *     answered, each with why; a page that is a block may lack a part too.
+             *     Empty when nothing is missing, and where no answer of the site was
+             *     read: `outcome` and `reason` say why then. A `dom_html` or `raw_body`
+             *     that could not be stored is not listed in the answer to the fetch
+             *     that still has it, only in the result read later.
              */
             missing: components["schemas"]["MissingView"][];
             /**
@@ -2625,15 +2628,18 @@ export interface components {
              * @description Why, a stable name. `no_document`: the site answered with a file or
              *     with no content, so there was no page to read, picture or print.
              *     `unreadable`: the page did not let itself be read or pictured.
-             *     `not_kept`: the browser no longer held the body, or it is too large
-             *     to be read.
+             *     `not_kept`: the browser no longer held the body, it is too large to be
+             *     read, or Kage could not store the part.
              *     `print_unavailable`: the browser could not print the page.
              *     `timeout`: the time of the request was over before the body was read.
              *     `download_held`: the browser held the file back for a person to
              *     decide on.
              */
             reason: string;
-            /** @description The part: `dom_html`, `raw_body`, `screenshot` or `pdf`. */
+            /**
+             * @description The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `xhr` where
+             *     Kage could not store the body of an answer to the page's scripts.
+             */
             what: string;
         };
         /** @description The page a page nearly repeats. */

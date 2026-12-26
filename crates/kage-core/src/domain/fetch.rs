@@ -500,7 +500,7 @@ impl SavedFile {
 /// A part of a page a request asked for and its result lacks (F266).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MissingPart {
-    /// The part: `dom_html`, `raw_body`, `screenshot` or `pdf`.
+    /// The part: `dom_html`, `raw_body`, `screenshot`, `pdf` or `xhr`.
     pub what: String,
     /// A stable name for why.
     pub reason: String,
