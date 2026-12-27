@@ -1847,6 +1847,45 @@ describe('a hand that scrolls to a depth, wherever the page is (F530)', () => {
     }
   });
 
+  it('takes the pointer off what took the wheel on the way to an element beyond it', async () => {
+    const taken = ({ x, y }: Point) => x > 150 && x < 1050 && y > 100 && y < 700;
+    const go = { x: 300, y: 3000, width: 140, height: 70 };
+    for (const inBox of [undefined, { x: 0, y: 0, width: 1200, height: 800 }]) {
+      const { human, log, pointer } = rig({
+        scrollHeight: 6000,
+        boxes: { '#go': go },
+        taken,
+        ...(inBox === undefined
+          ? {}
+          : {
+              inBox,
+              look: (seen) =>
+                seen === null || (seen.y > 0 && seen.y < 700)
+                  ? undefined
+                  : {
+                      ...seen,
+                      box: inBox,
+                      shown: null,
+                      takes: [],
+                      // Without its scroll bar.
+                      inward: { over: { ...inBox, width: 1185 }, way: 'down', by: seen.y - 400 },
+                    },
+            }),
+      });
+      await human.click('#go', 200_000);
+      expect(human.counts.clicks).toBe(1);
+      expect(taken({ x: pointer().x, y: pointer().y - 90 })).toBe(true);
+      expect(wheel(log)).not.toEqual([]);
+      // The one to the page, the one off the list and the one to the element.
+      expect(human.counts.moves).toBe(3);
+    }
+    // One that nothing lets through is given up on.
+    const all = rig({ scrollHeight: 6000, boxes: { '#go': go }, taken: () => true });
+    await expect(all.human.click('#go', 200_000)).rejects.toMatchObject({
+      reason: 'element_not_reachable',
+    });
+  });
+
   it('says that the page goes no further where nothing lets the wheel through', async () => {
     const all = rig({ scrollHeight: 6000, taken: () => true });
     expect(await all.human.scrollTo(0.8)).toBe('page');

@@ -6891,7 +6891,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 240_000);
 
       it('brings an element out from under a head, out of a list, and out of a page in a box', async () => {
-        const names = ['head', 'list', 'app', 'croplist'];
+        const names = ['head', 'list', 'app', 'croplist', 'beyond', 'beyondapp'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 

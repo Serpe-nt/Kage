@@ -3011,7 +3011,8 @@ A human `click`, `hover`, `type` and `select` go to their element as a person
 sees it (F526, F527). The hand goes to a part of it that shows in the window
 and in every box around it that scrolls or cuts it off; it turns the wheel
 over such a box, not the page, where that brings the element into it, and
-brings the element out from under a bar that stays in the window. Before the
+brings the element out from under a bar that stays in the window. Where a list
+on the way took the wheel, it moves off it, as for a `scroll` (F530). Before the
 button goes down it looks once more whether a press at the pointer is for the
 element, and follows an element that moved meanwhile. A press is for the
 element where the browser gives it to the element or to something inside it,

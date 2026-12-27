@@ -636,6 +636,10 @@ export class Human {
    * An element in a box of the page that scrolls by itself is brought into
    * that box too, with the wheel over it, once the box shows (F526).
    *
+   * Where something under the pointer took the wheel instead of the page, or
+   * of the box the page is read in, the hand moves off it, as it does for a
+   * scroll ({@link Human.offWhatTookIt}).
+   *
    * @param until as {@link Human.click} has it; without it the caller looks at the element itself,
    *   and it is taken to be all of its box.
    * @throws {BehaviorError} when no element matches, or it cannot be brought into view.
@@ -664,6 +668,9 @@ export class Human {
         inside = true;
         await this.turnOver(look.inward, metrics);
         if ((await surface.look(selector, null))?.y === look.y) {
+          if (Human.isPageBox(look.inward, metrics) && (await this.offWhatTookIt(metrics))) {
+            continue;
+          }
           stuck += 1;
           if (stuck > 2) {
             break;
@@ -708,6 +715,9 @@ export class Human {
         if (shown !== null && now.look?.shown !== null) {
           return { ...now, box: now.look?.shown ?? shown };
         }
+        if (await this.offWhatTookIt(now.metrics)) {
+          continue;
+        }
         if (paged > 2) {
           break;
         }
@@ -718,6 +728,19 @@ export class Human {
       'element_not_reachable',
       `${selector} cannot be scrolled into view`,
       seen.slice(-4),
+    );
+  }
+
+  /** Whether what a turn of the wheel is for is the box its page is read in, whose scroll bar only one of the two counts. */
+  private static isPageBox({ over }: Turn, { box }: SurfaceMetrics): boolean {
+    const near = (one: number, other: number) => Math.abs(one - other) < 24;
+    return (
+      over !== null &&
+      box != null &&
+      near(over.x, box.over.x) &&
+      near(over.y, box.over.y) &&
+      near(over.width, box.over.width) &&
+      near(over.height, box.over.height)
     );
   }
 
