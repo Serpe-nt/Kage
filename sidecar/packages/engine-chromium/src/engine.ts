@@ -13,6 +13,7 @@ import type {
 import {
   EngineError,
   boundMessages,
+  browserProcessOf,
   checkBodies,
   majorOfVersion,
   moveToVersion,
@@ -48,6 +49,27 @@ const PROFILE_IN_USE = 75;
 
 /** How long Chrome may take to start. */
 const LAUNCH_TIMEOUT_MS = 60_000;
+
+/** How long it may take after that to open its first tab, as Firefox may. */
+const FIRST_TAB_LIMIT_MS = 20_000;
+
+/** How long a browser that did not become ready may take to close, before it is ended. */
+const GIVE_UP_MS = 5_000;
+
+/** Closes a browser that did not become ready; one that does not close is ended. */
+async function giveUp(browser: BrowserContext): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const process = browserProcessOf(browser);
+    timer = setTimeout(() => {
+      process.kill().catch(() => undefined);
+    }, GIVE_UP_MS);
+  } catch {
+    // It is gone already, or never was.
+  }
+  await browser.close().catch(() => undefined);
+  clearTimeout(timer);
+}
 
 /**
  * Makes a tab the persona's, before its first navigation so that every
@@ -213,6 +235,7 @@ export class ChromiumEngine implements Engine {
         },
       });
       browser = await started.orEnd(launch);
+      started.readyWithin(FIRST_TAB_LIMIT_MS);
       const heads = new CutHeads();
       gone = boundMessages(
         browser,
@@ -289,7 +312,9 @@ export class ChromiumEngine implements Engine {
         // Given up before the driver was done: a browser it starts after all is nobody's.
         launch?.then((late) => late.close()).catch(() => undefined);
       }
-      await browser?.close().catch(() => undefined);
+      if (browser !== null) {
+        await giveUp(browser);
+      }
       await rm(downloadDir, { recursive: true, force: true }).catch(() => undefined);
       await release();
       if (started.exitCode === PROFILE_IN_USE) {

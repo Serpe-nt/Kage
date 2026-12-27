@@ -3920,7 +3920,9 @@ launch's 60 s are over. While the engine makes a browser ready it watches
 the browser's process, which it finds by its profile directory through
 Node's own `child_process` diagnostics channel: once it ended, the driver
 has a second to say why, and then the open fails (`browser_launch_failed`,
-with the exit status or signal). The engine does not start it again itself;
+with the exit status or signal). One that runs and has not opened its first
+tab 20 s after it started fails the open the same way, and is ended where it
+does not close within 5 s. The engine does not start it again itself;
 the scheduler tries again as after any browser that did not start.
 
 **What a request leaves loading (F261).** A request can be over while its
