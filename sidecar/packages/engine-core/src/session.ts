@@ -3902,10 +3902,30 @@ export class PageSession {
    * leads there has no such page, and stays the hop it is.
    */
   private wentToApp(hop: DriverRequest): void {
-    const { response, before } = this.document;
-    if (response?.request() !== hop || !leadsToApp(response)) {
-      return;
+    const { response } = this.document;
+    if (response?.request() === hop && leadsToApp(response)) {
+      this.keepsPage(hop);
     }
+  }
+
+  /**
+   * As {@link PageSession.wentToApp} where only Chrome's debugger saw the
+   * redirect to the app, behind others its driver told of: looked for
+   * whenever the state is asked, as the two tell of it in no order.
+   */
+  private wentToAppUntold(): void {
+    const state = this.document;
+    const { response } = state;
+    if (response !== null && isFollowed(response) && this.leftByRedirect(state.sentTo)) {
+      state.before = shownBefore(state);
+      this.keepsPage(response.request());
+      this.document.openedApp = true;
+    }
+  }
+
+  /** Gives the state back to the page whose tab ended at the redirect `hop`. */
+  private keepsPage(hop: DriverRequest): void {
+    const { before } = this.document;
     if (before !== null) {
       this.shownAgain(this.document, before);
     } else {
@@ -5306,6 +5326,16 @@ export class PageSession {
     return this.running.idle(timeout, () => this.stale() !== null);
   }
 
+  /** Whether Chrome's debugger saw `address` answer with redirects that end at an app. */
+  private leftByRedirect(address: string | null): boolean {
+    const hops = this.parts.driver.unansweredRedirects?.() ?? [];
+    return (
+      address !== null &&
+      isAppAddress(hops.at(-1)?.location ?? null) &&
+      hops.some((hop) => withoutFragment(hop.url) === withoutFragment(address))
+    );
+  }
+
   /**
    * Whether the page has loaded as far as it ever will without the `load`
    * that is waited for: it opened an app's link before it, and no browser
@@ -5326,12 +5356,11 @@ export class PageSession {
    * counts as one that went unanswered.
    */
   private async loadsNoFurther(page: DriverPage, asked: LoadState): Promise<boolean> {
+    this.wentToAppUntold();
     const state = this.document;
     // Chrome tells its driver of no answer that leads to an app: its
     // debugger saw it (F690).
-    state.openedApp ||= isAppAddress(
-      this.parts.driver.unansweredRedirects?.().at(-1)?.location ?? null,
-    );
+    state.openedApp ||= this.leftByRedirect(state.sentTo);
     const may = (): boolean =>
       (asked === 'load' || asked === 'domcontentloaded') &&
       this.stale() === null &&
@@ -6921,6 +6950,7 @@ export class PageSession {
   ): Promise<PageResult> {
     // A capture of a request that is over reads nothing of the open tab (F252).
     this.mine();
+    this.wentToAppUntold();
     const { driver } = this.parts;
     const page = this.page;
     const state = this.document;
@@ -7010,9 +7040,11 @@ export class PageSession {
     // an answer the browser broke off at (a `304` it kept no page for) did
     // answer (review of #85's rebase); where the page before was sent since,
     // that address did not (review of #106).
+    // So did a redirect to an app, which Chrome's driver never names (F690).
     const unansweredUrl =
       failedThere ||
       refusedTo !== null ||
+      this.leftByRedirect(sentOn) ||
       (sentOn !== null &&
         (withoutFragment(sentOn) === unshownAt || withoutFragment(sentOn) === saved?.address))
         ? null

@@ -2176,12 +2176,21 @@ export function defineParitySuite(subject: ParitySubject): void {
             expect(page.timing.total_ms, address).toBeLessThan(12_000);
           }
         }
-        // A flow's `goto` to such a page ends as well, and the flow goes on there.
-        const opens = named(
-          `/opens-app?at-once&to=${encodeURIComponent(
-            `/guard/redirect?to=${encodeURIComponent('mailto:someone@shop.example')}`,
-          )}`,
-        );
+        // Behind another redirect too: Chrome's driver tells of the first alone.
+        const twice = `/guard/redirect?to=${encodeURIComponent(
+          named(`/guard/redirect?to=${encodeURIComponent('tel:+4930123')}`),
+        )}`;
+        // A flow's `goto` to such a page ends as well, and the flow goes on
+        // there. (For a `mailto:`, by a redirect or not, Firefox asks which
+        // program to open, in front of the page.)
+        const opens = named(`/opens-app?at-once&to=${encodeURIComponent(twice)}`);
+        expect(await go(context, opens, { capture: DOM, timeout_ms: 20_000 })).toMatchObject({
+          final_url: opens,
+          status: 200,
+          redirects: [],
+          unanswered_url: null,
+          error: null,
+        });
         const { steps, final } = await flow(context, {
           timeout_ms: 60_000,
           actions: [
