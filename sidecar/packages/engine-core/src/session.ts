@@ -1807,12 +1807,18 @@ interface Failure {
   readonly settles: number;
   /** Whether the tab was seen to show that page. */
   shown: boolean;
+  /** The browser's name for more redirects than it follows, where that is why. */
+  readonly loop: string | null;
 }
+
+/** What Chrome and Firefox name a load whose redirects they followed no further. */
+const REDIRECT_LOOP = /ERR_TOO_MANY_REDIRECTS|NS_ERROR_REDIRECT_LOOP/;
 
 /** A failure the driver names `name`, as of now. */
 const failureOf = (name: string): Failure => ({
   settles: Date.now() + (MAY_KEEP_PAGE.test(name) ? ERROR_PAGE_UNLIKELY_MS : ERROR_PAGE_DUE_MS),
   shown: false,
+  loop: REDIRECT_LOOP.exec(name)?.[0] ?? null,
 });
 
 /** Where a redirect hop pointed, resolved against its address; `null` without one. */
@@ -7253,7 +7259,7 @@ export class PageSession {
         ? {
             code: 'navigation_failed',
             message: `the browser could not load ${sentTo ?? 'the page the tab was sent to'}: it shows its own error page`,
-            net_error: null,
+            net_error: this.failure?.loop ?? null,
           }
         : null);
     const fileBody = saved === null ? null : bodyOfFile(saved);

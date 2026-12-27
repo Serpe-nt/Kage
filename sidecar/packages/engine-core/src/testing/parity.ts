@@ -4148,6 +4148,34 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('names redirects that lead round in a circle by the browser’s own word, in a flow too', async () => {
+      const circle = named('/redirect/circle');
+      const word = subject.name === 'firefox' ? 'NS_ERROR_REDIRECT_LOOP' : 'ERR_TOO_MANY_REDIRECTS';
+      await withContext('redirect-circle', async (context) => {
+        const visit = await go(context, circle);
+        const typed = await flow(context, {
+          timeout_ms: 40_000,
+          actions: [{ action: 'goto', url: circle }],
+        });
+        const clicked = await flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent('/redirect/circle')}`) },
+            { action: 'click', selector: '#onward' },
+            { action: 'wait_for', selector: '#nothing', timeout_ms: 8000 },
+          ],
+        });
+        for (const page of [visit, typed.final.result, clicked.final.result]) {
+          expect(page).toMatchObject({
+            status: null,
+            final_url: circle,
+            error: { code: 'navigation_failed', net_error: word },
+          });
+          expect(page.redirects.length).toBeGreaterThan(10);
+        }
+      });
+    });
+
     it('takes a head with nothing behind it for no page, and names its status where the browser does (F646)', async () => {
       await withContext('head-alone', async (context) => {
         const asked = named('/half?by=head');

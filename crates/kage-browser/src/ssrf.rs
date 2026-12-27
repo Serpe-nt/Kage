@@ -178,11 +178,12 @@ fn check_from(
             });
         };
         // A local document is not a network address, and the URL the chain
-        // already points at is not a new hop. A server's redirect to a
-        // local scheme is a hop all the same, and one the guard refuses: a
-        // redirect may only send a browser to `http` or `https` (F167).
-        let local = !location && LOCAL_SCHEMES.contains(&next.scheme());
-        if local || same_document(chain.current(), &next) {
+        // already points at is not a new hop. A server's redirect is one
+        // wherever it points: to a local scheme, which the guard refuses,
+        // since a redirect may only send a browser to `http` or `https`
+        // (F167), and back to its own address, which the browser asks again.
+        let known = LOCAL_SCHEMES.contains(&next.scheme()) || same_document(chain.current(), &next);
+        if !location && known {
             return Ok(());
         }
         hop += 1;
@@ -224,7 +225,15 @@ fn check_from(
             reason: SsrfDenial::InvalidUrl(UNSAID_LOCATION.to_owned()),
         });
     }
-    check_documents(result, policy, hop + 1)
+    check_documents(result, policy, hop + 1)?;
+    if gave_up_on_redirects(result) {
+        return Err(denied(
+            hop,
+            last.to_string(),
+            SsrfDenial::TooManyRedirects(max_redirects),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks the documents a page's tab went through ([`document_hops`]),
@@ -275,11 +284,24 @@ fn refused_unparsed_location(result: &PageResult) -> bool {
         == Some(INVALID_REDIRECT)
 }
 
+/// The names Chrome and Firefox give a navigation whose redirects they
+/// followed no further, at their own limit of about twenty.
+const REDIRECT_LOOPS: [&str; 2] = ["ERR_TOO_MANY_REDIRECTS", "NS_ERROR_REDIRECT_LOOP"];
+
+/// Whether the browser itself followed a chain no further. Such a chain is
+/// too long also where `http.max_redirects` would allow what is listed of it.
+fn gave_up_on_redirects(result: &PageResult) -> bool {
+    let error = result.error.as_ref();
+    error
+        .and_then(|error| error.net_error.as_deref())
+        .is_some_and(|name| REDIRECT_LOOPS.contains(&name))
+}
+
 /// The network addresses of a navigation's chain with the number of each
 /// hop, in the order [`check_chain`] judges them: the URL that was asked
 /// for (hop 0), the redirects and where they pointed, and the captured
 /// document's address. A local document and the address the chain already
-/// points at are no hop. Under `security.resolve_on_host` the attempt
+/// points at are no hop, but where a redirect led there. Under `security.resolve_on_host` the attempt
 /// executor resolves each of them after the fact with the http path's
 /// address check (F57).
 pub fn chain_hops(result: &PageResult) -> Vec<(usize, Url)> {
@@ -303,18 +325,20 @@ fn hops_from(start: &str, result: &PageResult) -> Vec<(usize, Url)> {
         .redirects
         .iter()
         .flat_map(|redirect| {
-            std::iter::once(redirect.url.as_str()).chain(redirect.location.as_deref())
+            let location = redirect.location.as_deref().map(|target| (target, true));
+            std::iter::once((redirect.url.as_str(), false)).chain(location)
         })
-        .chain(std::iter::once(result.final_url.as_str()));
+        .chain(std::iter::once((result.final_url.as_str(), false)));
     let mut hops = vec![(0, first)];
-    for target in targets {
+    for (target, location) in targets {
         let Some((_, current)) = hops.last() else {
             break;
         };
         let Ok(next) = current.join(target.trim()) else {
             break;
         };
-        if LOCAL_SCHEMES.contains(&next.scheme()) || same_document(current, &next) {
+        let known = !location && same_document(current, &next);
+        if LOCAL_SCHEMES.contains(&next.scheme()) || known {
             continue;
         }
         hops.push((hops.len(), next));
@@ -1134,6 +1158,49 @@ mod tests {
         let denied = check_chain(&page, &SsrfPolicy::default(), 3).unwrap_err();
         assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(3));
         assert_eq!(denied.hop, 4);
+    }
+
+    #[test]
+    fn a_circle_of_redirects_is_a_chain_too_long_in_both_engines() {
+        let [one, other] = ["https://example.org/a", "https://example.org/b"];
+        let policy = SsrfPolicy::default();
+        // What each browser lists of a circle before it gives up.
+        for (name, listed) in [
+            ("ERR_TOO_MANY_REDIRECTS", 19),
+            ("NS_ERROR_REDIRECT_LOOP", 21),
+        ] {
+            let itself = vec![(one, "/a"); listed];
+            let two: Vec<_> = [(one, "/b"), (other, "/a")]
+                .into_iter()
+                .cycle()
+                .take(listed)
+                .collect();
+            for hops in [itself, two] {
+                // The highest limit there may be is as many as a browser follows.
+                for max in [DEFAULT_MAX_REDIRECTS, 20] {
+                    let page = failed(one, &hops, one, name);
+                    // A flow's page, where the browser shows its own.
+                    let blank = failed("about:blank", &hops, one, name);
+                    for checked in [
+                        check_chain(&page, &policy, max),
+                        check_capture(&page, &policy, max),
+                        check_capture(&blank, &policy, max),
+                    ] {
+                        let denied = checked.unwrap_err();
+                        assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(max), "{name}");
+                    }
+                }
+            }
+        }
+        // A page that sends the browser to itself, for a cookie say, is one hop each time.
+        let again = result(one, &[(one, "/a"), (one, "")], one);
+        assert_eq!(check_chain(&again, &policy, 2), Ok(()));
+        let denied = check_chain(&again, &policy, 1).unwrap_err();
+        assert_eq!(denied.reason, SsrfDenial::TooManyRedirects(1));
+        assert_eq!(super::chain_hops(&again).len(), 3);
+        // A page that could not be loaded for another reason went in no circle.
+        let refused = failed(one, &[(one, "/a")], one, "ERR_CONNECTION_REFUSED");
+        assert_eq!(check_chain(&refused, &policy, 1), Ok(()));
     }
 
     #[test]
