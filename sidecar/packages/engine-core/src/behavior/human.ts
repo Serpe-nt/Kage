@@ -1859,6 +1859,12 @@ export class Human {
     );
   }
 
+  /** Whether the persona's keyboard has a key for a character, with no accent before it and none lent. */
+  types(character: string): boolean {
+    const { compose, onLayout } = this.parts.device.levelsOf(character);
+    return compose === null && onLayout;
+  }
+
   /**
    * Shuts the window of a field's own that lies over the page (F544). The
    * page is not asked for the key: that window takes it.

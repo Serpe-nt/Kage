@@ -642,7 +642,15 @@ const VEIL = 'position:fixed;inset:0;background:#0009';
  */
 const optionsOf = (list) => list.map(([value, more = '']) => `<option value="${value}" ${more}>${value || 'Choose'}</option>`).join('');
 const eightOptions = optionsOf([...'abcdefgh'].map((value) => [value]));
+/** `count` options, each with its number: as its words, or as its value alone. */
+const numbered = (count, first, words) =>
+  Array.from({ length: count }, (_, nth) => words(first + nth)).map((said) => `<option value="${said}">${said}</option>`);
 const SELECT_PAGES = {
+  // Long lists (F698): what is chosen at first is far from what a test chooses.
+  years: `<select id="s" name="s">${numbered(240, 1790, String).join('')}</select>`,
+  items: `<select id="s" name="s">${numbered(240, 1, (nth) => `Item ${nth}`).join('').replace('"Item 150"', '"Item 150" selected')}</select>`,
+  lands: `<select id="s" name="s">${numbered(60, 1, (nth) => `Oblast ${nth}`).join('')}${optionsOf([['Oman'], ['Orkney', 'disabled'], ['Österreich'], ['Osterinsel'], ['Palau']])}</select>`,
+  same: `<select id="s" name="s">${numbered(240, 0, String).join('').replace(/>[0-9]+</g, '>The same<')}</select>`,
   separator: `<select id="s" name="s">${optionsOf([[''], ['us'], ['gb'], ['-', 'disabled'], ['at'], ['be'], ['de']])}</select>`,
   holder: `<select id="s" name="s">${optionsOf([['', 'disabled selected'], ['x'], ['y']])}</select>`,
   hidden: `<select id="s" name="s">${optionsOf([[''], ['at'], ['be', 'hidden'], ['dk'], ['fr'], ['it']])}</select>`,
@@ -1880,7 +1888,7 @@ tell();
     ),
   '/input/selects': (_req, res, url) =>
     html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
-  '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[a-z]*$/.test(value)).join('+')}</pre>`)),
+  '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[\p{L}\d ]*$/u.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
   // `focus=1` gives its input the focus, so that a stray Enter submits the
@@ -1888,9 +1896,11 @@ tell();
   '/input/keys': (_req, res, url) => {
     const options = Math.min(1000, Number(url.searchParams.get('options') ?? '1') || 1);
     const focus = url.searchParams.get('focus') === '1';
+    // Options nobody can tell apart by their words.
+    const same = url.searchParams.get('words') === 'same';
     const list = Array.from(
       { length: options },
-      (_, index) => `<option value="option ${index}">option ${index}</option>`,
+      (_, index) => `<option value="option ${index}">option${same ? '' : ` ${index}`}</option>`,
     ).join('');
     html(
       res,
