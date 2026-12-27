@@ -731,8 +731,10 @@ must not be. Under `egress.mode: direct` the forwarder has no upstream: it
 resolves and checks every target itself and connects only to an address
 it checked ([levels-and-egress.md](levels-and-egress.md#the-hosts-own-connection-egressmode-direct)).
 
-With `just dev` kage runs on the host and the sidecars in containers:
-`scripts/dev-env.sh` advertises the forwarder as
+With `just dev` kage runs on the host and the sidecars in containers.
+`scripts/dev-env.sh` hands it what the compose file gives the kage container
+from `deploy/.env` (`KAGE_EGRESS_MODE`, the keys and lists of the proxies,
+the browser majors, the generator), and advertises the forwarder as
 `http://host.docker.internal:8899`, a name `deploy/compose.dev.yaml` gives
 the sidecars for the host. The forwarder asks every client for a persona's
 credential, but it is not meant to be reachable from outside the machine:
