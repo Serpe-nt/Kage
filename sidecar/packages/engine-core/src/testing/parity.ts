@@ -1141,7 +1141,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       const seeds = Array.from({ length: 400 }, (_, nth) =>
         (nth + 1).toString(16).padStart(64, '0'),
       );
-      const [early = '', late = ''] = [
+      const [early, late] = [
         seeds.reduce((best, seed) => (drawn(seed) < drawn(best) ? seed : best)),
         seeds.reduce((best, seed) => (drawn(seed) > drawn(best) ? seed : best)),
       ];
@@ -7341,7 +7341,7 @@ export function defineParitySuite(subject: ParitySubject): void {
                 { action: 'wait_for', selector: '#chosen' },
               ],
             });
-            came[path] = [run.steps.at(-1)?.error ?? null, run.final?.behavior?.moves];
+            came[path] = [run.steps.at(-1)?.error ?? null, run.final.behavior?.moves];
           }
         });
         measured('a row further down in a menu', came);
