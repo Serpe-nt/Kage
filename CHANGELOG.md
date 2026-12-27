@@ -7,7 +7,7 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
-## [3.0.1] - 2026-12-27
+## [3.0.1] - 2026-12-28
 
 Kage 3.0.1 has the fixes of a second round on the released 3.0.0: a thousand
 small checks, each on a running Kage with both real browsers, and what the
@@ -53,7 +53,9 @@ together. "Changed" lists what is refused now and was not before.
   each page: an `extract`, a `screenshot`, a `pdf` and the page a flow ends
   on. A flow whose last step sends the tab on ends later for it. A `wait_for`
   of a `selector` or a `url` says that the page is ready, and nothing waits
-  for its load after it.
+  for its load after it. A click or a key waits for it too where the
+  page answers within 1.2 s, never past the step's own `timeout_ms`: what is
+  still loading then is no failure of the step.
 
 ### Fixed
 
