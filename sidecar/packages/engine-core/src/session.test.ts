@@ -7584,6 +7584,97 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  it('waits for the load of the page a click led to, not of the one before, which Firefox still shows as the answer comes (F730)', async () => {
+    const next = site('/next');
+    for (const readsWait of [false, true]) {
+      for (const via of [undefined, site('/r')]) {
+        const { session: on, tabs, driver } = session(5000);
+        tabs.readsWait = readsWait;
+        driver.page.click = () => {
+          const hop = via === undefined ? null : tabs.answer(via, 302, next);
+          const there = tabs.answer(next, 200, undefined, hop?.request());
+          for (const answer of hop === null ? [there] : [hop, there]) {
+            tabs.reports('request', answer.request());
+            tabs.reports('response', answer);
+            tabs.reports('requestfinished', answer.request());
+          }
+          if (readsWait) {
+            // Chrome shows it as it answers.
+            tabs.brings(next);
+          } else {
+            setTimeout(() => {
+              tabs.brings(next);
+            }, 30);
+          }
+          return Promise.resolve();
+        };
+        const waited: string[] = [];
+        driver.page.waitForLoadState = () => {
+          waited.push(driver.page.url());
+          return Promise.resolve();
+        };
+        const events: FlowEvent[] = [];
+        await on.flow(
+          {
+            actions: [
+              { action: 'goto', url: FF_PAGE },
+              { action: 'click', selector: 'a', human: false },
+            ],
+            capture,
+            behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } },
+          },
+          env,
+          (event) => {
+            events.push(event);
+          },
+        );
+        const which = `${String(readsWait)} ${String(via)}`;
+        const step = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+        expect(step, which).toMatchObject({ ok: true, error: null });
+        expect(waited, which).toEqual([next]);
+      }
+    }
+  });
+
+  it('waits for no load of Firefox’s own page after a click, which never fires one (F730)', async () => {
+    const { session: on, tabs, driver } = session(5000);
+    tabs.readsWait = false;
+    const empty = site('/empty');
+    driver.page.click = () => {
+      tabs.replaces(empty, null, 0, 30);
+      return Promise.resolve();
+    };
+    driver.page.waitForLoadState = (_state, { timeout }) =>
+      new Promise((_resolve, reject) => {
+        setTimeout(() => {
+          reject(new Error(`Timeout ${timeout}ms exceeded`));
+        }, timeout);
+      });
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: FF_PAGE },
+          { action: 'click', selector: 'a', human: false },
+        ],
+        capture,
+        behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } },
+      },
+      env,
+      (event) => {
+        events.push(event);
+      },
+    );
+    const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+    expect(final).toMatchObject({
+      final_url: empty,
+      status: 403,
+      dom_html: null,
+      error: { code: 'navigation_failed' },
+    });
+    expect(final?.timing.total_ms ?? Infinity).toBeLessThan(2000);
+  });
+
   it('waits for no page of the browser’s once the site’s own error page is there (F726)', async () => {
     const { final } = await sentFrom((tab) => {
       tab.goes(site('/missing'), site('/missing'), 404);
