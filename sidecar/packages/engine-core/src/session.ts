@@ -8832,7 +8832,14 @@ export class PageSession {
         if (how === 'unanswered') {
           await this.adoptShown();
         }
-        await this.whole(limit + ARRIVAL_LOAD_MS, true);
+        if (how === 'unanswered' && this.sending !== null) {
+          // The page it still shows gave itself another address, and the one
+          // it was sent to has not answered: that is not the watch's to wait
+          // for, which would have ended without the new address (F732).
+          await this.loaded(limit + ARRIVAL_LOAD_MS);
+        } else {
+          await this.whole(limit + ARRIVAL_LOAD_MS, true);
+        }
         this.failIfNotLoaded();
         return true;
       },

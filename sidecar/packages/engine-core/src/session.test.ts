@@ -7599,6 +7599,8 @@ describe('a page that stops answering (F103)', () => {
       loads: number | null;
       /** The page goes on once more, so many ms after it was shown. */
       again?: number;
+      /** The page before gives itself another address meanwhile. */
+      relabels?: boolean;
     },
     more: Pick<FlowRequest, 'behavior' | 'timeout_ms'> = {},
   ) => {
@@ -7660,6 +7662,9 @@ describe('a page that stops answering (F103)', () => {
     };
     page.click = () => {
       goes(site('/next'), next);
+      if (next.relabels === true) {
+        tabs.writes(`${FF_PAGE}?moved=1`);
+      }
       return Promise.resolve();
     };
     // The driver's word is of the page before, which has loaded.
@@ -7783,6 +7788,25 @@ describe('a page that stops answering (F103)', () => {
       const still = await goingOn(readsWait, [{ action: 'wait_for', ms: 1 }], never);
       expect(still.result?.timing.load_ms).not.toBeNull();
       expect(still.took).toBeLessThan(1000);
+    },
+    20_000,
+  );
+
+  it.each(ENGINES)(
+    'holds no click for a page that has not answered as its watch ends, where the page before gave itself another address (%s, F732)',
+    async (_engine, readsWait) => {
+      const { steps, result } = await goingOn(
+        readsWait,
+        [follow],
+        { answers: 3000, loads: 300, relabels: true },
+        paced,
+      );
+      const [, click] = steps;
+      expect(click).toMatchObject({ ok: true, error: null });
+      expect((click?.duration_ms ?? Infinity) - (click?.paced_ms ?? 0)).toBeLessThan(2000);
+      // The capture waits for it.
+      expect(result).toMatchObject({ final_url: site('/next'), error: null });
+      expect(result?.timing.load_ms).not.toBeNull();
     },
     20_000,
   );
