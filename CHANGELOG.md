@@ -1768,6 +1768,10 @@ version's date is the day, in UTC, its tag was made.
   content absolutely, a flow's `scroll` said `ok` and a visit counted as
   read, though the page had not moved. In Firefox a consent dialog at the
   foot of a short one was not answered.
+- **In Firefox a flow waits for an element of a slow page as long as its step
+  has (F687).** A `wait_for` with a `selector` failed ten seconds after the
+  click that led to the page, whatever its `timeout_ms`. In Chrome it did
+  not.
 - **A stored extraction is read back whole (F686),** by its result's id, by
   its request and in a job's items, however a page builds its structured
   data.
