@@ -291,6 +291,15 @@ async fn the_proxy_commands_take_a_pool_from_empty_to_replaced() {
         .map(|proxy| proxy["state"].as_str().unwrap())
         .collect();
     assert_eq!(states, ["retired", "healthy", "new"]);
+    // The retired one is not probed, and the command says so.
+    let refused = run(&env, &["proxy", "health", "--no-sync", "--id", &ids[0]]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    let said = format!("proxy {} is retired", ids[0]);
+    assert!(
+        text(&refused.stderr).contains(&said),
+        "{}",
+        text(&refused.stderr)
+    );
     assert_eq!(
         json(&env, &["proxy", "list"]).await["proxies"]
             .as_array()

@@ -591,8 +591,11 @@ async fn health_in(
         )?;
     }
     for id in &options.ids {
-        if pool.get(*id).await?.is_none() {
-            bail!("there is no proxy {id}");
+        match pool.get(*id).await? {
+            None => bail!("there is no proxy {id}"),
+            // It is not probed, and a list without it would say nothing.
+            Some(proxy) if !proxy.state.is_live() => bail!("proxy {id} is retired"),
+            Some(_) => {}
         }
     }
     let (inhabited, directory) = inhabitants(session).await?;
