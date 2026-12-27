@@ -130,6 +130,7 @@ function rig(
     hover: (selector: string) => note('human.hover')(selector),
     type: note('human.type'),
     press: note('human.press'),
+    types: () => true,
     shutPicker: note('human.shutPicker'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
     goBack: note('human.goBack'),
@@ -428,6 +429,49 @@ describe('the flow executor', () => {
       }),
     ]);
   });
+
+  it('types how an option far down the list begins, and goes on with the arrow keys (F698)', async () => {
+    const list = {
+      offered: Array.from({ length: 240 }, (_, nth) => `Item ${String(nth + 1)}`),
+      wanted: 19,
+      others: [],
+    };
+    const { calls, run } = rig({ select: { steps: -130, list } });
+    expect(await run([{ action: 'select', selector: '#s', value: 'v' }])).toBe(true);
+    expect(calls.filter((call) => call.startsWith('human.'))).toEqual([
+      'human.click #s',
+      ...Array.from('item 25').map((key) => `human.press ${key}`),
+      ...Array.from({ length: 5 }, () => 'human.press ArrowUp'),
+      'human.press Enter',
+    ]);
+  });
+
+  it('types it again where the keys were too far apart for the list (F698)', async () => {
+    const offered = Array.from({ length: 240 }, (_, nth) => String(1790 + nth));
+    const { calls, host } = rig({
+      select: { steps: 237, list: { offered, wanted: 237, others: [] } },
+    });
+    const human = await host.human();
+    let stalls = 1;
+    const press = human.press.bind(human);
+    human.press = async (key) => {
+      if (key === '7' && stalls > 0) {
+        stalls -= 1;
+        await wait(900);
+      }
+      await press(key);
+    };
+    const events: FlowEvent[] = [];
+    await runFlow(
+      { actions: [{ action: 'select', selector: '#s', value: '2027' }], capture },
+      host,
+      (event) => events.push(event),
+    );
+    expect(events).toMatchObject([{ action: 'select', ok: true }]);
+    expect(calls.filter((call) => call.startsWith('human.press')).join('')).toBe(
+      ['2', '0', '2', '7', '2', '0', '2', '7', 'Enter'].map((key) => `human.press ${key}`).join(''),
+    );
+  }, 15_000);
 
   it('uses the driver for a step that says human: false', async () => {
     const { calls, run } = rig({ select: { steps: -2 } });

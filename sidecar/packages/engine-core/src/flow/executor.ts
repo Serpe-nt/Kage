@@ -11,7 +11,7 @@ import type {
 
 import { TAB_LEFT, childGrant, movesFocus, withInputGrant, type Human } from '../behavior/index.js';
 import type { KeysPlace } from './field.js';
-import type { SelectState } from './select.js';
+import { SEARCH_GAP_MS, SEARCH_OVER_MS, wayTo, type SelectState } from './select.js';
 import type { EngineLog } from '../engine.js';
 
 /** Default budget of one step (spec §10.5). */
@@ -518,7 +518,8 @@ async function selectOld(
 /**
  * Chooses an option of a select element the way a person without a mouse
  * on the list does: a click to open it, the arrow keys to the option,
- * `Enter`. In a list that is open on the page the option itself is clicked.
+ * `Enter`. To an option far down the list it types how the option begins
+ * (F698, {@link wayTo}). In a list that is open on the page the option itself is clicked.
  * The step fails where the select has another option then (F528). The browser fires its own `input` and `change` events. It stops
  * before the next key once `signal` is aborted, the `Enter` included (QA
  * round four, input-01): a long list is many keys.
@@ -562,9 +563,25 @@ async function selectByKeyboard(
     await human.click(selector, until);
     // The click may have opened a tab: the keys are for the flow's page (F184).
     await host.keepFront();
-    for (let step = 0; step < Math.abs(state.steps); step += 1) {
+    const { keys, steps } = wayTo(state, (character) => human.types(character));
+    for (let held = keys.length === 0; !held;) {
+      held = true;
+      let last: number | null = null;
+      for (const key of keys) {
+        stopIfOver();
+        await human.press(key);
+        const now = performance.now();
+        // On a machine that stalls the list may have taken the keys for two words.
+        held &&= last === null || now - last < SEARCH_GAP_MS;
+        last = now;
+      }
+      if (!held) {
+        await sleep(SEARCH_OVER_MS);
+      }
+    }
+    for (let step = 0; step < Math.abs(steps); step += 1) {
       stopIfOver();
-      await human.press(state.steps > 0 ? 'ArrowDown' : 'ArrowUp');
+      await human.press(steps > 0 ? 'ArrowDown' : 'ArrowUp');
     }
     stopIfOver();
     await human.press('Enter');

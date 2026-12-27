@@ -2893,10 +2893,10 @@ export function defineParitySuite(subject: ParitySubject): void {
     it('lets nothing of a flow’s step that ran out of time reach the next request’s page (QA round four, input-01)', async () => {
       await withContext('stray-input', async (context) => {
         // A human select of option 150 of 300 with a budget far too short
-        // for the walk: the step fails, and the flow ends.
+        // for the walk, all of them with the same words: the step fails, and the flow ends.
         const run = await flow(context, {
           actions: [
-            { action: 'goto', url: named('/input/keys?options=300') },
+            { action: 'goto', url: named('/input/keys?options=300&words=same') },
             { action: 'select', selector: '#s', value: 'option 150', timeout_ms: 3000 },
           ],
         });
@@ -7010,6 +7010,17 @@ export function defineParitySuite(subject: ParitySubject): void {
           }
           return found;
         });
+
+      it('comes to an option far down a long list well within its time (F698)', async () => {
+        const asked = [
+          ['years', '2027'],
+          ['items', 'Item 20'],
+          ['lands', 'Österreich'],
+          ['same', '238'],
+        ] as const;
+        const timed = asked.map(([name, value]) => [name, value, 15_000] as const);
+        expect(await choose(timed)).toEqual(Object.fromEntries(asked));
+      }, 240_000);
 
       it('counts only what the open list stops at', async () => {
         const asked = [

@@ -3174,7 +3174,11 @@ comes. There the hand does not go back, and the page hears the `blur` alone.
 The tab ends with the flow, as every flow's does. A human
 step is done by the behavior engine through the display: a `select` is
 opened with a click and chosen with the arrow keys and `Enter`, counted over
-the options the open list stops at; in a list that is open on the page
+the options the open list stops at. For an option more than 20 places away the
+hand types how it begins, as far as no other option begins so, or how one
+beside it does, or goes to an end of the list, and on with the arrow keys
+(F698): the page does not tell where an open list stands, and the two browsers
+do not agree on it where several options begin alike. In a list that is open on the page
 (`multiple`, or a `size` above one) the option itself is clicked, which
 leaves it the only one chosen. An option that is disabled, by itself or with
 its group, or hidden fails the step before anything is pressed, and so does a

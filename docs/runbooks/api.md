@@ -1013,7 +1013,10 @@ A flow is a script of steps in one browser, by one persona:
   `0915a` where the clock has twelve hours; F544). A `select` takes one option by its value,
   also of a list where several can be chosen; one that is disabled or hidden
   fails the step, and so does a list that has another option afterwards
-  (F528).
+  (F528). One of hundreds takes a few seconds, wherever it is. Only where it
+  is far from both ends of the list, and the persona's keyboard cannot type
+  how it or one near it begins, or many begin alike, may the step need a
+  longer `timeout_ms` (F698).
 - A wall met on the way is booked to the site that showed it (the persona
   cools down there, that site's breaker counts it) and retried by another
   persona from the first step, unless the flow had acted by then (below); a
