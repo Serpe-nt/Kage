@@ -8398,7 +8398,7 @@ export class PageSession {
                   (await this.clearVisit()) ||
                   (consent !== null && (await answering(() => consent.between()))),
                 // A page that opened further down, at a place its address names, is read on from there.
-                false,
+                { upToo: false, comes: true },
               );
               scroll = {
                 endedBy: ended === 'deadline' ? (patience === null ? 'budget' : 'patience') : ended,

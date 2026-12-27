@@ -1122,6 +1122,8 @@ function rig(
     inBox?: Box;
     /** Whether something else takes the wheel at a point of the window (F530). */
     taken?: (at: Point) => boolean;
+    /** Where the mouse rests on the screen when the hand begins. */
+    pointer?: Point;
   } = {},
 ) {
   const log: string[] = [];
@@ -1129,7 +1131,7 @@ function rig(
   let now = 1000;
   const dark = options.dark;
   const drawing = () => dark === undefined || now - 1000 < dark[0] || now - 1000 >= dark[1];
-  let pointer: Point = { x: 960, y: 540 };
+  let pointer: Point = options.pointer ?? { x: 960, y: 540 };
   // Where the wheel sent the page, and where it was when the last notch
   // came: the page shows a point between the two until the glide is over.
   let target = 0;
@@ -2000,7 +2002,9 @@ describe('a hand that scrolls to a depth, wherever the page is (F530)', () => {
     const { human, log } = rig({ scrollHeight: 6000 });
     await human.scrollTo(0.9);
     log.length = 0;
-    expect(await human.scrollTo(0.2, Number.POSITIVE_INFINITY, undefined, false)).toBe('depth');
+    expect(await human.scrollTo(0.2, Number.POSITIVE_INFINITY, undefined, { upToo: false })).toBe(
+      'depth',
+    );
     expect(log).toEqual([]);
   });
 
@@ -3271,9 +3275,9 @@ describe('a persona at its mouse and keyboard', () => {
     expect(read.scrollY()).toBeGreaterThanOrEqual((12_000 - 800) * 0.8 - 40);
     // Already there: no wheel is turned, and it is the depth all the same.
     const notches = read.human.counts.notches;
-    expect(await read.human.scrollTo(0.5, Number.POSITIVE_INFINITY, undefined, false)).toBe(
-      'depth',
-    );
+    expect(
+      await read.human.scrollTo(0.5, Number.POSITIVE_INFINITY, undefined, { upToo: false }),
+    ).toBe('depth');
     expect(read.human.counts.notches).toBe(notches);
 
     // The time ran out first, well short of the depth.
@@ -3801,6 +3805,57 @@ describe('a hand that comes over the page of a visit (F724)', () => {
     asked.human.onNewPage();
     await asked.human.dwell(3000, comes);
     expect(asked.human.counts.moves).toBe(moves + 1);
+  });
+
+  it('comes at a time of its own before the wheel, too, once to each document', async () => {
+    const began = new Set<number>();
+    for (let visit = 0; visit < 40; visit += 1) {
+      const read = async (scrollHeight: number) => {
+        const { human, log } = rig({ scrollHeight });
+        await human.aside(stream(`visit:${visit}`), () =>
+          human.scrollTo(0.4, 60_000, undefined, { comes: true }),
+        );
+        return { human, log };
+      };
+      const { human, log } = await read(4000);
+      const [first = 0] = times(log);
+      expect(first).toBeGreaterThanOrEqual(33 + HUMAN_BOUNDS.thinkingMs[0]);
+      expect(first).toBeLessThan(33 + HUMAN_BOUNDS.thinkingMs[1] + 20);
+      expect(log.findIndex((line) => line.startsWith('wheel'))).toBeGreaterThan(0);
+      expect(human.counts.moves).toBe(1);
+      // One seed gives one visit, and a page without a wheel to turn has it the same.
+      expect((await read(4000)).log).toEqual(log);
+      expect(times((await read(800)).log)[0]).toBe(first);
+      began.add(Math.round(first));
+    }
+    expect(began.size).toBeGreaterThan(30);
+    // Another document that came between two turns of the wheel is come to in the same way.
+    const { human, log, elapsed } = rig();
+    let left = 0;
+    await human.scrollTo(
+      0.4,
+      60_000,
+      () => {
+        if (left === 0 && human.counts.notches > 0) {
+          human.onNewPage();
+          left = elapsed();
+          return Promise.resolve(true);
+        }
+        return Promise.resolve(false);
+      },
+      { comes: true },
+    );
+    expect(times(log).find((at) => at > left)).toBeGreaterThan(left + HUMAN_BOUNDS.thinkingMs[0]);
+    expect(human.counts.moves).toBe(2);
+  });
+
+  it('moves though the mouse rests where it would have gone', async () => {
+    const first = rig();
+    await first.human.dwell(3000, comes);
+    const [x = 0, y = 0] = (first.log.at(-1)?.split(' ')[1] ?? '').split(',').map(Number);
+    const again = rig({ pointer: { x, y } });
+    await again.human.dwell(3000, comes);
+    expect(again.human.counts.moves).toBe(1);
   });
 
   it('stays away where it was not asked to come, and where nobody stays', async () => {
