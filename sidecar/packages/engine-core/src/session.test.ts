@@ -7601,6 +7601,8 @@ describe('a page that stops answering (F103)', () => {
       again?: number;
       /** The page before gives itself another address meanwhile. */
       relabels?: boolean;
+      /** How long the click or the key itself takes. */
+      takes?: number;
     },
     more: Pick<FlowRequest, 'behavior' | 'timeout_ms'> = {},
   ) => {
@@ -7660,13 +7662,17 @@ describe('a page that stops answering (F103)', () => {
         }, 30);
       }, next.answers);
     };
-    page.click = () => {
+    const leaves = async () => {
+      if (next.takes !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, next.takes));
+      }
       goes(site('/next'), next);
       if (next.relabels === true) {
         tabs.writes(`${FF_PAGE}?moved=1`);
       }
-      return Promise.resolve();
     };
+    page.click = leaves;
+    Object.assign(page.keyboard, { press: leaves });
     // The driver's word is of the page before, which has loaded.
     page.waitForLoadState = () => Promise.resolve();
     const steps: (Extract<FlowEvent, { type: 'step' }> & { state: string; asked: number })[] = [];
@@ -7838,23 +7844,39 @@ describe('a page that stops answering (F103)', () => {
     20_000,
   );
 
-  it.each(ENGINES)(
-    'fails no click whose page does not finish loading within the step’s time (%s, F733)',
-    async (_engine, readsWait) => {
-      for (const via of [false, true]) {
-        const { steps, result } = await goingOn(
-          readsWait,
-          [{ ...follow, timeout_ms: 3000 }, extract],
-          { via, answers: 100, loads: null },
-          paced,
-        );
-        expect(steps[1], String(via)).toMatchObject({ ok: true, error: null });
-        expect(steps[2], String(via)).toMatchObject({ ok: true, error: null });
-        expect(result, String(via)).toMatchObject({ final_url: site('/next'), error: null });
-        expect(result?.timing.load_ms, String(via)).toBeNull();
-      }
+  // What is still out as the time of the step ends is the capture's to wait for.
+  it.each(
+    ENGINES.flatMap(([engine, readsWait]) =>
+      (
+        [
+          ['answers late, behind a redirect', { via: true, answers: 4000, loads: 300 }],
+          ['answers late, after a slow hand', { answers: 2000, loads: 300, takes: 2300 }],
+          ['never loads', { answers: 100, loads: null }],
+          ['never loads, behind a redirect', { via: true, answers: 100, loads: null }],
+        ] as const
+      ).flatMap(([page, next]) =>
+        (['click', 'Enter'] as const).map((by) => [by, page, engine, readsWait, next] as const),
+      ),
+    ),
+  )(
+    'ends a step within its own time, and as done: %s to a page that %s (%s, F733)',
+    async (by, _page, _engine, readsWait, next) => {
+      const { steps, result } = await goingOn(
+        readsWait,
+        [
+          by === 'click'
+            ? { ...follow, timeout_ms: 3000 }
+            : { action: 'press', key: 'Enter', human: false, timeout_ms: 3000 },
+        ],
+        next,
+        paced,
+      );
+      expect(steps[1]).toMatchObject({ ok: true, error: null });
+      expect((steps[1]?.duration_ms ?? Infinity) - (steps[1]?.paced_ms ?? 0)).toBeLessThan(3000);
+      expect(result).toMatchObject({ final_url: site('/next'), error: null });
+      expect(result?.timing.load_ms === null).toBe(next.loads === null);
     },
-    30_000,
+    20_000,
   );
 
   it.each(ENGINES)(

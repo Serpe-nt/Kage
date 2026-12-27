@@ -3752,9 +3752,9 @@ it is ready by the caller's own word. The wait leaves the last 4 s of the
 flow's time and of the step's to the capture itself. A page whose `load` did
 not come is captured as it is, with a `load_ms` of `null`. A click or a key
 is itself done sooner: it is held for the page it led to, and its `load`, only
-where that page answered within 1.2 s, a redirect to it being no answer, and it
-ends before its own time does, so that a page that never loads or never answers
-is no failure of the step (F733). Where nothing is on
+where that page answered within 1.2 s, a redirect to it being no answer, and
+never past its own time: what is still out then is no failure of the step, which
+did its work (F733). Where nothing is on
 its way and the page has loaded, nothing is waited for. An `assert` is no
 capture: it looks at the page as it is, so after a `select` it needs a
 `wait_for` before it. Until 2026-12-27 it was the other way round: no capture
