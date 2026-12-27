@@ -1550,7 +1550,7 @@ export interface components {
              *     `unresolved`, `address_denied`, `transport`; or why it was not asked:
              *     `origin_not_allowed` (its origin is no longer in
              *     `webhooks.allowed_origins`), `secret_unreadable` (the master key is
-             *     another), …
+             *     another), …; or `internal`: the attempt failed inside Kage.
              */
             last_error: string | null;
             /**

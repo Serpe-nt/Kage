@@ -174,7 +174,7 @@ pub(crate) struct DeliveryView {
     /// `unresolved`, `address_denied`, `transport`; or why it was not asked:
     /// `origin_not_allowed` (its origin is no longer in
     /// `webhooks.allowed_origins`), `secret_unreadable` (the master key is
-    /// another), …
+    /// another), …; or `internal`: the attempt failed inside Kage.
     pub(crate) last_error: Option<String>,
     /// When the event happened.
     #[schema(value_type = String, format = DateTime)]

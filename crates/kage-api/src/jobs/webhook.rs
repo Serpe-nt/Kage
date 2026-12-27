@@ -62,6 +62,7 @@ use kage_core::ssrf::{DeniedRange, classify_ip};
 use kage_http::HopResolver;
 use kage_proxy::rate::retry_after;
 use kage_proxy::{Clock, CredentialCipher};
+use kage_scheduler::{SchedulerError, caught};
 use kage_store::Store;
 use kage_store::repo::AttemptEnd;
 use serde::Serialize;
@@ -620,7 +621,45 @@ impl WebhookSender {
             status = tracing::field::Empty,
             result = tracing::field::Empty,
         );
-        self.attempt_in_span(delivery).instrument(span).await
+        async {
+            let attempted = caught(self.attempt_in_span(delivery.clone())).await;
+            match attempted {
+                Ok(sent) => sent,
+                Err(error) => self.failed_inside(delivery, &error).await,
+            }
+        }
+        .instrument(span)
+        .await
+    }
+
+    /// An attempt that something inside Kage kept from its end. It counts as
+    /// one and is made again at the event's own time. Nobody knows whether the
+    /// receiver was asked: what waits for it is not held back for this.
+    async fn failed_inside(&self, delivery: WebhookDelivery, error: &SchedulerError) -> Sent {
+        let n = delivery.attempts.saturating_add(1);
+        tracing::error!(delivery = %delivery.id, job = %delivery.job_id, attempt = n, %error, "a webhook attempt failed inside");
+        let now = self.clock.now();
+        let end = if n > self.config.max_retries {
+            AttemptEnd::Failed
+        } else {
+            let wait = retry_wait(&self.config, delivery.id, n, None);
+            AttemptEnd::Retry(now.checked_add(wait).unwrap_or(now))
+        };
+        let attempt = WebhookAttempt {
+            delivery_id: delivery.id,
+            n,
+            started_at: now,
+            duration_ms: 0,
+            status: None,
+            error: Some("internal".to_owned()),
+        };
+        if let Err(error) = self.store.webhooks().record(&attempt, end).await {
+            tracing::warn!(delivery = %delivery.id, %error, "a webhook attempt could not be recorded");
+        }
+        Sent {
+            origin: delivery.origin,
+            said: Said::NotAsked,
+        }
     }
 
     async fn attempt_in_span(&self, delivery: WebhookDelivery) -> Sent {
