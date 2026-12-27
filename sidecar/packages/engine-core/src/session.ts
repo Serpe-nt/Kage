@@ -1108,9 +1108,11 @@ export const READ_STORAGE = `(() => {
   };
   return { local: area(localStorage), session: area(sessionStorage) };
 })()`;
+// Of a page without a doctype the window scrolls the body: its document's
+// element is as high as what lies in it, and may be less than the window (F684).
 const READ_METRICS = `({
   iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight,
-  sy: Math.round(scrollY), sh: document.documentElement.scrollHeight,
+  sy: Math.round(scrollY), sh: (document.scrollingElement || document.documentElement).scrollHeight,
   box: ${READ_SCROLL_BOX},
 })`;
 /**

@@ -60,7 +60,8 @@ const SCROLLING = `
   // The box the page is read in; null where the document itself scrolls, or nothing does.
   const boxOfPage = () => {
     const flow = styleOf(lends && document.body ? document.body : top).overflowY;
-    if (!/hidden|clip/.test(flow) && top.scrollHeight - innerHeight > ${String(STILL_PX)}) return null;
+    const whole = (document.scrollingElement || top).scrollHeight;
+    if (!/hidden|clip/.test(flow) && whole - innerHeight > ${String(STILL_PX)}) return null;
     const under = new Map();
     for (let part = 0; part < ${String(POINTS * POINTS)}; part += 1) {
       const x = ((part % ${String(POINTS)}) + 0.5) * innerWidth / ${String(POINTS)};

@@ -193,7 +193,8 @@ export interface ConsentLook {
 const FINDER = `
   let steps = 200000;
   const spend = (cost) => { steps -= cost; return steps > 0; };
-  const high = Math.min(innerHeight, root.clientHeight || innerHeight);
+  // Without a doctype the document's element may be lower than the window (F684).
+  const high = Math.min(innerHeight, scroller.clientHeight || innerHeight);
   const inWindow = (rect) => rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < high;
   const inReach = (rect) => {
     const x = rect.left + rect.width / 2;

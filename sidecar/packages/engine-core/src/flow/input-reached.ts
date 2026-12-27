@@ -90,7 +90,7 @@ export const inputSeenExpression = (selector: string | null): string => `((selec
     otherAt: other ? [placed.x, placed.y, placed.width, placed.height, styleOf(other).visibility, styleOf(other).opacity].join(' ') : '',
     keysElsewhere: below || at?.localName === 'select' || (at?.localName === 'input' && (lists.includes(at.type) || at.list !== null)),
     y: Math.round(scrollY),
-    end: fixed ? 0 : Math.max(0, top.scrollHeight - innerHeight),
+    end: fixed ? 0 : Math.max(0, (document.scrollingElement || top).scrollHeight - innerHeight),
     wheelElsewhere: under.some((at) => frame(at) || (at !== top && at !== document.body && (scrolls(at) || at.localName === 'canvas' || styleOf(at).touchAction === 'none'))),
   };
 })(${JSON.stringify(selector)})`;
