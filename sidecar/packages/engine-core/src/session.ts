@@ -5793,14 +5793,17 @@ export class PageSession {
    * not load: the tab shows the browser's own error page, and the step
    * names where the tab was sent (F102). The flow ends there, and its last
    * page is that address, so that Kage judges it like a `goto` that did
-   * not arrive: a refused address is `ssrf_denied`.
+   * not arrive: a refused address is `ssrf_denied`. Chrome's page is at an
+   * address of Chrome's own; Firefox's is at the site's, and only its
+   * document says what it is (F731).
    */
-  private failIfNotLoaded(): void {
+  private async failIfNotLoaded(): Promise<void> {
     this.failIfHalfPage();
-    const shown = this.page.url();
-    if (isBrowserErrorPage(shown)) {
+    if (await this.showsErrorPage()) {
+      const shown = this.page.url();
+      const at = isBrowserErrorPage(shown) ? (this.document.sentTo ?? shown) : shown;
       throw new FlowStepError(
-        `navigation_failed: the browser could not load ${this.document.sentTo ?? shown}: it shows its own error page`,
+        `navigation_failed: the browser could not load ${at}: it shows its own error page`,
       );
     }
   }
@@ -5959,7 +5962,12 @@ export class PageSession {
       if (Date.now() >= deadline) {
         return false;
       }
-      if (this.halfPage() !== null || (await this.loadsNoFurther(this.page, 'load'))) {
+      if (
+        this.halfPage() !== null ||
+        // Firefox fires no `load` for its own page, nor calls it complete.
+        (await this.showsErrorPage()) ||
+        (await this.loadsNoFurther(this.page, 'load'))
+      ) {
         return true;
       }
       if (hold && (this.gone !== null || this.unreadable(true) !== null)) {
@@ -8696,7 +8704,7 @@ export class PageSession {
         // A driver's click that no pace watched may have left for an
         // address the browser could not load: the flow ends there, where
         // the tab was sent, before it goes anywhere else (F102).
-        this.failIfNotLoaded();
+        await this.failIfNotLoaded();
         // The page the tab shows as it is sent on: a redirect's hop of
         // this `goto` names where it went for that page only (review of #95).
         const left = this.sentOnFrom(this.document) ?? withoutFragment(page.url());
@@ -8775,7 +8783,7 @@ export class PageSession {
         // The same watch whoever goes back, and for an entry that goes
         // back to click as well (follow-ups F38, F28).
         const went = await this.goBack(timeout, by);
-        this.failIfNotLoaded();
+        await this.failIfNotLoaded();
         if (went === 'unanswered') {
           throw new FlowStepError(`the page before did not answer within ${timeout} ms`);
         }
@@ -8867,7 +8875,7 @@ export class PageSession {
           await this.adoptShown();
         }
         await this.whole(Math.min(limit + ARRIVAL_LOAD_MS, ends), limit);
-        this.failIfNotLoaded();
+        await this.failIfNotLoaded();
         return true;
       },
       // What a step reads of the page is of the page the tab was sent to,
