@@ -1728,7 +1728,9 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description How many words the main content has.
+             * @description How many words the main content has: what stands between white spaces,
+             *     and every letter of a script that is written without them (Chinese,
+             *     Japanese, Thai, Lao, Khmer, Burmese).
              */
             word_count: number;
         };

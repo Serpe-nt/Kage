@@ -832,7 +832,9 @@ pub(crate) struct ExtractView {
     /// language, tables, absolute links. Null when the request said
     /// `extract.markdown: false`.
     pub(crate) markdown: Option<String>,
-    /// How many words the main content has.
+    /// How many words the main content has: what stands between white spaces,
+    /// and every letter of a script that is written without them (Chinese,
+    /// Japanese, Thai, Lao, Khmer, Burmese).
     pub(crate) word_count: u64,
     /// Whether the main content has fewer words than `extract.thin_words`
     /// (80 unless configured): the document gave a reader next to nothing.

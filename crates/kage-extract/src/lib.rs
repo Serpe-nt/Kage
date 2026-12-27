@@ -18,6 +18,7 @@ mod content;
 mod dom;
 pub mod meta;
 mod render;
+mod words;
 
 pub use kage_crawl::html::Document;
 use kage_crawl::html::MAX_ADDRESS;
@@ -149,7 +150,8 @@ pub struct Extract {
     pub text: String,
     /// The main content as markdown; `None` when it was not asked for.
     pub markdown: Option<String>,
-    /// The words of `text`.
+    /// The words of `text`: what stands between white spaces, and every
+    /// letter of a script written without them.
     pub word_count: u64,
     /// Whether the page gave a reader next to nothing: its main content
     /// has fewer words than the configured number. On the http path that
@@ -306,7 +308,7 @@ pub fn extract(document: &Document, options: &Options) -> Extract {
     } else {
         (None, false)
     };
-    let word_count = main.text.split_whitespace().count();
+    let word_count = words::count(&main.text);
     Extract {
         title: meta.title,
         description: meta.description,
@@ -506,6 +508,27 @@ mod tests {
         assert_eq!(shell.title.as_deref(), Some("App"));
         assert_eq!(main_content(&document("")).text, "");
     }
+
+    /// F691: a script written without spaces is counted by its letters: a long
+    /// article is not thin, a line that says the page loads is.
+    #[test]
+    fn a_long_article_in_chinese_is_not_thin() {
+        let paragraph = "<p>每天早晨，渔民、面包师和农民在老广场上出售他们带来的东西。来得早的客人能找到最好的货物。</p>";
+        let page = format!(
+            "<article><h1>老市场的早晨</h1>{}</article>",
+            paragraph.repeat(5)
+        );
+        let long = extract(&document(&page), &Options::default());
+        assert_eq!(long.word_count, 6 + 5 * 40);
+        assert!(!long.thin_content);
+        let short = extract(
+            &document("<main><p>正在加载，请稍候。</p></main>"),
+            &Options::default(),
+        );
+        assert_eq!(short.word_count, 7);
+        assert!(short.thin_content);
+    }
+
     /// QA round one's extract-06 (F123): a link the browser reports hidden
     /// (a style sheet's `display: none`) is left out of `links`, as the
     /// crawl leaves it out; the same address shown elsewhere stays as often

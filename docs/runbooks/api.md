@@ -293,7 +293,9 @@ leaves either out.
   `<main><ul>`, a poem. Without a `<main>` such a page has the content
   the rules find, which may be none.
 - `thin_content: true` says the main content has fewer than
-  `extract.thin_words` (80) words. At level 0 or 1 that usually means
+  `extract.thin_words` (80) words. `word_count` counts what stands between
+  white spaces, and every letter of a script that is written without them
+  (Chinese, Japanese, Thai, Lao, Khmer, Burmese). At level 0 or 1 it usually means
   the page is built by scripts or a wall stands in front of it: fetch it
   at level 2 or 3. The result does not guess which.
 - `extract` is null when the fetch did not get its page (a block, a
