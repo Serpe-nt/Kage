@@ -1764,6 +1764,13 @@ version's date is the day, in UTC, its tag was made.
   good (F668).** The step went on to fail with `a tab the page opened stays
   in front of the flow's page`; now the persona comes back to its page and
   types on.
+- **A page without a doctype scrolls (F684).** Where such a page places its
+  content absolutely, a flow's `scroll` said `ok` and a visit counted as
+  read, though the page had not moved. In Firefox a consent dialog at the
+  foot of a short one was not answered.
+- **A stored extraction is read back whole (F686),** by its result's id, by
+  its request and in a job's items, however a page builds its structured
+  data.
 - **Ctrl-C or `SIGTERM` in `kage fetch` ends the request and closes its
   browser (F675).** The request ends as `interrupted` or `shutting_down`,
   the audit event is written, and the browser is closed once its page is
