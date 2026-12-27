@@ -5415,3 +5415,48 @@ fn the_redirect_hold_spares_the_scout_and_ends_a_day_after_the_last_redirect() {
     let decisions = planner.plan(forgotten, &facts);
     assert_eq!(dispatched(&decisions).len(), 1, "{decisions:?}");
 }
+
+/// F688: the longest settings there are take no date out of the range a
+/// timestamp has, neither the wait after a page nor the end of a visit.
+#[test]
+fn the_longest_waits_leave_the_dates_in_their_range() {
+    let endless = Distribution::Uniform(Uniform {
+        min: 1e18,
+        max: 1e18,
+    });
+    let longest = crate::duration::HumanDuration::MAX.get();
+    let sim_with = |gap_ms, rest_ms| {
+        let mut sim = Sim::new(personas(3));
+        let mut planner = Planner::new(
+            PlannerRules {
+                visitor_wait: longest,
+                visit_idle: longest,
+                ..rules()
+            },
+            Seed::from_u64(99),
+        );
+        planner.set_personas(personas(3));
+        sim.planner = planner;
+        for _ in 0..4 {
+            sim.submit(Work {
+                pacing: PacingProfile {
+                    gap_ms,
+                    burst_pages: IntRange { min: 1, max: 1 },
+                    burst_break_ms: gap_ms,
+                    rest_ms,
+                    domain_concurrency: 1,
+                    ..bare()
+                },
+                ..work("example.org")
+            });
+        }
+        sim.run_until(noon() + SignedDuration::from_hours(2));
+        sim
+    };
+    // The wait from the start of a page, then the rest after its end.
+    for (gap, rest) in [(endless, None), (brisk().gap_ms, Some(endless))] {
+        let sim = sim_with(gap, rest);
+        assert!(!sim.ended.is_empty(), "no page was read");
+        assert!(sim.ended.len() < 4, "nobody waited");
+    }
+}

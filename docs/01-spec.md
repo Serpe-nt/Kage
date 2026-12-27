@@ -4040,6 +4040,7 @@ per persona by a fixed factor from the persona seed, log-uniform in
 `PacingProfile::for_persona`; M7 applies it), so that
 twenty personas never share one identical gap distribution. A wait that ends
 a burst is `gap_ms` plus `burst_break_ms`, so the gap floor holds everywhere.
+No drawn wait is longer than ten years, the longest a duration may be (§17).
 
 Resolution order: request `pacing` → domain policy `pacing` → global default
 `human`. A domain policy may set `pacing_locked: true`, which makes the

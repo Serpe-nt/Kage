@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::duration::HumanDuration;
 use crate::seed::{Seed, SeededRng};
 
 /// Standard normal quantile at 0.95: `p95 = median * exp(sigma * Z95)`.
@@ -259,9 +260,11 @@ impl Distribution {
         }
     }
 
-    /// Draws one duration, rounded to whole milliseconds.
+    /// Draws one duration, rounded to whole milliseconds and at most
+    /// [`HumanDuration::MAX`], as every duration that is read: a date can be
+    /// counted from now with it, whatever the profile says (F688).
     pub fn sample_duration(&self, rng: &mut SeededRng) -> Duration {
-        Duration::from_millis(to_millis(self.sample(rng)))
+        Duration::from_millis(to_millis(self.sample(rng))).min(HumanDuration::MAX.get())
     }
 }
 
@@ -1015,6 +1018,16 @@ fast:
         let gap = human().gap_ms.sample_duration(&mut rng);
         assert_eq!(gap.subsec_nanos() % 1_000_000, 0);
         assert!(gap > Duration::from_millis(1500));
+
+        // F688: no wait is longer than a duration that is read.
+        let longest = crate::duration::HumanDuration::MAX.get();
+        for endless in [1e18, f64::MAX] {
+            let endless = Distribution::Uniform(Uniform {
+                min: endless,
+                max: endless,
+            });
+            assert_eq!(endless.sample_duration(&mut rng), longest);
+        }
 
         assert_eq!(super::to_millis(-5.0), 0);
         assert_eq!(super::to_millis(f64::NAN), 0);
