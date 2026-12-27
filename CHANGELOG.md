@@ -7,6 +7,34 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Added
+
+- **The browser self-test names what is behind CreepJS's "like headless".**
+  The finding read `6%`; it reads `6% (prefersLightColor)`, worked out from
+  the hash the page prints beside the share.
+
+### Changed
+
+- **Level 0 waits while the pool has plain exits of its own and none is
+  usable** (`plain_exit_unavailable`). A site without an exit yet left by its
+  scout's address before, and later by an exit's, and saw two addresses. A
+  plain exit that will not come back has to be taken off the list, or retired
+  with `kage proxy retire`, for sites to leave by their scouts again.
+- **The mouse comes over the page on every visit at level 3, however short
+  (F724).** A visit with `scroll_depth: 0` and a dwell of a few seconds moved
+  it not at all, nor did one that came by a link. `behavior.moves` counts the
+  movements of an idle hand, too. A flow is no visit in this.
+- **A visit that scrolls takes the persona's own time before it begins,**
+  about 0.7 s.
+- **A Firefox window that would cover the whole screen ends above the taskbar,
+  as a maximised one does,** for a stored persona from its next start on.
+
+### Fixed
+
+- **A row further down in a menu that opened beside the pointer can be clicked
+  (F699).** The pointer left the row that held the menu open, and the step
+  failed with `#r is in the page but not shown`.
+
 ## [3.0.1] - 2026-12-28
 
 Kage 3.0.1 has the fixes of a second round on the released 3.0.0: a thousand

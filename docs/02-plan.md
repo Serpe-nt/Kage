@@ -4648,13 +4648,6 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
   persona is retired ends with `no_persona`. A page of a job says
   `session_not_found` there (F711).
 
-**HTTP path and proxies**
-
-- Where the pool has plain exits of its own and none of them can be used, a
-  site's first request at level 0 leaves by its scout, and a later one by a
-  plain exit. That is two addresses for one site, against D50. Whether level
-  0 waits instead is to be decided.
-
 **Flows and browsers**
 
 - **F680 (low-medium, a limit):** in Chrome, a window that a click opens,
@@ -4663,9 +4656,6 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
   the flow ends `provider_error`, `flow_step_failed`.
 - **F655:** in Chrome the `pdf` of an address that is a PDF itself differs
   in size from one run to the next, 1 to 19 KB.
-- In a menu that opened beside the pointer, a row further down than the one
-  level with it is reached in a straight line across the rows between, which
-  closes some menus. A person goes along the row first and then down (F699).
 - A `select` far from both ends of a list still takes an arrow key for each
   option where neither it nor one near it begins like no other, or where the
   persona's keyboard has no key for how it begins (F698).
