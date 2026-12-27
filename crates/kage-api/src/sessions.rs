@@ -67,10 +67,12 @@ pub(crate) struct SessionView {
     /// When the session was opened.
     #[schema(value_type = String, format = DateTime)]
     pub(crate) created_at: Timestamp,
-    /// When it last served a request.
+    /// When it last served a request: the end of its last fetch, and while one
+    /// is under way a time not long ago.
     #[schema(value_type = String, format = DateTime)]
     pub(crate) last_used_at: Timestamp,
-    /// When it ends unless it is used before: ten idle minutes, and six
+    /// When it ends unless it is used before: ten idle minutes, which do not
+    /// pass while a fetch is under way, and six
     /// hours after it was opened at the latest (`sessions.idle_ttl`,
     /// `sessions.max_lifetime`).
     #[schema(value_type = String, format = DateTime)]

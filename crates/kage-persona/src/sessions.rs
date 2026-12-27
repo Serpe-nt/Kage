@@ -3,7 +3,8 @@
 //! A session id is the caller's or minted by the server, and unique per
 //! API key: two keys may both call a session `checkout` and never meet. A
 //! session is pinned to one persona when it is opened and never moves; it
-//! ends after `sessions.idle_ttl` without use, `sessions.max_lifetime`
+//! ends after `sessions.idle_ttl` without use, counted from the end of its
+//! last fetch and never while one is under way, `sessions.max_lifetime`
 //! after it was opened, or at once when its persona is retired or, after a
 //! change of `egress.mode`, belongs to the other mode (F648). An id
 //! whose session has ended names a new session, on whichever persona is
@@ -146,6 +147,35 @@ impl Sessions {
             persona,
             created: false,
         }))
+    }
+
+    /// Records a use of `session` as it was found: its idle time starts again,
+    /// and it ends no later than it would have. `false` when it has ended
+    /// meanwhile, also when another was opened under its id.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store fails.
+    pub async fn used(&self, session: &Session) -> Result<bool, StoreError> {
+        let mut session = session.clone();
+        session.touch(self.clock.now(), self.limits);
+        self.store.sessions().touch(&session).await
+    }
+
+    /// Keeps `session` in use for as long as this is polled (F713): a use is
+    /// recorded three times in its idle time, so that one that cannot be
+    /// written does not end it. Returns when the session has ended.
+    pub async fn keep(&self, session: &Session) {
+        loop {
+            tokio::time::sleep(self.limits.idle_ttl / 3).await;
+            match self.used(session).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    tracing::debug!(session = %session.id, %error, "that a session is in use could not be written; it is tried again");
+                }
+            }
+        }
     }
 
     /// Whether the mode in force serves a persona. Its proxy may be in

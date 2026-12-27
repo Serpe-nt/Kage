@@ -78,6 +78,62 @@ async fn a_key_at_its_cap_is_refused_before_and_when_a_session_is_stored() {
     assert!(matches!(open.await.unwrap(), Opening::Open(_)));
 }
 
+/// F713: a use found late, at the end of a page, is one of the session the
+/// page was asked for in, and of no other.
+#[tokio::test]
+async fn a_use_is_recorded_for_the_session_it_was_found_in() {
+    let harness = Harness::start().await;
+    harness.persona("DE").await;
+    let sessions = harness.manager.sessions();
+    let alice = harness.api_key("alice").await;
+    let everyone = |_: &Persona| true;
+    let name = id("checkout");
+    let stored = || async {
+        let session = harness.db.store.sessions().get(alice, &name).await;
+        session.unwrap()
+    };
+    sessions
+        .open(alice, Some(name.clone()), everyone)
+        .await
+        .unwrap();
+    let first = sessions.resolve(alice, &name).await.unwrap().unwrap();
+
+    // The idle time begins anew, and nothing else of the session moves.
+    harness.clock.advance(SignedDuration::from_mins(9));
+    assert!(sessions.used(&first.session).await.unwrap());
+    let now = harness.clock.now();
+    let used = stored().await.unwrap();
+    assert_eq!(used.last_used_at, now);
+    assert_eq!(used.expires_at, now + SignedDuration::from_mins(10));
+    assert_eq!(used.created_at, first.session.created_at);
+
+    // One that was ended comes back by no use, and one that was opened under
+    // its id since is another.
+    let sessions_of = harness.db.store.sessions();
+    assert!(sessions_of.delete(alice, &name).await.unwrap());
+    assert!(!sessions.used(&first.session).await.unwrap());
+    assert_eq!(stored().await, None);
+    let second = sessions
+        .open(alice, Some(name.clone()), everyone)
+        .await
+        .unwrap();
+    assert!(second.created);
+    let reopened = stored().await;
+    harness.clock.advance(SignedDuration::from_mins(1));
+    assert!(!sessions.used(&first.session).await.unwrap());
+    assert_eq!(stored().await, reopened);
+
+    // However late the use, the session ends at its longest life.
+    let second = sessions.resolve(alice, &name).await.unwrap().unwrap();
+    harness.clock.advance(SignedDuration::from_hours(7));
+    assert!(sessions.used(&second.session).await.unwrap());
+    assert_eq!(
+        stored().await.unwrap().expires_at,
+        second.session.created_at + SignedDuration::from_hours(6)
+    );
+    assert_eq!(sessions.resolve(alice, &name).await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn sessions_pin_a_callers_requests_to_one_persona_until_they_end() {
     let harness = Harness::start().await;

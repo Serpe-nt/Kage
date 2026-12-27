@@ -6,13 +6,16 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::Api;
 use common::sched::lab::{FAST, article};
-use kage_core::config::EgressMode;
+use jiff::{SignedDuration, Timestamp};
+use kage_core::config::{Config, EgressMode};
 use kage_core::domain::{Declaration, Persona, Scope};
+use kage_core::duration::HumanDuration;
 use kage_persona::{PersonaManager, PersonaParts};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -801,7 +804,7 @@ async fn record_late(api: &Api, id: &str, record: &'static str) {
         if counted {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     sqlx::query(record)
         .bind(persona)
@@ -959,5 +962,147 @@ async fn no_session_reads_a_site_from_the_address_that_was_its_plain_exit() {
         )
         .await;
     assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    api.shut_down().await;
+}
+
+/// How long the page of [`a_page_keeps_the_session_it_is_read_in`] and its
+/// neighbours takes, and the idle time of their sessions.
+const LONG_PAGE: Duration = Duration::from_secs(6);
+const IDLE: Duration = Duration::from_secs(3);
+
+/// A server whose sessions end after [`IDLE`] without use, a key of it, and a
+/// session `visit` in which `/long` is asked for, which takes [`LONG_PAGE`].
+/// The fetch is under way in the task that is handed back.
+async fn long_page(
+    change: impl FnOnce(&mut Config),
+) -> (Api, String, tokio::task::JoinHandle<common::Reply>) {
+    let api = Api::start_with(1, 149, FAST, |config| {
+        config.sessions.idle_ttl = HumanDuration::new(IDLE);
+        change(config);
+    })
+    .await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions, Scope::Jobs]).await;
+    Mock::given(method("GET"))
+        .and(path("/long"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(article("A long page"))
+                .set_delay(LONG_PAGE),
+        )
+        .mount(&api.lab.site)
+        .await;
+    open_visit(&api, &token).await;
+    let body = json!({ "url": Api::url("/long"), "level": 1, "session_id": "visit" });
+    let asked = common::request(Method::POST, "/v1/fetch", Some(&token), Some(&body));
+    let router = api.router.clone();
+    let fetch = tokio::spawn(async move { common::ask(&router, asked).await });
+    let asked = async {
+        while api.lab.received("/long").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), asked)
+        .await
+        .expect("the page is asked for");
+    (api, token, fetch)
+}
+
+async fn open_visit(api: &Api, token: &str) {
+    let opened = api
+        .post(token, "/v1/sessions", &json!({ "id": "visit" }))
+        .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+}
+
+/// The session `visit` as the API shows it, `None` when it has ended.
+async fn visit(api: &Api, token: &str) -> Option<Value> {
+    let reply = api.get(token, "/v1/sessions/visit").await;
+    (reply.status == StatusCode::OK).then(|| reply.json())
+}
+
+fn time(session: &Value, name: &str) -> Timestamp {
+    session[name].as_str().unwrap().parse().unwrap()
+}
+
+/// F713: the idle time of a session ran from the beginning of a fetch, so a
+/// page that took longer ended the session it was read in.
+#[tokio::test]
+async fn a_page_keeps_the_session_it_is_read_in() {
+    let (mut api, token, fetch) = long_page(|_| {}).await;
+    let asked = Timestamp::now();
+    let reply = fetch.await.unwrap();
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+
+    // Its idle time begins at the end of the page.
+    let session = visit(&api, &token).await.expect("the session goes on");
+    let used = time(&session, "last_used_at");
+    let page_took = used.duration_since(asked);
+    assert!(
+        page_took > SignedDuration::from_secs(4),
+        "{page_took}: {session}"
+    );
+    assert_eq!(
+        time(&session, "expires_at"),
+        used + SignedDuration::from_secs(3)
+    );
+    // And runs, once nothing is under way in it.
+    tokio::time::sleep(IDLE + Duration::from_millis(500)).await;
+    assert_eq!(visit(&api, &token).await, None);
+    api.shut_down().await;
+}
+
+/// F713: it is the page that uses the session, and not the client's
+/// connection nor the answer it waits for.
+#[tokio::test]
+async fn a_page_keeps_its_session_when_its_client_is_gone_or_was_answered_202() {
+    // The client hangs up while the page is under way.
+    let (mut api, token, fetch) = long_page(|_| {}).await;
+    fetch.abort();
+    tokio::time::sleep(IDLE + Duration::from_secs(1)).await;
+    assert!(visit(&api, &token).await.is_some());
+    tokio::time::sleep(LONG_PAGE + Duration::from_secs(1)).await;
+    assert_eq!(visit(&api, &token).await, None);
+    api.shut_down().await;
+
+    // The fetch is carried on as a job.
+    let (mut api, token, fetch) = long_page(|config| {
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    assert_eq!(fetch.await.unwrap().status, StatusCode::ACCEPTED);
+    tokio::time::sleep(IDLE + Duration::from_secs(1)).await;
+    assert!(visit(&api, &token).await.is_some());
+    api.shut_down().await;
+}
+
+/// F713: what ends a session ends it while a page is under way too. The page
+/// is read to its end, and brings nothing back.
+#[tokio::test]
+async fn a_page_under_way_brings_no_ended_session_back() {
+    // `DELETE`, and a session that is opened under the id again: the page is
+    // no use of that one.
+    let (mut api, token, fetch) = long_page(|_| {}).await;
+    let ended = api.delete(&token, "/v1/sessions/visit").await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT);
+    assert_eq!(visit(&api, &token).await, None);
+    open_visit(&api, &token).await;
+    let opened = visit(&api, &token).await.unwrap();
+    tokio::time::sleep(IDLE / 2).await;
+    assert_eq!(visit(&api, &token).await.as_ref(), Some(&opened));
+    let reply = fetch.await.unwrap();
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    assert_eq!(visit(&api, &token).await, None);
+    api.shut_down().await;
+
+    // The longest life of a session, which no page is cut for.
+    let (mut api, token, fetch) = long_page(|config| {
+        config.sessions.max_lifetime = HumanDuration::new(Duration::from_secs(4));
+    })
+    .await;
+    let reply = fetch.await.unwrap();
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    assert_eq!(reply.json()["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(visit(&api, &token).await, None);
     api.shut_down().await;
 }

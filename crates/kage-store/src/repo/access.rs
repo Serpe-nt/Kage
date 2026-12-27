@@ -365,7 +365,8 @@ impl SessionRepo<'_> {
     }
 
     /// Writes back a session's last use and expiry. Returns whether the
-    /// session exists.
+    /// session exists: one that was opened under the same id since `session`
+    /// ended is another, and is left as it is (F607, F713).
     ///
     /// # Errors
     ///
@@ -373,11 +374,12 @@ impl SessionRepo<'_> {
     pub async fn touch(&self, session: &Session) -> Result<bool, StoreError> {
         let done = sqlx::query!(
             "UPDATE sessions SET last_used_at = $3, expires_at = $4
-             WHERE api_key_id = $1 AND id = $2",
+             WHERE api_key_id = $1 AND id = $2 AND created_at = $5",
             session.api_key_id.as_uuid(),
             session.id.as_str(),
             session.last_used_at.to_sqlx(),
             session.expires_at.to_sqlx(),
+            session.created_at.to_sqlx(),
         )
         .execute(self.pool)
         .await?;

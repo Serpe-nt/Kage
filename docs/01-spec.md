@@ -251,7 +251,7 @@ All ids are UUIDv7. Timestamps are UTC.
 | id | caller-supplied (≤ 64 chars, `[A-Za-z0-9_.-]`) or server-minted; unique per API key, primary key is `(api_key_id, id)` |
 | api_key_id | owner |
 | persona_id | pinned persona: the ready persona of the `egress.mode` in force (§25) with the fewest open sessions when the session is opened; it never moves |
-| created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, `sessions.max_lifetime`); ended at once when the persona is retired, and once `egress.mode` was changed and the persona is of the other mode (F648); an id whose session has ended names a new session. A key has at most `sessions.max_open_per_key` (100) open (§16.2) |
+| created_at, last_used_at, expires_at | idle TTL default 10 min, max lifetime default 6 h (`sessions.idle_ttl`, counted from the end of the session's last fetch and never while one is under way (F713); `sessions.max_lifetime`); ended at once when the persona is retired, and once `egress.mode` was changed and the persona is of the other mode (F648); an id whose session has ended names a new session. A key has at most `sessions.max_open_per_key` (100) open (§16.2) |
 | domain | the host the session was opened for (`domain` of `POST /v1/sessions`, normalized), recorded when the session is new and never changed; `NULL` for one opened for no host. While the session is open its persona is chosen as the scout of the host's site only when the site cannot do without a scout and nobody else is left (§14; QA round four's F248, F264) |
 
 ### FetchRequest (API) — see §16.3
@@ -6085,7 +6085,8 @@ and then by name, at most 20; `sites_total` counts them all. An entry is
   deadline (`jobs.max_age`, seven days, after it was accepted), with
   `expired`. A session ends `sessions.max_lifetime` (six hours) after it
   was opened, or `sessions.idle_ttl` (ten minutes) after it was last
-  used, or when its persona is retired, and its job's items left then fail
+  used (a fetch under way is a use until its end, whoever waits for it, and
+  no page is cut when its session ends; F713), or when its persona is retired, and its job's items left then fail
   `session_not_found`, one that waits for its turn in the scheduler among
   them (its request ends `provider_error` with that reason; F711), also when
   a session was opened under the same id since: that is another one (F607).

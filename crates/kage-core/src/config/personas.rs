@@ -370,7 +370,8 @@ impl PersonasConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
-    /// A session ends after this long without use.
+    /// A session ends after this long without use, counted from the end of its
+    /// last fetch: one that is under way is a use.
     #[serde(default = "default_idle_ttl")]
     pub idle_ttl: HumanDuration,
     /// A session ends this long after it was opened, however busy it is.

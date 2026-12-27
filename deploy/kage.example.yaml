@@ -489,8 +489,9 @@ personas:
 
 # Sessions (spec §5): handles that pin a caller's requests to one persona.
 sessions:
-  # A session ends after this long without use, and this long after it was
-  # opened however busy it is. idle_ttl is at least jobs.lease: a job says
+  # A session ends after this long without use, counted from the end of its
+  # last fetch, and this long after it was opened however busy it is; a page
+  # under way is still read. idle_ttl is at least jobs.lease: a job says
   # that it uses its session as it renews its lease.
   idle_ttl: 10m
   max_lifetime: 6h
