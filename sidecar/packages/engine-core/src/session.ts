@@ -1484,11 +1484,12 @@ interface DocumentState {
   domContentLoaded: number | null;
   load: number | null;
   /**
-   * Whether its load is waited for no more ({@link PageSession.whole}): it
-   * was, as long as it is, or a `wait_for` of the caller's found on it what
-   * it asked for, and the page is ready by the caller's own word.
+   * How long its load is still waited for, in ms ({@link PageSession.whole}),
+   * by all waits together; 0 once it was, as long as it is, or once a
+   * `wait_for` of the caller's found on it what it asked for: the page is
+   * ready by the caller's own word.
    */
-  loadWaived: boolean;
+  loadPatience: number;
   scriptUrls: Set<string>;
   xhr: RecordedXhr[];
   /** How many bytes the kept bodies have at most; no number while nobody counted them. */
@@ -1673,7 +1674,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   appByRedirect: false,
   restsSince: null,
   settled: null,
-  loadWaived: false,
+  loadPatience: ARRIVAL_LOAD_MS,
   proxyChallenged: false,
   sentTo: null,
   sentFrom: null,
@@ -5815,26 +5816,30 @@ export class PageSession {
       if (sending === null && !this.unsettled() && this.wasWaitedFor()) {
         return waited;
       }
+      if (Date.now() >= over) {
+        return waited;
+      }
       waited = true;
       if (!(await this.pageCame(loadsBy ?? over)) || this.document.brokenOff !== null) {
         return waited;
       }
       // The browser's own page for one that did not load has nothing to wait for.
       if (await this.showsErrorPage()) {
-        this.document.loadWaived = true;
+        this.document.loadPatience = 0;
         return waited;
       }
       if (sending !== null && this.sending === sending) {
         // The page answers all the same: the tab is not on its way.
         return waited;
       }
-      loadsBy ??= Math.min(over, Date.now() + ARRIVAL_LOAD_MS);
       const state = this.document;
+      const from = Date.now();
+      loadsBy ??= Math.min(over, from + state.loadPatience);
       if (!this.wasWaitedFor()) {
-        await this.loaded(loadsBy, true);
+        const loaded = await this.loaded(loadsBy, true);
         // Another may have come meanwhile, or be on its way: it is waited for in turn.
         if (this.document === state && this.sending === null) {
-          state.loadWaived = true;
+          state.loadPatience = loaded ? 0 : state.loadPatience - (Date.now() - from);
         }
       }
       if (this.stale() !== null || this.unreadable(true) !== null || Date.now() >= loadsBy) {
@@ -5846,13 +5851,13 @@ export class PageSession {
   /** Notes that the page the tab shows is ready by the caller's own word: a `wait_for` was met on it. */
   private readyForCaller(): void {
     if (this.stale() === null && this.sending === null) {
-      this.document.loadWaived = true;
+      this.document.loadPatience = 0;
     }
   }
 
   /** Whether the document of the open page has loaded, or was waited for as long as it is. */
   private wasWaitedFor(): boolean {
-    return this.document.load !== null || this.document.loadWaived;
+    return this.document.load !== null || this.document.loadPatience <= 0;
   }
 
   /**
@@ -6133,7 +6138,7 @@ export class PageSession {
     if (await this.loaded(deadline)) {
       return 'arrived';
     }
-    this.document.loadWaived = true;
+    this.document.loadPatience = 0;
     return 'unfinished';
   }
 
@@ -8638,6 +8643,9 @@ export class PageSession {
         ),
       );
     };
+    /** A step's capture, whose own time ends it too: the wait for a load leaves it what it needs. */
+    const within = (options: CaptureOptions, timeout: number) =>
+      snapshot(options, null, null, Math.min(flowEnds, Date.now() + timeout));
     const nothing: CaptureOptions = {
       dom: false,
       raw: false,
@@ -8671,7 +8679,7 @@ export class PageSession {
         } catch (thrown) {
           const error = driver.classifyError(thrown);
           this.loadEnded(error, state);
-          state.loadWaived = true;
+          state.loadPatience = 0;
           // A goto its flow gave up on waits for nothing of the open tab (F252).
           this.mine();
           await driver.settleAfterFailure(error);
@@ -8879,9 +8887,9 @@ export class PageSession {
         },
         scroll: (depth) => this.scrollByDriver(depth),
       },
-      extract: (options) => snapshot(options, null),
-      screenshot: (options) => snapshot({ ...nothing, screenshot: options }, null),
-      pdf: (options) => snapshot({ ...nothing, pdf: options }, null),
+      extract: (options, timeout) => within(options, timeout),
+      screenshot: (options, timeout) => within({ ...nothing, screenshot: options }, timeout),
+      pdf: (options, timeout) => within({ ...nothing, pdf: options }, timeout),
       keepFront: (withinMs) => {
         tabs.stills = 0;
         return this.keepFront(withinMs);

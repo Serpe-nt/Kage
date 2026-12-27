@@ -7605,6 +7605,11 @@ describe('a page that stops answering (F103)', () => {
     const { session: on, tabs, driver } = session(5000);
     tabs.readsWait = readsWait;
     const { page } = driver;
+    Object.assign(driver, {
+      screenshot: () =>
+        Promise.resolve({ data: Buffer.from('png'), sideEffects: [], format: 'png' }),
+      pdf: () => Promise.resolve({ data: Buffer.from('%PDF-'), sideEffects: [] }),
+    });
     let shown = Promise.resolve();
     let state = 'complete';
     const asks: string[] = [];
@@ -7780,6 +7785,67 @@ describe('a page that stops answering (F103)', () => {
       expect(still.took).toBeLessThan(1000);
     },
     20_000,
+  );
+
+  it.each(ENGINES)(
+    'waits on for a page that a wait before had no time for (%s, F732)',
+    async (_engine, readsWait) => {
+      for (const [actions, next, more] of [
+        // The step's time was short.
+        [[follow, { ...extract, timeout_ms: 1000 }], { answers: 0, loads: 1200 }, {}],
+        // The page came as the click's watch was about to end.
+        [[follow], { via: true, answers: 4600, loads: 1000 }, paced],
+      ] as const) {
+        const { steps, result } = await goingOn(readsWait, [...actions], next, more);
+        const which = JSON.stringify(next);
+        expect(
+          steps.map(({ ok }) => ok),
+          which,
+        ).not.toContain(false);
+        expect(result, which).toMatchObject({ final_url: site('/next'), error: null });
+        expect(result?.timing.load_ms, which).not.toBeNull();
+      }
+    },
+    20_000,
+  );
+
+  it.each(
+    ENGINES.flatMap(([engine, readsWait]) =>
+      (['extract', 'screenshot', 'pdf'] as const).map((what) => [what, engine, readsWait] as const),
+    ),
+  )(
+    'gives a step’s %s of a page that never loads within the time the step has (%s, F732)',
+    async (what, _engine, readsWait) => {
+      for (const timeout_ms of [1000, 2500, 4000, 5000]) {
+        const { steps, result } = await goingOn(
+          readsWait,
+          [
+            follow,
+            what === 'extract'
+              ? { ...extract, timeout_ms }
+              : what === 'pdf'
+                ? { action: 'pdf', options: {}, timeout_ms }
+                : {
+                    action: 'screenshot',
+                    options: { full_page: false, format: 'png' },
+                    timeout_ms,
+                  },
+          ],
+          { answers: 0, loads: null },
+        );
+        expect(steps[2], String(timeout_ms)).toMatchObject({
+          ok: true,
+          error: null,
+          capture: { final_url: site('/next'), error: null },
+        });
+        // It keeps for the capture what the capture needs.
+        expect(steps[2]?.duration_ms, String(timeout_ms)).toBeLessThan(
+          Math.max(0, timeout_ms - 4000) + 900,
+        );
+        expect(result, String(timeout_ms)).toMatchObject({ final_url: site('/next') });
+      }
+    },
+    40_000,
   );
 
   it('waits for no load of Firefox’s own page after a click, which never fires one (F730)', async () => {

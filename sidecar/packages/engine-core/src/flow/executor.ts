@@ -152,9 +152,9 @@ export interface FlowHost {
     select(selector: string, value: string, timeoutMs: number): Promise<void>;
     scroll(depth: number): Promise<void>;
   };
-  extract(capture: CaptureOptions): Promise<PageResult>;
-  screenshot(options: ScreenshotOptions): Promise<PageResult>;
-  pdf(options: PdfOptions): Promise<PageResult>;
+  extract(capture: CaptureOptions, timeoutMs: number): Promise<PageResult>;
+  screenshot(options: ScreenshotOptions, timeoutMs: number): Promise<PageResult>;
+  pdf(options: PdfOptions, timeoutMs: number): Promise<PageResult>;
   /**
    * Keeps the flow's page the one the persona's hand and keys reach (F184):
    * a tab the page opened, which a browser shows in front of it, is put
@@ -793,11 +793,11 @@ async function perform(
       return stayed;
     }
     case 'extract':
-      return { capture: await host.extract(action.capture), arrived: false };
+      return { capture: await host.extract(action.capture, timeout), arrived: false };
     case 'screenshot':
-      return { capture: await host.screenshot(action.options), arrived: false };
+      return { capture: await host.screenshot(action.options, timeout), arrived: false };
     case 'pdf':
-      return { capture: await host.pdf(action.options), arrived: false };
+      return { capture: await host.pdf(action.options, timeout), arrived: false };
     case 'assert': {
       const conditions = [action.selector != null, action.text_contains != null].filter(
         Boolean,
