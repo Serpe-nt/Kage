@@ -1948,8 +1948,8 @@ fn redirected_and_failed(failed: AttemptOutput, shown: &str, unanswered: &str) -
 #[tokio::test(start_paused = true)]
 async fn a_failed_navigation_to_a_later_site_is_that_sites_as_a_timeout_is() {
     // The review of #95: a navigation that found no server answering
-    // (`navigation_failed` from the browser, `connection_failed` of a
-    // flow's step) and named where the tab went is that site's, as a
+    // (`navigation_failed` from the browser, `connection_failed` on the
+    // http path) and named where the tab went is that site's, as a
     // timeout is.
     for reason in ["navigation_failed", "connection_failed"] {
         let mut world = World::with(4, false, DEFAULT_DOMAINS, &[]);

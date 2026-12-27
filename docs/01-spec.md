@@ -3635,8 +3635,9 @@ it asked for closes that site's breaker, since the site answered every page it
 was asked for; one that ended otherwise gives the trial back, so that the next
 request is the trial at once rather than after the trial's timeout. A step that
 failed on a page that is no wall is the script's failure (`flow_step_failed`)
-and is not tried again, unless the page did not arrive at all (a timeout, a
-failed connection).
+and is not tried again, unless the page did not arrive at all: a timeout
+(`timeout`), or a site that did not answer, which is `navigation_failed` as
+for a fetch in a browser.
 
 **A flow in a session is not tried again** (D42), whatever ended it and
 whatever `max_retries` says: no other persona may run it, and whether it is
