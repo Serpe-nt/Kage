@@ -4559,10 +4559,15 @@ chosen element is one of three or more alike (the posts of a thread) the
 others are content too, and a figure between two parts of the content
 belongs to it. The markdown is written by the same walk as the text:
 headings, nested lists, fenced code with its language, GFM tables with a
-header row as wide as the widest one (a shorter row stays short), absolute
-links. It says what the page says: every character
-that would be read as markdown where it is text is escaped (`~` and an
-`&` that would read as an entity among them), a parenthesis or a
+header row as wide as the widest one (a shorter row stays short) and an
+empty cell for every place a `colspan` or a `rowspan` covers before a row's
+last value, so that each value stands under its column (F692; at most 262,144
+in a page, past which rows are written without them and `truncated` says
+`extract_size`), absolute links. A cell or an item that is left out of the
+content though the page shows it (a byline, one for sharing) keeps its column
+or its number. The markdown says what the page says: every character that
+would be read as markdown where it is text is escaped (`~` and an `&` that
+would read as an entity among them), a parenthesis or a
 backslash in a link's or an image's address is escaped, and a `|` in code
 in a table's cell is escaped, as GFM wants it there (F142); so is a mark
 that would start a block at the start of every line a hard break starts,
@@ -4575,7 +4580,7 @@ the markdown grows with the page and not with the square of its depth
 has fewer words than `extract.thin_words` (80). A word is what stands
 between two white spaces; in a script written without them (Chinese,
 Japanese, Thai, Lao, Khmer, Burmese) every letter counts as one, without the
-signs above and below it (F691). A thin document gave a
+signs above and below it (F691). A thin document gave its
 reader next to nothing, which on the http path usually means scripts or
 a wall. The result does not guess which.
 

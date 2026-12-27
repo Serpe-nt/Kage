@@ -180,6 +180,15 @@ pub(crate) fn heading_level(name: &str) -> Option<u8> {
     }
 }
 
+/// The number an attribute begins with, as a browser reads one: white space
+/// before it and whatever follows it are nothing.
+pub(crate) fn integer(value: &str) -> Option<i64> {
+    let value = value.trim_ascii_start();
+    let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
+    let digits = unsigned.bytes().take_while(u8::is_ascii_digit).count();
+    value[..value.len() - unsigned.len() + digits].parse().ok()
+}
+
 /// The characters of a piece of text as a reader counts them: its words
 /// and one space after each.
 pub(crate) fn chars_of(text: &str) -> usize {
@@ -346,6 +355,23 @@ mod tests {
         assert!(is(r#"<i aria-hidden="true">x</i>"#, "i"));
         assert!(!is(r#"<i aria-hidden="mixed">x</i>"#, "i"));
         assert!(!is("<p>x</p>", "p"));
+    }
+
+    #[test]
+    fn a_number_is_read_as_a_browser_reads_it() {
+        for (value, number) in [
+            ("3", Some(3)),
+            (" +4 ", Some(4)),
+            ("-5px", Some(-5)),
+            ("0", Some(0)),
+            ("", None),
+            ("-", None),
+            ("x7", None),
+            ("é", None),
+            ("99999999999999999999", None),
+        ] {
+            assert_eq!(super::integer(value), number, "{value}");
+        }
     }
 
     #[test]

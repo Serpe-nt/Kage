@@ -456,6 +456,149 @@ fn a_tables_short_rows_stay_short() {
     assert_eq!(text(table), "a\n1 2 3\n4\n5");
 }
 
+/// F692: a value stands under its own column, whatever spans before or above
+/// it, and nothing is written for what a span covers past the last value.
+#[test]
+fn a_cell_that_spans_keeps_the_others_in_their_columns() {
+    let head = "<tr><th>Item</th><th>Q1</th><th>Q2</th><th>Q3</th></tr>";
+    let lines = "| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n";
+    for (rows, written) in [
+        (
+            "<tr><td rowspan='2'>Widget</td><td>10</td><td>11</td><td>12</td></tr>\
+             <tr><td>13</td><td>14</td><td>15</td></tr><tr><td>Next</td><td>16</td></tr>",
+            "| Widget | 10 | 11 | 12 |\n|  | 13 | 14 | 15 |\n| Next | 16 |",
+        ),
+        (
+            "<tr><td>Gadget</td><td colspan='2'>Q1-and-Q2</td><td>Q3-value</td></tr>",
+            "| Gadget | Q1-and-Q2 |  | Q3-value |",
+        ),
+        // Both at once, and one below the other.
+        (
+            "<tr><td>a</td><td rowspan=2 colspan=2>b</td><td>c</td></tr>\
+             <tr><td rowspan=2>d</td><td>e</td></tr><tr><td>f</td></tr>",
+            "| a | b |  | c |\n| d |  |  | e |\n|  | f |",
+        ),
+        // A row without cells is a row; a cell that spans to the end of its
+        // group does not leave it, nor does any other.
+        (
+            "<tr><td rowspan=2>a</td><td>b</td></tr><tr></tr><tr><td>c</td></tr>",
+            "| a | b |\n| c |",
+        ),
+        (
+            "<tr><td rowspan=0>a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr>\
+             <tbody><tr><td rowspan=9>e</td><td>f</td></tr></tbody><tbody><tr><td>g</td></tr></tbody>",
+            "| a | b |\n|  | c |\n|  | d |\n| e | f |\n| g |",
+        ),
+        // Past the last value a span writes nothing.
+        ("<tr><td colspan=4>All year</td></tr>", "| All year |"),
+        (
+            "<tr><td colspan=0 rowspan=x>a</td><td colspan=-3>b</td></tr>",
+            "| a | b |",
+        ),
+    ] {
+        let markup = format!("<table>{head}{rows}</table>");
+        assert_eq!(markdown(&markup), format!("{lines}{written}"), "{rows}");
+        // The text has no columns, and says each value once.
+        assert!(!text(&markup).contains("  "), "{rows}");
+    }
+    // A head of two rows, whose first cell reaches into the second.
+    assert_eq!(
+        markdown(
+            "<table><thead><tr><th rowspan=2>Name</th><th colspan=2>Score</th></tr>\
+             <tr><th>May</th><th>June</th></tr></thead><tr><td>Ann</td><td>1</td><td>2</td></tr></table>"
+        ),
+        "| Name | Score |  |\n| --- | --- | --- |\n|  | May | June |\n| Ann | 1 | 2 |"
+    );
+}
+
+/// What the content leaves out though the page shows it keeps its place: the
+/// values after a cell stay in their columns. What the markup hides has none.
+#[test]
+fn what_is_left_out_keeps_its_place() {
+    let written = |markup: &str| {
+        let html = Html::parse_document(&format!("<body>{markup}</body>"));
+        let mut dropped = unseen_in(html.tree.root());
+        dropped.extend(html.tree.nodes().filter_map(|node| {
+            let byline = node.value().as_element()?.attr("class") == Some("author");
+            byline.then(|| node.id())
+        }));
+        let content = Content {
+            parts: vec![html.tree.root()],
+            dropped,
+        };
+        let base = Url::parse("https://docs.example/").unwrap();
+        render(&content, &base, Mode::Markdown).text
+    };
+    let head = "<tr><th>Title</th><th>By</th><th>Year</th></tr>";
+    let lines = "| Title | By | Year |\n| --- | --- | --- |\n";
+    for (rows, expected) in [
+        (
+            "<tr><td>Emma</td> <td class=author>Austen</td> <td>1815</td></tr>",
+            "| Emma |  | 1815 |",
+        ),
+        (
+            "<tr><td aria-hidden=true colspan=2>*</td><td>1815</td></tr>",
+            "|  |  | 1815 |",
+        ),
+        (
+            "<tr><td>Emma</td><td hidden>x</td><td style='color:red; display: none !important'>x</td><td>Austen</td></tr>",
+            "| Emma | Austen |",
+        ),
+        // What is only invisible has its place.
+        (
+            "<tr><th style='visibility:hidden'>x</th><td>1</td><td>2</td></tr>",
+            "|  | 1 | 2 |",
+        ),
+        (
+            "<tr><td rowspan=2>a</td><td>b</td></tr><tr class=author><td>x</td></tr><tr><td>c</td></tr>",
+            "| a | b |\n| c |",
+        ),
+    ] {
+        let markup = format!("<table>{head}{rows}</table>");
+        assert_eq!(written(&markup), format!("{lines}{expected}"), "{rows}");
+    }
+}
+
+/// The empty cells of a table are bounded: a span costs a page a few bytes,
+/// whatever it says it covers.
+#[test]
+fn a_span_does_not_multiply_a_page() {
+    let covered = format!(
+        "<table><tr><th colspan=1000 rowspan=65534>a</th></tr>{}</table>",
+        "<tr><td>b</td></tr>".repeat(5000)
+    );
+    let within = |markup: &str, empty_cells| {
+        let limits = Limits {
+            empty_cells,
+            ..Limits::default()
+        };
+        within(markup, Mode::Markdown, limits)
+    };
+    let rendered = within(&covered, Limits::default().empty_cells);
+    assert!(rendered.cut);
+    assert!(rendered.text.len() < 1024 * 1024, "{}", rendered.text.len());
+    assert_eq!(rendered.text.matches('b').count(), 5000);
+
+    // Up to the limit cells stand where they belong; past it, one after the
+    // other, and nothing is lost.
+    let rows = "<table><tr><th>a</th><th>b</th><th>c</th></tr>\
+                <tr><td colspan=2>d</td><td>e</td></tr><tr><td colspan=2>f</td><td>g</td></tr></table>";
+    let head = "| a | b | c |\n| --- | --- | --- |";
+    let whole = within(rows, 2);
+    assert_eq!(whole.text, format!("{head}\n| d |  | e |\n| f |  | g |"));
+    assert!(!whole.cut);
+    let cut = within(rows, 1);
+    assert_eq!(cut.text, format!("{head}\n| d |  | e |\n| f | g |"));
+    assert!(cut.cut);
+
+    // The last column holds what a span would put past it.
+    let wide =
+        markdown("<table><tr><th>a</th><th colspan=5000>b</th><th>c</th><th>d</th></tr></table>");
+    let first = wide.lines().next().unwrap();
+    assert_eq!(first.matches('|').count(), MAX_COLUMNS + 1);
+    assert!(first.starts_with("| a | b |  |") && first.ends_with("|  | c d |"));
+}
+
 #[test]
 fn a_tables_last_column_holds_the_cells_past_it() {
     let cells = |count: usize| "<td>x</td>".repeat(count);
