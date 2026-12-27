@@ -599,11 +599,11 @@ async fn a_keys_limits_hold_when_its_jobs_arrive_at_once() {
     api.shut_down().await;
 }
 
-/// F230: a crawl counts for as many pages as a job may have until its own
-/// `max_pages` is written, a moment after its job. A job of the key that
-/// looks at the limits in between is not refused for pages the crawl does
-/// not have: it waits for the crawl to be stored. A trigger of the test
-/// holds the crawl between the two.
+/// F230: a crawl is stored with its `max_pages` or not at all, so that no job
+/// of its key is weighed against pages the crawl does not have, and none is
+/// left without where its caller goes away. A trigger of the test holds the
+/// crawl as that is written; a job that looks at the limits meanwhile is not
+/// refused.
 #[tokio::test]
 async fn a_crawl_that_is_half_stored_refuses_no_other_job() {
     const HELD: i64 = 230;
@@ -612,7 +612,9 @@ async fn a_crawl_that_is_half_stored_refuses_no_other_job() {
         config.jobs.max_queued_items_per_key = Some(100);
     })
     .await;
-    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let (key, token) = api
+        .key_with(&[Scope::Jobs, Scope::Crawl], common::ROOMY)
+        .await;
     let pool = api.lab.store().pool().clone();
     for statement in [
         "CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS
@@ -631,6 +633,7 @@ async fn a_crawl_that_is_half_stored_refuses_no_other_job() {
     RAN.take();
     let slow = posted(&api, &token, &crawl(10), None);
     until_one_waits(&api, "UPDATE jobs").await;
+    assert_eq!(stored_jobs(&api, key).await, 0);
     // The crawl looked at the limits twice, the batch once so far.
     let looked = ran("LATERAL");
     let other = posted(&api, &token, &batch(1), None);
@@ -643,7 +646,9 @@ async fn a_crawl_that_is_half_stored_refuses_no_other_job() {
     assert!(ran("LATERAL") > looked);
     held.rollback().await.unwrap();
 
-    assert_eq!(slow.await.unwrap().status, StatusCode::CREATED);
+    let slow = slow.await.unwrap();
+    assert_eq!(slow.status, StatusCode::CREATED, "{:?}", slow.json());
+    assert_eq!(slow.json()["crawl"]["max_pages"], 10, "{:?}", slow.json());
     let other = other.await.unwrap();
     assert_eq!(other.status, StatusCode::CREATED, "{:?}", other.json());
     api.shut_down().await;

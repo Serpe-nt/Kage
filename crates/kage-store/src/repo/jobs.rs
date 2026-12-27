@@ -383,7 +383,24 @@ impl JobRepo<'_> {
         items: &[JobItem],
         now: Timestamp,
     ) -> Result<Created, StoreError> {
-        self.create_with(job, items, now, None).await
+        self.create_with(job, items, now, None, None).await
+    }
+
+    /// As [`Self::create`], for a crawl, with what it shows until its worker
+    /// begins (`crawl`, its `max_pages` among it): no crawl is ever stored
+    /// without, and so none counts for more pages than it may read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::create`].
+    pub async fn create_crawl(
+        &self,
+        job: &Job,
+        items: &[JobItem],
+        now: Timestamp,
+        crawl: &serde_json::Value,
+    ) -> Result<Created, StoreError> {
+        self.create_with(job, items, now, None, Some(crawl)).await
     }
 
     /// Stores a new job that a worker holds from its first moment, under a
@@ -406,7 +423,7 @@ impl JobRepo<'_> {
         token: Uuid,
         lease_until: Timestamp,
     ) -> Result<Created, StoreError> {
-        self.create_with(job, items, now, Some((token, lease_until)))
+        self.create_with(job, items, now, Some((token, lease_until)), None)
             .await
     }
 
@@ -416,6 +433,7 @@ impl JobRepo<'_> {
         items: &[JobItem],
         now: Timestamp,
         lease: Option<(Uuid, Timestamp)>,
+        crawl: Option<&serde_json::Value>,
     ) -> Result<Created, StoreError> {
         const TABLE: &str = "jobs";
         // A job under a lease is a fetch under way: its site may have been
@@ -486,6 +504,16 @@ impl JobRepo<'_> {
                     constraint: "jobs_api_key_id_idempotency_key_key".to_owned(),
                 }),
             };
+        }
+        if let Some(crawl) = crawl {
+            sqlx::query!(
+                "UPDATE jobs SET crawl = $2
+             WHERE id = $1 AND worker IS NULL AND finished_at IS NULL",
+                job.id.as_uuid(),
+                crawl
+            )
+            .execute(&mut *transaction)
+            .await?;
         }
         insert_items(&mut transaction, job.id, items).await?;
         if lease.is_some() {
@@ -1298,36 +1326,12 @@ impl JobRepo<'_> {
         Ok(())
     }
 
-    /// Writes what a crawl that nobody has claimed yet shows until its
-    /// worker begins (the API, as it accepts the crawl). Returns whether it
-    /// was written: a crawl a worker holds already keeps what its worker
-    /// wrote.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the query fails.
-    pub async fn set_crawl_unclaimed(
-        &self,
-        id: JobId,
-        crawl: &serde_json::Value,
-    ) -> Result<bool, StoreError> {
-        let done = sqlx::query!(
-            "UPDATE jobs SET crawl = $2
-             WHERE id = $1 AND worker IS NULL AND finished_at IS NULL",
-            id.as_uuid(),
-            crawl
-        )
-        .execute(self.pool)
-        .await?;
-        Ok(done.rows_affected() == 1)
-    }
-
     /// What one key has open (the security review's L2): the jobs it asked
     /// for (`origin` `api`) that are queued, running or paused, and the
     /// items of those jobs that wait. A crawl counts what it may still grow
     /// to (its `max_pages`, kept with it, less the items it has begun), so
     /// that its pages are bounded from its acceptance; one whose `max_pages`
-    /// is not kept yet counts `most_pages`. A fetch carried on as a job
+    /// is not kept counts `most_pages`. A fetch carried on as a job
     /// (`sync_overflow`) is the fetch's, not a job the key made: this bound
     /// never refuses it, so it does not count toward it either (QA round
     /// four, api-05); such fetches have a bound of their own
