@@ -27,12 +27,12 @@ a date is agreed.
 
 | Version | Security fixes |
 |---|---|
-| 2.2.x (the latest release line) | yes |
-| 2.1.x and older | no |
+| 3.0.x (the latest release line) | yes |
+| 2.2.x and older | no |
 
-Only the latest release line gets fixes. 2.0.0 breaks every 1.x request on
-purpose; the upgrade is in
-[docs/runbooks/levels-and-egress.md](docs/runbooks/levels-and-egress.md#upgrading-from-1x).
+Only the latest release line gets fixes. 3.0.0 starts with an empty
+database and new personas; what to do before the upgrade is in
+[docs/runbooks/fetching.md](docs/runbooks/fetching.md#upgrading-from-2x).
 Releases are tags signed with the maintainer's key and images signed and
 attested by the release workflow;
 [docs/runbooks/repo.md](docs/runbooks/repo.md#releases) says how to verify

@@ -81,14 +81,14 @@ never-direct rule with the operator's choice of one egress.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/quickstart-dark.svg">
-  <img alt="Five steps: clone v2.2.1, write the secrets into deploy/.env, choose the egress (direct or a pool), start the stack with docker compose, and wait for /readyz to answer 200." src="docs/assets/readme/quickstart-light.svg">
+  <img alt="Five steps: clone v3.0.0, write the secrets into deploy/.env, choose the egress (direct or a pool), start the stack with docker compose, and wait for /readyz to answer 200." src="docs/assets/readme/quickstart-light.svg">
 </picture>
 
 You need Linux or WSL2 with Docker Engine 27+, Compose v2, git, curl and bash.
 
 ```bash
 git clone https://github.com/Serpe-nt/Kage.git kage && cd kage
-git checkout v2.2.1
+git checkout v3.0.0
 scripts/dev-secrets.sh                              # writes deploy/.env; keep it
 echo 'KAGE_EGRESS_MODE=direct' >> deploy/.env       # leave from this machine
 echo 'KAGE_PERSONAS_WARMUP=false' >> deploy/.env    # try-out only
