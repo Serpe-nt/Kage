@@ -214,6 +214,10 @@ pub fn no_document(page: &PageResult) -> Option<NoDocument> {
 /// came (`halfPage` in `engine-core`'s `session.ts`; F516).
 const BROKE_OFF: &str = "the page broke off before it was whole";
 
+/// The sidecar's words, at their start, for a `4xx` the browser would have
+/// had to save as a file (`unsavedFile` there; F704).
+const NOT_SAVED: &str = "the browser saves no file that came with an error";
+
 /// Whether a failed navigation ended at the site's own error answer: an
 /// empty `4xx` the browser replaced with its own page, which came inside
 /// a tunnel (`https`), where only the site answers (spec §8.3, F189). The
@@ -225,12 +229,18 @@ const BROKE_OFF: &str = "the page broke off before it was whole";
 /// site's place: such a page stays a failed navigation. So does one whose
 /// connection ended before all of it came, of which nothing is read either:
 /// a part of a page is no answer, whatever its status (F516, F621).
+///
+/// A `4xx` that is a file to the browser is the site's own over plain `http`
+/// too, as one with a page in it is: a proxy that answers in the site's
+/// place sends no file (F704).
 pub fn site_error_answer(page: &PageResult) -> bool {
     page.error.as_ref().is_some_and(|error| {
-        error.code == NavigationErrorCode::NavigationFailed && !error.message.contains(BROKE_OFF)
+        error.code == NavigationErrorCode::NavigationFailed
+            && !error.message.contains(BROKE_OFF)
+            && (error.message.starts_with(NOT_SAVED)
+                || url::Url::parse(&page.final_url).is_ok_and(|url| url.scheme() == "https"))
     }) && read_nothing(page)
         && matches!(page.status, Some(400..=499))
-        && url::Url::parse(&page.final_url).is_ok_and(|url| url.scheme() == "https")
 }
 
 /// Why a page did not arrive, when it did not. An answer that holds no
@@ -1087,6 +1097,43 @@ mod tests {
             error.code = NavigationErrorCode::Timeout;
         }
         assert!(!super::site_error_answer(&timed_out));
+    }
+
+    #[test]
+    fn an_error_answer_that_is_a_file_is_the_sites_over_plain_http_too() {
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+        let policies = kage_core::policy::PolicySet::load(&shipped).unwrap();
+        let judge = |at: &str, status: i64| {
+            let mut page = page();
+            page.final_url = at.to_owned();
+            page.status = Some(status);
+            page.title = None;
+            page.dom_html = None;
+            page.raw_body = None;
+            page.error = Some(NavigationError {
+                code: NavigationErrorCode::NavigationFailed,
+                message: format!("the browser saves no file that came with an error ({status})"),
+                net_error: None,
+            });
+            let seen = observe_page(&page).map(|seen| policies.signatures.classify(&seen));
+            judged(&page, seen)
+        };
+        // A `4xx` with a file in it, which no browser saves or shows (F704).
+        for at in [
+            "http://shop.kage.test/a.pdf",
+            "https://shop.kage.test/a.pdf",
+        ] {
+            for status in [400, 404, 410, 451] {
+                let verdict = judge(at, status);
+                assert_eq!(verdict.outcome, Outcome::Ok, "{at} {status}");
+                assert!(!verdict.retryable, "{at} {status}");
+                assert_eq!(verdict.cooldown, CooldownClass::None, "{at} {status}");
+            }
+            assert_eq!(judge(at, 403).outcome, Outcome::Forbidden, "{at}");
+            assert_eq!(judge(at, 429).outcome, Outcome::RateLimited, "{at}");
+            // Never a server error, whatever the words.
+            assert_eq!(judge(at, 503).outcome, Outcome::ProviderError, "{at}");
+        }
     }
 
     #[test]

@@ -182,7 +182,10 @@ shows its own page for it and the attempt is `navigation_failed` (with
 the `status` the browser saw), nobody's block. Over `https` such an empty
 answer can only be the site's: a `403` or `429` is its block, and any
 other `4xx` is `ok` with its status, asked of nobody else (QA round three,
-browser-02). One whose page broke off half way is no empty answer: it is
+browser-02). A `4xx` that is a file (`Content-Disposition: attachment`, or a
+type no browser shows, with a `Content-Length` above 0) is the site's as well, over plain `http://` too: no
+browser saves or shows it, so the result has its status and no document
+(F704). One whose page broke off half way is no empty answer: it is
 `navigation_failed`, as any other page that did (F621). A proxy that took a plain `http://` request and ended the
 connection without an answer cannot be told from the site either: at levels 0
 and 1 the attempt is `connection_failed`, with a server error's courtesy, and

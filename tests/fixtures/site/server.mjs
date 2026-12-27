@@ -1936,6 +1936,17 @@ document.getElementById('f').addEventListener('submit', (event) => {
     res.writeHead(Number(url.searchParams.get('status') ?? '404'), says);
     res.end();
   },
+  // An error answer with the `status` asked for that a browser would have to
+  // save: by a name for the file, or by its type alone. `empty` says that
+  // nothing is in it, `chunked` leaves its length unsaid (F704).
+  '/status/file': (_req, res, url) => {
+    const named = url.searchParams.get('by') === 'name';
+    const body = url.searchParams.has('empty') ? '' : 'gone';
+    send(res, Number(url.searchParams.get('status') ?? '404'), named ? 'text/plain' : 'application/octet-stream', body, {
+      ...(named ? { 'content-disposition': 'attachment; filename="gone.txt"' } : {}),
+      ...(url.searchParams.has('chunked') ? {} : { 'content-length': String(body.length) }),
+    });
+  },
   // A page whose words wait for a font that never comes (F702).
   '/fonts/silent': (_req, res) =>
     html(res, page('Silent font', "<style>@font-face{font-family:Silent;src:url(/fonts/silent.woff2)}p{font-family:Silent,serif}</style><h1>Silent font</h1><p>These words wait.</p>")),
