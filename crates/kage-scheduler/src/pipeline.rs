@@ -2322,6 +2322,8 @@ impl Pipeline {
     /// by a draw seeded by the site, and keeps it until its proxy retires;
     /// never one whose address a persona read the site from (F74), unless
     /// the reader is its own scout, where one address does both by design.
+    /// Where the pool has such exits and none is usable now, the site waits
+    /// for one: the scout's address first and an exit's later would be two.
     pub(crate) async fn own_plain_exit(
         &self,
         site: &str,
@@ -2344,15 +2346,18 @@ impl Pipeline {
             backend.clear_site_exit(site, proxy).await?;
         }
         let mut exits = backend.plain_exits().await?;
+        if !own_scout && !exits.is_empty() {
+            // For good: the site does not wait for these.
+            let read = backend.read_by_persona(site, None).await?;
+            exits.retain(|(exit, _)| !read.contains(exit));
+        }
         if exits.is_empty() {
             return Ok(None);
         }
-        if !own_scout {
-            let read = backend.read_by_persona(site, None).await?;
-            exits.retain(|exit| !read.contains(exit));
-        }
-        let Some(proxy) = pick_plain_exit(site, &exits) else {
-            return Ok(None);
+        let usable = exits.iter().filter(|(_, usable)| *usable);
+        let usable: Vec<ProxyId> = usable.map(|(exit, _)| *exit).collect();
+        let Some(proxy) = pick_plain_exit(site, &usable) else {
+            return Ok(Some(None));
         };
         backend.set_site_exit(site, proxy, self.now()).await?;
         // A persona that is on its last request while its proxy loses its

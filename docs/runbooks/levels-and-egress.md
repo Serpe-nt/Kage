@@ -164,8 +164,9 @@ a person.** A persona that read a site from an address that also said
    declared list without a country, which carries no persona and so reads
    no site as a person (ADR 0013). A site that has none yet gets one of
    the usable ones, by a draw seeded by the site, and keeps it while it
-   lives (`site_exits`). An operator who wants level 0 at scale dedicates a
-   few such entries to it ([proxies.md](proxies.md#plain-exits)). One that
+   lives (`site_exits`). While none of them is usable the site waits for one
+   (below) and does not leave by its scout. An operator who wants level 0 at
+   scale dedicates a few such entries to it ([proxies.md](proxies.md#plain-exits)). One that
    is given a country later carries a persona, which never reads a site the
    address served;
 2. else the proxy of the site's **scout**, the persona that asks for its
@@ -195,9 +196,12 @@ is that site's own exit, which it already is.
 When that exit cannot carry traffic, level 0 waits or is refused and is
 never sent from another address: a fetch is answered `provider_error` with
 the reason `plain_exit_unavailable` and a `retry_at`, and a job's page
-waits (`paused`). It happens when the site's plain exit, or its scout's
-proxy, is in backoff or being replaced, and, without plain exits of the
-pool's own, when nobody may scout the site: a pool of one persona, or
+waits (`paused`); that site's other pages in the job wait with it, whatever
+their level, and other sites' pages go on. It happens when the site's plain
+exit, or its scout's proxy, is in backoff or being replaced; when the pool has
+plain exits of its own, the site has none of them yet, and none is usable (all are down, not
+probed yet, or leave by another proxy's address); and, without plain exits of
+the pool's own, when nobody may scout the site: a pool of one persona, or
 every persona that is ready has read the site within
 `egress.scout_quarantine` (30 days). Open sessions for the site are no
 cause: when only their personas are left, one of them is the scout, and
@@ -205,6 +209,15 @@ its session is `409 session_persona_conflict`
 at the site from then on (F264). What to do:
 
 - Wait for the proxy ([proxies.md](proxies.md#states)).
+- Where every plain exit of the pool's own is down, level 0 stands still for
+  all sites that have no working exit, however many personas are ready:
+  before 3.0.2 a site that had no exit yet left by its scout, and by an exit
+  later, so it saw two addresses. `kage proxy list` shows the plain exits
+  (`- (plain exit)` in the place of the country, or `- (exit shared)` for one
+  that leaves by another proxy's address) and their states. Mend them,
+  add another entry without a country, or take entries that will not work
+  again off the list (`kage proxy retire` for those of a former provider):
+  once the last one is retired, sites leave by their scouts.
 - Give the site another scout, `POST /v1/admin/sites/{site}/scout`
   ([api.md](api.md#a-sites-scout)). The new scout's proxy is the site's plain
   exit from then on: one more address has then said "kage" to the site,

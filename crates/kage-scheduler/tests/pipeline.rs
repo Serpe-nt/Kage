@@ -2505,3 +2505,50 @@ async fn a_failed_attempt_says_how_long_it_took() {
         world.shut_down().await;
     }
 }
+
+/// Where the pool has plain exits of its own and none of them is usable, a
+/// site that has none yet waits for one, as a site whose exit is down does.
+/// Its scout's address first and an exit's later would be two addresses. Once
+/// the last of them is gone for good the scout serves.
+#[tokio::test(start_paused = true)]
+async fn level_zero_waits_for_a_plain_exit_of_the_pools_own_and_takes_no_scout() {
+    let mut world = World::new(4, DEFAULT_DOMAINS);
+    let exits = [ProxyId::new(), ProxyId::new()];
+    for exit in exits {
+        world.backend.put_plain_exit(exit, false);
+    }
+    let page = |path: &str| at(Level::Plain, &format!("https://shop.example{path}"));
+
+    let waits = world.pipeline.fetch(page("/a")).await.unwrap();
+
+    assert_eq!(waits.outcome, Outcome::ProviderError);
+    assert_eq!(waits.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert!(waits.retry_at.is_some());
+    assert_eq!(waits.attempts, []);
+    assert!(world.script.plain_seen().is_empty());
+    assert_eq!(world.backend.scout_of("shop.example"), None);
+
+    // One is back: it is the site's from then on, whatever comes back later.
+    world.backend.put_plain_exit(exits[1], true);
+    let read = world.pipeline.fetch(page("/a")).await.unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    world.backend.put_plain_exit(exits[0], true);
+    world.pipeline.fetch(page("/b")).await.unwrap();
+    let routes = |world: &World| -> Vec<PlainRoute> {
+        let seen = world.script.plain_seen();
+        seen.iter().map(|attempt| attempt.job.route).collect()
+    };
+    assert_eq!(routes(&world), [PlainRoute::Pool(exits[1]); 2]);
+
+    // Nothing waits for what does not come back.
+    for exit in exits {
+        world.backend.release_plain_exit(exit);
+    }
+    let read = world.pipeline.fetch(page("/c")).await.unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    let scout = world.backend.scout_of("shop.example").unwrap();
+    let number = (0..4).find(|number| id(*number) == scout).unwrap();
+    let scouts = PlainRoute::Pool(persona(number, true).proxy_id);
+    assert_eq!(routes(&world).last(), Some(&scouts));
+    world.shut_down().await;
+}

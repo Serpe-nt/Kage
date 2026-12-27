@@ -3870,3 +3870,137 @@ async fn level_zero_waits_while_the_scout_leaves_by_another_proxys_address() {
     assert_eq!(lab.received("/start").await.len(), 1);
     lab.shut_down().await;
 }
+
+/// Lists a plain exit of the pool's own that reaches the site. It is not
+/// probed yet.
+async fn listed_exit(lab: &Lab) -> (TestProxy, ProxyId) {
+    let exit = TestProxy::start().await;
+    exit.route(&format!("{SITE}:80"), *lab.site.address());
+    let provider_ref = lab.provider.add("", &exit);
+    lab.pool.reconcile().await.unwrap();
+    let live = lab.pool.live().await.unwrap();
+    let row = live.iter().find(|row| row.provider_ref == provider_ref);
+    (exit, row.unwrap().id)
+}
+
+/// On the real store and pool: a plain exit of the pool's own is waited for
+/// whatever keeps it from carrying traffic, from the sync that lists it on,
+/// and a site that has no exit yet never leaves by its scout meanwhile.
+#[tokio::test]
+async fn level_zero_waits_for_a_listed_plain_exit_in_every_state() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    serve(&lab, "/plain", page("The shop")).await;
+    let (exit, listed) = listed_exit(&lab).await;
+    let site = kage_crawl::site::of_host(SITE);
+
+    let shared = json!({
+     "checked_at": lab.now(), "reachable": true, "exit_shared_with": ProxyId::new()
+    });
+    for (state, health) in [
+        ("new", None),
+        ("backoff", None),
+        ("replacing", None),
+        ("degraded", Some(shared)),
+    ] {
+        sqlx::query("UPDATE proxies SET state = $1, last_health = $2 WHERE id = $3")
+            .bind(state)
+            .bind(health)
+            .bind(listed.as_uuid())
+            .execute(lab.db.store.pool())
+            .await
+            .unwrap();
+        let waits = lab.pipeline.fetch(at(Level::Plain, "/plain")).await;
+        let waits = waits.unwrap();
+        let reason = waits.reason.as_deref();
+        assert_eq!(reason, Some("plain_exit_unavailable"), "{state}");
+        assert!(waits.retry_at.is_some(), "{state}");
+        assert_eq!(waits.attempts, [], "{state}");
+        assert_eq!(lab.backend.scout(&site).await.unwrap(), None, "{state}");
+    }
+    assert_eq!(lab.received("/plain").await.len(), 0);
+
+    lab.probe_ok(listed, 77).await;
+    let read = lab
+        .pipeline
+        .fetch(at(Level::Plain, "/plain"))
+        .await
+        .unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert_eq!(exit.plain().len(), 1);
+    lab.shut_down().await;
+}
+
+/// What a former provider left stays the pool's until it is retired: a site
+/// waits for it as for any, so that a list that comes back changes no site's
+/// address. Once it is retired sites leave by their scouts.
+#[tokio::test]
+async fn a_former_providers_plain_exit_is_waited_for_until_it_is_retired() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    serve(&lab, "/plain", page("The shop")).await;
+    let (exit, listed) = listed_exit(&lab).await;
+    let becomes = async |change: &'static str| {
+        sqlx::query(change)
+            .bind(listed.as_uuid())
+            .execute(lab.db.store.pool())
+            .await
+            .unwrap();
+        lab.pipeline
+            .fetch(at(Level::Plain, "/plain"))
+            .await
+            .unwrap()
+    };
+
+    let waits =
+        becomes("UPDATE proxies SET provider = 'list_url', state = 'backoff' WHERE id = $1").await;
+    assert_eq!(waits.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert_eq!(lab.received("/plain").await.len(), 0);
+
+    let read = becomes("UPDATE proxies SET state = 'retired' WHERE id = $1").await;
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert!(exit.plain().is_empty());
+    let site = kage_crawl::site::of_host(SITE);
+    assert!(lab.backend.scout(&site).await.unwrap().is_some());
+    lab.shut_down().await;
+}
+
+/// A redirect at level 0 to a site that has no exit yet, while none is
+/// usable: the hop is not asked for, and nobody becomes that site's scout.
+#[tokio::test]
+async fn a_hop_waits_for_a_plain_exit_and_leaves_by_no_scout() {
+    const OTHER: &str = "shop.other.test";
+    let mut lab = Lab::start(2, 149, FAST).await;
+    let away = ResponseTemplate::new(302)
+        .insert_header("location", format!("http://{OTHER}/land"))
+        .set_delay(Duration::from_secs(2));
+    serve(&lab, "/leave", away).await;
+    for proxy in &lab.proxies {
+        proxy.route(&format!("{OTHER}:80"), *lab.site.address());
+    }
+    let (exit, listed) = listed_exit(&lab).await;
+    lab.probe_ok(listed, 77).await;
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..at(Level::Plain, "/leave")
+    };
+
+    // The exit goes down while the first site takes its time to answer.
+    let goes_down = async {
+        while exit.plain().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sqlx::query("UPDATE proxies SET state = 'backoff' WHERE id = $1")
+            .bind(listed.as_uuid())
+            .execute(lab.db.store.pool())
+            .await
+            .unwrap();
+    };
+    let (report, ()) = tokio::join!(lab.pipeline.fetch(order), goes_down);
+    let report = report.unwrap();
+
+    assert_eq!(report.reason.as_deref(), Some("hop_exit_unavailable"));
+    assert_eq!(exit.plain().len(), 1);
+    assert_eq!(lab.received("/land").await.len(), 0);
+    let other = kage_crawl::site::of_host(OTHER);
+    assert_eq!(lab.backend.scout(&other).await.unwrap(), None);
+    lab.shut_down().await;
+}

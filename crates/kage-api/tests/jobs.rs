@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::sched::lab::{FAST, FLOW_DWELL_MS, OnFlow, SITE, article};
+use common::sched::proxy::TestProxy;
 use common::{Api, Background, Held, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
@@ -9395,5 +9396,97 @@ async fn nobody_waits_for_a_job_that_waits_itself() {
         api.call(Method::POST, &cancel, Some(&token), None).await;
     }
     assert_eq!(asked(&api, "/visit").await.len(), 1);
+    api.shut_down().await;
+}
+
+/// Level 0 while every plain exit of the pool's own is down: a fetch is told
+/// so with a time to ask again, a batch reads its other site and waits, and
+/// so does a crawl, whose sitemap goes the same way. Nothing leaves by a
+/// persona's address meanwhile, and all of it by the exit once it is back.
+#[tokio::test]
+async fn level_zero_waits_for_a_plain_exit_and_the_rest_of_a_job_goes_on() {
+    let mut api = Api::start_with(3, 149, FAST, quick).await;
+    pages(&api, "/x", page("A page")).await;
+    let map = format!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>{}</loc></url>\
+         </urlset>",
+        Api::url("/x/4")
+    );
+    Mock::given(method("GET"))
+        .and(path("/sitemap.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(map, "application/xml"))
+        .mount(&api.lab.site)
+        .await;
+    let exit = TestProxy::start().await;
+    exit.route(&format!("{SITE}:80"), *api.lab.site.address());
+    let provider_ref = api.lab.provider.add("", &exit);
+    api.lab.pool.reconcile().await.unwrap();
+    let live = api.lab.pool.live().await.unwrap();
+    let row = live.iter().find(|row| row.provider_ref == provider_ref);
+    let listed = row.unwrap().id;
+    for proxy in &api.lab.proxies {
+        proxy.route("news.test:80", *api.lab.site.address());
+    }
+    let token = api.key(&[Scope::Fetch, Scope::Jobs, Scope::Crawl]).await;
+
+    let body = json!({ "url": Api::url("/x/1"), "level": 0 });
+    let told = api.post(&token, "/v1/fetch", &body).await;
+    assert_eq!(told.status, StatusCode::OK, "{:?}", told.json());
+    let told = told.json();
+    assert_eq!(told["reason"], "plain_exit_unavailable", "{told}");
+    assert!(told["retry_at"].is_string(), "{told}");
+    assert_eq!(told["attempts"], json!([]), "{told}");
+
+    let work = api.work();
+    let batch = json!({
+        "type": "batch",
+        "items": [{ "url": Api::url("/x/2") }, { "url": "http://news.test/x/3", "level": 1 }],
+        "defaults": { "level": 0 },
+    });
+    let crawl = json!({
+        "type": "crawl", "seeds": [Api::url("/x/5")], "use_sitemaps": true, "max_depth": 0,
+        "defaults": { "level": 0 },
+    });
+    let mut jobs = Vec::new();
+    for body in [batch, crawl] {
+        let created = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        jobs.push(created.json()["id"].as_str().unwrap().to_owned());
+    }
+    for (job, read) in jobs.iter().zip([1, 0]) {
+        let paused = api
+            .job_until(&token, job, |job| ended(job) || job["state"] == "paused")
+            .await;
+        assert_eq!(
+            paused["paused"]["reason"], "plain_exit_unavailable",
+            "{paused}"
+        );
+        assert!(paused["paused"]["until"].is_string(), "{paused}");
+        assert_eq!(paused["items"]["succeeded"], read, "{paused}");
+        assert_eq!(paused["items"]["failed"], 0, "{paused}");
+    }
+    assert_eq!(asked(&api, "/x/3").await.len(), 1);
+    assert_eq!(api.lab.site.received_requests().await.unwrap().len(), 1);
+    assert_eq!(count(&api, "site_scouts").await, 0);
+
+    // The exit is back, and what the jobs waited for is over.
+    api.lab.probe_ok(listed, 77).await;
+    for change in [
+        "UPDATE job_items SET not_before = now() - interval '1 second' WHERE finished_at IS NULL",
+        "UPDATE jobs SET paused_until = now() - interval '1 second' WHERE finished_at IS NULL",
+    ] {
+        sqlx::query(change)
+            .execute(api.lab.store().pool())
+            .await
+            .unwrap();
+    }
+    for job in &jobs {
+        let done = api.job_until(&token, job, ended).await;
+        assert_eq!(done["state"], "succeeded", "{done}");
+    }
+    // Two pages of the crawl, its sitemap and the batch's page.
+    assert_eq!(exit.plain().len(), 4);
+    assert_eq!(count(&api, "site_scouts").await, 0);
+    work.stop().await;
     api.shut_down().await;
 }

@@ -678,14 +678,8 @@ impl Backend for MemoryBackend {
         }))
     }
 
-    async fn plain_exits(&self) -> Result<Vec<ProxyId>, SchedulerError> {
-        Ok(self
-            .state()
-            .plain_exits
-            .iter()
-            .filter(|(_, usable)| *usable)
-            .map(|(proxy, _)| *proxy)
-            .collect())
+    async fn plain_exits(&self) -> Result<Vec<(ProxyId, bool)>, SchedulerError> {
+        Ok(self.state().plain_exits.clone())
     }
 
     async fn set_site_exit(
