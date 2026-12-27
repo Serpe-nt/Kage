@@ -1827,6 +1827,32 @@ impl Pipeline {
         .await
     }
 
+    /// The same for the request of a flow that acted at `acted` and is not run
+    /// again (D63): with the outcome of the attempt it acted in, where that is
+    /// stored and failed, and with `flow_acted`, or why the attempt says that
+    /// it was the last.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::abandon`].
+    pub async fn abandon_acted(
+        &self,
+        id: RequestId,
+        order: FetchOrder,
+        earlier: Vec<Attempt>,
+        acted: Timestamp,
+        lease: Lease,
+    ) -> Result<FetchReport, SchedulerError> {
+        let mut course = self.begin(id, order, None, Some(earlier)).await?;
+        course.fence = Some(lease);
+        // An order whose steps cannot be read any more says nothing of it.
+        course.acted = Some(acted);
+        let (outcome, reason) = course
+            .acted_before()
+            .unwrap_or_else(|| (Outcome::ProviderError, Some(FLOW_ACTED.to_owned())));
+        self.conclude(course, outcome, reason, None).await
+    }
+
     /// Stores one capture point of a flow as a request and a result of its
     /// own, so that it is read, kept and deleted like any other result.
     /// The flow's attempts stay with the flow's own request. The request is

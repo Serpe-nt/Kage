@@ -67,8 +67,8 @@ use kage_crawl::scope::DenyRules;
 use kage_persona::sessions::Pinned;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
-    Arrival, CANCELLED, Capture, Deferred, FLOW_ACTED, FetchOrder, FetchReport, INTERRUPTED,
-    JobFetch, Running, SchedulerError, Stop, at_the_proxy, caught,
+    Arrival, CANCELLED, Capture, Deferred, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running,
+    SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -3100,11 +3100,11 @@ impl Runner {
         let Some(record) = self.store().requests().get(request).await? else {
             return Ok(FlowRequest::Unwritten);
         };
-        let acted = self.store().requests().acted_at(request).await?.is_some();
+        let acted = self.store().requests().acted_at(request).await?;
         if let Some(result) = self.store().results().get_by_request(request).await? {
             // One that Kage could not run has a result as well.
             let ran = result.outcome != Outcome::ProviderError
-                || acted
+                || acted.is_some()
                 || !self.work.attempts_of(Some(request)).await?.is_empty();
             return Ok(match came_to(result, reason).filter(|_| ran) {
                 Some(ItemEnd::Stored {
@@ -3145,10 +3145,11 @@ impl Runner {
         };
         let pipeline = &self.work.engine.pipeline;
         // That it clicked or typed matters more to its caller than what kept
-        // Kage from going on: only who ended the job knows (D63).
-        if acted && ![CANCELLED, KEY_DISABLED].contains(&reason) {
+        // Kage from going on, and so does what stopped the attempt it did it
+        // in: only who ended the job knows (D63).
+        if let Some(acted) = acted.filter(|_| ![CANCELLED, KEY_DISABLED].contains(&reason)) {
             let report =
-                caught(pipeline.abandon(request, order, earlier, FLOW_ACTED, self.lease()))
+                caught(pipeline.abandon_acted(request, order, earlier, acted, self.lease()))
                     .await??;
             return Ok(FlowRequest::Ran(request, report.outcome, report.reason));
         }
