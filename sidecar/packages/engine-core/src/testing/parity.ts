@@ -8019,10 +8019,18 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730)', async () => {
+    it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730), and where it answers late (F732)', async () => {
       // Its `load` waits for a stylesheet.
       const late = named('/late-sheet/page?ms=400');
-      for (const to of [late, named(`/guard/redirect?to=${encodeURIComponent(late)}`)]) {
+      const by = `to=${encodeURIComponent(late)}`;
+      // The slow one answers once the click’s own watch is over.
+      for (const to of [
+        late,
+        named(`/guard/redirect?${by}`),
+        named(`/redirect/slow?ms=1500&${by}`),
+        // The first redirect answers at once, and the page long after it.
+        named(`/guard/redirect?to=${encodeURIComponent(named(`/redirect/slow?ms=1500&${by}`))}`),
+      ]) {
         for (let round = 0; round < 3; round += 1) {
           const run = await withContext('flow-click-load', (context) =>
             flow(context, {

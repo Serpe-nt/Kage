@@ -628,8 +628,8 @@ request where that is so by then (the request's own load ran out of its
 time, 10 s have passed since it was asked for, or the caller of a flow, a
 navigation or a self-test went away, F277),
 else 10 s after it was asked for, unless the next request has the tab by
-then (F261, spec §10.6). A flow does not wait for what its last step began, so
-it is often the second: a form's answer may still come, and where the site
+then (F261, spec §10.6). A flow waits for what its last step began only as long
+as its capture does (spec §10.5), so it may be the second: a form's answer may still come, and where the site
 hangs up instead, Firefox's own further tries (ten in all) go on until
 those 10 s are over (after the flow's end 8 requests, 0.7 s apart, at a
 site that hangs up after 0.7 s, and 2 at one that does after 4 s; Chrome

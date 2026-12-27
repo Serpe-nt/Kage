@@ -7584,57 +7584,203 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
-  it('waits for the load of the page a click led to, not of the one before, which Firefox still shows as the answer comes (F730)', async () => {
-    const next = site('/next');
-    for (const readsWait of [false, true]) {
-      for (const via of [undefined, site('/r')]) {
-        const { session: on, tabs, driver } = session(5000);
-        tabs.readsWait = readsWait;
-        driver.page.click = () => {
-          const hop = via === undefined ? null : tabs.answer(via, 302, next);
-          const there = tabs.answer(next, 200, undefined, hop?.request());
-          for (const answer of hop === null ? [there] : [hop, there]) {
-            tabs.reports('request', answer.request());
-            tabs.reports('response', answer);
-            tabs.reports('requestfinished', answer.request());
-          }
-          if (readsWait) {
-            // Chrome shows it as it answers.
-            tabs.brings(next);
-          } else {
-            setTimeout(() => {
-              tabs.brings(next);
-            }, 30);
-          }
-          return Promise.resolve();
-        };
-        const waited: string[] = [];
-        driver.page.waitForLoadState = () => {
-          waited.push(driver.page.url());
-          return Promise.resolve();
-        };
-        const events: FlowEvent[] = [];
-        await on.flow(
-          {
-            actions: [
-              { action: 'goto', url: FF_PAGE },
-              { action: 'click', selector: 'a', human: false },
-            ],
-            capture,
-            behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } },
-          },
-          env,
-          (event) => {
-            events.push(event);
-          },
-        );
-        const which = `${String(readsWait)} ${String(via)}`;
-        const step = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
-        expect(step, which).toMatchObject({ ok: true, error: null });
-        expect(waited, which).toEqual([next]);
+  /**
+   * A flow whose page is sent on, played as the engine at hand tells of it:
+   * asked, answered after `answers` ms, first by a redirect with `via`, shown
+   * 30 ms later, loaded `loads` ms after that or never. Until the next page is
+   * shown Chrome answers no read, and Firefox's page before answers them all.
+   */
+  const goingOn = async (
+    readsWait: boolean,
+    actions: FlowRequest['actions'],
+    next: {
+      via?: boolean;
+      answers: number;
+      loads: number | null;
+      /** The page goes on once more, so many ms after it was shown. */
+      again?: number;
+    },
+    more: Pick<FlowRequest, 'behavior' | 'timeout_ms'> = {},
+  ) => {
+    const { session: on, tabs, driver } = session(5000);
+    tabs.readsWait = readsWait;
+    const { page } = driver;
+    let shown = Promise.resolve();
+    let state = 'complete';
+    const asks: string[] = [];
+    const evaluate = page.evaluate.bind(page);
+    page.evaluate = async <T>(expression: string) => {
+      asks.push(expression);
+      if (readsWait) {
+        await shown;
       }
-    }
-  });
+      return expression.endsWith('document.readyState')
+        ? (state as T)
+        : await evaluate<T>(expression);
+    };
+    const goes = (to: string, by: { via?: boolean; again?: number }) => {
+      let comes: () => void = () => undefined;
+      shown = new Promise((resolve) => {
+        comes = resolve;
+      });
+      const hop = by.via === true ? tabs.answer(site('/r'), 302, to) : null;
+      const there = tabs.answer(to, 200, undefined, hop?.request());
+      if (hop !== null) {
+        tabs.reports('request', hop.request());
+        tabs.reports('response', hop);
+        tabs.reports('requestfinished', hop.request());
+      }
+      tabs.reports('request', there.request());
+      setTimeout(() => {
+        tabs.reports('response', there);
+        tabs.reports('requestfinished', there.request());
+        setTimeout(() => {
+          state = 'interactive';
+          tabs.brings(to);
+          comes();
+          const { again } = by;
+          if (again !== undefined) {
+            setTimeout(() => {
+              goes(site('/last'), {});
+            }, again);
+          }
+          if (next.loads !== null) {
+            setTimeout(() => {
+              state = 'complete';
+              tabs.reports('load', undefined);
+            }, next.loads);
+          }
+        }, 30);
+      }, next.answers);
+    };
+    page.click = () => {
+      goes(site('/next'), next);
+      return Promise.resolve();
+    };
+    // The driver's word is of the page before, which has loaded.
+    page.waitForLoadState = () => Promise.resolve();
+    const steps: (Extract<FlowEvent, { type: 'step' }> & { state: string; asked: number })[] = [];
+    let result: PageResult | null = null;
+    const began = Date.now();
+    await on.flow(
+      { actions: [{ action: 'goto', url: FF_PAGE }, ...actions], capture, ...more },
+      env,
+      (event) => {
+        if (event.type === 'step') {
+          steps.push({ ...event, state, asked: asks.splice(0).length });
+        } else if (event.type === 'final') {
+          ({ result } = event);
+        }
+      },
+    );
+    return { steps, result: result as PageResult | null, took: Date.now() - began };
+  };
+  const follow = { action: 'click', selector: 'a', human: false } as const;
+  const extract = { action: 'extract', capture } as const;
+  const paced = { behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } } } as const;
+  const ENGINES = [
+    ['Firefox', false],
+    ['Chrome', true],
+  ] as const;
+
+  it.each(ENGINES)(
+    'waits for the load of the page a click led to, not of the one before, which the tab still shows as the answer comes (%s, F730)',
+    async (_engine, readsWait) => {
+      for (const next of [
+        { answers: 0, loads: 200 },
+        { answers: 400, loads: 200 },
+        { via: true, answers: 400, loads: 200 },
+      ]) {
+        const { steps, result } = await goingOn(readsWait, [follow], next, paced);
+        const which = JSON.stringify(next);
+        // The step is over once the page has loaded.
+        expect(steps[1], which).toMatchObject({ ok: true, error: null, state: 'complete' });
+        expect(steps[1]?.duration_ms, which).toBeGreaterThan(next.answers + 200);
+        expect(result, which).toMatchObject({ final_url: site('/next'), error: null });
+        expect(result?.timing.load_ms, which).not.toBeNull();
+      }
+    },
+    20_000,
+  );
+
+  it.each(ENGINES)(
+    'captures the page that is on its way once it has loaded, whatever step sent the tab there (%s, F732)',
+    async (_engine, readsWait) => {
+      for (const [actions, next, more] of [
+        // No step watches it: a click of the driver's own, a select, a script.
+        [[follow], { answers: 0, loads: 300 }, {}],
+        [[follow], { via: true, answers: 500, loads: 300 }, {}],
+        [[follow, extract], { via: true, answers: 500, loads: 300 }, {}],
+        // It answers once the step's own watch is over.
+        [[follow], { answers: 1600, loads: 300 }, paced],
+        [[follow, extract], { via: true, answers: 1600, loads: 300 }, paced],
+        // It goes on by itself, as it was shown.
+        [[follow], { answers: 100, loads: 300, again: 50 }, {}],
+      ] as const) {
+        const { steps, result } = await goingOn(readsWait, [...actions], next, more);
+        const which = JSON.stringify([actions.length, next]);
+        const last = 'again' in next ? site('/last') : site('/next');
+        for (const seen of [...steps.flatMap(({ capture: got }) => got ?? []), result]) {
+          expect(seen, which).toMatchObject({ final_url: last, status: 200, error: null });
+          expect(seen?.timing.load_ms, which).not.toBeNull();
+        }
+      }
+    },
+    30_000,
+  );
+
+  it.each(ENGINES)(
+    'waits for a page that never loads once, for 4 s, and gives it as it is (%s, F732)',
+    async (_engine, readsWait) => {
+      const never = { answers: 0, loads: null };
+      const { steps, result, took } = await goingOn(
+        readsWait,
+        [follow, extract, extract, extract],
+        never,
+      );
+      expect(steps.map(({ ok }) => ok)).toEqual([true, true, true, true, true]);
+      expect(steps[2]?.duration_ms).toBeGreaterThan(3800);
+      expect(took).toBeLessThan(5500);
+      for (const seen of [steps[4]?.capture, result]) {
+        expect(seen).toMatchObject({ final_url: site('/next'), error: null });
+        expect(seen?.timing.load_ms).toBeNull();
+      }
+      // Pages that follow one another have those 4 s together.
+      const on = await goingOn(readsWait, [follow], { ...never, again: 2500 });
+      expect(on.result).toMatchObject({ final_url: site('/last'), error: null });
+      expect(on.took).toBeLessThan(5500);
+      // The watch of a click waited for it already.
+      const watched = await goingOn(readsWait, [follow, extract], never, paced);
+      expect(watched.steps[2]?.duration_ms).toBeLessThan(1000);
+      const [, click] = watched.steps;
+      expect((click?.duration_ms ?? Infinity) - (click?.paced_ms ?? 0)).toBeLessThan(5600);
+    },
+    30_000,
+  );
+
+  it.each(ENGINES)(
+    'waits for no load of a page that a wait_for was met on, that has loaded, or that the flow has no time for (%s, F732)',
+    async (_engine, readsWait) => {
+      const never = { answers: 0, loads: null };
+      const met = await goingOn(
+        readsWait,
+        [follow, { action: 'wait_for', selector: 'p' }, extract],
+        never,
+      );
+      expect(met.steps.map(({ ok }) => ok)).toEqual([true, true, true, true]);
+      expect(met.steps[3]?.capture).toMatchObject({ final_url: site('/next'), error: null });
+      expect(met.took).toBeLessThan(2000);
+      // Its own time is short: what the capture itself takes is left to it.
+      const short = await goingOn(readsWait, [follow], never, { timeout_ms: 4600 });
+      expect(short.result).toMatchObject({ final_url: site('/next'), error: null });
+      expect(short.took).toBeLessThan(2000);
+      // Nothing is on its way: the page is not even asked.
+      const still = await goingOn(readsWait, [{ action: 'wait_for', ms: 1 }], never);
+      expect(still.result?.timing.load_ms).not.toBeNull();
+      expect(still.took).toBeLessThan(1000);
+    },
+    20_000,
+  );
 
   it('waits for no load of Firefox’s own page after a click, which never fires one (F730)', async () => {
     const { session: on, tabs, driver } = session(5000);
