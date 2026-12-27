@@ -1309,6 +1309,58 @@ async fn a_job_that_reports_its_progress_is_worked_whatever_its_kind() {
     api.shut_down().await;
 }
 
+/// A receiver of the operator's own on this machine that takes what it is
+/// sent, an API that may post to it, and a job's `webhook` for it that asks for
+/// the progress of every page.
+async fn with_receiver(change: impl FnOnce(&mut Config)) -> (Api, MockServer, Value) {
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/hooks"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    let origin = receiver.uri();
+    let webhook = json!({
+        "url": format!("{origin}/hooks"), "secret": "a secret of the receivers own",
+        "progress_every": 1,
+    });
+    let api = Api::start_with(2, 149, FAST, |config| {
+        quick(config);
+        config.webhooks.allowed_origins = vec![origin.clone()];
+        config.webhooks.private_origins = vec![origin];
+        change(config);
+    })
+    .await;
+    (api, receiver, webhook)
+}
+
+/// The database is away for the event of a page that has just ended: the job
+/// is not given back for it, and the event is stored once the database is back.
+#[tokio::test]
+async fn a_progress_event_outlasts_a_database_that_is_away() {
+    let (mut api, _receiver, webhook) = with_receiver(|_| ()).await;
+    pages(&api, "/told", page("Told")).await;
+    refuse_one(&api, "webhook_deliveries", NOT_NOW).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let mut order = batch_of(&urls("/told", 3));
+    order["webhook"] = webhook;
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    let done = api.job_until(&token, &id, ended_or_given_back).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let told: Vec<String> =
+        sqlx::query_scalar("SELECT event FROM webhook_deliveries ORDER BY created_at, id")
+            .fetch_all(api.lab.store().pool())
+            .await
+            .unwrap();
+    assert_eq!(told, ["job.progress", "job.progress", "job.completed"]);
+    assert_eq!(tried(&api, "webhook_deliveries").await, 4);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F364: the event of a job's end cannot be stored. The job has not ended
 /// then; the next claim ends it and reports it, and nothing is fetched
 /// again.

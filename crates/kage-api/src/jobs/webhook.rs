@@ -220,26 +220,6 @@ pub(crate) fn delivery(
     })
 }
 
-/// Queues an event of a job for delivery, when the job has a webhook.
-/// Returns whether one was queued.
-///
-/// # Errors
-///
-/// Fails when the store fails.
-pub(crate) async fn enqueue(
-    store: &Store,
-    job: &Job,
-    event: WebhookEvent,
-    at: Timestamp,
-) -> Result<bool, kage_store::StoreError> {
-    let crawl = crawl_of(store, job).await?;
-    let Some(delivery) = delivery(job, crawl, event, at) else {
-        return Ok(false);
-    };
-    store.webhooks().enqueue(&delivery).await?;
-    Ok(true)
-}
-
 /// One request to a receiver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {

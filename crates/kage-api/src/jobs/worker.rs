@@ -1846,17 +1846,35 @@ impl Runner {
     /// no progress: the job's end follows it. A crawl's list grows as it
     /// reads, so that none of its items is open says nothing about its
     /// end: every page counts, and the event of its end overtakes a
-    /// progress that still waits.
-    async fn progressed(&self, job: &Job) -> Result<(), StoreError> {
+    /// progress that still waits. A database out of reach is waited for while
+    /// the job goes on, which could do nothing without it either.
+    async fn progressed(&self, job: &Job) -> Result<(), WorkError> {
         let goes_on = job.kind == JobKind::Crawl || job.items_pending() > 0;
-        if let Some(every) = stored_progress(&job.spec)
-            && goes_on
-            && job.items_finished() > 0
-            && job.items_finished().is_multiple_of(every)
-            && webhook::enqueue(self.store(), job, WebhookEvent::JobProgress, self.now()).await?
-        {
-            self.hub().wake_sender();
+        let told = stored_progress(&job.spec).is_some_and(|every| {
+            goes_on && job.items_finished() > 0 && job.items_finished().is_multiple_of(every)
+        });
+        if !told {
+            return Ok(());
         }
+        let now = self.now();
+        let mut tries = 0;
+        let crawl = loop {
+            match webhook::crawl_of(self.store(), job).await {
+                Ok(crawl) => break crawl,
+                Err(error) => self.once_it_is_back(error.into(), &mut tries).await?,
+            }
+        };
+        let Some(event) = webhook::delivery(job, crawl, WebhookEvent::JobProgress, now) else {
+            return Ok(());
+        };
+        loop {
+            match self.store().webhooks().enqueue(&event).await {
+                // One whose answer was lost had arrived.
+                Ok(()) | Err(StoreError::Conflict { .. }) => break,
+                Err(error) => self.once_it_is_back(error.into(), &mut tries).await?,
+            }
+        }
+        self.hub().wake_sender();
         Ok(())
     }
 
@@ -1960,7 +1978,12 @@ impl Runner {
                 then.items_failed = then.items_failed.saturating_sub(tally.failed);
                 then.items_cancelled = then.items_cancelled.saturating_sub(tally.cancelled);
             }
-            self.progressed(&then).await?;
+            if let Err(error) = self.progressed(&then).await {
+                // The ends are written, and the job goes on: the next event
+                // says as much as this one.
+                tracing::warn!(job = %job.id, %error, "the progress of a job could not be told");
+                break;
+            }
         }
         Ok(())
     }
