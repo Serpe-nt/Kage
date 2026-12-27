@@ -10639,10 +10639,15 @@ export function defineParitySuite(subject: ParitySubject): void {
       // The click did its work; the page it led to never came: the flow
       // ends as that address's timeout in both browsers, not `ok` with the
       // page before the click (F235).
-      expect(clicked.steps.map((step) => [step.action, step.ok])).toEqual([
+      expect(
+        clicked.steps.map((step) => [step.action, step.ok]),
+        JSON.stringify(clicked.steps),
+      ).toEqual([
         ['goto', true],
         ['click', true],
       ]);
+      // Not held for the page that has not answered: its watch is 1.2 s (F733).
+      expect(clicked.steps[1]?.duration_ms ?? Infinity).toBeLessThan(6000);
       expect(clicked.final.result.error).toMatchObject({ code: 'timeout' });
       expect(clicked.final.result.error?.message).toContain(slow);
     });

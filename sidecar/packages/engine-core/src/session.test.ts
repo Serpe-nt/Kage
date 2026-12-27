@@ -7812,6 +7812,52 @@ describe('a page that stops answering (F103)', () => {
   );
 
   it.each(ENGINES)(
+    'holds no click for a page that has not answered as its watch ends, where a redirect to it has (%s, F733)',
+    async (_engine, readsWait) => {
+      // The last one answers just as the watch ends: its load is waited for.
+      for (const [answers, held] of [
+        [3000, false],
+        [1190, true],
+      ] as const) {
+        const { steps, result } = await goingOn(
+          readsWait,
+          [follow],
+          { via: true, answers, loads: 300 },
+          paced,
+        );
+        const [, click] = steps;
+        expect(click, String(answers)).toMatchObject({ ok: true, error: null });
+        if (!held) {
+          expect((click?.duration_ms ?? Infinity) - (click?.paced_ms ?? 0)).toBeLessThan(2000);
+        }
+        // The capture waits for the page.
+        expect(result, String(answers)).toMatchObject({ final_url: site('/next'), error: null });
+        expect(result?.timing.load_ms, String(answers)).not.toBeNull();
+      }
+    },
+    20_000,
+  );
+
+  it.each(ENGINES)(
+    'fails no click whose page does not finish loading within the step’s time (%s, F733)',
+    async (_engine, readsWait) => {
+      for (const via of [false, true]) {
+        const { steps, result } = await goingOn(
+          readsWait,
+          [{ ...follow, timeout_ms: 3000 }, extract],
+          { via, answers: 100, loads: null },
+          paced,
+        );
+        expect(steps[1], String(via)).toMatchObject({ ok: true, error: null });
+        expect(steps[2], String(via)).toMatchObject({ ok: true, error: null });
+        expect(result, String(via)).toMatchObject({ final_url: site('/next'), error: null });
+        expect(result?.timing.load_ms, String(via)).toBeNull();
+      }
+    },
+    30_000,
+  );
+
+  it.each(ENGINES)(
     'waits on for a page that a wait before had no time for (%s, F732)',
     async (_engine, readsWait) => {
       for (const [actions, next, more] of [
