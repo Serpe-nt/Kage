@@ -216,13 +216,23 @@ const PAGES: Readonly<Record<string, string>> = {
     4,
     "let other; onclick = () => { other ??= open('/inner'); setTimeout(() => { document.body.dataset.opened = ''; }, 1000); }; asPrinted(() => { other.eval('call()'); document.documentElement.remove(); });",
   ),
-  // Opens a window or a tab so many milliseconds after `Control` went down, once.
+  // Opens a window or a tab so many milliseconds after `Control` went down,
+  // once, and says when that has asked for its page, or that none came: a page
+  // that was just printed is given none.
   '/window-at-keys': page(
     2,
     4,
     `const { searchParams } = new URL(location);
      addEventListener('keydown', ({ key }) => {
-       if (key === 'Control') setTimeout(() => open('/inner', '_blank', searchParams.get('as') === 'window' ? 'width=500,height=400' : ''), Number(searchParams.get('after')));
+       if (key !== 'Control') return;
+       setTimeout(() => {
+         const opened = open('/inner', '_blank', searchParams.get('as') === 'window' ? 'width=500,height=400' : '');
+         const look = setInterval(() => {
+           if (opened !== null && !opened.closed && opened.location.pathname !== '/inner') return;
+           clearInterval(look);
+           document.body.dataset.opened = '';
+         }, 50);
+       }, Number(searchParams.get('after')));
      }, { once: true });`,
   ),
   // As pages print a receipt: a frame written and printed, unasked.
@@ -948,24 +958,30 @@ describe('whose print a PDF is (F262)', { timeout: 180_000 }, () => {
   ])('is the page’s where a %s comes %d ms after its keys begin (F572)', async (as, after) => {
     await withContext(async (context) => {
       asked = [];
-      const events: FlowEvent[] = [];
-      await context.flow(
-        {
-          actions: [
-            {
-              action: 'goto',
-              url: `http://print.localhost/window-at-keys?as=${as}&after=${String(after)}`,
-            },
-            // Without a click the browser opens nothing.
-            { action: 'click', selector: 'h1' },
-            { action: 'pdf', options: {} },
-          ],
-          capture: capture(false),
-        },
-        env(),
-        (event) => events.push(event),
-      );
-      expect(await printedIn(events)).toEqual([4]);
+      // The browser prints some 65 ms after the keys began. On a busy machine
+      // the page's timer may be later than that, and the round shows nothing.
+      for (let round = 1; round <= 5 && !asked.includes('/inner'); round += 1) {
+        const events: FlowEvent[] = [];
+        await context.flow(
+          {
+            actions: [
+              {
+                action: 'goto',
+                url: `http://print.localhost/window-at-keys?as=${as}&after=${String(after)}`,
+              },
+              // Without a click the browser opens nothing.
+              { action: 'click', selector: 'h1' },
+              { action: 'pdf', options: {} },
+              // The flow's end closes a window that has asked for nothing yet.
+              { action: 'wait_for', selector: 'body[data-opened]', timeout_ms: 10_000 },
+            ],
+            capture: capture(false),
+          },
+          env(),
+          (event) => events.push(event),
+        );
+        expect(await printedIn(events)).toEqual([4]);
+      }
       expect(asked).toContain('/inner');
     });
   });
