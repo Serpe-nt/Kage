@@ -70,9 +70,18 @@ export interface ElementLook {
    * pointer was over when that came, the page goes on believing.
    */
   readonly felt: boolean;
+  /**
+   * That the element slid away under the button since the last look at a
+   * point: the button went down on it, and came up beside where it was by
+   * then, so that nothing was clicked (F700).
+   */
+  readonly slid?: true;
   /** How many keys the page was given so far; `null` where they go to a frame in it, which counts for itself. */
   readonly keys: number | null;
 }
+
+/** The name of what hears a press, in the driver's own world, which no page sees. */
+const PRESS = 'kagePress';
 
 /** Into how many rows, and columns, the part of an element that shows is looked at. */
 export const PARTS = 7;
@@ -123,6 +132,8 @@ const OPERABLE = [
 /**
  * Reads an {@link ElementLook} of the first element a CSS selector matches;
  * `null` where none does. Only reads, in the world the page cannot see into.
+ * With a point it hears there, too, where the element is as the button goes
+ * down and as it comes up, for the next look to say ({@link ElementLook.slid}).
  *
  * A press is for the element where the browser gives it to the element or to
  * something inside it. It is, too, where a person who presses what they see
@@ -396,6 +407,19 @@ export function lookExpression(selector: string, at: Point | null): string {
     look.on = isFor(hit, at.x, at.y) && (within(element, hit) || inside);
     look.through = !look.on && inside && seenThrough(hit);
     // On a page without a doctype a ':hover' that stands alone is of links only (F684).
+    if (globalThis.${PRESS}?.slid) look.slid = true;
+    globalThis.${PRESS}?.stop.abort();
+    const press = { down: false, slid: false, stop: new AbortController() };
+    globalThis.${PRESS} = press;
+    // Whether a press is on the element as it is now; null where it has no place on the page.
+    const isOn = (event) => {
+      const now = document.querySelector(selector);
+      const places = Array.from(now?.getClientRects() ?? []).filter((each) => each.width > 0 && each.height > 0);
+      return places.length === 0 ? null : event.composedPath().includes(now) || places.some((each) => holds(each, event.clientX, event.clientY, 1));
+    };
+    const hear = { capture: true, signal: press.stop.signal };
+    addEventListener('mousedown', (event) => { if (event.isTrusted) press.down = isOn(event) === true; }, hear);
+    addEventListener('mouseup', (event) => { if (event.isTrusted) { press.slid = press.down && isOn(event) === false; press.stop.abort(); } }, hear);
     look.felt = [element, hit].some((node) => node?.matches(':is(:hover)') === true);
   }
   if (!covering) return look;

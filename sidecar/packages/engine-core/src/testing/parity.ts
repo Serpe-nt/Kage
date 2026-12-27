@@ -7161,6 +7161,36 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
       }, 240_000);
 
+      it('presses an element again that slid away under the button, and no other twice (F700)', async () => {
+        const found: Record<string, unknown> = {};
+        await withContext('seen-sliding', async (context) => {
+          for (const name of ['slips', 'runs', 'jumps', 'closes', 'drops']) {
+            await site.reset();
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: seen(name) },
+                { action: 'click', selector: '#t', timeout_ms: 8000 },
+                { action: 'wait_for', ms: 200 },
+              ],
+            });
+            const presses = (await site.reports()).filter((report) => report['page'] === 'seen');
+            const clicks = (await askedFor('/chosen')).length;
+            found[name] = [run.steps[1]?.error ?? null, Math.min(2, presses.length), clicks];
+          }
+        });
+        measured('a press on what slides away', found);
+        expect(found).toEqual({
+          slips: [null, 2, 1],
+          runs: ['#t did not stay where it was', 2, 0],
+          // What the page makes of the press itself is no reason to press again.
+          jumps: [null, 1, 1],
+          closes: [null, 1, 0],
+          drops: [null, 1, 0],
+        });
+      }, 240_000);
+
       it('goes through a menu that is open for as long as the pointer is on it (F699)', async () => {
         const came: (string | null)[] = [];
         await withContext('menu', async (context) => {
