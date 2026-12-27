@@ -886,23 +886,36 @@ fn batch_request(
     input: Value,
 ) -> ApiResult<FetchRequest> {
     typed_value::<FetchRequest>(input).map_err(|error| {
-        let Some(member) = error
-            .problem()
-            .extensions
-            .get("field")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-        else {
-            return at_item(error, index);
-        };
-        let field = batch_field(batch, index, item, &member);
-        let detail = error
-            .detail()
-            .strip_prefix(&format!("{member}: "))
-            .unwrap_or(error.detail())
-            .to_owned();
-        at_item(ApiError::field(&field, format!("{field}: {detail}")), index)
+        let named = named_where(error, |member| batch_field(batch, index, item, member));
+        at_item(named, index)
     })
+}
+
+/// A refusal of a member of a fetch, under the name `field` makes of the
+/// member's own: where it was written.
+fn named_where(error: ApiError, field: impl FnOnce(&str) -> String) -> ApiError {
+    let problem = error.problem();
+    let member = problem.extensions.get("field").and_then(Value::as_str);
+    let Some(member) = member.map(str::to_owned) else {
+        return error;
+    };
+    let field = field(&member);
+    let detail = error
+        .detail()
+        .strip_prefix(&format!("{member}: "))
+        .unwrap_or(error.detail());
+    ApiError::field(&field, format!("{field}: {detail}"))
+}
+
+/// Reads a batch's defaults by themselves, as those of a fetch: a member that
+/// no fetch takes is refused also where every item has a value of its own for
+/// it, and none speaks for the default then.
+fn check_default_members(defaults: &Map<String, Value>) -> ApiResult<()> {
+    let mut alone = defaults.clone();
+    alone.insert("url".to_owned(), json!("https://example.org/"));
+    typed_value::<FetchRequest>(Value::Object(alone))
+        .map(drop)
+        .map_err(|error| named_where(error, |member| format!("defaults.{member}")))
 }
 
 /// What the checks of a job need of the server.
@@ -1090,6 +1103,10 @@ pub(crate) async fn plan_batch(
             site,
             planned: one,
         });
+    }
+    // After the items, whose refusals of a default name the item as well.
+    if let Some(defaults) = &batch.defaults {
+        check_default_members(defaults)?;
     }
 
     let visitors = batch.visitors.unwrap_or(1);
@@ -2248,6 +2265,21 @@ mod tests {
             json!({ "type": "batch", "urls": ["https://shop.example/a"], "defaults": { "url": "https://x.example/" } }),
         ] {
             assert_eq!(refused(body).await.code(), ErrorCode::ValidationFailed);
+        }
+        // A default that no item uses, as each has its own, is read all the same.
+        for (member, wrong, own) in [
+            ("timeout_ms", json!("soon"), json!(30_000)),
+            ("include", json!(["everything"]), json!(["dom"])),
+        ] {
+            let mut item = json!({ "url": "https://shop.example/a", "level": 3 });
+            item[member] = own;
+            let mut body = json!({ "type": "batch", "items": [item], "defaults": {} });
+            body["defaults"][member] = wrong;
+            let unused = refused(body).await;
+            assert_eq!(unused.code(), ErrorCode::ValidationFailed);
+            let problem = unused.problem();
+            let field = problem.extensions["field"].as_str().unwrap();
+            assert!(field.starts_with(&format!("defaults.{member}")), "{field}");
         }
         // No items, and more than a job may have.
         assert_eq!(

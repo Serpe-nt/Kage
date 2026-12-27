@@ -5450,7 +5450,8 @@ more than its visitors read there in a day is said in the job's
 
 **A batch** is `urls` (fetched as `defaults` says) and `items` (fetch
 requests of their own, with whatever they set in place of the default), in
-that order. Its items are worked site by site, sites side by side. Per
+that order. The defaults are read by themselves as well: a member of theirs
+that no fetch takes is refused also where every item has its own. Its items are worked site by site, sites side by side. Per
 site a batch has **one visitor**: one persona reads its pages of that site
 in the order given, in sittings, with the pauses a person makes, and comes
 back after its breaks and its nights; another persona takes over only when
