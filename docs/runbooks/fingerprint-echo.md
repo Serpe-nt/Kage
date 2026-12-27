@@ -51,7 +51,7 @@ kage selftest http --proxy <proxy id> --profile firefox_151 --platform macos --j
 |---|---|
 | `--proxy` | The proxy to leave through (`kage proxy list` shows the ids). A retired proxy is refused. |
 | `--profile` | The emulation profile. `chrome_149`, `firefox_151` or `firefox_156`: `kage config check` names what this build serves under `http.exact_profiles` and `http.own_profiles`. |
-| `--platform` | The OS the profile claims: `windows` (default), `macos` or `linux`. |
+| `--platform` | The OS the profile claims: `windows` (default), `macos` or `linux`. Not with `--persona`, which has its own. |
 | `--persona` | Run as this persona instead of `--proxy` and `--profile`: its profile, its identity, its proxy. The run is recorded for the persona. |
 | `--echo` | Ask this echo instead of the configured one. `https` only. |
 | `--json` | One JSON document instead of a table. |

@@ -381,7 +381,12 @@ enum SelftestCommand {
         persona: Option<PersonaId>,
         /// The operating system the profile claims: windows, macos or
         /// linux.
-        #[arg(long, default_value = "windows", value_name = "OS")]
+        #[arg(
+            long,
+            default_value = "windows",
+            value_name = "OS",
+            conflicts_with = "persona"
+        )]
         platform: String,
         /// Ask this echo instead of the configured one.
         #[arg(long, value_name = "URL")]
@@ -441,7 +446,7 @@ enum SelftestCommand {
         /// pages are loaded, for example 10m. For measuring what the
         /// browser sends by itself; the sidecar's idle limit
         /// (`SIDECAR_CONTEXT_IDLE_MS`) must be longer.
-        #[arg(long, value_name = "DURATION")]
+        #[arg(long, value_name = "DURATION", conflicts_with = "persona")]
         idle_before: Option<HumanDuration>,
         /// Print one JSON document instead of a table.
         #[arg(long)]
@@ -1709,6 +1714,16 @@ mod tests {
                 "--claimed-os",
                 "macos",
             ],
+            // The pause before the pages is the stand-in's alone.
+            vec![
+                "kage",
+                "selftest",
+                "browser",
+                "--persona",
+                id,
+                "--idle-before",
+                "10m",
+            ],
         ] {
             assert!(
                 Cli::try_parse_from(arguments.clone()).is_err(),
@@ -1825,8 +1840,17 @@ mod tests {
                 "chrome_149",
             ],
             vec!["kage", "selftest", "browser"],
-            // A persona brings its own proxy and profile.
+            // A persona brings its own proxy, profile and system.
             vec!["kage", "selftest", "http", "--persona", id, "--proxy", id],
+            vec![
+                "kage",
+                "selftest",
+                "http",
+                "--persona",
+                id,
+                "--platform",
+                "macos",
+            ],
             vec![
                 "kage",
                 "selftest",
