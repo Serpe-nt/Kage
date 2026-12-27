@@ -1300,6 +1300,10 @@ webhooks:
   private_origins: ["http://app:3000"]
 ```
 
+With `progress_every` a `job.progress` is posted whenever that many more
+items are over. A batch or a flow posts none for its last item; the job's end
+event follows instead.
+
 An origin is `scheme://host[:port]` and nothing else: no credentials, no
 path. An entry that is not one is refused at load naming its place
 (`webhooks.allowed_origins[1]`), never its text. A receiver that is

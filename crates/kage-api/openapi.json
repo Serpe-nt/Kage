@@ -8381,7 +8381,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Post `job.progress` whenever this many more items are over. Left\nout: only the end of the job is reported.",
+            "description": "Post `job.progress` whenever this many more items are over. A batch\nor a flow posts none for its last item; the job's end event follows\ninstead. Left out: only the end of the job is reported.",
             "minimum": 1
           },
           "secret": {
