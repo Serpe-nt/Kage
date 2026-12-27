@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET worker = $2, lease_until = $3, state = 'running',\n                    paused_until = NULL, paused_reason = NULL\n             WHERE id = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ad8b365b1fb655d6315225c3c99b148295b96ca8f2aa6cc70ac4ca23f3785eea"
+}

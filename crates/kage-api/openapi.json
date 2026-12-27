@@ -6288,7 +6288,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When work on it began."
+            "description": "When work on it began; null for a job that never ran."
           },
           "state": {
             "$ref": "#/components/schemas/JobStateField",

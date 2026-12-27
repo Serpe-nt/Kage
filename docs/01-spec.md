@@ -5892,7 +5892,7 @@ A key that is disabled stops its running jobs the same way at the next renewal
 which nothing was left to stop ends as its items did, without that error (F608).
 A job that nobody works when it is cancelled, when its key is disabled (it fails
 with `key_disabled`), or when its deadline comes (F321), is claimed at once to be ended, past `jobs.max_running`: nothing of it
-is fetched any more. One whose key was disabled ends `failed`, or `partial`
+is fetched any more, and one that never ran has no `started_at` (F706). One whose key was disabled ends `failed`, or `partial`
 where it had read a page. It may be queued behind that limit, paused, or its worker
 gone. One whose last run failed inside Kage waits for its next try first, half
 a minute, as any job does (F362); the cancel itself ends that wait, once (F520). A crawl of which the store will not take what

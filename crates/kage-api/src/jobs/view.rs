@@ -249,7 +249,7 @@ pub(crate) struct JobView {
     /// When the job was accepted.
     #[schema(value_type = String, format = DateTime)]
     pub(crate) created_at: Timestamp,
-    /// When work on it began.
+    /// When work on it began; null for a job that never ran.
     #[schema(value_type = Option<String>, format = DateTime)]
     pub(crate) started_at: Option<Timestamp>,
     /// When it ended.

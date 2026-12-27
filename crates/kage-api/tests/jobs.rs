@@ -7082,6 +7082,9 @@ async fn a_cancel_reaches_a_carried_fetch_and_a_job_queued_behind_the_limit_at_o
     let done = api.job_until(&token, &queued, ended).await;
     assert_eq!(done["state"], "cancelled", "{done}");
     assert_eq!(done["items"]["cancelled"], 2);
+    // It never ran (F706).
+    assert_eq!(done["started_at"], Value::Null, "{done}");
+    assert!(done["finished_at"].is_string(), "{done}");
     let running = api.get(&token, &format!("/v1/jobs/{long}")).await.json();
     assert!(!ended(&running), "the first job ended first: {running}");
     assert_eq!(asked(&api, "/queued/").await.len(), 0);
@@ -8205,8 +8208,9 @@ async fn a_server_claims_no_job_it_works() {
             let cancel = format!("/v1/jobs/{next}/cancel");
             api.post(&token, &cancel, &json!({})).await;
         }
-        api.job_until(&token, &next, |job| !job["started_at"].is_null())
-            .await;
+        // A cancelled one is claimed to be ended and never begins (F706).
+        let claimed = |job: &Value| ended(job) || !job["started_at"].is_null();
+        api.job_until(&token, &next, claimed).await;
         assert_eq!(claim_of(&api, &id).await, claim, "{places} places");
         let lapsed: bool =
             sqlx::query_scalar("SELECT lease_until < now() FROM jobs ORDER BY created_at LIMIT 1")

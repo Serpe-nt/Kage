@@ -757,7 +757,11 @@ impl JobRepo<'_> {
                          WHERE id = ANY($5) AND finished_at IS NULL) AS beside
              )
              UPDATE jobs
-             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
+             SET lease_until = $3, worker = $1,
+                 started_at = CASE
+                     WHEN cancel_requested OR deadline <= $2
+                          OR api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL)
+                     THEN started_at ELSE COALESCE(started_at, $2) END,
                  lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
@@ -898,7 +902,7 @@ impl JobRepo<'_> {
     /// fetched any more, and they end at once (F109, F321). One whose last
     /// run failed inside (`release` with `error`) is left until its time: no
     /// limit would hold back a run that fails each time. A queued job becomes
-    /// `running`. None of `held` is claimed, and one whose row does not parse is
+    /// `running`, and one that never ran keeps no `started_at` (F706). None of `held` is claimed, and one whose row does not parse is
     /// left out, as by [`Self::claim`].
     ///
     /// # Errors
@@ -917,7 +921,11 @@ impl JobRepo<'_> {
             let rows = sqlx::query_as!(
                 JobRow,
                 "UPDATE jobs
-             SET lease_until = $3, worker = $1, started_at = COALESCE(started_at, $2),
+             SET lease_until = $3, worker = $1,
+                 started_at = CASE
+                     WHEN cancel_requested OR deadline <= $2
+                          OR api_key_id IN (SELECT id FROM api_keys WHERE disabled_at IS NOT NULL)
+                     THEN started_at ELSE COALESCE(started_at, $2) END,
                  lost_leases = lost_leases + (worker IS NOT NULL)::integer,
                  state = CASE WHEN state = 'queued' THEN 'running' ELSE state END
              WHERE id IN (
@@ -982,27 +990,21 @@ impl JobRepo<'_> {
 
     /// Puts an open job under `lease`, whoever holds it: for a command that
     /// has made sure that no server runs, never for a worker, which claims
-    /// ([`Self::claim`]).
+    /// ([`Self::claim`]). It takes the job to end it: `started_at` stays as it
+    /// is (F706).
     ///
     /// # Errors
     ///
     /// [`StoreError::LeaseLost`] when the job has ended or is gone; fails
     /// when the query fails.
-    pub async fn take(
-        &self,
-        lease: Lease,
-        now: Timestamp,
-        lease_until: Timestamp,
-    ) -> Result<(), StoreError> {
+    pub async fn take(&self, lease: Lease, lease_until: Timestamp) -> Result<(), StoreError> {
         let taken = sqlx::query!(
             "UPDATE jobs SET worker = $2, lease_until = $3, state = 'running',
-                    started_at = COALESCE(started_at, $4), paused_until = NULL,
-                    paused_reason = NULL
+                    paused_until = NULL, paused_reason = NULL
              WHERE id = $1 AND finished_at IS NULL",
             lease.job.as_uuid(),
             lease.token,
             lease_until.to_sqlx(),
-            now.to_sqlx(),
         )
         .execute(self.pool)
         .await?;
