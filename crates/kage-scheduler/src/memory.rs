@@ -593,8 +593,12 @@ impl Backend for MemoryBackend {
         Ok(())
     }
 
-    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
-        self.save_request(request, None).await
+    async fn save_answered(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError> {
+        self.save_request(request, lease).await
     }
 
     /// Of a `POST` only: what lets a flow act writes it into the store itself.

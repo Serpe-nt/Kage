@@ -4513,6 +4513,61 @@ async fn a_flow_acts_only_while_its_job_is_held() {
     api.shut_down().await;
 }
 
+/// The job of a flow is another worker's from right after its runner was told
+/// that it still holds it: what the flow captured is not stored either.
+#[tokio::test]
+async fn the_captures_of_a_flow_are_stored_only_while_its_job_is_held() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, |config| {
+        quick(config);
+        // No renewal but the one that asks once the flow is over.
+        config.jobs.lease = HumanDuration::from_mins(5);
+    })
+    .await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF EXISTS (SELECT 1 FROM results JOIN requests ON requests.id = request_id
+                        WHERE requests.job_id = NEW.id) THEN
+                 UPDATE jobs SET worker = gen_random_uuid(), error = 'taken'
+                 WHERE id = NEW.id;
+             END IF;
+             RETURN NULL;
+         END $$",
+        "CREATE TRIGGER taken AFTER UPDATE ON jobs FOR EACH ROW
+         WHEN (OLD.worker = NEW.worker AND OLD.lease_until < NEW.lease_until)
+         EXECUTE FUNCTION taken()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let token = api.key(&[Scope::Jobs]).await;
+    let flow = json!({
+        "type": "flow", "level": 3,
+        "actions": [
+            { "action": "goto", "url": Api::url("/start") },
+            { "action": "extract", "include": ["dom"] },
+        ],
+    });
+    let created = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let work = api.work();
+    for tries in 0.. {
+        let look = "SELECT error IS NOT DISTINCT FROM 'taken' FROM jobs";
+        let lost: bool = sqlx::query_scalar(look).fetch_one(&pool).await.unwrap();
+        if lost {
+            break;
+        }
+        assert!(tries < 600, "the job was not taken over");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Its runner writes what it still would.
+    work.stop().await;
+    // The flow's own, and none of a step.
+    assert_eq!(count(&api, "requests").await, 1);
+    assert_eq!(count(&api, "results").await, 1);
+    api.shut_down().await;
+}
+
 /// The stored attempt of a flow that `persona` ran from a second after
 /// `began` on, for eight seconds, to the page `last`.
 fn flow_attempt(request: RequestId, persona: PersonaId, began: Timestamp, last: String) -> Attempt {
@@ -8048,7 +8103,7 @@ async fn what_the_scheduler_writes_of_an_answer_has_the_longer_limit() {
         finished_at: None,
         outcome: None,
     };
-    backend.save_answered(&request).await.unwrap();
+    backend.save_answered(&request, None).await.unwrap();
     // One that comes before its site is asked is told sooner.
     let next = RequestRecord {
         id: RequestId::new(),
