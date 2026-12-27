@@ -243,6 +243,14 @@ const SHIPPED_CONSENT = JSON.parse(
   ),
 ) as Omit<ConsentOptions, 'answer'>;
 
+/** What the two browsers were measured to take for a CSS selector, and to refuse (F701). */
+const SELECTORS = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL('../../../../../tests/fixtures/selectors.json', import.meta.url)),
+    'utf8',
+  ),
+) as Record<'taken' | 'refused' | 'taken_by_chromium' | 'taken_by_firefox', string[]>;
+
 /** The engine's context as the tests of the tabs a page opens see it (F280). */
 interface Fronts {
   front(): Promise<void>;
@@ -2290,6 +2298,50 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(walked.final.result.final_url).toBe(named('/landing'));
       });
     });
+
+    it('refuses what no browser takes for a selector and nothing it takes, and asks no site for it (F701)', async () => {
+      const { taken, refused, taken_by_chromium: chrome, taken_by_firefox: firefox } = SELECTORS;
+      const [own, foreign] = subject.name === 'chromium' ? [chrome, firefox] : [firefox, chrome];
+      const all = [...taken, ...own, ...refused, ...foreign];
+      const wrong = new Set([...refused, ...foreign]);
+      await withContext('selectors', async (context) => {
+        await site.reset();
+        const page = named('/landing?selectors');
+        for (let from = 0; from < all.length; from += 40) {
+          // The last one is none, so that no flow begins.
+          const some = [...all.slice(from, from + 40), '//h1'];
+          const said = await flow(context, {
+            timeout_ms: 20_000,
+            actions: [
+              { action: 'goto', url: page },
+              ...some.map((selector) => ({ action: 'wait_for' as const, selector })),
+            ],
+          }).then(
+            () => '',
+            (thrown: unknown) => String(thrown),
+          );
+          const called = some.filter((_, index) => said.includes(`actions[${index + 1}].selector`));
+          expect(called).toEqual(some.filter((selector) => wrong.has(selector)));
+        }
+        await expect(
+          go(context, page, { wait: { until: 'load', selector: 'text=Landing' } }),
+        ).rejects.toMatchObject({
+          code: 'invalid_request',
+          message: 'wait.selector: the browser takes "text=Landing" for no CSS selector',
+        });
+        expect(await askedFor('/landing')).toEqual([]);
+        // What Firefox's driver cannot read itself.
+        for (const selector of [':is(body', '*|body', 'body']) {
+          const found = await go(context, page, { wait: { until: 'load', selector } });
+          expect(found.error, selector).toBeNull();
+        }
+        const missed = await go(context, page, {
+          wait: { until: 'load', selector: '*|nothing' },
+          timeout_ms: 3000,
+        });
+        expect(missed.error?.code).toBe('timeout');
+      });
+    }, 120_000);
 
     it('names a redirect whose Location does not parse, or the browser’s own refusal of it (F242)', async () => {
       await withContext('unparsed', async (context) => {

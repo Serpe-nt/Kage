@@ -561,6 +561,15 @@ async fn a_job_is_accepted_whole_or_not_at_all() {
             "driver_input_denied",
             Some(("step", json!(1))),
         ),
+        // A selector is CSS (F701).
+        (
+            flow(json!([
+                { "action": "goto", "url": Api::url("/start") },
+                { "action": "click", "selector": "//button" },
+            ])),
+            "validation_failed",
+            Some(("field", json!("actions[1].selector"))),
+        ),
         (flow(json!([])), "validation_failed", None),
         // A flow is a script in a browser: it names level 2 or 3, and the
         // habits of a person are level 3's.

@@ -5172,6 +5172,13 @@ else the request may name:
 | `cache_ttl_s`, `extract` | yes | yes | yes | yes |
 | `timeout_ms` at least | 1 000 | 1 000 | 15 000 | 15 000 |
 
+`wait.selector` and the `selector` of a flow's step are CSS. What no browser
+takes for that (an XPath, `text=Login`) is refused, `validation_failed`. Kage
+refuses only what is sure, as a browser may know more of CSS than its parser:
+the browser says the rest before anything is asked of a site, and the attempt
+ends with the reason `invalid_selector`, booked to no site and not tried again
+(F701).
+
 "refused" is `validation_failed` naming the field. So is a `screenshot`,
 `pdf`, `xhr` or `extract` setting whose part `include` does not ask for, at
 every level: levels 0 and 1 take only that of `extract`. A level below the

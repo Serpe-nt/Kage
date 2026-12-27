@@ -177,6 +177,14 @@ impl BrowserError {
         matches!(self.code(), Some(ErrorCode::InvalidRequest))
     }
 
+    /// Whether the browser took a selector of the request for no CSS (the
+    /// words are `refuseNoSelectors`' in `engine-core`'s `session.ts`):
+    /// [`Self::is_invalid_request`], so no site was asked (F701).
+    pub fn is_no_selector(&self) -> bool {
+        matches!(self, Self::Refused { code: ErrorCode::InvalidRequest, message, .. }
+            if message.contains("for no CSS selector"))
+    }
+
     /// Whether the engine bundles another browser major than the request
     /// names: a persona of an older major is moved with
     /// [`crate::SidecarClient::upgrade_persona`] before its context opens.
