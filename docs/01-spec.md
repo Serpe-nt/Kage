@@ -2009,7 +2009,8 @@ file (no link at its last step, no pipe, device or directory), at most
 a warning in the log and no artifact. A file it does not take (of a page
 that was refused, of an attempt that was made again, of a call that was
 given up) is removed by the artifact retention job (§18) once it is an hour
-old. A sidecar that was taken over
+old, and so is a directory there that has been empty for as long. A
+sidecar that was taken over
 cannot make Kage read a file of its own host into a result, since it does
 not know the content of Kage's environment or secrets (security review
 S1). Half a character pair, which a script can write into any text of a

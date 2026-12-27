@@ -583,7 +583,7 @@ async fn what_a_sidecar_wrote_and_nobody_took_is_collected() {
         .await
         .unwrap();
     assert_eq!(too_recent, SweepReport::default());
-    assert!(left.iter().all(|file| file.exists()));
+    assert!(left.iter().all(|file| file.exists()) && deeper.is_dir());
 
     let report = store
         .sweep_orphans(now() + SignedDuration::from_hours(1))
@@ -598,8 +598,9 @@ async fn what_a_sidecar_wrote_and_nobody_took_is_collected() {
         }
     );
     assert!(left.iter().all(|file| !file.exists()));
-    // A sidecar goes on writing where it wrote.
-    assert!(deeper.is_dir() && foreign.exists());
+    // The directory that is empty now goes too, and what a link leads to
+    // stays.
+    assert!(!deeper.exists() && foreign.exists());
 }
 
 #[tokio::test]
