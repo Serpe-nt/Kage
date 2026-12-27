@@ -31,9 +31,10 @@ it (`invalid_url`).
 | `--timeout 45s` | Longest one attempt may take (default 60 s in the browser, 30 s over http; at least 15 s at level 2 and 3 and 1 s at 0 and 1, at most 300 s, as `timeout_ms` of the API: anything else is refused before anything starts, never cut). A browser attempt includes the time the persona spends on the page. |
 | `--retries N` | Retries after the first attempt, instead of the policy's. |
 | `--pacing <profile>` | A pacing profile instead of the policy's, unless the policy locks pacing. Refused at level 0, which has no persona to pace. |
-| `--output FILE` | Write the document there. Whether the file can be written is checked before a site is asked; the result is shown before the file is written, so a write that fails still leaves what was fetched on the screen. A fetch that did not get the page writes nothing: the file keeps what an earlier one put there. In the `kage` container the root file system is read-only: name a file on a volume. |
+| `-o`, `--output FILE` | Write the document there. Whether the file can be written is checked before a site is asked; the result is shown before the file is written, so a write that fails still leaves what was fetched on the screen. A fetch that did not get the page writes nothing: the file keeps what an earlier one put there. In the `kage` container the root file system is read-only: name a file on a volume. |
 | `--extract` | Also read what the page says from the document that was fetched (`docs/runbooks/api.md`, "What a page says"): the title, the words of the main content and the links in a sentence, everything under `extract` with `--json`. Nothing is extracted from a page that was not fetched or from a response that is no HTML document. |
 | `--cache-ttl 10m` | For how long the result may be answered from the response cache; `0s` is never; left out, the site's policy decides (`cache.ttl`). Longer than results of the site are served for is refused, not cut. |
+| `--config FILE` | The configuration file, as for every `kage` command. Left out, the file `KAGE_CONFIG` names, else `./kage.yaml` when there is one. |
 
 What the two return is shown like everything else. `cache:` says
 whether the answer came from the cache and when its page was fetched, or

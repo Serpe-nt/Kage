@@ -1162,8 +1162,8 @@ need one to.
 1. Take the version, the release and the SHA-256 of the Linux x86_64 zip
    from the build's GitHub release (GitHub shows the asset's digest):
    `CAMOUFOX_VERSION`, `CAMOUFOX_RELEASE`, `CAMOUFOX_SHA256` in
-   `deploy/docker/sidecar.Dockerfile`, and the same three constants in
-   `engine-firefox/src/host.ts`. `just setup-camoufox` (with
+   `deploy/docker/sidecar.Dockerfile`, and the first two in
+   `engine-firefox/src/host.ts` too. `just setup-camoufox` (with
    `KAGE_CAMOUFOX_ARCHIVE=<path>` it keeps the archive for the next run).
    It stops at Kage's changes of the driver (ADR 0021): the tool refuses
    any archive but the one it was written for. Set
@@ -1177,8 +1177,8 @@ need one to.
    whether that script can still be read by a page, and whether
    `CamoufoxWindow.sys.mjs` still holds a window's size, and either adapt
    `scripts/patch-camoufox-juggler.mjs` and set
-   `CAMOUFOX_OMNI_PATCHED_SHA256` and `CAMOUFOX_OMNI_SHA256` in
-   `host.ts` to what it gives, or take out what upstream
+   `CAMOUFOX_OMNI_PATCHED_SHA256` in the Dockerfile and
+   `CAMOUFOX_OMNI_SHA256` in `host.ts` to what it gives, or take out what upstream
    no longer needs. A test keeps the Dockerfile and
    `host.ts` at the same values; the parity cases of F282 say whether a
    page hears another tab or window in front as a stock Firefox does. A
