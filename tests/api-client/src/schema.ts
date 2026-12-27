@@ -1083,17 +1083,18 @@ export interface components {
             consent?: components["schemas"]["ConsentView"] | null;
             /**
              * Format: int64
-             * @description The time spent on the page after it loaded, in milliseconds.
+             * @description The time spent on the page after it loaded, in milliseconds. For a
+             *     flow, the sum over the pages it arrived at.
              */
             dwell_ms: number | null;
             /**
              * Format: int64
-             * @description Movements of the pointer.
+             * @description Movements of the pointer; for a flow, over all of it.
              */
             moves: number | null;
             /**
              * Format: int64
-             * @description Notches of the wheel.
+             * @description Notches of the wheel; for a flow, over all of it.
              */
             notches: number | null;
             /**

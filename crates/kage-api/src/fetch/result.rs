@@ -388,11 +388,12 @@ pub(crate) struct BehaviorView {
     /// for every page; `timeout_ms` bounds reaching the page and nothing
     /// after it. Null for a flow, which scrolls where its steps say.
     pub(crate) patience_ms: Option<u64>,
-    /// The time spent on the page after it loaded, in milliseconds.
+    /// The time spent on the page after it loaded, in milliseconds. For a
+    /// flow, the sum over the pages it arrived at.
     pub(crate) dwell_ms: Option<u64>,
-    /// Movements of the pointer.
+    /// Movements of the pointer; for a flow, over all of it.
     pub(crate) moves: Option<u64>,
-    /// Notches of the wheel.
+    /// Notches of the wheel; for a flow, over all of it.
     pub(crate) notches: Option<u64>,
     /// What the persona saw of a consent dialog and what it answered (F89);
     /// left out where none was looked for: the policy of the site the page

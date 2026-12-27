@@ -11,7 +11,7 @@
 
 mod common;
 
-use common::lab::{HIDDEN, Lab, OnFlow, SITE};
+use common::lab::{FLOW_DWELL_MS, HIDDEN, Lab, OnFlow, SITE};
 use kage_browser::contract::{ConsoleCapture, FlowAction, PageResult};
 use kage_core::domain::{Attempt, BreakerState, Level, Render};
 use kage_core::ids::{AttemptId, RequestId};
@@ -524,6 +524,22 @@ async fn a_flow_at_level_two_rests_its_hand_and_dwells_the_policys_own_time() {
     let applied = still.last.as_ref().unwrap().behavior.as_ref().unwrap();
     assert!(!applied.from_request);
     assert_eq!(applied.dwell, Some(std::time::Duration::from_millis(4_500)));
+    // The result says what the browser did, not what it was asked for, or
+    // nothing where nothing was (F705).
+    for report in [&still, &person] {
+        let done = report.visit.behavior.as_ref().unwrap();
+        assert_eq!(done.dwell_ms, Some(FLOW_DWELL_MS));
+        assert_eq!((done.moves, done.notches), (Some(1), Some(0)));
+    }
+    // A flow that came to no page dwelt on none, whatever it asked for.
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 0, "error": "timeout: the page did not load" },
+        }));
+    });
+    let nowhere = lab.pipeline.fetch(at(Level::Fast)).await.unwrap();
+    let done = nowhere.visit.behavior.as_ref().unwrap();
+    assert_eq!((done.dwell_ms, done.moves), (None, None));
     lab.shut_down().await;
 }
 

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use common::sched::lab::{FAST, OnFlow, SITE, article};
+use common::sched::lab::{FAST, FLOW_DWELL_MS, OnFlow, SITE, article};
 use common::{Api, Background, Held, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
@@ -698,6 +698,11 @@ async fn a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result() {
     assert_eq!(last["result"]["final_url"], Api::url("/start"));
     assert_eq!(personas_of(&api, last).await.len(), 1);
     assert_ne!(last["request_id"], items[4]["request_id"]);
+    // What the persona dwelt on the two pages it was sent to, not the median
+    // the flow asked for (F705).
+    let behavior = &last["result"]["behavior"];
+    assert_eq!(behavior["dwell_ms"], 2 * FLOW_DWELL_MS, "{behavior}");
+    assert_eq!(behavior["moves"], 2, "{behavior}");
 
     // A step that fails ends the flow there: what ran before it stands,
     // what comes after it did not run, and nobody else tries the script.

@@ -5445,7 +5445,8 @@ As built (the OpenAPI document is the contract):
 - `pacing` (`applied`, `request_ignored`, `waited_ms`) and `behavior`
   (`applied`: `policy` or `request`, `request_ignored`, `scroll_depth`,
   `scroll_reached`, `scroll_ended_by`: `depth`, `patience` or `page`,
-  `patience_ms`, `dwell_ms`, `moves`, `notches`, and
+  `patience_ms`, `dwell_ms`, `moves`, `notches` (these three over the whole of
+  a flow: the browser reports them of it, not of its last page; F705), and
   `consent` where the persona was asked to answer a consent dialog: its
   `outcome` (`not_seen`, `answered`, `no_control`, `not_on_control`,
   `still_shown`), `platform` (`text` for the fallback by visible text,
