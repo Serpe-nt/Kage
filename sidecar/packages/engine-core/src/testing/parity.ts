@@ -6983,6 +6983,11 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(found.overs).toContain('i');
       }, 150_000);
 
+      it('is gone down to an element far below, however the page is laid out', async () => {
+        const found = await heardBy('far', [{ action: 'click', selector: '#b' }]);
+        expect(found).toMatchObject({ errors: [], presses: ['b'], keys: [] });
+      }, 120_000);
+
       it('has nothing pressed that something of its own lies over', async () => {
         const found = await heardBy('covered', [
           { action: 'click', selector: '#b', timeout_ms: 6000 },
@@ -7096,7 +7101,8 @@ export function defineParitySuite(subject: ParitySubject): void {
     });
 
     describe('scrolls to where it is asked, on any page that scrolls (F530)', () => {
-      const scrolls = (name: string) => named(`/scrolls?name=${name}`);
+      const scrolls = (name: string) =>
+        named(`/scrolls?name=${name.replace('old-', '')}${name.startsWith('old-') ? '&old' : ''}`);
       /** Where the page says it is: how far down of what it can be scrolled. */
       const placeIn = (dom: string | null | undefined) =>
         Number(/<output id="at"[^>]*>([^<]*)</.exec(dom ?? '')?.[1] ?? Number.NaN);
@@ -7149,6 +7155,14 @@ export function defineParitySuite(subject: ParitySubject): void {
           const places = await placesOf('app', [0.8, 0.2, 0], human);
           near(places, [0.8, 0.2, 0]);
           expect(places[2]).toBe(0);
+        }
+      }, 400_000);
+
+      it('scrolls a page without a doctype, by hand and by the driver (F684)', async () => {
+        for (const name of ['old-long', 'old-placed']) {
+          for (const human of [true, false]) {
+            near(await placesOf(name, [1, 0.3], human), [1, 0.3]);
+          }
         }
       }, 400_000);
 

@@ -1112,6 +1112,8 @@ describe('the answer to a consent dialog (F89)', () => {
       buttons,
     });
 
+    /** Whether the page has no doctype: the window then scrolls its body. */
+    let quirks = false;
     /** Evaluates a read as a browser does, in a document that holds these boxes and nothing else. */
     const read = (expression: string, boxes: readonly Box[], links = 0): unknown => {
       let laid = 0;
@@ -1206,7 +1208,8 @@ describe('the answer to a consent dialog (F89)', () => {
         }),
       );
       const all = (node: Node): Node[] => node.children.flatMap((child) => [child, ...all(child)]);
-      const root = { clientWidth: 1200, clientHeight: 800, scrollWidth: 1200, scrollHeight: 4000 };
+      const page = { clientWidth: 1200, clientHeight: 800, scrollWidth: 1200, scrollHeight: 4000 };
+      const root = quirks ? { ...page, clientHeight: 8, scrollHeight: 8 } : page;
       const value: unknown = runInNewContext(expression, {
         innerWidth: 1200,
         innerHeight: 800,
@@ -1216,6 +1219,7 @@ describe('the answer to a consent dialog (F89)', () => {
         getComputedStyle: () => ({ direction: 'ltr', visibility: 'visible', opacity: '1' }),
         document: {
           documentElement: root,
+          scrollingElement: page,
           body,
           querySelectorAll: (selector: string) =>
             [...more, ...buttons].filter((node) =>
@@ -1266,6 +1270,17 @@ describe('the answer to a consent dialog (F89)', () => {
         for (const refusal of ['Reject all', 'Alle ablehnen', 'Necessary cookies only']) {
           expect(await visit(named('cookie-bar', says, refusal))).toEqual(answered(refusal));
         }
+      }
+    });
+
+    it('is found on a page without a doctype, whose document is lower than its window (F684)', async () => {
+      quirks = true;
+      try {
+        expect(await visit(named('cookie-bar', COOKIES, 'Reject all'))).toEqual(
+          answered('Reject all'),
+        );
+      } finally {
+        quirks = false;
       }
     });
 
