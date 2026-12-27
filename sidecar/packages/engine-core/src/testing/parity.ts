@@ -7474,6 +7474,45 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(step?.error).toContain('the URL did not match');
     });
 
+    it('waits for an element of the page a click led to as long as the step has, however late that page comes (F687)', async () => {
+      const waitFor = (profile: string, ms: number, wait: { timeout_ms?: number }) =>
+        withContext(profile, (context) =>
+          flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named(`/onward?ms=${String(ms)}`) },
+              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              { action: 'wait_for', selector: 'h1', ...wait },
+            ],
+          }),
+        );
+      // Past the read limit, and within the time a step has by itself.
+      const late = await waitFor('flow-onward-late', 14_000, {});
+      expect(late.steps.at(-1), JSON.stringify(late.steps)).toMatchObject({
+        action: 'wait_for',
+        ok: true,
+      });
+      expect(late.steps.at(-1)?.duration_ms ?? 0).toBeGreaterThan(8000);
+      expect(late.final.result).toMatchObject({
+        final_url: named('/slow?ms=14000'),
+        error: null,
+        unanswered_url: null,
+      });
+      // One that does not come in the step's time is that address's timeout.
+      const slow = named('/slow?ms=40000');
+      const never = await waitFor('flow-onward-never', 40_000, { timeout_ms: 13_000 });
+      const step = never.steps.at(-1);
+      expect(step).toMatchObject({ action: 'wait_for', ok: false });
+      expect(step?.duration_ms ?? 0).toBeGreaterThan(12_500);
+      expect(step?.error ?? '').toMatch(/^timeout: /);
+      expect(step?.error).toContain(slow);
+      expect(step?.error).toContain('no element matched h1 within');
+      expect(never.final.result).toMatchObject({
+        error: { code: 'timeout' },
+        unanswered_url: slow,
+      });
+    });
+
     it('counts a redirect that comes during a step from when the click sent the tab on (the second review of #112)', async () => {
       const slow = named('/slow?ms=30000');
       // The link's address answers its redirect only 6 s after the click,

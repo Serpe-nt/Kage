@@ -6844,18 +6844,18 @@ describe('a page that stops answering (F103)', () => {
     }
   });
 
-  it('fails a step that reads or waits for the page the tab was sent to on Firefox as that address timing out, and holds no step that acts (F235)', async () => {
+  it('fails a step that reads the page the tab was sent to on Firefox as that address timing out, and holds no step that acts (F235)', async () => {
     const dead = site('/dead');
     const sent = site(`/a?waits=${encodeURIComponent(dead)}&reads`);
     for (const step of [
       { action: 'assert', text_contains: 'A page' },
       { action: 'assert', selector: 'p' },
-      { action: 'wait_for', selector: 'p', timeout_ms: 2000 },
     ] as const) {
       const { session: on, tabs } = session(300);
       tabs.readsWait = false;
       const run = await flowOn(on, [{ action: 'goto', url: sent }, step]);
       expect(run.steps[1], step.action).toMatchObject({ ok: false });
+      expect(run.steps[1]?.duration_ms ?? Infinity).toBeLessThan(1000);
       expect(run.steps[1]?.error ?? '').toMatch(/^timeout: the page the tab was sent to \(/);
       expect(run.steps[1]?.error).toContain(dead);
       expect(run.final?.result).toMatchObject({
@@ -6879,6 +6879,58 @@ describe('a page that stops answering (F103)', () => {
     expect(run.steps[1], run.steps[1]?.error ?? '').toMatchObject({ ok: true });
     expect(run.steps[1]?.duration_ms ?? Infinity).toBeLessThan(250);
   });
+
+  it.each([true, false])(
+    'waits for an element of the page the tab was sent to as long as the step has (reads wait: %s, F687)',
+    async (readsWait) => {
+      const there = site('/there');
+      const flowTo = async (
+        answers: number | null,
+        step: { timeout_ms?: number },
+        flowMs?: number,
+      ) => {
+        const { session: on, tabs } = session(300);
+        tabs.readsWait = readsWait;
+        if (readsWait) {
+          // Chrome's own wait finds the element once the page is there.
+          tabs.bare = answers === null;
+          tabs.appears = (answers ?? 0) + 50;
+        }
+        const sent = [
+          `waits=${encodeURIComponent(there)}`,
+          ...(readsWait ? [] : ['reads']),
+          ...(answers === null ? [] : [`answers=${String(answers)}`]),
+        ].join('&');
+        const { steps, final } = await flowOn(
+          on,
+          [
+            { action: 'goto', url: site(`/a?${sent}`) },
+            { action: 'wait_for', selector: 'p', ...step },
+          ],
+          flowMs,
+        );
+        return { step: steps[1], result: final?.result };
+      };
+      // It comes after the read limit and within the step's time.
+      const late = await flowTo(900, { timeout_ms: 5000 });
+      expect(late.step).toMatchObject({ ok: true, error: null });
+      expect(late.result).toMatchObject({ error: null, final_url: there });
+      // It never comes: the timeout of its address, once the step's time is over.
+      const never = await flowTo(null, { timeout_ms: 900 });
+      expect(never.step?.error ?? '').toMatch(/^timeout: the page the tab was sent to \(/);
+      expect(never.step?.error).toContain(there);
+      expect(never.step?.error).toContain('no element matched p within');
+      expect(never.step?.duration_ms ?? 0).toBeGreaterThan(850);
+      expect(never.result).toMatchObject({ error: { code: 'timeout' }, unanswered_url: there });
+      // A step shorter than the read limit fails by itself: the page may yet come.
+      const short = await flowTo(null, { timeout_ms: 100 });
+      expect(short.step?.error ?? '').toMatch(/^no element matched p within/);
+      // The flow's time bounds a step that names none.
+      const flowEnds = await flowTo(null, {}, 900);
+      expect(flowEnds.step?.error ?? '').toMatch(/^timeout: the page the tab was sent to \(/);
+      expect(flowEnds.step?.duration_ms ?? Infinity).toBeLessThan(1500);
+    },
+  );
 
   it('asks nothing of the page for a held read whose step was given up, when the page it held for comes (F235, F252, review)', async () => {
     const dead = site('/dead');
