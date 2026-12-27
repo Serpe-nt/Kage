@@ -181,6 +181,12 @@ export function joinedHeaders(
   );
 }
 
+/**
+ * How long Firefox may draw a page: less than the session waits for a
+ * picture before it takes the page for one that does not answer (F702).
+ */
+const SCREENSHOT_LIMIT_MS = 15_000;
+
 /** How long the tabs that are to close may take, and a page that is put in front to have the focus. */
 const CLOSE_LIMIT_MS = 1_000;
 
@@ -910,9 +916,11 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     const format = options.format === 'jpeg' ? 'jpeg' : 'png';
     // The tab open as the picture is asked for, however long it takes.
     const page = this.current;
+    const until = Date.now() + SCREENSHOT_LIMIT_MS;
     const shoot = (clip?: PictureSize) =>
       page.screenshot({
         type: format,
+        timeout: Math.max(1, until - Date.now()),
         fullPage: options.full_page,
         ...(format === 'jpeg' ? { quality: options.quality ?? 80 } : {}),
         // The page is drawn as it is, a blinking text cursor included (F354).
@@ -923,6 +931,16 @@ export class FirefoxContext implements EngineContext, SessionDriver {
       try {
         return { data: await shoot(), sideEffects: [], format };
       } catch (thrown) {
+        if (thrown instanceof Error && thrown.name === 'TimeoutError') {
+          // The driver waits for every font of the page, and one may never
+          // come. A page that hangs answers no read either, and the session
+          // ends this one as it does any (F103).
+          await page.evaluate('1');
+          throw new ScreenshotUnavailable(
+            `Firefox drew no picture of the page within ${SCREENSHOT_LIMIT_MS} ms: a font of the page may not have come`,
+            { cause: thrown },
+          );
+        }
         if (!isTooLarge(thrown)) {
           throw thrown;
         }

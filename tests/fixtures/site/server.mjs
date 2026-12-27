@@ -1936,6 +1936,10 @@ document.getElementById('f').addEventListener('submit', (event) => {
     res.writeHead(Number(url.searchParams.get('status') ?? '404'), says);
     res.end();
   },
+  // A page whose words wait for a font that never comes (F702).
+  '/fonts/silent': (_req, res) =>
+    html(res, page('Silent font', "<style>@font-face{font-family:Silent;src:url(/fonts/silent.woff2)}p{font-family:Silent,serif}</style><h1>Silent font</h1><p>These words wait.</p>")),
+  '/fonts/silent.woff2': () => undefined,
   '/headers': (req, res) => json(res, { headers: headerPairs(req) }),
   // A page a browser keeps and asks for again with its validator: the first
   // answer carries them, every later one that names the `ETag` is a `304`

@@ -755,6 +755,37 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('keeps a page whose font never comes, with the picture or without it (F702)', async () => {
+      await withContext('silent-font', async (context) => {
+        for (const full_page of [false, true]) {
+          const result = await go(context, named('/fonts/silent'), {
+            capture: { ...DOM, screenshot: { full_page, format: 'png' } },
+            wait: { until: 'domcontentloaded' },
+            timeout_ms: 20_000,
+          });
+          measured('a font that never comes', {
+            full_page,
+            notes: result.capture_notes,
+            timing: result.timing,
+          });
+          expect(result).toMatchObject({ status: 200, error: null });
+          expect(result.dom_html).toContain('These words wait.');
+          // Chrome draws the page in another font.
+          const drawn = subject.name === 'chromium';
+          expect(result.screenshot !== null).toBe(drawn);
+          expect(result.capture_notes.map(({ capture, kind }) => [capture, kind])).toEqual(
+            drawn ? [] : [['screenshot', 'not_taken']],
+          );
+          expect(result.missing.map(({ what }) => what)).toEqual(drawn ? [] : ['screenshot']);
+        }
+        const next = await go(context, named('/landing'), {
+          capture: { ...DOM, screenshot: { full_page: false, format: 'png' } },
+        });
+        expect(next).toMatchObject({ error: null, capture_notes: [] });
+        expect(next.screenshot).not.toBeNull();
+      });
+    }, 120_000);
+
     it('shows in every row of a full-page picture the row of the page, and says where it is cut (F578)', async () => {
       const read = async (capture: Pick<PageResult, 'screenshot' | 'capture_notes'>) => ({
         image: await readFile(path.join(root, 'artifacts', capture.screenshot?.path ?? '')),

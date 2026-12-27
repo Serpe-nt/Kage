@@ -161,7 +161,8 @@ macOS, by the country of its locale where it claims Linux. Where
 it says so (`options_ignored`); ask for a Chrome persona
 (`persona.engines: [chromium]`) where the paper matters. `not_taken` says
 that there is no file, and why: the rest of the page is there, and asking
-again may bring it.
+again may bring it. Firefox draws no picture of a page while a font of it is
+on its way, and Kage waits 15 s for it.
 
 ### What a fetch costs, and what a request may shorten
 
