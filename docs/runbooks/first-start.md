@@ -9,19 +9,21 @@ curl is needed on the host.
 - Linux (or WSL2 on Windows), Docker Engine 27 or newer with Compose v2,
   git, curl.
 - 4 cores and 8 GB of memory for the stack as shipped (two sidecars of
-  4 GB each at most, kage 1 GB, Postgres 1 GB); 30 GB of disk for the
-  first build: the three images and Postgres take about 7.6 GB (the
-  Firefox image alone 5 GB, the Chromium image 1.8 GB), the build cache
-  several GB more until `docker builder prune` frees it, and the browser
-  profiles and the stored pages grow from there.
+  4 GB each at most, kage 1 GB, Postgres 1 GB). The first build took 13 GB
+  of disk when measured for 3.0.0: the three images and Postgres about
+  5.1 GB (the Firefox image alone 3.6 GB, the Chromium image 1.3 GB), and
+  the build cache, 5.7 GB by Docker's count, until `docker builder prune`
+  frees it. Leave room beyond that: the browser profiles and the stored
+  pages grow from there.
 - The first build compiles Kage and downloads Chrome and Camoufox (about
-  1.4 GB: the Camoufox archive alone is 1.29 GB): count 20 to 40 minutes.
+  1.4 GB: the Camoufox archive alone is 1.29 GB). It took 7 minutes on one
+  of GitHub's machines; a slower network or fewer cores take longer.
 
 ## 1. The code and the secrets
 
 ```bash
 git clone https://github.com/Serpe-nt/Kage.git kage && cd kage
-git checkout v2.2.1
+git checkout v3.0.0
 scripts/dev-secrets.sh
 ```
 

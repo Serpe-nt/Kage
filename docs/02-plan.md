@@ -4552,7 +4552,9 @@ What the lanes found beside their work (2026-12-23):
   cache without the body. What could not be stored is in `missing` as
   `not_kept` (`xhr` for the body of a script's answer), for a fetch, a job's
   page and a flow's capture, and the page stays out of the cache. A picture
-  or a PDF the sidecar cannot write costs that file and not the page.
+  or a PDF the sidecar cannot write costs that file and not the page. What
+  is left: a sidecar's file that Kage could not store stays on the full
+  volume until the hourly sweep.
 - **F674 (medium, shown by a try, fixed):** the forwarder refused every
   persona that was not `active`, so a page that was under way when its
   persona was retired or regenerated lost what it had not loaded.
@@ -4782,7 +4784,7 @@ says otherwise.
 
 ## After 2.0.0
 
-2.2.1 (2026-12-25) is the version to run. The field campaign's first round
+3.0.0 (2026-12-27) is the version to run. The field campaign's first round
 is done (M13 above), and QA rounds one to four are reported and fixed
 (their sections above) but for what is listed below.
 

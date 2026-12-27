@@ -7,6 +7,16 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-27
+
+3.0.0 drops what Kage kept only for the sake of older releases, and has the
+fixes of a QA round that used the running Kage with both real browsers. Four
+things to know before an upgrade: it starts with an empty database, so API
+keys, jobs, sessions and personas stay behind; Kage and its sidecars must be
+of the same release; Kage reads no `robots.txt` any more; and a `POST` is
+sent once unless its caller gives `max_retries`. "Breaking" below has the
+rest, and `docs/runbooks/fetching.md`, "Upgrading from 2.x", the way.
+
 ### Breaking
 
 - **3.0.0 starts with an empty database.** It does not take over that of an
@@ -6137,7 +6147,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...v3.0.0
 [2.2.1]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Serpe-nt/Kage/compare/v2.0.4...v2.1.0
