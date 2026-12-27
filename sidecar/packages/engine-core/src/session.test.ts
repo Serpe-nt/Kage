@@ -8073,6 +8073,70 @@ describe('a page that stops answering (F103)', () => {
     expect(final).toMatchObject({ final_url: FF_PAGE, error: null });
   });
 
+  it.each([
+    ['an empty error, shown a moment later', NO_BODY, 30, 90, 0],
+    ['an empty error, shown before the driver told of it', NO_BODY, 120, 60, 0],
+    ['an empty error that finished, shown on a slow machine', null, 0, 700, 0],
+    // The first looks meet no document: the watch then waited 4 s for a `load`.
+    ['an empty error whose page does not answer at first', null, 0, 20, 400],
+    ['a closed connection', 'NS_ERROR_NET_RESET', null, 30, 0],
+  ])(
+    'fails a click that led where Firefox shows its own page, at once and with the address: %s (F731)',
+    async (_what, failure, ends, shows, mute) => {
+      const to = site('/empty');
+      const { session: on, tabs, driver } = session(5000);
+      tabs.readsWait = false;
+      const evaluate = driver.page.evaluate.bind(driver.page);
+      let left = false;
+      driver.page.evaluate = <T>(expression: string) =>
+        // Firefox never calls its own page complete.
+        left && expression.endsWith('document.readyState')
+          ? Promise.resolve('interactive' as T)
+          : evaluate<T>(expression);
+      driver.page.click = () => {
+        left = true;
+        if (ends === null) {
+          tabs.drops(to, failure, shows);
+        } else {
+          tabs.replaces(to, failure, ends, shows);
+        }
+        tabs.mute = Date.now() + mute;
+        return Promise.resolve();
+      };
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: FF_PAGE },
+            { action: 'click', selector: 'a', human: false },
+            { action: 'extract', capture },
+          ],
+          capture,
+          timeout_ms: 20_000,
+          // A pace watches where the driver's own click leads.
+          behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } },
+        },
+        env,
+        (event) => {
+          events.push(event);
+        },
+      );
+      const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+      expect((steps[1]?.duration_ms ?? Infinity) - (steps[1]?.paced_ms ?? 0)).toBeLessThan(1500);
+      expect(steps.map((step) => step.ok)).toEqual([true, false]);
+      expect(steps[1]?.error).toBe(
+        `navigation_failed: the browser could not load ${to}: it shows its own error page`,
+      );
+      const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
+      expect(final).toMatchObject({
+        final_url: to,
+        status: ends === null ? null : 403,
+        dom_html: null,
+        error: { code: 'navigation_failed' },
+      });
+    },
+  );
+
   it('waits for no page of the browser’s once the site’s own error page is there (F726)', async () => {
     const { final } = await sentFrom((tab) => {
       tab.goes(site('/missing'), site('/missing'), 404);

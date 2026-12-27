@@ -8095,19 +8095,15 @@ export function defineParitySuite(subject: ParitySubject): void {
             timeout_ms: 40_000,
             actions: [
               { action: 'goto', url: named(`/onward?to=${encodeURIComponent(gone)}`) },
-              { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              // Nothing watches where the driver's own click leads.
+              { action: 'click', selector: '#onward', human: false, timeout_ms: 8000 },
               wait,
             ],
           }),
         );
         const which = JSON.stringify(run.steps.map((step) => [step.action, step.error]));
-        // Chrome's watch after the click may see its page already, and fail
-        // the click; Firefox shows its page under the address it could not
-        // load, and the wait meets it.
         const step = run.steps.find((done) => !done.ok);
-        if (subject.name !== 'chromium') {
-          expect(step?.action, which).toBe('wait_for');
-        }
+        expect(step?.action, which).toBe('wait_for');
         expect(step?.error ?? '', which).toMatch(/^navigation_failed: the browser could not load /);
         expect(step?.error, which).toContain(gone);
         // Not the step's 8 s.
@@ -8115,7 +8111,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
-    it('names the address a click led to where the browser shows its own page in place of the answer (F582)', async () => {
+    it('fails a click that led to the browser’s own page in place of the answer, and names the address (F582, F731)', async () => {
       // An error with nothing in it: also what a proxy says of a site that
       // broke off a plain request before its answer.
       const empty = named('/status/empty-403');
@@ -8123,7 +8119,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         ['link', empty],
         ['redirect', named(`/guard/redirect?to=${encodeURIComponent(empty)}`)],
       ] as const) {
-        for (const waits of [true, false]) {
+        for (const goesOn of [true, false]) {
           const run = await withContext('flow-replaced-answer', (context) =>
             flow(context, {
               timeout_ms: 40_000,
@@ -8131,13 +8127,11 @@ export function defineParitySuite(subject: ParitySubject): void {
               actions: [
                 { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
                 { action: 'click', selector: '#onward', timeout_ms: 8000 },
-                ...(waits
-                  ? [{ action: 'wait_for', selector: '#never', timeout_ms: 8000 } as const]
-                  : []),
+                ...(goesOn ? [{ action: 'extract', capture: DOM } as const] : []),
               ],
             }),
           );
-          const which = `${road} ${String(waits)} ${JSON.stringify([run.steps, run.final])}`;
+          const which = `${road} ${String(goesOn)} ${JSON.stringify([run.steps, run.final])}`;
           expect(run.final.result, which).toMatchObject({
             final_url: empty,
             status: 403,
@@ -8146,17 +8140,38 @@ export function defineParitySuite(subject: ParitySubject): void {
             error: { code: 'navigation_failed' },
           });
           expect(run.final.result.documents.at(-1), which).toBe(empty);
-          const step = run.steps.find((done) => !done.ok);
-          if (waits) {
-            expect(step?.error ?? '', which).toMatch(
-              /^navigation_failed: the browser could not load /,
-            );
-          }
-          for (const said of [step?.error, run.final.result.error?.message]) {
-            expect(said ?? empty, which).toContain(empty);
+          // The flow ends at the click, in both browsers, and at once.
+          expect(
+            run.steps.map((step) => [step.action, step.ok]),
+            which,
+          ).toEqual([
+            ['goto', true],
+            ['click', false],
+          ]);
+          const click = run.steps[1];
+          expect(click?.error ?? '', which).toMatch(
+            /^navigation_failed: the browser could not load /,
+          );
+          expect(click?.duration_ms ?? Infinity, which).toBeLessThan(4000);
+          for (const said of [click?.error, run.final.result.error?.message]) {
+            expect(said, which).toContain(empty);
           }
         }
       }
+      // An error with a page of its own is a page like any other.
+      const missing = named('/status/404');
+      const run = await withContext('flow-replaced-answer', (context) =>
+        flow(context, {
+          timeout_ms: 40_000,
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent(missing)}`) },
+            { action: 'click', selector: '#onward', timeout_ms: 8000 },
+          ],
+        }),
+      );
+      expect(run.steps[1], JSON.stringify(run.steps)).toMatchObject({ ok: true, error: null });
+      expect(run.final.result).toMatchObject({ final_url: missing, status: 404, error: null });
     });
 
     it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730), and where it answers late (F732)', async () => {

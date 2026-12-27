@@ -1095,6 +1095,15 @@ A flow is a script of steps in one browser, by one persona:
   finishes loading costs a flow that long, once. A `wait_for` of a `selector`
   or a `url` says that the page is ready, and nothing waits for its load after
   it (F732).
+- A click that leads to an address the browser cannot load (an error answer
+  with no content, a connection closed without an answer) fails its step with
+  `navigation_failed` in both engines, and the flow ends there: no later step
+  runs (F102, F731). The job is `partial` then, and its `final` item still has
+  the `final_url`, and the `status` where one came: a `404` there is a page
+  that is gone, no `status` a site that did not answer. Where a flow may well
+  end so, put what it is to read before that click, and judge its end by the
+  `status` of the `final` item, not by the failed step alone. An error answer
+  that has a page of its own is a page like any other, and the click is `ok`.
 - An `assert` looks at the page as it is. After a `select` whose page goes on
   by itself put a `wait_for` of something on the next page before it.
 - A `wait_for` of `network_idle` is done once no request of the page ran
