@@ -119,9 +119,12 @@ const STARVED: Duration = Duration::from_millis(250);
 /// to and give their jobs back when the server stops.
 const WRITE_BACK: Duration = Duration::from_secs(20);
 
+/// How long a job waits that was given back because something failed inside.
+const FAILED_INSIDE: Duration = Duration::from_secs(30);
+
 /// How long a write of a job is tried again after, the first time that the
 /// database could not be reached for it, and the longest it comes to: each
-/// pause is twice the last ([`Runner::once_it_is_back`]).
+/// pause is twice the last ([`pause_after`]).
 const AGAIN: (Duration, Duration) = (Duration::from_millis(250), Duration::from_secs(5));
 
 /// How many jobs that are over (cancelled, or past their deadline) and that
@@ -566,6 +569,36 @@ fn internal() -> ItemEnd {
     ItemEnd::Failed {
         error: "internal".to_owned(),
         outcome: None,
+    }
+}
+
+/// How long to wait after `tries` writes that could not reach the database, and
+/// the one more that is counted.
+fn pause_after(tries: &mut u32) -> Duration {
+    let (first, most) = AGAIN;
+    let pause = first.saturating_mul(1 << (*tries).min(8)).min(most);
+    *tries = tries.saturating_add(1);
+    pause
+}
+
+/// Gives a job back that something inside kept from being worked, for `wait`. A
+/// database out of reach is waited for: left to its lease, the job would count
+/// one more lost worker (F434).
+async fn give_back(state: &ApiState, lease: Lease, wait: Duration) {
+    let jobs = state.store().jobs();
+    let mut tries = 0;
+    loop {
+        let again = later(state.clock().now(), wait);
+        match jobs.release(lease, Some((again, "error"))).await {
+            Err(error) if error.is_away() && !state.store().fenced() => {
+                tokio::time::sleep(pause_after(&mut tries)).await;
+            }
+            Err(error) if !error.is_lease_lost() => {
+                tracing::warn!(job = %lease.job, %error, "a job could not be given back; its lease runs out");
+                return;
+            }
+            _ => return,
+        }
     }
 }
 
@@ -2081,10 +2114,7 @@ impl Runner {
         if *tries == 0 {
             tracing::warn!(job = %self.job.id, %error, "a write of a job could not reach the database; it is tried again until it can");
         }
-        let (first, most) = AGAIN;
-        let pause = first.saturating_mul(1 << (*tries).min(8)).min(most);
-        *tries = tries.saturating_add(1);
-        tokio::time::sleep(pause).await;
+        tokio::time::sleep(pause_after(tries)).await;
         Ok(())
     }
 
@@ -2209,8 +2239,7 @@ impl Runner {
             Ok(_) => {}
             Err(error) => {
                 tracing::error!(job = %self.job.id, %error, "a job could not be worked; it is tried again later");
-                let again = later(self.now(), Duration::from_secs(30));
-                let _ = self.release(Some((again, "error"))).await;
+                give_back(&self.work.state, self.lease(), FAILED_INSIDE).await;
             }
         }
     }
@@ -3315,12 +3344,7 @@ async fn run_job(
     let Ok(Some(key)) = state.store().api_keys().get(job.api_key_id).await else {
         // Without its key nothing of the job can be fetched; it is looked
         // at again later.
-        let again = later(state.clock().now(), Duration::from_mins(1));
-        let _ = state
-            .store()
-            .jobs()
-            .release(Lease::new(id, token), Some((again, "error")))
-            .await;
+        give_back(&state, Lease::new(id, token), Duration::from_mins(1)).await;
         return;
     };
     let key = Arc::new(key);
@@ -3367,7 +3391,14 @@ async fn run_job(
     if let Some(reason) = over {
         let ended = runner.fail_all(reason).await;
         if let Err(error) = runner.kept(ended) {
-            tracing::warn!(job = %id, reason, %error, "a job that is worked no more could not be ended");
+            tracing::warn!(job = %id, reason, %error, "a job that is worked no more could not be ended; it is tried again later");
+            // Nothing but the database kept it from its end.
+            let wait = if error.is_store_away() {
+                AGAIN.1
+            } else {
+                FAILED_INSIDE
+            };
+            give_back(&state, runner.lease(), wait).await;
         }
     } else {
         Box::pin(runner.run()).await;
