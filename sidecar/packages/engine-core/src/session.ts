@@ -968,7 +968,7 @@ const GLIDE_DUE_MS = 500;
 const GLIDE_LIMIT_MS = 3000;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
-/** How much of a step's time its wait for a load leaves to the step itself: the look at what the tab shows then takes up to half a second. */
+/** How much of a step's time its watch leaves to the step itself: the look at what the tab shows then takes up to half a second. */
 const STEP_END_RESERVE_MS = 600;
 /**
  * How long a click on a link of the open page is watched once the page has
@@ -8837,8 +8837,10 @@ export class PageSession {
         // A click or a key may leave the page: by a request for a new
         // document, or, going back, by a page the browser kept. Either
         // shows as a new response or as another address.
-        const limit = Date.now() + timeout;
-        const stepEnds = Date.now() + left;
+        // Whatever is still out as the step's own time ends is no failure of
+        // the step's: it did its work, and the capture waits (F733).
+        const ends = Date.now() + left - STEP_END_RESERVE_MS;
+        const limit = Math.min(Date.now() + timeout, ends);
         const how = await this.departed(since, limit);
         if (how === null) {
           return false;
@@ -8846,10 +8848,7 @@ export class PageSession {
         if (how === 'unanswered') {
           await this.adoptShown();
         }
-        // A page that never loads is no failure of the step's: the wait for
-        // its load ends before the step's own time does (F733).
-        const ends = Math.min(limit + ARRIVAL_LOAD_MS, stepEnds - STEP_END_RESERVE_MS);
-        await this.whole(ends, limit);
+        await this.whole(Math.min(limit + ARRIVAL_LOAD_MS, ends), limit);
         this.failIfNotLoaded();
         return true;
       },
