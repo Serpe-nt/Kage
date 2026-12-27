@@ -83,7 +83,9 @@ pub(crate) struct Checks {
     /// that can carry traffic.
     pub(crate) persona: bool,
     /// At least one browser sidecar answers, and speaks the contract of
-    /// this Kage.
+    /// this Kage. Also `false` under `egress.mode: proxies` while no proxy
+    /// provider is configured and the pool is empty: Kage has nothing to
+    /// fetch through then and asks no sidecar.
     pub(crate) sidecar: bool,
 }
 
