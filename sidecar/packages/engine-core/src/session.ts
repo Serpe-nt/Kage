@@ -2238,11 +2238,11 @@ export class PageSession {
    */
   private unshown: Sending | null = null;
   /**
-   * An error answer that came and that Firefox shows neither itself nor its
-   * own page for yet, and until when either is waited for (F726). Its driver
-   * may call the request finished before, or failed.
+   * An answer that came and that Firefox does not show yet, nor its own page
+   * in place of an error, and until when that is waited for (F726, F727).
+   * Its driver may call the request finished before, or failed.
    */
-  private errorDue: { readonly request: DriverRequest; readonly until: number } | null = null;
+  private answerDue: { readonly request: DriverRequest; readonly until: number } | null = null;
   /**
    * The navigation of the main frame the tab waits for (QA round four,
    * flow-01): a request for a new document was asked, and neither it nor a
@@ -3686,7 +3686,7 @@ export class PageSession {
                 };
             this.loadFailed = false;
             this.failure = null;
-            this.errorDue = null;
+            this.answerDue = null;
             this.silent = null;
             if (!carried) {
               // Firefox asks again, in a request of its own, once its proxy
@@ -3725,10 +3725,10 @@ export class PageSession {
       heard((failed: DriverRequest) => {
         if (live()) {
           if (
-            this.errorDue?.request === failed &&
+            this.answerDue?.request === failed &&
             !ANSWER_REPLACED.test(failed.failure()?.errorText ?? '')
           ) {
-            this.errorDue = null;
+            this.answerDue = null;
           }
           this.received(failed);
           if (this.flowTabs !== null && opensApp(failed)) {
@@ -4037,8 +4037,8 @@ export class PageSession {
 
   /** Notes that the tab shows the document of `address`, or saves it as a file (F261). */
   private arrived(address: string): void {
-    if (withoutFragment(this.errorDue?.request.url() ?? '') === address) {
-      this.errorDue = null;
+    if (withoutFragment(this.answerDue?.request.url() ?? '') === address) {
+      this.answerDue = null;
     }
     if (withoutFragment(this.unshown?.request.url() ?? '') === address) {
       this.unshown = null;
@@ -4227,21 +4227,21 @@ export class PageSession {
   }
 
   /**
-   * Whether a navigation failed, or was answered with an error the tab does
-   * not show yet, and it is not known which page the tab goes on with (F300,
-   * F726).
+   * Whether a navigation failed, or was answered with a page the tab does
+   * not show yet, and it is not known which one the tab goes on with (F300,
+   * F726, F727).
    */
   private unsettled(): boolean {
-    return (this.failure !== null && !this.failure.shown) || this.errorAnswerDue();
+    return (this.failure !== null && !this.failure.shown) || this.pageDue();
   }
 
-  /** Whether the tab is about to go from the page it shows to an error answer, or to Firefox's page in its place. */
-  private errorAnswerDue(): boolean {
+  /** Whether the tab is about to go from the page it shows to one that was answered, or to Firefox's page in its place. */
+  private pageDue(): boolean {
     return (
       // Chrome's reads wait for either by themselves.
       this.parts.driver.readsWaitForCommit !== true &&
-      this.errorDue !== null &&
-      Date.now() < this.errorDue.until
+      this.answerDue !== null &&
+      Date.now() < this.answerDue.until
     );
   }
 
@@ -4825,7 +4825,7 @@ export class PageSession {
       this.gone = null;
       this.sending = null;
       this.unshown = null;
-      this.errorDue = null;
+      this.answerDue = null;
       this.waitedFor = null;
       this.loadFailed = false;
       this.failure = null;
@@ -5185,10 +5185,8 @@ export class PageSession {
       const waited = this.sending?.request === asked;
       if (waited || !this.wasLeft(asked)) {
         this.unshown = brings && waited ? this.sending : null;
-        this.errorDue =
-          this.unshown !== null && response.status() >= 400
-            ? { request: asked, until: Date.now() + ERROR_PAGE_DUE_MS }
-            : null;
+        this.answerDue =
+          this.unshown !== null ? { request: asked, until: Date.now() + ERROR_PAGE_DUE_MS } : null;
       }
       this.ofThePage(asked, () => {
         this.documentAnswered(asked, response);
@@ -5937,7 +5935,7 @@ export class PageSession {
     // Whatever failed before is left by it, with no request to say so.
     this.loadFailed = false;
     this.failure = null;
-    this.errorDue = null;
+    this.answerDue = null;
     this.silent = null;
     let brokenOff: Error | null = null;
     if (by === undefined) {
