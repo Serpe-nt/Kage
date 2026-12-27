@@ -239,7 +239,8 @@ container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
   and at once by `kage proxy list --sync`. A new entry is adopted (`new`,
   probed, a persona); an entry taken out is retired after
   `proxies.missing_syncs` (3) syncs; changed credentials are sealed again;
-  an `id` at another address is a new proxy. In compose, write into the file
+  an `id` at another host or port is a new proxy, and the old one is retired at
+  that sync, its persona with it. In compose, write into the file
   and do not replace it: the container keeps the file it was started with,
   and does not see one that `mv`, `sed -i` or an editor put in its place
   until `docker compose --file deploy/compose.yaml up --detach

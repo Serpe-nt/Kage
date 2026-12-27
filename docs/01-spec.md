@@ -882,6 +882,14 @@ when it fails is recorded and leaves the backoff's end and k as they were
 (F129). Before, every such probe that failed was one more cycle: a few
 looks in a row added minutes to the outage and spent M toward replacement.
 
+An entry that keeps its `id` (a declared entry's, a provider's own) and is
+listed at another host or port is another proxy from that sync on: the old one
+is retired at once (`address_changed`), its persona with it, and the new one
+begins as `new`, with a persona of its own. `proxies.missing_syncs` is not
+waited for, as it is for an entry that is missing, which may be the list's
+mistake: here the list says where the `id` is now, and no persona moves to
+another address.
+
 Shared exit (decision D6, M15): a probe that reads an exit address an
 older live proxy's last probe also saw marks the later proxy
 (`exit_shared_with`): it is kept `degraded`, carries no persona and no
