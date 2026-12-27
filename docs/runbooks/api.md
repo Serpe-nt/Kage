@@ -1033,6 +1033,12 @@ A flow is a script of steps in one browser, by one persona:
   `` `Tab` left the page ``, in a `press` and inside the text of a `type`:
   nothing after it is typed. The page may have fewer fields than the text
   has tabs.
+- After a click that leads to a slow page, wait for something on that page
+  with a `wait_for` of a `selector`: it waits as long as its step has
+  (`timeout_ms`, 30 s by default). An `assert`, an `extract`, a `screenshot`, a
+  `pdf` and the flow's final page wait 10 s at most, counted from the click,
+  for a page that does not answer, and then report the `timeout` of its
+  address (F687).
 - A `wait_for` of `network_idle` is done once no request of the page ran
   for half a second, counted from the start of the step. A request the site
   leaves unanswered (a long poll) or answers without an end (a stream) keeps

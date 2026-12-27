@@ -3806,11 +3806,14 @@ a `wait_for` an element, the look at whether the page at an address has
 loaded, an `extract`, a `screenshot`, a `pdf` and the final page) are not
 asked of Firefox's page before while its address goes unanswered: they
 wait until it answers, as Chrome's do, and fail as Chrome's do where its
-time is over (F235). Firefox may show the page before a while after the
-answer came, until enough of its body did; a read then is of that page,
-where Chrome's is of the new document (F278). A `wait_for` that meets the
-browser's own error page fails at once (F273); a wait for the element a
-step acts on is not looked at so. After a navigation failed, these reads
+time is over (F235). A `wait_for` an element is the one that waits as long
+as its step has, in both browsers: a page that comes after the read limit is
+waited for, and one that does not come in the step's time is the timeout of
+its address where the read limit is over by then (F687). Firefox may show the
+page before a while after the answer came, until enough of its body did; a
+read then is of that page, where Chrome's is of the new document (F278).
+A `wait_for` that meets the browser's own error page fails at once (F273);
+a wait for the element a step acts on is not looked at so. After a navigation failed, these reads
 wait (on Chrome all but an `assert`) until the tab shows that page, or
 that page is due no more: 0.3 s after a failure Firefox is known to keep
 its page for, 2 s after any other. The page before answers meanwhile,

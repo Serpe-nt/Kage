@@ -4002,12 +4002,13 @@ export class PageSession {
 
   /**
    * Holds a flow step that waits for the page, on Firefox, for the document
-   * the tab waits for, as Chrome's waits do (F235), within the step's time.
+   * the tab waits for, as Chrome's waits do (F235): as long as the step has,
+   * whatever the read limit says of that document (F687).
    *
    * @param deadline when the step's time is over.
    * @param what what the step waits for, for its words.
-   * @throws the timeout of that document's address where its time is over,
-   *   and a step's own failure where the step's time ends first.
+   * @throws a step's own failure where its time ends first, and why the page
+   *   is not read where it answers no read any more.
    */
   private async heldFor(deadline: number, what: string): Promise<void> {
     const sending = this.waitsFor(true);
@@ -4212,17 +4213,19 @@ export class PageSession {
   /**
    * Waits, on an engine whose reads the page before answers (Firefox), while
    * the tab waits for the document of a navigation under way, as a read of
-   * Chrome's does: until that document came, the navigation ended otherwise,
-   * its time is over ({@link PageSession.waitEnds}), or `until`. Where its
-   * time ran out the reads that hold for it fail from now on as a timeout of
-   * its address, as Chrome's do (F235). Where the navigation failed, on
-   * either engine, it goes on until the tab shows which page it is on
-   * ({@link PageSession.settleFailure}). Asks the site nothing.
+   * Chrome's does: until that document came or the navigation ended
+   * otherwise. A step that waits for the page gives `until`, the end of its
+   * own time, and waits so long (F687). Without it the document's time ends
+   * the wait ({@link PageSession.waitEnds}), and the reads that hold for it
+   * fail from then on as a timeout of its address, as Chrome's do (F235).
+   * Where the navigation failed, on either engine, it goes on until the tab
+   * shows which page it is on ({@link PageSession.settleFailure}). Asks the
+   * site nothing.
    *
    * @returns whether the tab waits for no document any more, or its wait
    *   was given up; `false` when `until` came first.
    */
-  private async holdForDocument(until = Number.POSITIVE_INFINITY): Promise<boolean> {
+  private async holdForDocument(until?: number): Promise<boolean> {
     const native = this.parts.driver.readsWaitForCommit === true;
     const waits = () =>
       native || this.stale() !== null || this.waitingOn(true) !== null ? null : this.waitsFor(true);
@@ -4237,15 +4240,15 @@ export class PageSession {
         }
         continue;
       }
-      const ends = this.waitEnds(sending);
-      if (Date.now() >= ends) {
+      const left = (until ?? this.waitEnds(sending)) - Date.now();
+      if (left <= 0) {
+        if (until !== undefined) {
+          return false;
+        }
         this.stopWaiting(sending);
         return true;
       }
-      if (Date.now() >= until) {
-        return false;
-      }
-      await sleep(Math.min(HOLD_LOOK_MS, ends - Date.now(), until - Date.now()));
+      await sleep(Math.min(HOLD_LOOK_MS, left));
     }
   }
 
