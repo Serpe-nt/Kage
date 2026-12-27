@@ -166,6 +166,12 @@ together. "Changed" lists what is refused now and was not before.
   in force.**
 - **The log of a fetch at level 0 or 1 names the host as it is.** It said
   `Some("...")`.
+- **Images built from a checkout made under `umask 077` work.** Kage's user
+  could not read the policy files there, and a sidecar did not start.
+- **Running an older release's workflow again no longer takes the image tags
+  back.** `latest` and `X.Y` stay with a newer version.
+- **With `just dev`, `KAGE_FIREFOX_GENERATOR` in `deploy/.env` reaches `kage
+  serve` too,** and not only the sidecar.
 - **The documents say what was missing or wrong:** under `egress.mode: direct`
   the host's address is read at the start and once per `geo_interval`, and
   `host_ip_refresh` is unused (F717); a batch or a flow posts no
@@ -174,9 +180,11 @@ together. "Changed" lists what is refused now and was not before.
   `published_at` and `modified_at` (F695); neither a screenshot nor a PDF
   waits for lazily loaded pictures (F703); a crawl does not go on from a page
   that a redirect took off its sites (F720); `provider_error` with a reason
-  does not mean that no site was asked (F719); and Firefox lists in `xhr` a
+  does not mean that no site was asked (F719); Firefox lists in `xhr` a
   cross-origin answer that the page itself may not read, Chrome does not
-  (F721).
+  (F721); `/readyz` asks no sidecar while Kage has no proxy provider; the
+  quotation marks of a `<q>` are not in the text; and
+  `security.expose_set_cookie` changes no result that is already stored.
 
 ## [3.0.0] - 2026-12-27
 

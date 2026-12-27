@@ -4692,16 +4692,6 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
 
 - A page that is being read while the policies are reloaded is judged by the
   new ones.
-- With `just dev`, `KAGE_FIREFOX_GENERATOR` in `deploy/.env` reaches the
-  sidecar and not `kage serve`.
-- `/readyz` says `sidecar: false` while no provider is chosen, though both
-  sidecars answer. No document says so.
-- "Re-run failed jobs" of a release keeps the first run's decision on
-  `latest`, also where a higher version was released since.
-- The release workflow does not check that the changelog has a section for
-  the tag.
-- An image built from a checkout made under `umask 077` has policy files
-  that its user cannot read.
 
 ---
 
