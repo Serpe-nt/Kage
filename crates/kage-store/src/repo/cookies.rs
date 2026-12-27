@@ -440,6 +440,27 @@ impl HttpCookieRepo<'_> {
         Ok(done.rows_affected())
     }
 
+    /// Deletes the cookies retired personas still hold here: whatever the
+    /// deletion at their retirement could not reach. Returns how many there
+    /// were.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the query fails.
+    pub async fn delete_retired(&self) -> Result<u64, StoreError> {
+        let mut transaction = begin_unbounded(self.pool).await?;
+        let done = sqlx::query!(
+            "WITH gone AS (SELECT id FROM personas WHERE state = 'retired'),
+                  changes AS (DELETE FROM http_cookie_changes
+                              WHERE persona_id IN (SELECT id FROM gone))
+             DELETE FROM http_cookies WHERE persona_id IN (SELECT id FROM gone)"
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(done.rows_affected())
+    }
+
     /// Deletes the cookies a proxy holds for one domain and its subdomains,
     /// and returns how many there were.
     ///

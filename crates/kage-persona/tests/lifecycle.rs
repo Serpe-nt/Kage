@@ -19,8 +19,8 @@ use jiff::SignedDuration;
 use kage_core::alert::AlertKind;
 use kage_core::config::{Config, EgressMode, WarmupSite};
 use kage_core::domain::{
-    ClaimedOs, CoolingReason, Declaration, Engine, Persona, PersonaState, ProxyProviderKind,
-    ProxyState, SessionId,
+    ClaimedOs, CoolingReason, Declaration, Engine, HttpCookie, Persona, PersonaState,
+    ProxyProviderKind, ProxyState, SessionId,
 };
 use kage_core::ids::PersonaId;
 use kage_core::persona::mix::MixEntry;
@@ -763,6 +763,58 @@ async fn the_sweep_deletes_what_a_retired_personas_http_path_still_remembers() {
     harness.manager.archive_due().await.unwrap();
     assert_eq!(assets.count(cut_off.id).await.unwrap(), 0);
     assert_eq!(assets.count(live.id).await.unwrap(), 1);
+}
+
+/// So it does with its http cookies, where the database went away between the
+/// end of the persona and their removal.
+#[tokio::test]
+async fn the_sweep_deletes_the_http_cookies_a_retired_persona_still_has() {
+    let harness = Harness::with(149, 151, |_| {}).await;
+    let cookies = harness.store().http_cookies();
+    let cookie = HttpCookie {
+        domain: "shop.example".to_owned(),
+        host_only: true,
+        path: "/".to_owned(),
+        name: "sid".to_owned(),
+        value: "1".to_owned(),
+        secure: true,
+        http_only: true,
+        same_site: None,
+        expires_at: None,
+        created_at: harness.clock.now(),
+        last_used_at: harness.clock.now(),
+    };
+    let (_, gone) = harness.persona("DE").await;
+    let (_, live) = harness.persona("IT").await;
+    for owner in [&gone, &live] {
+        let jar = std::slice::from_ref(&cookie);
+        let saved = cookies.replace(owner.proxy_id, Some(owner.id), jar).await;
+        saved.unwrap();
+    }
+    // The deletion at the retirement fails once.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked;
+         CREATE FUNCTION away() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('asked') = 1 THEN
+                 RAISE EXCEPTION 'not now' USING ERRCODE = '57P03';
+             END IF;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER away BEFORE DELETE ON http_cookies
+             FOR EACH STATEMENT EXECUTE FUNCTION away();",
+    )
+    .execute(harness.store().pool())
+    .await
+    .unwrap();
+    let retired = harness.manager.retire(gone.id, REASON_OPERATOR).await;
+    retired.unwrap_err();
+    assert_eq!(cookies.count(gone.proxy_id).await.unwrap(), 1);
+
+    harness.manager.archive_due().await.unwrap();
+
+    assert_eq!(cookies.count(gone.proxy_id).await.unwrap(), 0);
+    assert_eq!(cookies.count(live.proxy_id).await.unwrap(), 1);
 }
 
 #[tokio::test]
