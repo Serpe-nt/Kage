@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sessions SET last_used_at = $3, expires_at = $4\n             WHERE api_key_id = $1 AND id = $2 AND created_at = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "29e1cd4316e06bb04e3042eb530bff3bd12d3cc8415c39751d0e2a6041fe24df"
+}

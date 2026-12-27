@@ -82,6 +82,7 @@ mod scout;
 mod visit;
 mod wind_down;
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -562,6 +563,46 @@ pub const CANCELLED: &str = "cancelled";
 /// there: then the request's own address was asked, a `POST` sent, and
 /// the persona stopped at the redirect.
 pub const SESSION_PERSONA_CONFLICT: &str = "session_persona_conflict";
+
+/// What goes on beside a synchronous fetch, by the fetch and not by whoever
+/// waits for it: the client may hang up, and the fetch may be carried on as a
+/// job. The use of a session is recorded so (F713).
+pub struct Beside {
+    /// Polled for as long as the fetch runs, and dropped with its end. It may
+    /// be over before.
+    pub during: Pin<Box<dyn Future<Output = ()> + Send>>,
+    /// Waited for at the fetch's end, before its caller is answered, for at
+    /// most [`BESIDE_ENDS`]; it goes on without the caller then.
+    pub at_end: Pin<Box<dyn Future<Output = ()> + Send>>,
+}
+
+impl std::fmt::Debug for Beside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Beside").finish_non_exhaustive()
+    }
+}
+
+impl Beside {
+    /// Runs `fetch` to its end with what goes on beside it.
+    async fn around<T>(beside: Option<Self>, fetch: impl Future<Output = T>) -> T {
+        let Some(Self { during, at_end }) = beside else {
+            return fetch.await;
+        };
+        tokio::pin!(fetch);
+        let fetched = tokio::select! {
+            biased;
+            fetched = &mut fetch => fetched,
+            () = during => fetch.await,
+        };
+        // A panic of it is none of the fetch's, whose end stands.
+        let _ = tokio::time::timeout(BESIDE_ENDS, tokio::spawn(at_end)).await;
+        fetched
+    }
+}
+
+/// The longest a fetch that is over waits for what goes on beside it
+/// ([`Beside::at_end`]).
+const BESIDE_ENDS: Duration = Duration::from_secs(1);
 
 /// The reason a job's request in a session ends with when the session ended
 /// while the request waited for its turn, because its persona was retired
@@ -1409,11 +1450,12 @@ impl Pipeline {
     ///
     /// As [`Self::fetch`].
     pub async fn fetch_sync(&self, order: FetchOrder) -> Result<Synchronous, SchedulerError> {
-        self.fetch_sync_as(RequestId::new(), order).await
+        self.fetch_sync_as(RequestId::new(), order, None).await
     }
 
     /// [`Self::fetch_sync`] under an id the caller minted: the API answers
-    /// with it before the fetch has one of its own (`X-Request-Id`).
+    /// with it before the fetch has one of its own (`X-Request-Id`). `beside`
+    /// goes on for as long as the fetch does.
     ///
     /// # Errors
     ///
@@ -1422,6 +1464,7 @@ impl Pipeline {
         &self,
         request: RequestId,
         order: FetchOrder,
+        beside: Option<Beside>,
     ) -> Result<Synchronous, SchedulerError> {
         let wall = self.settings.sync_wall_time;
         let wall_ends = self.later_by(wall);
@@ -1437,17 +1480,15 @@ impl Pipeline {
             armed: true,
         };
         let span = fetch_span(request, &order);
-        let mut task = tokio::spawn(
-            async move {
-                let mut course = pipeline.begin(request, order, None, None).await?;
-                course.overflowed = Some(overflowed);
-                course.wall_ends = wall_ends;
-                let ran = Box::pin(pipeline.run(course, Some(stopping))).await;
-                note_ending(&ran);
-                ran
-            }
-            .instrument(span),
-        );
+        let fetch = async move {
+            let mut course = pipeline.begin(request, order, None, None).await?;
+            course.overflowed = Some(overflowed);
+            course.wall_ends = wall_ends;
+            let ran = Box::pin(pipeline.run(course, Some(stopping))).await;
+            note_ending(&ran);
+            ran
+        };
+        let mut task = tokio::spawn(Beside::around(beside, fetch).instrument(span));
         let waited = tokio::time::timeout(wall, &mut task).await;
         // Its caller waited to the end: the fetch is not stopped for it.
         hang_up.armed = false;

@@ -1049,6 +1049,15 @@ async fn sessions_are_unique_per_key_and_expire() {
         sessions.get(key.id, &id).await.unwrap(),
         Some(session.clone())
     );
+    // One that was opened under the same id at another time is another.
+    let mut other = session.clone();
+    other.created_at = start - SignedDuration::from_mins(1);
+    other.touch(start + SignedDuration::from_mins(9), limits);
+    assert!(!sessions.touch(&other).await.unwrap());
+    assert_eq!(
+        sessions.get(key.id, &id).await.unwrap(),
+        Some(session.clone())
+    );
 
     // The cleanup job removes only what has expired.
     assert_eq!(

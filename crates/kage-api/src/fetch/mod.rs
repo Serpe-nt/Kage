@@ -33,11 +33,11 @@ use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use kage_browser::contract::FlowAction;
 use kage_core::config::EnginesConfig;
-use kage_core::domain::{Level, Persona, Scope, SessionId};
+use kage_core::domain::{Level, Persona, Scope, Session, SessionId};
 use kage_core::policy::{EffectivePolicy, PolicySet};
 use kage_persona::identity::at_level_one;
-use kage_persona::sessions::Pinned;
-use kage_scheduler::{SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
+use kage_persona::sessions::{Pinned, Sessions};
+use kage_scheduler::{Beside, SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
 use self::result::{
@@ -203,6 +203,21 @@ pub(crate) async fn pinned(
         return Err(excluded(session, &found.persona, constraint, &viewer));
     }
     Ok(found)
+}
+
+/// Keeps the session of a fetch in use while the fetch runs, and begins its
+/// idle time anew at the end of it (F713). What cannot be written then is no
+/// failure of the fetch.
+fn in_use(sessions: Sessions, session: Session) -> Beside {
+    let (at_end, ended) = (sessions.clone(), session.clone());
+    Beside {
+        during: Box::pin(async move { sessions.keep(&session).await }),
+        at_end: Box::pin(async move {
+            if let Err(error) = at_end.used(&ended).await {
+                tracing::warn!(session = %ended.id, %error, "the end of a session's fetch could not be recorded as its use");
+            }
+        }),
+    }
 }
 
 /// `409 session_persona_conflict`: the persona of `session` fails
@@ -466,9 +481,12 @@ pub(crate) async fn fetch(
         admin: caller.has(Scope::Admin),
         handles: state.handles(),
     };
+    let beside = found
+        .as_ref()
+        .map(|found| in_use(engine.personas.sessions(), found.session.clone()));
     match engine
         .pipeline
-        .fetch_sync_as(caller.request, order)
+        .fetch_sync_as(caller.request, order, beside)
         .await
         .map_err(|error| {
             let answer = failed(&error);

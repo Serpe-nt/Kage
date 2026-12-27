@@ -3368,7 +3368,8 @@ export interface components {
             created_at: string;
             /**
              * Format: date-time
-             * @description When it ends unless it is used before: ten idle minutes, and six
+             * @description When it ends unless it is used before: ten idle minutes, which do not
+             *     pass while a fetch is under way, and six
              *     hours after it was opened at the latest (`sessions.idle_ttl`,
              *     `sessions.max_lifetime`).
              */
@@ -3377,7 +3378,8 @@ export interface components {
             id: string;
             /**
              * Format: date-time
-             * @description When it last served a request.
+             * @description When it last served a request: the end of its last fetch, and while one
+             *     is under way a time not long ago.
              */
             last_used_at: string;
             /** @description The persona every request of the session is made by. */

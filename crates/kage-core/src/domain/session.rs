@@ -82,7 +82,7 @@ impl<'de> Deserialize<'de> for SessionId {
 /// How long sessions live, and how many a key may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
-    /// A session ends after this long without use.
+    /// A session ends after this long without use; a fetch under way is one.
     pub idle_ttl: Duration,
     /// A session ends this long after creation, however busy it is.
     pub max_lifetime: Duration,
@@ -113,7 +113,8 @@ pub struct Session {
     pub persona_id: PersonaId,
     /// When the session was opened.
     pub created_at: Timestamp,
-    /// When the session last served a request.
+    /// When the session last served a request: while a fetch is under way, a
+    /// time not long ago, and at its end that end.
     pub last_used_at: Timestamp,
     /// When the session ends unless it is used again.
     pub expires_at: Timestamp,

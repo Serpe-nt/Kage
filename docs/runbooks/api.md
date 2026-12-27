@@ -811,7 +811,10 @@ one persona's cap.
 
 A session ends `sessions.max_lifetime` (six hours) after it was opened,
 or `sessions.idle_ttl` (ten minutes) after it was last used, or when its
-persona is retired, and the job's items left then fail `session_not_found`,
+persona is retired. A fetch uses its session until the page is done, also
+when it goes on as a job or its client has hung up, and the idle time begins
+at its end; a page under way as the session ends is still read. When the
+session of a job ends, the job's items left then fail `session_not_found`,
 one that waits for its turn among them. A session opened again under
 the same id is another one: the job does not go on in it. A persona at its cap
 waits for its own midnight, `paused`, so a session batch past its
