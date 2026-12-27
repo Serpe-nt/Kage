@@ -794,14 +794,23 @@ export class Human {
    * that is not to begin before; does nothing with the hand.
    */
   async shows(selector: string, until: number): Promise<void> {
-    while ((await this.place(selector, until)).look?.disabled === true) {
-      await this.waited(until, () => Human.disabled(selector));
+    for (;;) {
+      const { look } = await this.place(selector, until);
+      if (look?.disabled !== true && look?.unpressed !== true) {
+        return;
+      }
+      await this.waited(until, () => Human.unpressable(selector, look));
     }
   }
 
-  /** Why a control is not pressed that a person sees to be grey (F545). */
-  private static disabled(selector: string): BehaviorError {
-    return new BehaviorError('element_disabled', `${selector} is disabled`);
+  /** Why a control is not pressed that a person sees to be grey (F545), or a link or a button that no press reaches. */
+  private static unpressable(selector: string, { disabled }: ElementLook): BehaviorError {
+    return new BehaviorError(
+      'element_disabled',
+      disabled
+        ? `${selector} is disabled`
+        : `${selector} takes no press: a press there goes to what lies behind it (pointer-events: none)`,
+    );
   }
 
   /**
@@ -1009,7 +1018,7 @@ export class Human {
       try {
         const pressed = await this.pressButton(async () => {
           const look = await this.under(selector);
-          return look?.on === true && !look.disabled;
+          return look?.on === true && !look.disabled && look.unpressed !== true;
         });
         if (pressed) {
           return;

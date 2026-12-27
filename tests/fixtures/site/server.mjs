@@ -722,6 +722,15 @@ const SEEN_PAGES = {
   // A button that takes a press only after a while (F545), and one that never does.
   grey: '<button id="t" disabled>Go</button><script>setTimeout(() => { t.disabled = false; }, 5000);</script>',
   greyed: '<fieldset disabled><button id="t">Go</button></fieldset>',
+  // A button and a link no press reaches: one until the page is ready, others to the end, by themselves or by a box around them.
+  passing: '<button id="t" style="pointer-events:none">Go</button><script>setTimeout(() => { t.style.pointerEvents = ""; }, 5000);</script>',
+  passed: '<a id="t" href="#read" style="pointer-events:none">Read on</a>',
+  passedin: '<nav style="pointer-events:none"><a href="#read"><span id="t">Read on</span></a></nav>',
+  // What acts for one: the link of the card it is in, a box whose script does and that shows a hand, and what is in it.
+  passcard: '<a id="hit" href="#read" style="display:block;padding:30px;width:200px"><button id="t" style="pointer-events:none">Go</button></a>',
+  passbox: '<div id="hit" style="cursor:pointer;padding:30px;width:200px"><button id="t" style="pointer-events:none">Go</button></div>',
+  passfield: '<div id="hit" onclick="t.focus()" style="padding:30px;width:200px"><input id="t" style="pointer-events:none"></div>',
+  passinner: '<a id="hit" href="#read" style="pointer-events:none"><span id="t" style="pointer-events:auto">Read on</span></a>',
   // A link in the label of a box that is off takes a press (F670), the words beside it none.
   terms: '<label><input type="checkbox" disabled> I accept <a id="t" href="#read">the terms</a></label>',
   offwords: '<label><input type="checkbox" disabled> <span id="t">I accept</span></label>',
