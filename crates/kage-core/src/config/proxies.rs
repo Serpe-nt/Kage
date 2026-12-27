@@ -774,7 +774,15 @@ impl StaticProxy {
         declared: Declared,
     ) -> Result<Self, StaticListError> {
         let problem = |what: &str| StaticListError(format!("entry {position}: {what}"));
-        let host = host.trim().to_owned();
+        let host = host.trim();
+        // An IPv6 address as a URL writes it, in brackets, which it is
+        // connected to without.
+        let host = host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .filter(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok())
+            .unwrap_or(host)
+            .to_owned();
         if host.is_empty() || host.contains(char::is_whitespace) || host.contains('/') {
             return Err(problem("the host is empty or not a host name"));
         }
@@ -1449,6 +1457,26 @@ mod tests {
         assert_eq!(proxies[1].id, "2001:db8::10:8081");
         assert_eq!(proxies[1].city, None);
         assert_eq!(StaticProxy::parse_list("proxies: []").unwrap().len(), 0);
+    }
+
+    /// An IPv6 address in brackets, as a URL has it, is the same address
+    /// without them, which is what a connection is made to.
+    #[test]
+    fn an_ipv6_host_may_stand_in_brackets() {
+        let list = |hosts: &[&str]| {
+            let mut text = "proxies:\n".to_owned();
+            for host in hosts {
+                text.push_str("  - host: \"");
+                text.push_str(host);
+                text.push_str("\"\n    port: 8080\n");
+            }
+            StaticProxy::parse_list(&text)
+        };
+        let proxies = list(&["[2001:db8::10]", "2001:db8::11"]).unwrap();
+        assert_eq!(proxies[0].host, "2001:db8::10");
+        assert_eq!(proxies[0].id, "2001:db8::10:8080");
+        assert_eq!(proxies[1].host, "2001:db8::11");
+        assert!(list(&["[2001:db8::10]", "2001:db8::10"]).is_err());
     }
 
     // One table of every malformed entry: long, and better read in one piece.
