@@ -192,6 +192,146 @@ fn an_ordered_list_has_the_numbers_of_the_page() {
     assert_eq!(text("<ol reversed><li>a<li>b</ol>"), "a\nb");
 }
 
+/// F696: an exponent and a fraction are not the digits they are made of.
+#[test]
+fn an_exponent_and_a_fraction_are_no_other_number() {
+    for (markup, written) in [
+        (
+            "<p>10<sup>6</sup> m, 10<sup>-3</sup> s, 5&times;10<sup>\u{2212}12</sup>",
+            "10⁶ m, 10⁻³ s, 5×10⁻¹²",
+        ),
+        ("<p>E = mc<sup>2</sup>. Ca<sup>2+</sup>", "E = mc². Ca²⁺"),
+        // A footnote's bare number too, wherever its text stands.
+        (
+            "<p>So it is.<sup><span>12</span></sup> Then",
+            "So it is.¹² Then",
+        ),
+        ("<p>a <sup>1</sup> b<sup> 2 </sup>c", "a ¹ b ² c"),
+        ("<pre>10<sup>6</sup></pre>", "10⁶"),
+        // Any other is written as it was, and so is every `sub`.
+        (
+            "<p>1<sup>st</sup>, x<sup>n+1</sup>, one.<sup>(3)</sup> two.<sup>1,2</sup>",
+            "1st, xn+1, one.(3) two.1,2",
+        ),
+        (
+            "<p>H<sub>2</sub>O, 2<sup>2<sup>3</sup></sup>, 2<sup>a<sub>1</sub></sup>",
+            "H2O, 223, 2a1",
+        ),
+        ("<p>a<sup></sup><sup> </sup>b", "a b"),
+        // A fraction written with a slash is one as it stands.
+        (
+            "<p><sup>1</sup>/<sub>2</sub> or 1<sup>3</sup>&frasl;<sub>4</sub> cups",
+            "1/2 or 1 3\u{2044}4 cups",
+        ),
+    ] {
+        assert_eq!(text(markup), written, "{markup}");
+    }
+    assert_eq!(
+        markdown(
+            "<h2>10<sup>6</sup></h2><p>So.<sup><a href='#n1'>1</a></sup> <b>x<sup>2</sup></b> <code>2<sup>8</sup></code>"
+        ),
+        "## 10⁶\n\nSo.[¹](https://docs.example/guide/page#n1) **x²** `2⁸`"
+    );
+}
+
+/// F696: nor are they in a formula.
+#[test]
+fn a_formula_keeps_its_exponents_and_its_fractions() {
+    for (markup, written) in [
+        (
+            "<p>x <math><mfrac><mn>1</mn><mn>2</mn></mfrac></math> y",
+            "x 1/2 y",
+        ),
+        (
+            "<p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>10</mn></mfrac></math>",
+            "(a+b)/10",
+        ),
+        (
+            "<p><math><mfrac><mn>1</mn><mrow><mn>2</mn><mi>x</mi></mrow></mfrac></math>",
+            "1/(2x)",
+        ),
+        (
+            "<p><math><mfrac><mfrac><mn>1</mn><mn>2</mn></mfrac><mn>3</mn></mfrac></math>",
+            "(1/2)/3",
+        ),
+        // A number or a letter beside a fraction is no part of it.
+        (
+            "<p><math><mn>3</mn><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi><mo>=</mo><mfrac><mn>7</mn><mn>2</mn></mfrac><mo>.</mo></math>",
+            "3 1/2 x=7/2.",
+        ),
+        (
+            "<p><math><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mn>10</mn><mrow><mo>\u{2212}</mo><mn>3</mn></mrow></msup></math>",
+            "x²+10⁻³",
+        ),
+        ("<p><math><msup><mi>x</mi><mi>n</mi></msup></math>", "xn"),
+        // White space between the elements is none on the page.
+        (
+            "<p><math>\n<mfrac>\n <mrow>\n  <mn>1</mn>\n </mrow>\n <mn>2</mn>\n</mfrac>\n<mo>+</mo>\n\
+             <msup>\n <mi>x</mi>\n <mrow>\n <mo>-</mo>\n <mn>2</mn>\n </mrow>\n</msup>\n</math>",
+            "1/2 + x⁻²",
+        ),
+        // An exponent with a fraction in it, and a fraction with an exponent.
+        (
+            "<p><math><msup><mi>x</mi><mfrac><mn>1</mn><mn>2</mn></mfrac></msup></math>",
+            "x(1/2)",
+        ),
+        (
+            "<p><math><msup><mn>2</mn><mrow><mo>\u{2212}</mo><mfrac><mi>n</mi><mn>2</mn></mfrac></mrow></msup></math>",
+            "2(\u{2212}n/2)",
+        ),
+        (
+            "<p><math><msup><mfrac><mn>1</mn><mn>2</mn></mfrac><mn>2</mn></msup></math>",
+            "(1/2)²",
+        ),
+        (
+            "<p><math><msup><mrow><mstyle><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle></mrow><mn>2</mn></msup></math>",
+            "(1/2)²",
+        ),
+        (
+            "<p><math><msup><mrow><mo>(</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>)</mo></mrow><mn>2</mn></msup></math>",
+            "(1/2)²",
+        ),
+        (
+            "<p><math><msub><mi>x</mi><mfrac><mn>1</mn><mn>2</mn></mfrac></msub></math>",
+            "x(1/2)",
+        ),
+        (
+            "<p>e<sup><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></sup>",
+            "e(1/2)",
+        ),
+        (
+            "<p><math><msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup></math>",
+            "x1²",
+        ),
+        // Without its line it is no division.
+        (
+            "<p><math><mo>(</mo><mfrac linethickness='0px'><mn>5</mn><mn>2</mn></mfrac><mo>)</mo></math>",
+            "(5 2)",
+        ),
+        (
+            "<p><math><mfrac linethickness='0.5px'><mn>5</mn><mn>2</mn></mfrac></math>",
+            "5/2",
+        ),
+        (
+            "<p>3<b><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></b>",
+            "3 1/2",
+        ),
+        (
+            "<p><math><mfrac><mrow><mn>5</mn><mtext>&nbsp;</mtext><mi>km</mi></mrow><mn>2</mn></mfrac></math>",
+            "(5 km)/2",
+        ),
+        // One that is no fraction of two parts is its text.
+        ("<p><math><mfrac><mn>1</mn></mfrac></math>", "1"),
+        ("<p><math><mfrac><mn>1</mn><mn></mn></mfrac></math>", "1"),
+        (
+            "<p><math><mfrac><mn>1</mn><mn>2</mn><mn>3</mn></mfrac></math>",
+            "123",
+        ),
+    ] {
+        assert_eq!(text(markup), written, "{markup}");
+    }
+}
+
 #[test]
 fn quotes_code_and_rules() {
     let markup = "<blockquote><p>First line.</p><p>Second line.</p></blockquote><hr>\
