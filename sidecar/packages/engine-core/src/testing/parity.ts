@@ -10160,6 +10160,28 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('goes back out of a layer that has no address of its own, and then to the page before', async () => {
+      const page = named('/layered');
+      for (const human of [false, true]) {
+        const run = await withContext(`back-layer-${human ? 'keys' : 'driver'}`, (context) =>
+          flow(context, {
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: named('/landing') },
+              { action: 'goto', url: page },
+              { action: 'click', selector: '#open' },
+              { action: 'back', human },
+              { action: 'assert', text_contains: 'closed again' },
+              { action: 'back', human },
+            ],
+          }),
+        );
+        const said = JSON.stringify(run.steps.map((step) => [step.action, step.ok, step.error]));
+        expect(run.final.ok, said).toBe(true);
+        expect(run.final.result.final_url).toBe(named('/landing'));
+      }
+    });
+
     it('goes back from a page whose next one has not answered at all, by the driver as by the keys (F352)', async () => {
       await withContext('flow-back-unanswered', async (context) => {
         for (const human of [false, true]) {

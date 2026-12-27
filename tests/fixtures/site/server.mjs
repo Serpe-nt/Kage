@@ -981,6 +981,9 @@ setInterval(() => {
   // It sends its tab to `to`, and shows an element a while after that.
   '/leaves/stays': (_req, res, url) =>
     html(res, page('Stays', `<h1>Here all the same</h1><script>addEventListener('load', () => { setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, 300); setTimeout(() => { const later = document.createElement('p'); later.id = 'later'; document.body.append(later); }, 2000); });</script>`)),
+  // A button opens a layer that has an entry of the history and no address of its own.
+  '/layered': (_req, res) =>
+    html(res, page('Layered', `<button id="open" type="button">Open</button><p id="layer">closed</p><script>const layer = document.getElementById('layer'); document.getElementById('open').addEventListener('click', () => { history.pushState({ open: true }, ''); layer.textContent = 'open'; }); addEventListener('popstate', () => { layer.textContent = 'closed again'; });</script>`)),
   // A page that opens an app's link (`to`) before its own `load`, which an
   // image holds back for `late` ms (F290): `after` ms into the load, or with
   // `at-once` before the page is parsed; with `frame` a frame of it does.
