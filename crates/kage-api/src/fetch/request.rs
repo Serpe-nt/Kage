@@ -43,7 +43,7 @@ use kage_core::urlnorm::normal_url;
 use kage_http::headers::{CallerHeaders, HeaderError, denied_reason, plain_denied_reason};
 use kage_http::{Family, HttpError, RequestKind};
 use kage_scheduler::{BehaviorWish, FetchOrder, Keep};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use url::Url;
 use utoipa::ToSchema;
@@ -132,6 +132,17 @@ pub(crate) fn level_of(level: Option<u64>, field: &str) -> ApiResult<Level> {
         .with("field", field));
     };
     Level::from_number(number).ok_or_else(|| ApiError::field(field, "the level is 0, 1, 2 or 3"))
+}
+
+/// Reads the `level` of a request that has the member. A `null` is no level and
+/// is refused as such (F714): it is not the same as leaving the member out,
+/// which an item of a batch may do for the level of the defaults.
+///
+/// # Errors
+///
+/// Fails for anything but a whole number, a `null` among it.
+pub(crate) fn named_level<'de, D: Deserializer<'de>>(level: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(level).map(Some)
 }
 
 /// What a request is on the http path.
@@ -541,7 +552,11 @@ pub(crate) struct FetchRequest {
     /// a persona's browser as a person. Below 3 Kage is not pretending to
     /// be a person. A site's policy may set a floor (`level_below_policy`);
     /// a request is never raised and never escalated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "named_level",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(required = true, value_type = u8, minimum = 0, maximum = 3, example = 3)]
     pub(crate) level: Option<u64>,
     /// What the request is on the http path; anything but `navigation`

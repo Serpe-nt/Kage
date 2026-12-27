@@ -7078,7 +7078,9 @@ section is normative; the sections it touches (§1, §3.1, §6.1, §8.1,
 §16.4, §17, §19) are updated by M14 to point here.
 
 **The level.** Every request names `level`, an integer 0 to 3. A request
-without one is refused with `level_required`; a job's `defaults.level`
+without one is refused with `level_required`, and one whose `level` is null
+with `validation_failed`, in a job's `defaults` and in an item too, where it
+does not stand for the default's (F714); a job's `defaults.level`
 applies to its items and a crawl's to its pages; a flow names 2 or 3.
 The result says the level applied, and the metrics of fetches, jobs and
 attempts carry a `level` label.

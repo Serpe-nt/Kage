@@ -1723,11 +1723,17 @@ async fn a_request_names_its_level_and_is_never_raised_to_the_floor_of_its_site(
     let token = api.key(&[Scope::Fetch]).await;
     let page = Api::url("/page");
 
-    // Nothing is decided for a request that names no level.
+    // Nothing is decided for a request that names no level, and a null is no
+    // level (F714).
     let problem = api
         .post(&token, "/v1/fetch", &json!({ "url": page }))
         .await
         .problem(StatusCode::UNPROCESSABLE_ENTITY, "level_required");
+    assert_eq!(problem["field"], "level");
+    let problem = api
+        .post(&token, "/v1/fetch", &json!({ "url": page, "level": null }))
+        .await
+        .problem(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed");
     assert_eq!(problem["field"], "level");
 
     // Below the site's floor a request is refused, not raised, and the

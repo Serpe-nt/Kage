@@ -378,6 +378,12 @@ pub(crate) async fn plan_crawl(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResul
 fn check_level(crawl: &CrawlJob) -> ApiResult<()> {
     let defaults = crawl.defaults.as_ref();
     let named = defaults.and_then(|defaults| defaults.get("level"));
+    if named.is_some_and(Value::is_null) {
+        return Err(ApiError::field(
+            "defaults.level",
+            "the level is 0, 1, 2 or 3, and null is none of them",
+        ));
+    }
     if named.is_none() {
         return Err(level_of(None, "defaults.level").err().unwrap_or_else(|| {
             ApiError::new(ErrorCode::LevelRequired, "defaults.level is required")
