@@ -965,9 +965,11 @@ impl Contexts {
     /// Closes every context, all at once, for a server that stops: a page
     /// that was cut runs on in its browser, for minutes under `human`, and
     /// ends with it. No context is opened from here on: whoever asks for one,
-    /// or waits for room, is refused. A browser that is still starting is
-    /// waited for. All of it takes `within` at most, however a sidecar
-    /// answers. Returns how many were closed by then.
+    /// or waits for room, is refused, and whoever waits for a persona that
+    /// is held is refused once it is given back, which this does not wait
+    /// for. A browser that is still starting is waited for. All of it takes
+    /// `within` at most, however a sidecar answers. Returns how many were
+    /// closed by then.
     ///
     /// Not for a server that lost its lock: another one may read in these
     /// browsers by now.

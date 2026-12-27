@@ -781,7 +781,9 @@ async fn a_server_that_stops_opens_no_browser_any_more() {
     let (_, second) = harness.persona("DE").await;
     let first_endpoint = endpoint(&harness, &first).await;
     let second_endpoint = endpoint(&harness, &second).await;
-    let _held = contexts.acquire(&first, &first_endpoint).await.unwrap();
+    let patience = Duration::from_secs(10);
+    let taken = tokio::time::timeout(patience, contexts.acquire(&first, &first_endpoint)).await;
+    let held = taken.unwrap().unwrap();
     let waiting = tokio::spawn({
         let contexts = Arc::clone(&contexts);
         async move { contexts.acquire(&second, &second_endpoint).await.map(drop) }
@@ -789,7 +791,6 @@ async fn a_server_that_stops_opens_no_browser_any_more() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!waiting.is_finished());
 
-    let patience = Duration::from_secs(10);
     assert_eq!(contexts.end_all(patience).await, 1);
     let refused = |outcome: Result<(), PersonaError>| {
         matches!(
@@ -802,9 +803,10 @@ async fn a_server_that_stops_opens_no_browser_any_more() {
     };
     let waited = tokio::time::timeout(patience, waiting).await.unwrap();
     assert!(refused(waited.unwrap()));
-    assert!(refused(
-        contexts.acquire(&first, &first_endpoint).await.map(drop)
-    ));
+    // Whoever asks for a persona waits first for the one who holds it.
+    drop(held);
+    let later = tokio::time::timeout(patience, contexts.acquire(&first, &first_endpoint)).await;
+    assert!(refused(later.unwrap().map(drop)));
     assert_eq!(contexts.open(), []);
     assert_eq!(harness.chromium.with(|sidecar| sidecar.contexts.len()), 0);
     assert_eq!(closed(&harness).len(), 1);
