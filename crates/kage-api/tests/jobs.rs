@@ -621,7 +621,7 @@ async fn a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result() {
             { "action": "extract", "include": ["dom", "headers"] },
             { "action": "back" },
         ],
-        "include": ["dom", "headers"],
+        "include": ["dom"],
         "behavior": { "dwell_ms": 4000 },
     });
 
@@ -693,6 +693,18 @@ async fn a_flow_runs_its_steps_in_one_browser_and_each_capture_is_a_result() {
     // The last item is the page the flow ended on: the flow's own request,
     // with its one attempt.
     let last = &items[8];
+    // Each has the parts its own `include` names, here and as a result, and
+    // no other (F710).
+    let read = async |item: &Value| {
+        let id = item["request_id"].as_str().unwrap();
+        api.get(&token, &format!("/v1/results/{id}")).await.json()
+    };
+    for (item, headers) in [(&items[4], false), (&items[6], true), (last, false)] {
+        assert_eq!(item["result"]["headers"].is_array(), headers, "{item}");
+        let stored = read(item).await;
+        assert_eq!(stored["headers"].is_array(), headers, "{stored}");
+        assert!(stored["dom_html"].is_string(), "{stored}");
+    }
     assert_eq!(last["state"], "succeeded");
     assert_eq!(last["outcome"], "ok");
     assert_eq!(last["result"]["final_url"], Api::url("/start"));

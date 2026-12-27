@@ -37,7 +37,7 @@ use tokio::time::Instant;
 
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
-use crate::fetch::request::{FetchRequest, Include, Included};
+use crate::fetch::request::{Include, Included};
 use crate::fetch::result::{
     Bodies, FetchAccepted, FetchResult, Viewer, from_stored, parse_artifact,
 };
@@ -73,16 +73,6 @@ async fn owned_request(
     // Another key's request is not there, as far as this key can tell.
     Ok(request
         .filter(|request| request.api_key_id == Some(caller.key.id) || caller.has(Scope::Admin)))
-}
-
-/// What a stored request asked to have returned. A request that was not
-/// made through the API (`kage fetch`) asked for nothing in particular and
-/// gets everything that was kept.
-fn included(request: &RequestRecord) -> Included {
-    serde_json::from_value::<FetchRequest>(request.spec.clone())
-        .ok()
-        .and_then(|spec| Included::of(&spec))
-        .unwrap_or_else(Included::everything)
 }
 
 /// The `Content-Type` of a stored result's main response.
@@ -305,7 +295,7 @@ pub(crate) async fn result(
         .list_for_request(id)
         .await
         .map_err(|error| ApiError::store_ask_again(&error))?;
-    let include = included(&request);
+    let include = Included::stored(&request.spec);
     let bodies = bodies(&state, &record, &include)
         .await
         .map_err(|error| artifact_failed(&error))?;
