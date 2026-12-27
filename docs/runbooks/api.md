@@ -334,6 +334,9 @@ leaves either out.
   and emphasis nested as deep as its text.
 - `title` is the document's `<title>`, as written; the headline is in
   `headings`, what the page says to social networks in `opengraph`.
+- `published_at` and `modified_at` come from the page's metadata, else from a
+  `<time>` with a `datetime` that says it is that date by its `itemprop`,
+  its class or `pubdate`. A plain `<time>` is text like any other.
 - A time with a zone is given in UTC; one without is given as the page
   wrote it. Kage invents no zone.
 

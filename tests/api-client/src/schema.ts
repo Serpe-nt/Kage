@@ -1693,7 +1693,11 @@ export interface components {
             meta: {
                 [key: string]: string[];
             };
-            /** @description When the page says it was last changed, read the same way. */
+            /**
+             * @description When the page says it was last changed, read the same way; the marks of
+             *     a `<time>` are the `itemprop` `dateModified` and the classes `updated`
+             *     and `modified`.
+             */
             modified_at: string | null;
             /**
              * @description The OpenGraph properties (`og:`, `article:` and their kin), by
@@ -1704,8 +1708,11 @@ export interface components {
             };
             /**
              * @description When the page says it was published: from its JSON-LD, else its
-             *     `article:` metadata, else other metadata, else a `<time>` of its
-             *     content. In UTC when the page named a zone, as written when not.
+             *     `article:` metadata, else other metadata, else the first `<time>`
+             *     that says it is that date: by `itemprop` (`datePublished`), by its
+             *     class (`published`, `entry-date`) or by `pubdate`. A `<time>` without
+             *     such a mark, or without a `datetime`, is not read. In UTC when the page
+             *     named a zone, as written when not.
              */
             published_at: string | null;
             /**

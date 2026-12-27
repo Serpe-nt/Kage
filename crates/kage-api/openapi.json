@@ -4684,7 +4684,7 @@
               "string",
               "null"
             ],
-            "description": "When the page says it was last changed, read the same way."
+            "description": "When the page says it was last changed, read the same way; the marks of\na `<time>` are the `itemprop` `dateModified` and the classes `updated`\nand `modified`."
           },
           "opengraph": {
             "type": "object",
@@ -4704,7 +4704,7 @@
               "string",
               "null"
             ],
-            "description": "When the page says it was published: from its JSON-LD, else its\n`article:` metadata, else other metadata, else a `<time>` of its\ncontent. In UTC when the page named a zone, as written when not."
+            "description": "When the page says it was published: from its JSON-LD, else its\n`article:` metadata, else other metadata, else the first `<time>`\nthat says it is that date: by `itemprop` (`datePublished`), by its\nclass (`published`, `entry-date`) or by `pubdate`. A `<time>` without\nsuch a mark, or without a `datetime`, is not read. In UTC when the page\nnamed a zone, as written when not."
           },
           "text": {
             "type": "string",
