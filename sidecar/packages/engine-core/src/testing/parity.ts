@@ -34,10 +34,19 @@ import {
   type PersonaGenerator,
   type SideEffect,
 } from '@kage/contract';
-import { afterAll, beforeAll, describe as everyDescribe, expect, it as everyIt, vi } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  describe as everyDescribe,
+  expect,
+  it as everyIt,
+  onTestFinished,
+  vi,
+} from 'vitest';
 
 import { ArtifactWriter } from '../artifacts.js';
 import type { InputDevice, KeyEar } from '../behavior/device.js';
+import { Human } from '../behavior/human.js';
 import { HUMAN_BOUNDS, motorProfile, type MotorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
 import { truncateText } from '../capture.js';
@@ -10887,6 +10896,13 @@ export function defineParitySuite(subject: ParitySubject): void {
 
     it('paces a flow when asked: stays on a page before it acts, and never as long between two clicks', async () => {
       const floor = 2200;
+      // Every dwell and every thinking time is a rest the hand is told to
+      // take, so a rest is seen here as it is asked for, on any machine.
+      const rest = vi.spyOn(Human.prototype, 'dwell');
+      const rests = () => rest.mock.calls.map(([ms, { wander }]) => ({ ms, wander }));
+      onTestFinished(() => {
+        rest.mockRestore();
+      });
       const run = await withContext('flow-paced', (context) =>
         flow(context, {
           behavior: { seed: SEEDS.other, pace: { dwell_ms: 3000, min_dwell_ms: floor } },
@@ -10922,7 +10938,8 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(first).toBeGreaterThan(floor);
       // The hand was seen on its way there: no click out of nowhere.
       const moves = report.events.filter((event) => event.type === 'mousemove');
-      expect(moves.filter((event) => event.t < (first ?? 0)).length).toBeGreaterThan(5);
+      expect(moves.some((event) => event.t > floor && event.t < (first ?? 0))).toBe(true);
+      expect(run.final.behavior?.positions).toBeGreaterThan(5);
       // And it did not set out the moment the page was there: while the
       // persona dwelled, the pointer rested. (Chrome itself tells a page
       // that has just loaded where a resting pointer is, with one
@@ -10968,8 +10985,13 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.behavior).toMatchObject({ seed: SEEDS.other, clicks: 4 });
       expect(run.final.behavior?.dwell_ms).toBeGreaterThanOrEqual(floor);
       expect(Math.abs((run.final.behavior?.dwell_ms ?? 0) - (paced[0] ?? 0))).toBeLessThan(250);
+      // The hand rested for those four and for nothing else, the first time
+      // for the dwell.
+      expect(rests().map(({ wander }) => wander)).toEqual([true, false, false, false]);
+      expect(rests()[0]?.ms).toBeGreaterThanOrEqual(floor);
 
       // The same flow without a pace is what it was: no dwell, nothing reported.
+      rest.mockClear();
       const bare = await withContext('flow-unpaced', (context) =>
         flow(context, {
           behavior: { seed: SEEDS.first },
@@ -10983,30 +11005,29 @@ export function defineParitySuite(subject: ParitySubject): void {
       );
       expect(bare.steps.map((step) => step.paced_ms)).toEqual([null, null, null, null]);
       expect(bare.final.behavior).toMatchObject({ dwell_ms: 0, clicks: 1 });
+      // Nor did it rest without saying so, however short.
+      expect(rests()).toEqual([]);
       const unpaced = inputReportOf(bare.steps.at(-1)?.capture?.dom_html ?? null);
       const hasty = unpaced.events;
       // The hand acts on a page once it has drawn (spec §10.4), and the page
-      // says when it drew its first two frames. At full speed that was about
-      // 0.4 s after the recorder started; at 0.6 of a CPU 0.9 to 1.0 s, and
-      // the unpaced click came at 2.4 to 2.7 s, after the floor, with the
-      // persona's path (0.84 s) and rest unchanged (measured in the Chrome
-      // switch audit).
+      // says when it drew its first two frames.
       const drawnAt = unpaced.drawn?.[1] ?? Number.NaN;
       measured('a click without a pace', {
-        floor_ms: floor,
         drawn: unpaced.drawn ?? null,
         events: kinds(hasty),
         moves: hasty
           .filter((event) => event.type === 'mousemove')
           .map((event) => [event.t, event.x, event.y]),
       });
-      // On its way at once, and there long before the paced one has set out
-      // once the page was there to see: counted from the page's second
-      // frame, as the paced dwell is from the page's load.
       expect(drawnAt).toBeGreaterThanOrEqual(0);
       const clickedAt = hasty.find((event) => event.type === 'click')?.t ?? Number.NaN;
-      expect(clickedAt - drawnAt).toBeLessThan(floor);
-      // And on its way in that time: the page saw the pointer move after it
+      // Nor did anything else hold the click for as long as the paced flow
+      // dwelled (5.2 s with its seed), counted from the page's second frame.
+      // The time the hand takes there is the machine's to say: in Firefox
+      // 1.7 s with a CPU to itself and up to 3.8 s with half of one
+      // (measured), so the floor of 2200 ms was no limit for it.
+      expect(clickedAt - drawnAt).toBeLessThan(paced[0] ?? Number.NaN);
+      // The hand was on its way there: the page saw the pointer move after it
       // was drawn and before the click, along the path the hand reports.
       // This counted the page's mouse moves before 2200 ms from the
       // recorder's start (more than 5), which a loaded machine fails twice
