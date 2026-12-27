@@ -376,7 +376,8 @@ export function lookExpression(selector: string, at: Point | null): string {
     const inside = rects.some((each) => holds(each, at.x, at.y, 1));
     look.on = isFor(hit, at.x, at.y) && (within(element, hit) || inside);
     look.through = !look.on && inside && seenThrough(hit);
-    look.felt = [element, hit].some((node) => node?.matches(':hover') === true);
+    // On a page without a doctype a ':hover' that stands alone is of links only (F684).
+    look.felt = [element, hit].some((node) => node?.matches(':is(:hover)') === true);
   }
   if (!covering) return look;
   const common = commonOf(covering);
