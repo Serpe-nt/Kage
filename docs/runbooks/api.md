@@ -1087,6 +1087,13 @@ A flow is a script of steps in one browser, by one persona:
   `pdf` and the flow's final page wait 10 s at most, counted from the click,
   for a page that does not answer, and then report the `timeout` of its
   address (F687).
+- An `extract`, a `screenshot`, a `pdf` and the final page are taken once the
+  page a step led to has loaded, at most 4 s after it came: a page that never
+  finishes loading costs a flow that long, once. A `wait_for` of a `selector`
+  or a `url` says that the page is ready, and nothing waits for its load after
+  it (F732).
+- An `assert` looks at the page as it is. After a `select` whose page goes on
+  by itself put a `wait_for` of something on the next page before it.
 - A `wait_for` of `network_idle` is done once no request of the page ran
   for half a second, counted from the start of the step. A request the site
   leaves unanswered (a long poll) or answers without an end (a stream) keeps

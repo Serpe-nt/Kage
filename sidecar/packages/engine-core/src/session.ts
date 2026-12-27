@@ -1483,6 +1483,12 @@ interface DocumentState {
   ttfb: number | null;
   domContentLoaded: number | null;
   load: number | null;
+  /**
+   * Whether its load is waited for no more ({@link PageSession.whole}): it
+   * was, as long as it is, or a `wait_for` of the caller's found on it what
+   * it asked for, and the page is ready by the caller's own word.
+   */
+  loadWaived: boolean;
   scriptUrls: Set<string>;
   xhr: RecordedXhr[];
   /** How many bytes the kept bodies have at most; no number while nobody counted them. */
@@ -1667,6 +1673,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   appByRedirect: false,
   restsSince: null,
   settled: null,
+  loadWaived: false,
   proxyChallenged: false,
   sentTo: null,
   sentFrom: null,
@@ -5781,6 +5788,113 @@ export class PageSession {
   }
 
   /**
+   * Waits until the page that is on its way is the one the tab shows, and
+   * has loaded: the one place that says so, for the watch after a click or a
+   * key and for whatever a flow captures (F730, F732). Until a page comes the
+   * one before answers, and that one has loaded: an answer, a redirect's
+   * too, is no page yet, and the driver's own wait for a `load` is over then.
+   *
+   * A page whose `load` was heard costs nothing. One that has none (a page
+   * the browser kept, its own error page) says itself whether it is ready,
+   * and one that was waited for in vain, or that a `wait_for` was met on, is
+   * not waited for again.
+   *
+   * @param until when it ends at the latest, the wait for the page included.
+   *   A page is waited for as reads wait for it ({@link PageSession.waitEnds}).
+   * @param watch whether it is a step's watch, whose own time covers the
+   *   load; else a load has {@link ARRIVAL_LOAD_MS}, from when the first page
+   *   came, whatever pages follow it.
+   * @returns whether it waited for anything.
+   */
+  private async whole(until: number, watch = false): Promise<boolean> {
+    const over = Math.min(until, this.waitEndsBy ?? Number.POSITIVE_INFINITY);
+    let loadsBy = watch ? over : null;
+    let waited = false;
+    for (;;) {
+      const { sending } = this;
+      if (sending === null && !this.unsettled() && this.wasWaitedFor()) {
+        return waited;
+      }
+      waited = true;
+      if (!(await this.pageCame(loadsBy ?? over)) || this.document.brokenOff !== null) {
+        return waited;
+      }
+      // The browser's own page for one that did not load has nothing to wait for.
+      if (await this.showsErrorPage()) {
+        this.document.loadWaived = true;
+        return waited;
+      }
+      if (sending !== null && this.sending === sending) {
+        // The page answers all the same: the tab is not on its way.
+        return waited;
+      }
+      loadsBy ??= Math.min(over, Date.now() + ARRIVAL_LOAD_MS);
+      const state = this.document;
+      if (!this.wasWaitedFor()) {
+        await this.loaded(loadsBy, true);
+        // Another may have come meanwhile, or be on its way: it is waited for in turn.
+        if (this.document === state && this.sending === null) {
+          state.loadWaived = true;
+        }
+      }
+      if (this.stale() !== null || this.unreadable(true) !== null || Date.now() >= loadsBy) {
+        return waited;
+      }
+    }
+  }
+
+  /** Notes that the page the tab shows is ready by the caller's own word: a `wait_for` was met on it. */
+  private readyForCaller(): void {
+    if (this.stale() === null && this.sending === null) {
+      this.document.loadWaived = true;
+    }
+  }
+
+  /** Whether the document of the open page has loaded, or was waited for as long as it is. */
+  private wasWaitedFor(): boolean {
+    return this.document.load !== null || this.document.loadWaived;
+  }
+
+  /**
+   * Waits for the page the tab was sent to, in both engines: as
+   * {@link PageSession.holdForDocument}, which on Chrome waits for no page,
+   * and there by a read, which Chrome answers from the next page only.
+   *
+   * @returns whether the page answers; `false` when `until`, or the time of
+   *   the page on its way, came first.
+   */
+  private async pageCame(until: number): Promise<boolean> {
+    const { sending } = this;
+    const by = sending === null ? until : Math.min(until, this.waitEnds(sending));
+    if (!(await this.holdForDocument(by))) {
+      return false;
+    }
+    if (this.sending !== null && this.parts.driver.readsWaitForCommit === true) {
+      const asked = this.read<string>('document.readyState', true).then(
+        () => true,
+        () => false,
+      );
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<false>((resolve) => {
+        timer = setTimeout(
+          () => {
+            resolve(false);
+          },
+          Math.max(0, by - Date.now()),
+        );
+      });
+      if (
+        !(await Promise.race([asked, late]).finally(() => {
+          clearTimeout(timer);
+        }))
+      ) {
+        return false;
+      }
+    }
+    return this.stale() === null && this.unreadable(true) === null && this.gone === null;
+  }
+
+  /**
    * Waits until the document the page shows has loaded, by asking the page
    * itself. A driver's wait for `load` does not do: a page that comes back
    * out of the back/forward cache fires none.
@@ -5814,6 +5928,9 @@ export class PageSession {
       }
       if (this.halfPage() !== null || (await this.loadsNoFurther(this.page, 'load'))) {
         return true;
+      }
+      if (hold && (this.gone !== null || this.unreadable(true) !== null)) {
+        return false;
       }
       await sleep(40);
     }
@@ -6013,7 +6130,11 @@ export class PageSession {
         }
       }
     }
-    return (await this.loaded(deadline)) ? 'arrived' : 'unfinished';
+    if (await this.loaded(deadline)) {
+      return 'arrived';
+    }
+    this.document.loadWaived = true;
+    return 'unfinished';
   }
 
   /**
@@ -8427,6 +8548,7 @@ export class PageSession {
       options: CaptureOptions,
       error: NavigationError | null,
       last: { readonly failed: boolean } | null = null,
+      endsBy = flowEnds,
     ) => {
       const look = async () => {
         const brokenOff = this.document.brokenOff;
@@ -8464,6 +8586,11 @@ export class PageSession {
       // where that page went, is not its own (the review of #119). An
       // answer with no page is reported as it stood, with no such wait.
       await look();
+      // What a step sent the tab to is captured once it has loaded, also
+      // where no watch of the step saw it come (F732).
+      if (await this.whole(endsBy - CAPTURE_RESERVE_MS)) {
+        await look();
+      }
       const until = Date.now() + BODY_WAIT_MS;
       let waited: DocumentState | null = null;
       while (
@@ -8544,6 +8671,7 @@ export class PageSession {
         } catch (thrown) {
           const error = driver.classifyError(thrown);
           this.loadEnded(error, state);
+          state.loadWaived = true;
           // A goto its flow gave up on waits for nothing of the open tab (F252).
           this.mine();
           await driver.settleAfterFailure(error);
@@ -8641,6 +8769,7 @@ export class PageSession {
         } finally {
           failed.stop();
         }
+        this.readyForCaller();
       },
       waitForUrl: async (glob, timeout) => {
         // The address is compared here, and the page asked whether it has
@@ -8674,6 +8803,7 @@ export class PageSession {
         }
         // What loaded may be the browser's page for it (F300).
         await this.failIfErrorPage();
+        this.readyForCaller();
       },
       waitForNetworkIdle: (timeout) => this.networkIdle(timeout),
       waitForTime: async (ms) => {
@@ -8691,26 +8821,10 @@ export class PageSession {
         if (how === null) {
           return false;
         }
-        if (how === 'answered') {
-          // The answer, or a redirect's, comes before the tab shows its page:
-          // until then the one that has loaded is the page before.
-          await this.holdForDocument(limit + ARRIVAL_LOAD_MS);
-          // Firefox fires no `load` for its own page in place of an error.
-          if (!(await this.showsErrorPage())) {
-            await page
-              .waitForLoadState('load', {
-                timeout: Math.max(1, limit + ARRIVAL_LOAD_MS - Date.now()),
-              })
-              .catch(() => undefined);
-          }
-        } else {
-          // No response came with it, so no `load` will either (measured on
-          // Chrome 155: the driver's wait for one runs into its timeout
-          // after a page came back out of the back/forward cache). The page
-          // says itself when it is ready.
+        if (how === 'unanswered') {
           await this.adoptShown();
-          await this.loaded(limit + ARRIVAL_LOAD_MS);
         }
+        await this.whole(limit + ARRIVAL_LOAD_MS, true);
         this.failIfNotLoaded();
         return true;
       },

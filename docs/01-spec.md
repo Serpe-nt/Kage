@@ -3740,10 +3740,25 @@ anyway (`flow_step_failed`, `tab_closed`) says so as before. What Kage does
 not run again Chrome itself may still send again: a form at a site that closes
 the connection without an answer (F611).
 
+What a flow captures, in the middle and at its end, is a page that has
+loaded. Where a step, or the page by itself, sent the tab on, the capture
+waits for the page that is on its way, through its redirects, for as long as
+a read does (10 s from when it was asked), and then up to 4 s for its `load`,
+also where it answered only after the step was over (F730, F732). The 4 s are
+for all pages that follow one another before the capture, and a page is
+waited for once: neither where the step itself did so in vain, nor by a later
+capture. Nor is one on which a `wait_for` found its element or its address:
+it is ready by the caller's own word. The wait leaves the last 4 s of the
+flow's time and of the step's to the capture itself. A page whose `load` did
+not come is captured as it is, with a `load_ms` of `null`. Where nothing is on
+its way and the page has loaded, nothing is waited for. An `assert` is no
+capture: it looks at the page as it is, so after a `select` it needs a
+`wait_for` before it. Until 2026-12-27 it was the other way round: no capture
+waited for a `load`, and one could be of a page whose scripts had not run.
+
 A navigation the last step began (a form it submitted, a link it clicked,
-a `select` whose page goes on by itself) is not waited for beyond what the
-step and the reads of the final page wait, and the flow does not end later
-for it. What is still under way then is not in the result, beyond its address
+a `select` whose page goes on by itself) is waited for no longer than that.
+What is still under way then is not in the result, beyond its address
 in `unanswered_url`: the final page may be the page before it. It goes on
 in the persona's tab, and its answer's cookies are kept, for as long as
 the read limit (10 s from when it was asked; §10.6), or until the
