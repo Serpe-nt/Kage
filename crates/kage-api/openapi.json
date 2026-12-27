@@ -4748,7 +4748,7 @@
           "word_count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many words the main content has.",
+            "description": "How many words the main content has: what stands between white spaces,\nand every letter of a script that is written without them (Chinese,\nJapanese, Thai, Lao, Khmer, Burmese).",
             "minimum": 0
           }
         },

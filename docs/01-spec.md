@@ -4568,7 +4568,10 @@ extract-02). A code span holds no code span, mark or link: nested
 `<code>` and what is inline in it are one span with their text, so that
 the markdown grows with the page and not with the square of its depth
 (QA round three's extract-01). `thin_content` is true when the main content
-has fewer words than `extract.thin_words` (80): the document gave a
+has fewer words than `extract.thin_words` (80). A word is what stands
+between two white spaces; in a script written without them (Chinese,
+Japanese, Thai, Lao, Khmer, Burmese) every letter counts as one, without the
+signs above and below it (F691). A thin document gave a
 reader next to nothing, which on the http path usually means scripts or
 a wall. The result does not guess which.
 
