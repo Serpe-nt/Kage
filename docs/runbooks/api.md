@@ -164,6 +164,13 @@ that there is no file, and why: the rest of the page is there, and asking
 again may bring it. Firefox draws no picture of a page while a font of it is
 on its way, and Kage waits 15 s for it.
 
+Neither a screenshot nor a PDF waits for pictures a page loads as it is
+scrolled to (`loading="lazy"`): one that has not come yet is missing there. A
+PDF of its own holds few of them, as Chrome asks for none of them to print.
+Level 3 scrolls through the page first, as a reader does; at level 2 ask for
+`wait.extra_ms`, and for a full-page screenshot beside the PDF, which has
+Chrome ask for the pictures further down.
+
 ### What a fetch costs, and what a request may shorten
 
 At level 3 a persona in a browser does what a person does: it arrives,
