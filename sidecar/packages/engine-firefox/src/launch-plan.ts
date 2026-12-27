@@ -278,8 +278,22 @@ export function webgpuPreferences(
 const MAXIMIZED_FRAME = 16;
 
 /**
+ * What the claimed system keeps free of a screen's height, as a page reads
+ * it (`screen.height - screen.availHeight`): a fixed taskbar of the
+ * system's, from Firefox's baseline fingerprinting protection
+ * (`nsRFPService::GetSpoofedScreenAvailSize`), which the build gives of the
+ * claimed system. The suites with the real browser hold these to what it answers.
+ */
+export const TASKBAR_HEIGHT: Readonly<Record<ClaimedOs, number>> = {
+  windows: 48,
+  macos: 76,
+  linux: 0,
+};
+
+/**
  * The persona's window where the build can show it: at the screen's origin,
- * and no larger than the screen (F298, F302).
+ * no larger than the screen (F298, F302), and above its taskbar where it
+ * would cover the whole screen.
  *
  * The recorded devices have their windows anywhere, on a second monitor
  * too, and maximized ones a few pixels larger than what they cover. The
@@ -289,10 +303,14 @@ const MAXIMIZED_FRAME = 16;
  * same gets the screen's height: none of Kage's screen classes has one,
  * and a page would read the display that shows it as its screen (F340).
  *
+ * A window that covers the whole screen then ends where the taskbar begins,
+ * as a maximized one does ({@link TASKBAR_HEIGHT}). Any other keeps its size,
+ * also one that ends a few pixels below that line.
+ *
  * It holds for every persona from its next start on. The document keeps
  * what was recorded, for a build that shows a window where it is told to.
  */
-export function shownWindow(config: CamoufoxConfig): CamoufoxConfig {
+export function shownWindow(os: ClaimedOs, config: CamoufoxConfig): CamoufoxConfig {
   const shown: CamoufoxConfig = { ...config, 'window.screenX': 0, 'window.screenY': 0 };
   const width = config['window.outerWidth'];
   let height = config['window.outerHeight'];
@@ -307,6 +325,13 @@ export function shownWindow(config: CamoufoxConfig): CamoufoxConfig {
   }
   if (typeof height === 'number' && typeof screenHeight === 'number' && height > screenHeight) {
     shown['window.outerHeight'] = screenHeight;
+  }
+  if (
+    typeof screenHeight === 'number' &&
+    shown['window.outerWidth'] === screenWidth &&
+    shown['window.outerHeight'] === screenHeight
+  ) {
+    shown['window.outerHeight'] = screenHeight - TASKBAR_HEIGHT[os];
   }
   return shown;
 }
@@ -440,7 +465,7 @@ export function launchPlan(
     throw new EngineError('internal', 'the host reports no usable CPU');
   }
   const generated = generatedOf(document);
-  const placed = shownWindow(generated.config);
+  const placed = shownWindow(document.claimed_os, generated.config);
   // The second generator writes the count Firefox 156 shows (ADR 0019); only
   // its documents say which draw they are.
   const shown = generated.draw === undefined ? shownTouch(document.claimed_os, placed) : placed;

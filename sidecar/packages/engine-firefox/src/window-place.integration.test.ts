@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { CaptureOptions, ClaimedOs, FlowEvent } from '@kage/contract';
+import type { CaptureOptions, ClaimedOs, FlowEvent, FlowRequest } from '@kage/contract';
 import {
   ArtifactWriter,
   silentLog,
@@ -22,7 +22,7 @@ import {
 import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createEngine, generatedOf } from './index.js';
+import { TASKBAR_HEIGHT, createEngine, generatedOf } from './index.js';
 
 /** What one window, the page's or its frame's, says at its first mouse movement. */
 interface Reading {
@@ -32,6 +32,8 @@ interface Reading {
   readonly outer: readonly [number, number];
   readonly inner: readonly [number, number];
   readonly screen: readonly [number, number];
+  /** What of the screen is free for windows. */
+  readonly free: readonly [number, number];
   /** The mouse on the screen and in the content. */
   readonly mouse: readonly [number, number];
   readonly client: readonly [number, number];
@@ -52,10 +54,29 @@ addEventListener('mousemove', (event) => {
     position: [screenX, screenY], content: [mozInnerScreenX, mozInnerScreenY],
     outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
     screen: [screen.width, screen.height],
+    free: [screen.availWidth, screen.availHeight],
     mouse: [event.screenX, event.screenY], client: [event.clientX, event.clientY],
     frame: box ? [box.left + frame.clientLeft, box.top + frame.clientTop] : null,
   }) });
 }, { once: true });
+</script>`;
+
+/** A page whose button gives it the whole screen, and takes it back: it reports when its size has settled. */
+const WHOLE_PAGE = `<!doctype html><meta charset=utf-8><title>whole</title>
+<button id=go style="font-size:40px">the whole screen</button><p id=done></p>
+<script>
+const say = (name) => fetch('/report?' + name, { method: 'POST', body: JSON.stringify({
+  outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
+  screen: [screen.width, screen.height], free: [screen.availWidth, screen.availHeight],
+}) }).then(() => { done.innerHTML += '<i id=' + name + '>' + name + '</i>'; });
+let settled;
+addEventListener('resize', () => {
+  clearTimeout(settled);
+  settled = setTimeout(() => say(document.fullscreenElement ? 'whole' : 'back'), 700);
+});
+go.onclick = () => document.fullscreenElement
+  ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+say('before');
 </script>`;
 
 const NO_CAPTURE: CaptureOptions = {
@@ -93,10 +114,16 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         });
         return;
       }
-      response.writeHead(url.pathname === '/' ? 200 : 404, {
+      const html =
+        url.pathname === '/'
+          ? page(url.searchParams.has('frame'))
+          : url.pathname === '/whole'
+            ? WHOLE_PAGE
+            : null;
+      response.writeHead(html === null ? 404 : 200, {
         'content-type': 'text/html; charset=utf-8',
       });
-      response.end(url.pathname === '/' ? page(url.searchParams.has('frame')) : '');
+      response.end(html ?? '');
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as AddressInfo).port;
@@ -148,16 +175,13 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     throw new Error(`no ${os} device of ${width}x${height} has its window away from the origin`);
   };
 
-  /** Moves the mouse into the page and into its frame, and returns what each said. */
-  const read = async (document: FingerprintDocument, profile: string) => {
-    readings = new Map();
-    const both = new Promise<void>((resolve) => {
-      arrived = () => {
-        if (readings.size === 2) {
-          resolve();
-        }
-      };
-    });
+  /** Runs one flow of a persona, from its start to its end. */
+  const run = async (
+    document: FingerprintDocument,
+    profile: string,
+    actions: FlowRequest['actions'],
+    reported: Promise<void>,
+  ) => {
     const context = await engine.openContext({
       persona_id: '0199c1f2-6b7a-7c3e-9d41-2f8a5b6c7d8e',
       fingerprint: document,
@@ -172,14 +196,7 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     try {
       const events: FlowEvent[] = [];
       await context.flow(
-        {
-          capture: NO_CAPTURE,
-          actions: [
-            { action: 'goto', url: `http://fixture.localhost:${String(port)}/` },
-            { action: 'hover', selector: '#here' },
-            { action: 'hover', selector: '#frame' },
-          ],
-        },
+        { capture: NO_CAPTURE, actions },
         {
           artifacts: new ArtifactWriter(path.join(root, 'artifacts')),
           defaultArtifactPrefix: 'place',
@@ -187,10 +204,36 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         (event) => events.push(event),
       );
       expect(events.at(-1)).toMatchObject({ type: 'final', ok: true });
-      await both;
+      await reported;
     } finally {
       await context.close();
     }
+  };
+
+  /** Resolves once so many readings arrived. */
+  const arrivals = (count: number) => {
+    readings = new Map();
+    return new Promise<void>((resolve) => {
+      arrived = () => {
+        if (readings.size === count) {
+          resolve();
+        }
+      };
+    });
+  };
+
+  /** Moves the mouse into the page and into its frame, and returns what each said. */
+  const read = async (document: FingerprintDocument, profile: string) => {
+    await run(
+      document,
+      profile,
+      [
+        { action: 'goto', url: `http://fixture.localhost:${String(port)}/` },
+        { action: 'hover', selector: '#here' },
+        { action: 'hover', selector: '#frame' },
+      ],
+      arrivals(2),
+    );
     const top = readings.get('page');
     const frame = readings.get('frame');
     if (!top?.frame || frame === undefined) {
@@ -243,7 +286,65 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     expect(before.top.outer).toEqual([1300, 700]);
     // The profile has kept that window; the persona's is another.
     const after = await read(document, 'ran-before');
-    expect(after.top.outer).toEqual([1600, 900]);
+    expect(after.top.outer).toEqual([1600, 852]);
     agree(after);
   });
+
+  it.each<[ClaimedOs, number, number]>([
+    ['windows', 1600, 900],
+    ['macos', 1680, 1050],
+  ])(
+    '%s, %d x %d: a window recorded over the whole screen ends above the taskbar, at every start',
+    async (os, width, height) => {
+      const document = await generate(os, width, height);
+      const generated = generatedOf(document);
+      const recorded = [
+        generated.config['window.outerWidth'],
+        generated.config['window.outerHeight'],
+      ].map(Number);
+      expect(recorded[0]).toBeGreaterThanOrEqual(width);
+      expect(recorded[1]).toBeGreaterThanOrEqual(height);
+      const profile = `${os}-above`;
+      // One that is a pixel short of the screen keeps its size: a profile
+      // that ran with it is as good as one from before this rule.
+      const almost: FingerprintDocument = {
+        ...document,
+        generated: {
+          ...generated,
+          config: {
+            ...generated.config,
+            'window.outerWidth': width,
+            'window.outerHeight': height - 1,
+          },
+        },
+      };
+      const before = await read(almost, profile);
+      expect(before.top.outer).toEqual([width, height - 1]);
+      for (let start = 0; start < 2; start += 1) {
+        const reading = await read(document, profile);
+        expect(reading.top.screen).toEqual([width, height]);
+        // The build's own answer about the taskbar, and Kage's number for it.
+        expect(reading.top.free).toEqual([width, height - TASKBAR_HEIGHT[os]]);
+        expect(reading.top.outer).toEqual(reading.top.free);
+        agree(reading);
+      }
+      // A page still gets the whole screen when it asks, and gives it back.
+      await run(
+        document,
+        profile,
+        [
+          { action: 'goto', url: `http://fixture.localhost:${String(port)}/whole` },
+          { action: 'click', selector: '#go' },
+          { action: 'wait_for', selector: '#whole' },
+          { action: 'click', selector: '#go' },
+          { action: 'wait_for', selector: '#back' },
+        ],
+        arrivals(3),
+      );
+      const sizes = (name: string) => readings.get(name);
+      expect(sizes('whole')).toMatchObject({ outer: [width, height], inner: [width, height] });
+      expect(sizes('back')).toEqual(sizes('before'));
+      expect(sizes('back')?.outer).toEqual([width, height - TASKBAR_HEIGHT[os]]);
+    },
+  );
 });

@@ -4,14 +4,13 @@
  * against the fixture site. It needs the pinned Camoufox build and Xvfb
  * (`just setup-camoufox`) and a user that is not root.
  */
-import type { ClaimedOs } from '@kage/contract';
 import type { EngineContext, FingerprintDocument } from '@kage/engine-core';
 import { defineParitySuite, type DocumentReads } from '@kage/engine-core/testing';
 
 import type { Page } from 'playwright-core';
 
 import type { FirefoxContextParts } from './context.js';
-import { createEngine, firefoxUserAgentOf, generatedOf } from './index.js';
+import { TASKBAR_HEIGHT, createEngine, firefoxUserAgentOf, generatedOf } from './index.js';
 
 /** The open tab of a context, and what the engine knows of the others (F280). */
 const tabsOfContext = (context: EngineContext) =>
@@ -25,15 +24,6 @@ function shown(kept: object): string {
     return '';
   }
 }
-
-/**
- * The work area Firefox reports in place of the device's: its baseline
- * fingerprinting protection, on by default, gives the whole screen less a
- * fixed taskbar of the system (nsRFPService::GetSpoofedScreenAvailSize),
- * and Camoufox 156 applies it to the persona's screen as Firefox does to a
- * real one. Camoufox 152 showed the document's own work area instead.
- */
-const BASELINE_TASKBAR: Readonly<Record<ClaimedOs, number>> = { windows: 48, macos: 76, linux: 0 };
 
 /** What a page reads of a Firefox persona where its document fixes it. */
 function documentReads(document: FingerprintDocument): DocumentReads {
@@ -62,7 +52,7 @@ function documentReads(document: FingerprintDocument): DocumentReads {
       width: number('screen.width'),
       height: number('screen.height'),
       avail_width: number('screen.width'),
-      avail_height: number('screen.height') - BASELINE_TASKBAR[document.claimed_os],
+      avail_height: number('screen.height') - TASKBAR_HEIGHT[document.claimed_os],
       color_depth: number('screen.colorDepth'),
     },
     webgl: { vendor: text('webGl:vendor'), renderer: text('webGl:renderer') },
