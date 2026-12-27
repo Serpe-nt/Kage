@@ -57,6 +57,7 @@ expect:
 | `cloudflare-managed-challenge.yaml` | synthetic | `challenge_failed`, cloudflare / managed_challenge (cf-mitigated header) |
 | `cloudflare-just-a-moment-503.yaml` | synthetic | `challenge_failed`, cloudflare / managed_challenge (503 "Just a moment") |
 | `cloudflare-turnstile-wall.yaml` | synthetic | `captcha`, cloudflare / turnstile |
+| `cloudflare-turnstile-wall-unquoted.yaml` | synthetic | `captcha`, cloudflare / turnstile (only the widget's class, without quotes) |
 | `cloudflare-waf-block-1020.yaml` | synthetic | `forbidden`, cloudflare / waf_block |
 | `cloudflare-rate-limit-1015.yaml` | synthetic | `rate_limited`, cloudflare / rate_limit_1015 |
 | `cloudflare-challenge-passed.yaml` | synthetic | `challenge_passed` (interstitial resolved, cf_clearance) |
@@ -79,12 +80,16 @@ expect:
 | `f5-request-rejected.yaml` | synthetic | `forbidden`, f5_shape / request_rejected |
 | `f5-tspd-challenge.yaml` | synthetic | `challenge_failed`, f5_shape / js_challenge |
 | `recaptcha-wall.yaml` | synthetic | `captcha`, recaptcha / recaptcha |
+| `recaptcha-wall-single-quotes.yaml` | synthetic | `captcha`, recaptcha / recaptcha (only the widget's class, in single quotes) |
 | `hcaptcha-wall.yaml` | synthetic | `captcha`, hcaptcha / hcaptcha |
+| `hcaptcha-wall-unquoted.yaml` | synthetic | `captcha`, hcaptcha / hcaptcha (only the widget's class, without quotes) |
 | `generic-403.yaml` | synthetic | `forbidden`, generic / http_403 |
 | `generic-429.yaml` | synthetic | `rate_limited`, generic / http_429 |
 | `generic-503.yaml` | synthetic | `provider_error`, generic / server_error |
 | `soft-empty-body.yaml` | synthetic | `soft_block`, generic / empty_body |
 | `soft-js-required.yaml` | synthetic | `soft_block`, generic / js_required |
+| `soft-js-required-unquoted.yaml` | synthetic | `soft_block`, generic / js_required (an empty root element, its id without quotes) |
+| `soft-js-required-single-quotes.yaml` | synthetic | `soft_block`, generic / js_required (the same in single quotes) |
 | `soft-blank-page.yaml` | synthetic | `soft_block`, generic / blank_page |
 | `soft-blank-page-commented-frame.yaml` | synthetic | `soft_block`, generic / blank_page: a frame in a comment shows nothing (class-01) |
 | `soft-blank-page-gtm-noscript.yaml` | synthetic | `soft_block`, generic / blank_page: a tag manager's `<noscript>` frame shows nothing (class-01) |

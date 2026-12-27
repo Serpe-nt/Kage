@@ -1,0 +1,24 @@
+synthetic: true
+source: >-
+  Hand-written. A site's own verification wall whose build wrote its attributes
+  in single quotes and loads the widget from a script of its own, so that only
+  the class `g-recaptcha` names it (F697). Site key and host are invented.
+observation:
+  render: http
+  status: 200
+  url: https://www.prices.example/compare/phone-x
+  headers:
+    - { name: content-type, value: "text/html; charset=utf-8" }
+    - { name: server, value: nginx }
+  body: |
+    <!doctype html>
+    <html lang=en><title>Security check</title><script src=/static/check.js></script>
+    <h1>One quick check</h1><p>Please complete the challenge to see this page.</p>
+    <form action=/security-check method=post><div class='box g-recaptcha' data-sitekey=fixture-site-key></div></form>
+    </html>
+expect:
+  outcome: captcha
+  vendor: recaptcha
+  type: recaptcha
+  rule: recaptcha-wall
+  vendors: [recaptcha]
