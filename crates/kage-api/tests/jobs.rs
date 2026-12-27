@@ -8399,6 +8399,53 @@ async fn a_carried_fetch_that_panics_is_asked_for_once() {
     }
 }
 
+/// A page a second long, asked for by a fetch that is carried on as a job:
+/// the job as it ended, its item, and how often the site was asked.
+async fn carried_to_its_end(api: &Api, token: &str) -> (Value, Value, usize) {
+    let slow = page("Slow").set_delay(Duration::from_millis(900));
+    pages(api, "/slow", slow).await;
+    let order = json!({ "url": Api::url("/slow/1"), "level": 1 });
+    let reply = api.post(token, "/v1/fetch", &order).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.json());
+    let id = reply.json()["job_id"].as_str().unwrap().to_owned();
+    let done = api.job_until(token, &id, ended).await;
+    let item = api.job_items(token, &id).await.remove(0);
+    (done, item, asked(api, "/slow").await.len())
+}
+
+/// A server on which a fetch is carried on as a job after 300 ms.
+fn carries_soon(config: &mut Config) {
+    quick(config);
+    config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+}
+
+/// A fetch that is carried on as a job panics, and the database is away as its
+/// end is written: that is written once the database is back, and not left to
+/// the next claim, which would ask the site again.
+#[tokio::test]
+async fn a_carried_fetch_that_panics_ends_once_the_database_is_back() {
+    let recorder = Panics {
+        at: "kage_attempts_total",
+        of: Some(SITE),
+        left: usize::MAX.into(),
+    };
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let mut api = Api::start_with(8, 149, FAST, carries_soon).await;
+    let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+    refuse_one(&api, "results", NOT_NOW).await;
+    let work = api.work();
+    let (done, item, asks) = carried_to_its_end(&api, &token).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(item["error"], "internal", "{item}");
+    let request = item["request_id"].as_str().unwrap();
+    assert_eq!(reason_of(&api, request).await.as_deref(), Some("internal"));
+    assert_eq!(asks, 1);
+    // The refused write, and the one that made it.
+    assert_eq!(tried(&api, "results").await, 2);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F456, of the sitemap a crawl reads first: it is noted as failed, and the
 /// pages are read.
 #[tokio::test]

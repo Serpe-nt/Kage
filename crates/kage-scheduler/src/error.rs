@@ -59,9 +59,8 @@ impl SchedulerError {
     /// Whether the same write may succeed in a moment: the database could not
     /// be reached ([`Self::is_store_unreachable`]), and the store is not
     /// closed for good, as a fenced one is.
-    pub(crate) fn is_store_away(&self) -> bool {
-        self.store()
-            .is_some_and(|error| error.is_connection() && !error.is_closed())
+    pub fn is_store_away(&self) -> bool {
+        self.store().is_some_and(StoreError::is_away)
     }
 
     /// What the store said, under whatever part of the scheduler met it.

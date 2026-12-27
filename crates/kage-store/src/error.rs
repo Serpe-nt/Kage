@@ -168,6 +168,13 @@ impl StoreError {
         matches!(self, Self::Database(sqlx::Error::PoolClosed))
     }
 
+    /// Whether the same write may succeed in a moment: the database could not
+    /// be reached ([`Self::is_connection`]), and the store is not closed for
+    /// good, as a fenced one is.
+    pub fn is_away(&self) -> bool {
+        self.is_connection() && !self.is_closed()
+    }
+
     /// Whether the database could not be reached or could not run the
     /// statement now, whatever the statement: the connection failed or was
     /// ended, the pool had none to give or was closed (a fenced store), or
