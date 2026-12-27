@@ -7,6 +7,177 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+Kage 3.0.1 has the fixes of a second round on the released 3.0.0: a thousand
+small checks, each on a running Kage with both real browsers, and what the
+first round had left open. Nothing in the database or the configuration has to
+change. Kage and its sidecars must be of the same release: update them
+together. "Changed" lists what is refused now and was not before.
+
+### Changed
+
+- **What no browser takes for a CSS selector is refused (F701).** `//h1` or
+  `text=Login` as `wait.selector`, or as the `selector` of a flow's step, is
+  `422 validation_failed` before anything is asked. What only the persona's
+  own browser refuses ends `provider_error` with the new reason
+  `invalid_selector`: no site was asked and nothing is tried again. In Chrome
+  it was a failed navigation, tried again and counted against the site;
+  Firefox's driver took some of them for a language of its own.
+- **A capture of a flow returns the parts its step asked for (F710),** and the
+  page a flow ends on those the flow asked for. A stored result gave
+  everything that was kept, headers among it.
+- **`visitors` above 1 beside a `session_id` is refused (F709),** for a batch
+  and a crawl: a session is one persona. A job that 3.0.0 accepted still runs.
+- **A wrong member in the `defaults` of a batch is always refused,** also
+  where every item has a value of its own for it. The refusal names it as
+  `defaults.<member>`.
+- **`level: null` is `validation_failed` and names the field (F714).** It was
+  `level_required`, and in an item of a batch it undid the level of the
+  `defaults`.
+- **A site that does not answer a flow is `navigation_failed`,** as for a
+  visit. It was `connection_failed` or `navigation_failed`, by whether the
+  browser named the site or the proxy.
+- **Commands refuse what they passed over.** `kage selftest http --persona`
+  takes no `--platform`, `kage selftest browser --persona` no `--idle-before`,
+  `kage proxy health --id` no retired proxy, and `kage config check` no
+  `selftest.http.echo_ca_file` without a certificate.
+- **The sidecar contract is 2.1.0:** `DELETE /v1/contexts/{id}?end=true`
+  closes a browser that is still busy.
+
+### Fixed
+
+- **A flow's `select` finds an option far down a long list in a few seconds
+  (F698).** A year two hundred places away ran out of the step's 30 seconds
+  and ended the flow. Only an option far from both ends of a list whose
+  options begin alike, or cannot be typed on the persona's keyboard, still
+  takes as long as before: give that step a longer `timeout_ms`.
+- **A menu that opens under the pointer stays open on the way to the row
+  beside it (F699).** In a menu of low rows the pointer now and then left the
+  row, the menu closed, and the step failed with `#l is in the page but not
+  shown`.
+- **A `click` is no longer `ok` where the element slid away under the button
+  (F700).** A link in a running line could move on while it was pressed, and
+  nothing opened. The click is tried again for as long as the step has time,
+  then fails with `#n did not stay where it was`.
+- **Nor is a `click` that no press reaches.** A link or a button with
+  `pointer-events: none` is waited for as one that is `disabled` is, and the
+  step says at the end that no press reaches it.
+- **An element beyond a long list is reached.** The wheel turned the list the
+  pointer lay on, and the step failed with "cannot be scrolled into view".
+- **`back` that closes a layer of the page is `ok`.** A drawer or a large
+  picture with an entry of the history and no address of its own closed, and
+  the flow ended all the same.
+- **A flow's result says what the persona did over the whole flow (F705):**
+  `dwell_ms`, `moves` and `notches`. They were null, or the time that was
+  asked for.
+- **A page that opens an app by way of a redirect is given as it is (F689,
+  F690).** Where a script went to an address that redirects to `mailto:` or
+  `tel:`, Firefox's page was refused as `ssrf_denied`, a later wait for an
+  element ran out its time, and a page that did so while it loaded was waited
+  for to the end of its `timeout_ms` in either browser.
+- **A font that never arrives costs the screenshot and not the page (F702).**
+  In Firefox the whole fetch ended `timeout`. After 15 s the screenshot is
+  named in `capture_notes`, and the page stays `ok`.
+- **A `4xx` that the browser would have to save as a file is the site's answer
+  (F704)** with its status, over plain `http` as well. It was a failed
+  navigation and tried again.
+- **Redirects that lead round in a circle are `too_many_redirects` in a
+  browser too,** and not tried again.
+- **`redirects` no longer lists a page the browser did not leave:** a `300` or
+  `305` with a `Location`, and in Chrome a redirect with an empty one.
+- **A server that stops closes every browser,** also one that is still busy or
+  starting, and takes 30 s at most for it. A busy one stayed open until the
+  sidecar's idle limit.
+- **A Chrome that hangs as it starts is given up after 20 s.** Nothing limited
+  that wait.
+- **A long page in Chinese or Japanese is no longer called thin (F691).**
+  `word_count` counts every letter of Chinese, Japanese, Thai, Lao, Khmer and
+  Burmese as a word, for these are written without spaces. A whole article
+  counted six words, was `thin_content` and was never kept in the cache.
+- **The values of a table stay under their columns (F692).** Where a cell
+  spans columns or rows, the markdown has empty cells for what it covers.
+- **An ordered list has the numbers the page shows (F693):** an item's own
+  `value` is read, and a `reversed` list counts down.
+- **A headline beside the main content is the first of `headings` (F694).**
+  The documents promised it, and it was nowhere. It is still not in `text` and
+  `markdown`.
+- **10 to the power of 6 is no longer "106" (F696).** Exponents of digits and
+  signs are written as superscripts (10⁶, mc²), and the fractions of a formula
+  as 1/2.
+- **A page that is only a script's shell or a captcha's box is known by any
+  HTML (F697),** with single quotes or none around an attribute as well. Such
+  a shell counted as a blank page.
+- **A fetch's answer has U+FFFD for a zero character** that a page's JSON-LD
+  names, as its stored result has.
+- **A session's idle time begins at the end of its last fetch (F713).** It
+  began at the start, so a session could end during a slow page of its own.
+- **A session whose persona was retired says so to the page that waited, too
+  (F711):** `session_not_found`, as for the pages after it. It was
+  `no_persona`.
+- **A fetch that is carried on as a job is asked of its site once** where
+  something fails inside Kage. It ends `internal`, as a page of a job does;
+  after a panic with the database away, or any other error, the site was asked
+  again.
+- **A flow that acted keeps the outcome of the attempt it acted in** where the
+  job's deadline or a lost worker ends it. It was `provider_error`.
+- **A crawl and its `max_pages` are stored together.** A caller whose
+  connection broke in between saw `max_pages: 0`, and the crawl counted as
+  `jobs.max_items` pages of the key.
+- **A job goes on where the database is away for a moment.** An event of its
+  progress is stored later and no longer lost, and a job whose end cannot be
+  written is given back at once.
+- **A webhook delivery that fails inside Kage no longer silences its
+  receiver** until a restart.
+- **What a flow captured is stored only while its job is held.** A worker that
+  had lost the job left results that no item names.
+- **The attempts of a fetch that is carried on as a job count for the key's
+  volume advisory.** `read_today` of the next one was too low.
+- **A job that was cancelled or expired before it ran has no `started_at`
+  (F706).**
+- **A crawl refused for a pattern in `allow` or `deny` says which one it is,**
+  as `item`, or how many are allowed, as `maximum` (F708).
+- **A proxy is not blamed where the database did not say the route.** Such an
+  attempt was `proxy_failed`: the persona was set aside and the pool probed
+  the proxy. It is `store_unavailable` now and costs no retry.
+- **A proxy's refusal of a host with a dot at its end is told as the
+  proxy's,** and not as the site's failure.
+- **Level 0 says `plain_exit_unavailable` where the scout's address is another
+  proxy's too.** It said `proxy_failed`.
+- **The answer to a `HEAD` at levels 0 and 1 keeps `Content-Encoding` and
+  `Content-Length`.**
+- **The IPv6 address of a declared proxy may stand in brackets.** It was
+  accepted, and no connection to it could be made.
+- **The http cookies and assets of a retired persona are always deleted,**
+  also where the database went away in between.
+- **A wait drawn from a pacing profile is at most ten years (F688),** as every
+  other time in the configuration.
+- **`kage fetch --output` keeps an earlier file when the fetch fails.** It
+  says before the site is asked that a file cannot be written, and takes a
+  device such as `/dev/null`.
+- **Ctrl-C in `kage selftest http` and `kage selftest browser` closes the
+  browser they opened.** It stayed until the sidecar's idle limit.
+- **`kage fetch --json` says the `level` of the fetch (F715),** as its runbook
+  promised.
+- **Of two reloads of the policies at the same moment the newer reading
+  wins.**
+- **A failed export of traces is one warning in the log (F716).** The tracing
+  library's error about the same export stood beside it.
+- **The retention job removes the empty folders the sidecars leave.**
+- **The warnings about proxies without a country come only where their list is
+  in force.**
+- **The log of a fetch at level 0 or 1 names the host as it is.** It said
+  `Some("...")`.
+- **The documents say what was missing or wrong:** under `egress.mode: direct`
+  the host's address is read at the start and once per `geo_interval`, and
+  `host_ip_refresh` is unused (F717); a batch or a flow posts no
+  `job.progress` for its last item (F712); an item of a batch has no
+  `session_id` (F707); only a `<time>` marked as the page's date gives
+  `published_at` and `modified_at` (F695); neither a screenshot nor a PDF
+  waits for lazily loaded pictures (F703); a crawl does not go on from a page
+  that a redirect took off its sites (F720); `provider_error` with a reason
+  does not mean that no site was asked (F719); and Firefox lists in `xhr` a
+  cross-origin answer that the page itself may not read, Chrome does not
+  (F721).
+
 ## [3.0.0] - 2026-12-27
 
 3.0.0 drops what Kage kept only for the sake of older releases, and has the

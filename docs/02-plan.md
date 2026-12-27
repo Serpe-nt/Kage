@@ -4629,77 +4629,31 @@ What the lanes found beside their work (2026-12-23):
   Chrome 0 of 3). It waits as long as its step has. What no step's time
   bounds keeps the read limit.
 
-### Left open after the QA round for 3.0.0
+### Left open after the QA rounds for 3.0.0 and 3.0.1
 
-Known in 3.0.0 and left for a later release. All are low but where a line
-says otherwise.
+Known in 3.0.1 and left for a later release. All are low but where a line
+says otherwise. What the round for 3.0.0 had left open and 3.0.1 fixes is in
+the changelog, as is what the round of 1,000 small checks on 3.0.0 found
+(2026-12-27; F689 to F723).
 
 **API and jobs**
 
-- `POST /v1/fetch` gives a zero character that a page's JSON-LD holds as it
-  is. `GET /v1/results/{id}` of the same fetch has U+FFFD in its place.
-- A wrong member in a batch's `defaults` is accepted where every item gives
-  a value of its own for it. Only `url`, `session_id` and `headers` are
-  checked by themselves.
-- A crawl's `max_pages` is written after the crawl itself. Where the
-  caller's connection breaks between the two, the crawl shows
-  `max_pages: 0` and counts as `jobs.max_items` pages until a worker takes
-  it up, so that other jobs of the key may be refused `429 jobs_limited`.
-- A flow that acted, and whose attempt was stored as `captcha` or `timeout`
-  but not its result, ends as `provider_error` with `flow_acted` where the
-  job's deadline or a lost worker ends it. The attempt's own outcome should
-  stay.
 - Where the database notes that a flow acts, and both that answer and the
   note's removal are lost, the flow is tried again, refused each time and
   ends `flow_not_permitted`. Nothing is sent twice.
-- A job that Kage ends as a whole, because its key is disabled or it lost
-  its worker again and again, is not given back where that write fails. It
-  waits out its lease, and the next claim counts one more lost worker.
-- A fetch that is carried on as a job, panics inside Kage and cannot have
-  its end written is asked of the site again by the next claim.
-- A fetch that is carried on as a job and meets any other error inside
-  Kage is asked of the site once more. A job's page ends `internal` after
-  one try.
-- Where the database goes away right after the end of an item was written,
-  that `job.progress` event is lost, and the job waits half a minute before
-  it goes on.
-- The attempts of a fetch that is carried on as a job are not counted for
-  the volume advisory: `read_today` of the next one is too low.
-- A flow whose job another worker took over still stores its captures. No
-  item names them, and they count against the key's day until the retention
-  job removes them.
 - Where the reading of a page's document fails inside Kage, the answer is
   `ok` with `extract: null`, only the log says why, and the page is kept in
   the cache like that. No page is known that does it.
-- Where a webhook delivery fails inside Kage, and not at its receiver,
-  nothing more goes to that receiver until a restart. No way to it is known.
-- A new session whose own write the database cuts off is `500 internal`.
-  §16.1 names the codes for a job, a fetch and a cancel, and none for the
-  opening or the end of a session.
+- A `POST /v1/fetch` in a session that waits for its turn as the session's
+  persona is retired ends with `no_persona`. A page of a job says
+  `session_not_found` there (F711).
 
 **HTTP path and proxies**
 
-- A connection that gets no route because the database does not answer is
-  told as `proxy_failed`, though the proxy is healthy.
-- Where a page in a browser leads to a host written with a dot at its end,
-  and the proxy refuses the tunnel to it, the failure may be told as the
-  site's and not as `proxy_refused`.
-- An entry of a declared list that keeps its `id` and gets another address
-  is a new proxy at the next sync: the old one and its persona are retired
-  at once, not after `proxies.missing_syncs`. §7.3 does not name the case.
-- At levels 0 and 1 the answer to a `HEAD` for a page the site sends coded
-  has neither `Content-Encoding` nor `Content-Length`, though there is no
-  body to undo.
-- Where the database goes away between the end of a persona and the removal
-  of its http cookies and assets, these stay, and nothing tries again.
-- Where a site's scout leaves by an address that another proxy has too, only
-  the forwarder refuses its level 0, so the reason is another one than for a
-  plain exit of the site's own.
 - Where the pool has plain exits of its own and none of them can be used, a
   site's first request at level 0 leaves by its scout, and a later one by a
   plain exit. That is two addresses for one site, against D50. Whether level
   0 waits instead is to be decided.
-- A debug line of the HTTP path writes the host as `Some("...")`.
 
 **Flows and browsers**
 
@@ -4709,74 +4663,43 @@ says otherwise.
   the flow ends `provider_error`, `flow_step_failed`.
 - **F655:** in Chrome the `pdf` of an address that is a PDF itself differs
   in size from one run to the next, 1 to 19 KB.
-- In a flow a site that does not answer is `connection_failed` or
-  `navigation_failed`, by whether the browser names the site or the proxy.
-- A redirect that leads round in a circle is `navigation_failed` in a
-  browser, and may be tried again. §9 says `too_many_redirects`, not tried
-  again, for every level.
-- `redirects` lists the page itself where a browser was answered with a
-  `300` that has a `Location`, and in Chrome also with an empty `Location`,
-  though the browser followed neither.
-- `back` that only closes a layer of the page, such as a drawer or a large
-  picture the page gave an entry of the history but no address of its own,
-  fails with "there is no page to go back to" and ends the flow, though the
-  layer closed.
-- A `click` on a link or a button that has `pointer-events: none` of its own
-  is `ok`, though the press goes to what lies behind it and nothing opens.
-- An element beyond a long list that scrolls by itself may fail as
-  `element_not_reachable`: the wheel turns the list, and the hand does not
-  move off it as it does for a `scroll`.
-- In Firefox, once a page went by a script to an address that redirects to
-  `mailto:`, a later `wait_for` for an element runs out its time though the
-  element is there. Why is not known. Chrome finds it.
+- In a menu that opened beside the pointer, a row further down than the one
+  level with it is reached in a straight line across the rows between, which
+  closes some menus. A person goes along the row first and then down (F699).
+- A `select` far from both ends of a list still takes an arrow key for each
+  option where neither it nor one near it begins like no other, or where the
+  persona's keyboard has no key for how it begins (F698).
+- In a Firefox flow a click on a `mailto:` link opens a window in front of the
+  page, and the step ends there.
+- In Chrome, a page that went to a `mailto:` or `tel:` link without a redirect
+  is given with that link as its `unanswered_url`.
+- With `human: false`, a flow's step in Firefox fails on a few selectors that
+  the browser takes and its driver does not know, such as `*|a`.
+- Over plain `http`, a `4xx` that is a file by its type alone, with neither a
+  name nor a length, is a failed navigation and tried again: a proxy's empty
+  page looks the same (F704).
 
 **Sidecar contract**
 
-- Chrome's start waits without a limit of its own for the first tab. One
-  that hung there would hold its persona and a place until the sidecar is
-  started again. None is known to.
 - After a visit or a flow that failed, the answer waits until the browser is
   closed. Where the sidecar hangs, that takes up to `sidecar.timeout`
   (330 s): a fetch becomes a `202`, and a flow's job ends minutes late.
-- Each browser that wrote a picture, a PDF or a large body leaves an empty
-  folder below `sidecar/` on the artifacts volume. The retention job removes
-  the files there and not the folders.
 - Where Kage hangs up on the sidecar during a visit, the visit goes on to
   its end and keeps the browser busy until then. A flow ends after the step
   under way.
-- A server that stops closes only the browsers that are free. One that is
-  still busy stays open until the sidecar's idle limit closes it.
 
 **Operator commands and documents**
 
-- `kage fetch --output` notices only after the site was asked that the file
-  is read-only, refuses `/dev/null`, and overwrites the file of an earlier
-  run also where the fetch failed.
-- `selftest.http.echo_ca_file` with a file that holds no certificate at all
-  passes `kage config check`.
-- `kage proxy health --id` with a retired proxy prints "0 checked", does not
-  say why, and exits with 0.
-- `kage selftest http --persona` takes `--platform`, and
-  `kage selftest browser --persona` takes `--idle-before`; neither does
-  anything there.
-- Ctrl-C ends the self-test commands at once: a browser they opened stays
-  open until the sidecar's idle limit. `kage fetch` closes its own (F675).
 - A page that is being read while the policies are reloaded is judged by the
   new ones.
-- `kage serve` and `kage config check` warn about entries and sources
-  without a country also where another provider is in force.
 - With `just dev`, `KAGE_FIREFOX_GENERATOR` in `deploy/.env` reaches the
   sidecar and not `kage serve`.
-- A declared entry whose `host` is an IPv6 address in brackets is accepted,
-  and no connection to it can be made. As a `url` it works.
 - `/readyz` says `sidecar: false` while no provider is chosen, though both
   sidecars answer. No document says so.
 - "Re-run failed jobs" of a release keeps the first run's decision on
   `latest`, also where a higher version was released since.
 - The release workflow does not check that the changelog has a section for
   the tag.
-- Of two reloads of the policies at the same moment the older reading can
-  win, and stays in force until the next change.
 - An image built from a checkout made under `umask 077` has policy files
   that its user cannot read.
 
