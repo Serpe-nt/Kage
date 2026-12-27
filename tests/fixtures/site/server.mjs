@@ -1906,7 +1906,19 @@ ul { list-style: none; margin: 0; padding: 0; font-size: 11px; line-height: 14px
 li { position: relative; width: 420px; height: 14px; background: #eee; }
 li ul { display: none; position: absolute; right: 420px; top: 0; }
 li:hover > ul { display: block; }
-</style><ul id="menu"><li id="a">Home<ul><li id="b">Light<ul><li><a id="l" href="/chosen?s=lamps">Desk lamps</a></li></ul></li><li>Beds</li></ul></li><li>Garden</li></ul>`)),
+</style><ul id="menu"><li id="a">Home<ul><li id="b">Light<ul><li><a id="l" href="/chosen?s=lamps">Desk lamps</a></li></ul></li><li>Beds</li><li>Desks</li><li>Shelves</li><li><a id="r" href="/chosen?s=rugs">Rugs</a></li></ul></li><li>Garden</li><li>Kitchen</li><li>Bath</li></ul>`)),
+  // None: what is always there beside a box, and lies in it for the document.
+  '/input/menu/none': (_req, res) =>
+    html(res, page('No menu', `<div style="position:absolute;left:100px;top:200px;width:300px"><p id="a">Some words</p><div style="position:absolute;left:400px;top:0;width:200px;height:300px;background:#eee"><a id="r" href="/chosen?s=note" style="position:absolute;top:240px">A note</a></div></div>`)),
+  // The same, opened by a script: the second list lies elsewhere in the
+  // document, and goes once the pointer is on another row of the first.
+  '/input/menu/apart': (_req, res) =>
+    html(res, page('Menu', `<style>
+ul { list-style: none; margin: 0; padding: 0; font-size: 11px; line-height: 14px; position: absolute; top: 200px; }
+li { width: 420px; height: 14px; background: #eee; }
+</style><ul style="left: 40px"><li id="a" aria-haspopup="true" aria-controls="more">Home</li><li>Garden</li><li>Kitchen</li><li>Bath</li></ul>
+<ul id="more" hidden style="left: 460px"><li>Light</li><li>Beds</li><li>Desks</li><li>Shelves</li><li><a id="r" href="/chosen?s=rugs">Rugs</a></li></ul>
+<script>addEventListener('mouseover', ({ target }) => { more.hidden = target.id !== 'a' && !more.contains(target); });</script>`)),
   '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[\p{L}\d ]*$/u.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,

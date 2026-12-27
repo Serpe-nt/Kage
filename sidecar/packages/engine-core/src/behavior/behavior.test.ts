@@ -1343,6 +1343,38 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     expect(off).toBeGreaterThan(0);
   });
 
+  it('goes along the row that opened a menu first, and down in the menu then (F699)', async () => {
+    const row = { x: 900, y: 200, width: 200, height: 14 };
+    const menu = { box: { x: 700, y: 200, width: 200, height: 210 }, level: { ...row, x: 700 } };
+    const rows = { '#a': row, '#r': { ...row, x: 700, y: 382 } };
+    let off = 0;
+    for (const hand of SEEDS) {
+      /** What is of the row, or of the menu, is where that stays open. */
+      const left = async (seen: boolean, rests: boolean) => {
+        const { human, log } = rig({
+          boxes: rows,
+          hand,
+          look: (look) => (look === null || !seen ? undefined : { ...look, menu }),
+        });
+        await human.hover('#a', 9000);
+        if (!rests) {
+          human.onNewPage();
+        }
+        const [from, { moves }] = [log.length, { ...human.counts }];
+        await human.click('#r', 9000);
+        expect(human.counts.moves - moves).toBe(seen && rests ? 2 : 1);
+        return log
+          .slice(from)
+          .filter((line) => line.startsWith('move'))
+          .map((line) => (line.split(' ')[1] ?? '').split(',').map(Number))
+          .filter(([x = 0, y = 0]) => !inside({ x, y: y - 90 }, x < 900 ? menu.box : row)).length;
+      };
+      expect(await left(true, true)).toBe(0);
+      off += Math.min(await left(false, true), await left(true, false));
+    }
+    expect(off).toBeGreaterThan(0);
+  });
+
   it('waits for what lies over an element to go, with the pointer there, and presses then', async () => {
     const { human, log, elapsed } = rig({
       boxes,

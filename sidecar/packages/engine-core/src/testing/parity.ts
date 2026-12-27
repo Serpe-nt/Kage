@@ -7288,6 +7288,32 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(came).toEqual([null, null]);
       }, 240_000);
 
+      it('comes to a row further down in a menu that opened beside the pointer (F699)', async () => {
+        const came: Record<string, unknown> = {};
+        await withContext('menu-lower', async (context) => {
+          for (const path of ['/input/menu', '/input/menu/apart', '/input/menu/none']) {
+            const run = await flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 90_000,
+              actions: [
+                { action: 'goto', url: named(path) },
+                { action: 'hover', selector: '#a', timeout_ms: 8000 },
+                { action: 'click', selector: '#r', timeout_ms: 8000 },
+                { action: 'wait_for', selector: '#chosen' },
+              ],
+            });
+            came[path] = [run.steps.at(-1)?.error ?? null, run.final?.behavior?.moves];
+          }
+        });
+        measured('a row further down in a menu', came);
+        // Along the row and down in the menu; and straight there where no menu opened.
+        expect(came).toEqual({
+          '/input/menu': [null, 3],
+          '/input/menu/apart': [null, 3],
+          '/input/menu/none': [null, 2],
+        });
+      }, 240_000);
+
       it('points at a picture its own card draws over, and at none that something else lies over (F669)', async () => {
         const found: Record<string, (string | null)[]> = {};
         const ours = ['tint', 'drawn', 'raised', 'slides'];

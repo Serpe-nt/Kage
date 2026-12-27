@@ -76,6 +76,17 @@ export interface ElementLook {
    * then, so that nothing was clicked (F700).
    */
   readonly slid?: true;
+  /**
+   * The menu the element is in, where that opened beside what the pointer
+   * rests on and the element is not level with it (F699): the way there goes
+   * along what opened it first, and up or down in the menu then. Absent otherwise.
+   */
+  readonly menu?: {
+    /** The menu, as far as it shows. */
+    readonly box: Box;
+    /** The part of it that is level with what opened it. */
+    readonly level: Box;
+  };
   /** How many keys the page was given so far; `null` where they go to a frame in it, which counts for itself. */
   readonly keys: number | null;
 }
@@ -314,6 +325,36 @@ export function lookExpression(selector: string, at: Point | null): string {
     }
     return hit;
   };
+  // --- the menu it is in ---
+  // The boxes around it, from the inside out, up to what the pointer is on, which a menu that opened
+  // by it touches. One may lie elsewhere in the document than what opened it, which names it then.
+  const hovered = (node) => node.matches(':is(:hover)');
+  const around = [];
+  let opener = null;
+  let byName = false;
+  for (let node = element; node && node !== document.body && node !== top && !opener; node = up(node)) {
+    if (hovered(node)) { opener = node; break; }
+    around.push(node);
+    if (node.id) opener = document.querySelector('[aria-controls~="' + CSS.escape(node.id) + '"]:is([aria-expanded="true"], [aria-haspopup]:not([aria-haspopup="false"])):is(:hover)');
+    byName = opener !== null;
+  }
+  if (opener && around.length > 0) {
+    const from = opener.getBoundingClientRect();
+    for (const node of around.slice(1).reverse()) {
+      const whole = node.getBoundingClientRect();
+      const box = cut(whole, view);
+      const level = { ...box, top: Math.max(box.top, from.top), bottom: Math.min(box.bottom, from.bottom) };
+      const shared = Math.min(whole.right, from.right) - Math.max(whole.left, from.left);
+      const beside = shared < Math.min(whole.right - whole.left, from.right - from.left) / 2 && (byName || shared >= -4);
+      const apart = seen.top >= from.bottom - 1 || seen.bottom <= from.top + 1;
+      if (!beside || !apart || level.bottom - level.top < 4 || seen.left < box.left - 1 || seen.right > box.right + 1) continue;
+      // Nothing else lies there: a hand on it is on the menu.
+      const there = hitAt((seen.left + seen.right) / 2, middle(level));
+      if (!there || !within(node, there)) continue;
+      look.menu = { box: boxOf(box), level: boxOf(level) };
+      break;
+    }
+  }
   const ownerOf = (inner) => {
     for (let node = inner; node; node = up(node)) if (node.matches(operable)) return node;
     return null;

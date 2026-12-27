@@ -877,9 +877,31 @@ export class Human {
     await this.pointAt(planClickPoint(box, this.stream), box, metrics);
   }
 
-  /** Moves the pointer to a point of the window, on something of the given size, and rests there. */
-  private async pointAt(point: Point, on: Box, { origin }: SurfaceMetrics): Promise<void> {
-    const target = { ...on, x: origin.x + on.x, y: origin.y + on.y };
+  /**
+   * Moves the pointer to a point of the window, on something of the given size, and rests there.
+   *
+   * @param menu as {@link ElementLook.menu} has it: the hand goes along what opened it first.
+   */
+  private async pointAt(
+    point: Point,
+    on: Box,
+    { origin }: SurfaceMetrics,
+    menu?: ElementLook['menu'],
+  ): Promise<void> {
+    const onScreen = (box: Box): Box => ({ ...box, x: origin.x + box.x, y: origin.y + box.y });
+    const target = onScreen(on);
+    if (menu !== undefined && this.restsOn !== null) {
+      const { box, level } = menu;
+      const turn = onScreen({ ...level, x: on.x, width: on.width });
+      await this.moveToScreen(
+        planClickPoint(turn, this.stream),
+        Math.min(turn.width, turn.height),
+        onScreen(level),
+      );
+      const [shortest, longest] = this.parts.profile.overshoot.pause;
+      await this.clock.sleep(this.stream.uniform(shortest, longest));
+      this.restsOn = onScreen(box);
+    }
     await this.moveToScreen(
       { x: origin.x + point.x, y: origin.y + point.y },
       Math.min(on.width, on.height),
@@ -921,7 +943,7 @@ export class Human {
         there = true;
         const part = to === 'type' ? (look?.first ?? null) : null;
         const point = part === null ? this.aimAt(box, takes) : planClickPoint(part, this.stream);
-        await this.pointAt(point, part ?? box, metrics);
+        await this.pointAt(point, part ?? box, metrics, look?.menu);
         last = await this.feeling(selector, to);
       } else if (to === 'point') {
         // What the card draws over it may still have been on its way.
