@@ -21,6 +21,7 @@
 //! What is written has a limit ([`Limits`]). Past it nothing more is taken
 //! from the page, what is open is closed, and the result says it was cut.
 
+mod scripts;
 mod spans;
 
 use std::collections::HashSet;
@@ -33,6 +34,7 @@ use crate::content::{Content, data_tables};
 use crate::dom::{
     Dropped, NodeRef, Step, as_element, as_text, heading_level, integer, is_block, naming, walk,
 };
+use crate::render::scripts::{raise, scripts};
 use crate::render::spans::{Covered, Span};
 
 /// How many quotes, lists, tables and terms in one another are written as
@@ -338,6 +340,8 @@ struct Writer<'a> {
     open_headings: usize,
     open_marks: usize,
     open_links: usize,
+    /// Whether the last thing written is a fraction.
+    fraction_ended: bool,
     /// What of the page is no content.
     dropped: &'a Dropped,
     /// The tables that hold data.
@@ -977,7 +981,10 @@ impl Writer<'_> {
         } else {
             text
         };
-        let led = text.starts_with(char::is_whitespace);
+        // A word right after a fraction is no part of it.
+        let ended = std::mem::take(&mut self.fraction_ended);
+        let led = text.starts_with(char::is_whitespace)
+            || (ended && text.starts_with(char::is_alphanumeric));
         let trailed = text.ends_with(char::is_whitespace);
         let mut words = String::new();
         for word in text.split_whitespace() {
@@ -998,6 +1005,21 @@ impl Writer<'_> {
         self.count(words.len());
         if let Some(top) = self.top() {
             top.push(&words, led, trailed);
+        }
+    }
+
+    /// A fraction begins: a number right before it is no part of it, for
+    /// three and a half are no 31/2.
+    fn begin_fraction(&mut self) {
+        let written = self
+            .stack
+            .iter()
+            .rev()
+            .find(|frame| !frame.inline.is_empty() || !frame.is_inline());
+        let beside_a_word =
+            written.is_some_and(|frame| frame.inline.ends_with(char::is_alphanumeric));
+        if beside_a_word && let Some(top) = self.top() {
+            top.space_owed = true;
         }
     }
 
@@ -1391,6 +1413,7 @@ pub(crate) fn render_with(
         open_headings: 0,
         open_marks: 0,
         open_links: 0,
+        fraction_ended: false,
         dropped: &content.dropped,
         data_tables: HashSet::new(),
         left: limits,
@@ -1399,17 +1422,32 @@ pub(crate) fn render_with(
     for part in &content.parts {
         let blocky = blocky(*part, &content.dropped);
         writer.data_tables = data_tables(*part, &content.dropped);
+        let scripts = scripts(*part, &content.dropped);
         walk(*part, &content.dropped, |step| match step {
             Step::Open(node) => {
                 if let Some(element) = as_element(node) {
+                    if let Some(written) = scripts.before.get(&node.id()) {
+                        writer.text(written);
+                    }
+                    if scripts.fractions.contains(&node.id()) {
+                        writer.begin_fraction();
+                    }
                     writer.open(node, element, blocky.contains(&node.id()));
                 } else if let Some(text) = as_text(node) {
-                    writer.text(text);
+                    if scripts.raised.contains(&node.id()) {
+                        writer.text(&raise(text));
+                    } else if !scripts.unshown.contains(&node.id()) {
+                        writer.text(text);
+                    }
                 }
             }
             Step::Close(node) => {
                 if let Some(element) = as_element(node) {
                     writer.close(node, element);
+                    writer.fraction_ended |= scripts.fractions.contains(&node.id());
+                    if let Some(written) = scripts.after.get(&node.id()) {
+                        writer.text(written);
+                    }
                 }
             }
         });

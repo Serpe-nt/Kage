@@ -263,7 +263,8 @@ fn the_extraction_shows_nothing_the_crawl_does_not_see() {
         let page = document.page();
         let extracted = extract(&document, &Options::default());
         // Every character of the main content is a character of the
-        // page's text as the crawl reads it, in the same order.
+        // page's text as the crawl reads it, in the same order. An exponent
+        // and a fraction are not (F696); no page here has one.
         let whole = inked(&page.text);
         let mut at = 0;
         for (position, character) in inked(&extracted.text).into_iter().enumerate() {

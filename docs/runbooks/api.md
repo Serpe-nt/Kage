@@ -337,6 +337,9 @@ leaves either out.
   headline that stands beside the main content is the first of `headings`
   and is not in `text` or `markdown`. On a page whose only `h1` is the
   site's name in its `<header>`, that name stands there.
+- An exponent of digits and signs is written as in 10⁶, a footnote's bare
+  number too (search for `10⁶` or `¹`, not `106` or `1`), and a fraction of
+  a formula as `1/2`. Any other `<sup>` and every `<sub>` is its plain text.
 - `published_at` and `modified_at` come from the page's metadata, else from a
   `<time>` with a `datetime` that says it is that date by its `itemprop`,
   its class or `pubdate`. A plain `<time>` is text like any other.
