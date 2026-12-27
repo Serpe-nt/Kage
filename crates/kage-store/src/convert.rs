@@ -86,8 +86,8 @@ pub(crate) fn text_opt(value: Option<&str>) -> Option<String> {
 }
 
 /// Puts U+FFFD for each zero character in every string and every name of
-/// a document.
-fn without_nul(value: &mut serde_json::Value) {
+/// a document, as it is stored.
+pub fn without_nul(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(held) if held.contains(NUL) => *held = text(held),
         serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),

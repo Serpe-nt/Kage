@@ -2339,6 +2339,8 @@ async fn an_odd_status_and_a_zero_character_in_a_page_end_with_a_result() {
         assert_eq!(stored["state"], "finished", "{stored}");
         assert_eq!(stored["status"], status);
         assert_eq!(stored["extract"]["jsonld"][0]["name"], "a\u{FFFD}b");
+        // The fetch's own answer said the same.
+        assert_eq!(result["extract"], stored["extract"]);
     }
     assert_eq!(count_open(&api).await, 0);
     api.shut_down().await;
