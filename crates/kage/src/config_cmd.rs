@@ -136,8 +136,9 @@ fn proxies(config: &Config, static_proxies: usize) -> serde_json::Value {
     if config.egress.mode == EgressMode::Direct {
         warnings.push(
             "egress.mode is direct: proxies.health.echo_url, confirm_url, interval, jitter, \
-             max_concurrent, startup_spread and profile are unused (the pool is not probed); \
-             host_ip_url, geo_url and geo_interval place the host"
+             max_concurrent, startup_spread, host_ip_refresh and profile are unused (the pool is \
+             not probed); host_ip_url, geo_url and geo_interval place the host, whose address is \
+             read at start and once per geo_interval"
                 .to_owned(),
         );
     } else if capabilities.is_some_and(|capabilities| capabilities.echo.is_none())
@@ -574,11 +575,17 @@ mod tests {
         // The probe's keys are unused under direct, and the host's address
         // never comes from the provider's echo (ADR 0013, consult 4d).
         let unused = direct["proxies"]["warnings"].as_array().unwrap();
+        let unused = unused
+            .iter()
+            .filter_map(|warning| warning.as_str()?.split_once(" are unused"))
+            .collect::<Vec<_>>();
+        assert_eq!(unused.len(), 1, "{unused:?}");
+        // How often the host's address is read is geo_interval's (F717).
+        let (keys, rest) = unused[0];
+        assert!(keys.contains("host_ip_refresh"), "{keys}");
         assert!(
-            unused
-                .iter()
-                .any(|warning| warning.as_str().unwrap().contains("are unused")),
-            "{unused:?}"
+            rest.contains("read at start and once per geo_interval"),
+            "{rest}"
         );
         assert_eq!(
             direct["proxies"]["health_endpoints"]["host_ip"],
