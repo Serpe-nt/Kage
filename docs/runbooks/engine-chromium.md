@@ -401,7 +401,8 @@ name for the machine the command runs on (the live suite starts its
 sidecar with `--add-host host.docker.internal:host-gateway` and sets
 `KAGE__FORWARDER__ADVERTISE=http://host.docker.internal:8899`, and binds
 the forwarder to the address of Docker's bridge only). Every run is an
-audit event (`selftest.browser`).
+audit event (`selftest.browser`), one that Ctrl-C ended too: the command
+closes its browser first, and a second Ctrl-C leaves that to the sidecar.
 
 Through the forwarder the stand-in's pages pass the SSRF guard as every
 persona's do. The operator's own test pages may live on a private

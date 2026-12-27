@@ -28,6 +28,7 @@ mod proxy_retire_cmd;
 mod selftest_browser;
 mod selftest_cmd;
 mod serve;
+mod stop;
 mod telemetry;
 
 use std::net::SocketAddr;
