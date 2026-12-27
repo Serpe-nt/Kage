@@ -295,6 +295,23 @@ export class DocumentRequests {
   }
 
   /**
+   * What the driver's `goto` ended with, by the name Chrome gives it. An
+   * error answer that would be a file ends a load twice: the request fails
+   * (`ERR_INVALID_RESPONSE`), and the answer to the load calls it a download,
+   * which the driver believes where that is what it hears first. Nothing is
+   * saved then, and no file is to be waited for (F704).
+   */
+  notSaved(thrown: unknown): unknown {
+    const { latest } = this;
+    const status = latest?.shown?.status ?? 0;
+    return status >= 400 && thrown instanceof Error && /download is starting/i.test(thrown.message)
+      ? new Error(`page.goto: net::ERR_INVALID_RESPONSE at ${latest?.urls.at(-1) ?? ''}`, {
+          cause: thrown,
+        })
+      : thrown;
+  }
+
+  /**
    * The head the tab shows for the document at `url`, where Chrome
    * revalidated a page it kept and the network answered `304` (F178): the
    * kept response, updated by the 304's fields, as the debugger announced
