@@ -58,6 +58,14 @@ jobs:
             exit 1
           fi
 
+      - name: The changelog must have a dated section for the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -Eq "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section \"## [${version}] - YYYY-MM-DD\" (docs/runbooks/repo.md, Releases)"
+            exit 1
+          fi
+
       - name: The tag must be signed by a key that main lists
         run: |
           git fetch --force --no-tags origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"

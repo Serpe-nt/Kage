@@ -2,7 +2,7 @@
 // repositories made for it, and what release.yaml does with its answer.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -100,6 +100,43 @@ test('a release that is run again after a newer one takes no tag back', () => {
   git(work, 'push', '--quiet', 'origin', 'v2.100.0');
   assert.equal(check('v2.10.1', onMain).stdout, 'latest=false\nminor=true');
   assert.equal(check('v2.1.0', onMain).stdout, 'latest=false\nminor=true');
+});
+
+test('a tag without a dated section in the changelog is refused before anything is built', () => {
+  const text = readFileSync(new URL('../.github/workflows/release.yaml', import.meta.url), 'utf8');
+  const { jobs } = parseYaml(text);
+  // Every other job waits for `verify`, by itself or through another.
+  for (const [name, { needs }] of Object.entries(jobs)) {
+    if (name !== 'verify') assert.ok([needs].flat().includes('verify'), name);
+  }
+  const { run } = jobs.verify.steps.find(({ name }) => /changelog/.test(name));
+  const folder = mkdtempSync(join(root, 'changelog-'));
+  const passes = (changelog, tag = 'v3.0.1') => {
+    writeFileSync(join(folder, 'CHANGELOG.md'), changelog);
+    const { status, stdout } = spawnSync('bash', ['-e', '-c', run], {
+      cwd: folder,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_REF_NAME: tag },
+    });
+    assert.equal(/::error::/.test(stdout), status !== 0);
+    return status === 0;
+  };
+  assert.ok(passes('# Changelog\n\n## [Unreleased]\n\n## [3.0.1] - 2026-12-28\n\n- x\n'));
+  for (const changelog of [
+    '## [Unreleased]\n\n## [3.0.0] - 2026-12-27\n',
+    '## [3.0.1]\n',
+    '## [3.0.1] - Unreleased\n',
+    '## [3.0.10] - 2026-12-28\n',
+    '## [3x0.1] - 2026-12-28\n',
+    '### [3.0.1] - 2026-12-28\n',
+    'See "## [3.0.1] - 2026-12-28".\n',
+    '',
+  ]) {
+    assert.ok(!passes(changelog), changelog);
+  }
+  // The released ones would have passed.
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  for (const tag of ['v3.0.0', 'v2.2.1', 'v1.0.0']) assert.ok(passes(changelog, tag), tag);
 });
 
 test('the release asks the script first, and again in each job that moves a tag', () => {
