@@ -560,6 +560,12 @@ in Firefox, 120 in Chrome) with its smooth scrolling, modifiers are keys.
   for a click through the display it is true at `mousedown`. And an
   `AudioContext` made after a driver's click stays suspended, where one
   made after a real click runs.
+  Such a click may take ten seconds longer than usual: where a window of
+  Firefox's comes over the page right before the driver presses (its choice of
+  an app for a `mailto:` link, say), the page hears neither the press nor the
+  release, and the driver waits 5 s for each (`kAckDeadlineMs` of its
+  `MouseDispatch.js`; one of 48 such clicks, F685). The step then ends as it
+  does otherwise, within its `timeout_ms` where that is long enough.
 
 Entry (`behavior.entry`): without one a navigation is typed, with no
 `Referer`. With one, the persona clicks the link to the target on
