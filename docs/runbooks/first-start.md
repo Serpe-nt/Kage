@@ -9,7 +9,8 @@ curl is needed on the host.
 - Linux (or WSL2 on Windows), Docker Engine 27 or newer with Compose v2,
   git, curl.
 - 4 cores and 8 GB of memory for the stack as shipped (two sidecars of
-  4 GB each at most, kage 1 GB, Postgres 1 GB). The first build took 13 GB
+  4 GB each at most, kage 1 GB, Postgres 1 GB: 10 GB where all of them
+  are at their limit at once). The first build took 13 GB
   of disk when measured for 3.0.0: the three images and Postgres about
   5.1 GB (the Firefox image alone 3.6 GB, the Chromium image 1.3 GB), and
   the build cache, 5.7 GB by Docker's count, until `docker builder prune`
