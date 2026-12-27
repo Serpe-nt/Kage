@@ -4613,9 +4613,19 @@ What the lanes found beside their work (2026-12-23):
   wrong where the content is placed absolutely: `document.scrollingElement`
   is asked now, in both engines. No fixture page lacked a doctype; four
   tests in each engine use one now.
+- **F685 (low, seen once in CI; no fault of Kage's):** where Firefox's choice
+  of an app comes over the page right before the driver presses, the driver
+  waits 5 s for the press and 5 s for the release, which the page never
+  hears (one of 48 such clicks). The step ends in its time and says why.
+  F573's test allows it now.
 - **F686 (low, shown by a try, fixed):** a result's extraction is read as
   text and parsed by one reader of its own, for a single result and for the
   items of a job.
+- **F687 (medium, shown by a try, 2.2.1 the same, fixed):** in Firefox a
+  flow's `wait_for` an element ended with the read limit, 10 s after the
+  click that led to the page, and not with its step's time (3 of 3; in
+  Chrome 0 of 3). It waits as long as its step has. What no step's time
+  bounds keeps the read limit.
 
 ### Left open after the QA round for 3.0.0
 
