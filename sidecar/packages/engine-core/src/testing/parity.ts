@@ -8019,6 +8019,33 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730)', async () => {
+      // Its `load` waits for a stylesheet.
+      const late = named('/late-sheet/page?ms=400');
+      for (const to of [late, named(`/guard/redirect?to=${encodeURIComponent(late)}`)]) {
+        for (let round = 0; round < 3; round += 1) {
+          const run = await withContext('flow-click-load', (context) =>
+            flow(context, {
+              timeout_ms: 40_000,
+              capture: DOM,
+              actions: [
+                { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
+                { action: 'click', selector: '#onward', timeout_ms: 8000 },
+              ],
+            }),
+          );
+          const which = `${to} ${JSON.stringify([run.steps, run.final])}`;
+          expect(run.final.result, which).toMatchObject({
+            final_url: late,
+            status: 200,
+            error: null,
+          });
+          expect(run.final.result.dom_html, which).toContain('id="late"');
+          expect(run.final.result.timing.load_ms, which).not.toBeNull();
+        }
+      }
+    });
+
     it('goes on with the page a click’s link was followed from where the link redirects to an app (F300)', async () => {
       const app = named(`/guard/redirect?to=${encodeURIComponent('whatsapp://send?text=hi')}`);
       const page = named(`/onward?to=${encodeURIComponent(app)}`);

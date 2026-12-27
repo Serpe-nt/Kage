@@ -8692,11 +8692,17 @@ export class PageSession {
           return false;
         }
         if (how === 'answered') {
-          await page
-            .waitForLoadState('load', {
-              timeout: Math.max(1, limit + ARRIVAL_LOAD_MS - Date.now()),
-            })
-            .catch(() => undefined);
+          // The answer, or a redirect's, comes before the tab shows its page:
+          // until then the one that has loaded is the page before.
+          await this.holdForDocument(limit + ARRIVAL_LOAD_MS);
+          // Firefox fires no `load` for its own page in place of an error.
+          if (!(await this.showsErrorPage())) {
+            await page
+              .waitForLoadState('load', {
+                timeout: Math.max(1, limit + ARRIVAL_LOAD_MS - Date.now()),
+              })
+              .catch(() => undefined);
+          }
         } else {
           // No response came with it, so no `load` will either (measured on
           // Chrome 155: the driver's wait for one runs into its timeout
