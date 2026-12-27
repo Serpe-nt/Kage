@@ -809,7 +809,7 @@ export interface components {
             timeout_ms?: number | null;
         };
         /**
-         * @description A fetch request as an item of a batch: whatever it leaves out comes from the batch's defaults, the level among it; every item ends with one (level_required).
+         * @description A fetch request as an item of a batch: whatever it leaves out comes from the batch's defaults, the level among it; every item ends with one (level_required). A session is the job's: session_id stands beside the items, never in one.
          * @example {
          *       "behavior": {
          *         "dwell_ms": 3000,
@@ -937,14 +937,6 @@ export interface components {
              */
             request_kind?: components["schemas"]["RequestKindField"];
             screenshot?: components["schemas"]["ScreenshotField"] | null;
-            /**
-             * @description An open session of this key: the request is made by the session's
-             *     persona and by no other. Needs the `sessions` scope, and a level
-             *     with a persona (`session_needs_persona` at 0). A fetch never opens a
-             *     session; `POST /v1/sessions` does.
-             * @example proj-a-42
-             */
-            session_id?: string | null;
             /**
              * Format: int64
              * @description The longest one attempt may take, in milliseconds: at least 15000

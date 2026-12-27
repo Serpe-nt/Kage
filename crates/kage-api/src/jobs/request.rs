@@ -92,7 +92,8 @@ pub(crate) struct WebhookField {
 }
 
 /// One item of a batch: a fetch request whose fields may come from the
-/// batch's `defaults`, its `level` among them. Only its schema is a type
+/// batch's `defaults`, its `level` among them, and whose session is the
+/// job's (F707). Only its schema is a type
 /// of its own: an item is checked as the fetch request it becomes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BatchItem;
@@ -102,10 +103,12 @@ impl PartialSchema for BatchItem {
         let mut schema = <FetchRequest as PartialSchema>::schema();
         if let RefOr::T(Schema::Object(object)) = &mut schema {
             object.required.retain(|name| name != "level");
+            object.properties.remove("session_id");
             object.description = Some(
                 "A fetch request as an item of a batch: whatever it leaves out comes from the \
                  batch's defaults, the level among it; every item ends with one \
-                 (level_required)."
+                 (level_required). A session is the job's: session_id stands beside the \
+                 items, never in one."
                     .to_owned(),
             );
         }

@@ -3236,7 +3236,7 @@
       },
       "BatchItem": {
         "type": "object",
-        "description": "A fetch request as an item of a batch: whatever it leaves out comes from the batch's defaults, the level among it; every item ends with one (level_required).",
+        "description": "A fetch request as an item of a batch: whatever it leaves out comes from the batch's defaults, the level among it; every item ends with one (level_required). A session is the job's: session_id stands beside the items, never in one.",
         "required": [
           "url"
         ],
@@ -3380,16 +3380,6 @@
                 "type": "null"
               }
             ]
-          },
-          "session_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "An open session of this key: the request is made by the session's\npersona and by no other. Needs the `sessions` scope, and a level\nwith a persona (`session_needs_persona` at 0). A fetch never opens a\nsession; `POST /v1/sessions` does.",
-            "example": "proj-a-42",
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_.-]{1,64}$"
           },
           "timeout_ms": {
             "type": [
