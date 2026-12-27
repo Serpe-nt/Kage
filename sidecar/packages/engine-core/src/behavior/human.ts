@@ -22,6 +22,7 @@ import {
   drawEmptyTabLook,
   drawPacedDwell,
   drawThinking,
+  MAX_REDRAWS,
   type DwellPace,
   type Tempo,
 } from './pace.js';
@@ -100,7 +101,7 @@ export interface RevealStep {
 
 /** What a stretch of behavior consisted of; returned with the result of the request. */
 export interface BehaviorCounts {
-  /** Movements of the pointer, corrections after an overshoot included in one. */
+  /** Movements of the pointer, idle ones included, and corrections after an overshoot included in one. */
   moves: number;
   /** Positions the mouse reported. */
   positions: number;
@@ -111,7 +112,7 @@ export interface BehaviorCounts {
   /** Keys pressed, modifiers and corrections included. */
   keys: number;
   typos: number;
-  /** Idle movements while dwelling. */
+  /** Of the movements, the idle ones while dwelling. */
   wanders: number;
 }
 
@@ -491,6 +492,7 @@ export class Human {
     this.pointer = path.to;
     this.touched = true;
     this.pointerUsed();
+    this.counts.moves += 1;
     this.counts.positions += path.samples.length;
     if (path.overshoot) {
       this.counts.overshoots += 1;
@@ -514,7 +516,6 @@ export class Human {
       rest === null || target === undefined ? undefined : { rest, target },
     );
     if (path.samples.length > 0) {
-      this.counts.moves += 1;
       await this.play(path);
     }
   }
@@ -2144,14 +2145,36 @@ export class Human {
     return drawThinking(this.parts.tempo ?? DEFAULT_TEMPO, this.stream);
   }
 
+  /** When in a dwell the hand comes over the page: drawn again while the dwell is over by then. */
+  private drawComing(within: number): number {
+    for (let draw = 0; draw < MAX_REDRAWS; draw += 1) {
+      const drawn = this.drawThinking();
+      if (drawn < within) {
+        return drawn;
+      }
+    }
+    return this.stream.uniform(0, Math.max(0, within));
+  }
+
   /**
    * Spends time on the page. With `wander`, the idle hand moves the mouse a
-   * little every few seconds, inside the page.
+   * little every few seconds, inside the page. With `comes`, a hand that has
+   * not moved over this document yet does so once, about as long after the
+   * dwell began as this persona takes to its next action (F724): the dwell
+   * ends later by what of that movement did not fit into it, and no more.
    */
-  async dwell(ms: number, options: { readonly wander: boolean }): Promise<void> {
+  async dwell(
+    ms: number,
+    options: { readonly wander: boolean; readonly comes?: boolean },
+  ): Promise<void> {
     const { profile, surface } = this.parts;
     const random = this.stream;
     const end = this.clock.now() + ms;
+    if (options.comes === true && !this.touched && ms > 0) {
+      await this.seeing();
+      await this.clock.sleep(this.drawComing(end - this.clock.now()));
+      await this.overPage(await surface.metrics());
+    }
     while (this.clock.now() < end) {
       const left = end - this.clock.now();
       const pause = random.uniform(profile.wander[0], profile.wander[1]) * 1000;

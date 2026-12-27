@@ -256,7 +256,7 @@ const BehaviorOptionsFields = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'Move the mouse a little now and then while dwelling, as an idle hand does; default true, and never in a `still` visit.',
+      'Move the mouse while dwelling: once over a page it has not moved over yet, and a little now and then after that, as an idle hand does. Default true, and never in a `still` visit. False: the dwell sends no input.',
     ),
   patience_ms: z
     .number()
@@ -657,14 +657,14 @@ export const BehaviorReportSchema = z
     dwell_ms: count(
       'Time spent dwelling: on the page of a navigation, or on all the pages a paced flow arrived on together.',
     ),
-    moves: count('Movements of the pointer.'),
+    moves: count('Movements of the pointer, the idle ones included.'),
     positions: count('Positions the mouse reported during them.'),
     overshoots: count('Movements that went past their target and came back.'),
     clicks: count('Clicks.'),
     notches: count('Notches of the wheel.'),
     keys: count('Keys pressed, modifiers and corrections included.'),
     typos: count('Characters typed wrong and corrected.'),
-    wanders: count('Idle movements while dwelling.'),
+    wanders: count('Of the movements, the idle ones while dwelling.'),
     patience_ms: z
       .number()
       .int()

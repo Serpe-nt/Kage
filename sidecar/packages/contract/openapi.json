@@ -1223,7 +1223,7 @@
             "$ref": "#/components/schemas/DwellMode"
           },
           "wander": {
-            "description": "Move the mouse a little now and then while dwelling, as an idle hand does; default true, and never in a `still` visit.",
+            "description": "Move the mouse while dwelling: once over a page it has not moved over yet, and a little now and then after that, as an idle hand does. Default true, and never in a `still` visit. False: the dwell sends no input.",
             "type": "boolean"
           },
           "patience_ms": {
@@ -1274,7 +1274,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Movements of the pointer."
+            "description": "Movements of the pointer, the idle ones included."
           },
           "positions": {
             "type": "integer",
@@ -1316,7 +1316,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Idle movements while dwelling."
+            "description": "Of the movements, the idle ones while dwelling."
           },
           "patience_ms": {
             "anyOf": [

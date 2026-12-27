@@ -3718,6 +3718,68 @@ describe('a persona at its mouse and keyboard', () => {
   });
 });
 
+describe('a hand that comes over the page of a visit (F724)', () => {
+  const comes = { wander: true, comes: true } as const;
+  /** When the moves of a log came, after the rig's start. */
+  const times = (log: readonly string[]) =>
+    log
+      .filter((line) => line.startsWith('move'))
+      .map((line) => Number(line.slice(line.indexOf('@') + 1)) - 1000);
+
+  it.each([500, 2000, 3000])(
+    'does so once in a dwell of %i ms, at a time of its own',
+    async (ms) => {
+      const began = new Set<number>();
+      for (let visit = 0; visit < 60; visit += 1) {
+        const { human, log, elapsed } = rig({ hand: visit.toString(16).padStart(64, '0') });
+        await human.aside(stream(`visit:${visit}`), () => human.dwell(ms, comes));
+        expect(human.counts).toMatchObject({ moves: 1, wanders: 0, clicks: 0, notches: 0 });
+        const [first = 0, last = 0] = [times(log)[0], times(log).at(-1)];
+        // It begins within the dwell, which ends when it would, or with the movement.
+        expect(first).toBeGreaterThan(33);
+        expect(first).toBeLessThan(ms + 20);
+        expect(elapsed()).toBeGreaterThanOrEqual(ms);
+        expect(elapsed()).toBeLessThanOrEqual(Math.max(ms, last) + 1);
+        began.add(Math.round(first));
+      }
+      expect(began.size).toBeGreaterThan(40);
+    },
+  );
+
+  it('moves over the page though the mouse rests over it already, and wanders after that', async () => {
+    const { human, log } = rig();
+    await human.dwell(40_000, comes);
+    expect(human.counts.wanders).toBeGreaterThanOrEqual(2);
+    expect(human.counts.moves).toBe(human.counts.wanders + 1);
+    expect(log.every((line) => line.startsWith('move'))).toBe(true);
+  });
+
+  it('does not come again to a page it scrolled, and does to the next document', async () => {
+    const [plain, asked] = [rig(), rig()];
+    for (const [{ human }, how] of [
+      [plain, { wander: true }],
+      [asked, comes],
+    ] as const) {
+      await human.scrollTo(0.5);
+      await human.dwell(3000, how);
+    }
+    // Nothing is drawn for it either: the visit is the same to the last move.
+    expect(asked.log).toEqual(plain.log);
+    const { moves } = asked.human.counts;
+    asked.human.onNewPage();
+    await asked.human.dwell(3000, comes);
+    expect(asked.human.counts.moves).toBe(moves + 1);
+  });
+
+  it('stays away where it was not asked to come, and where nobody stays', async () => {
+    const { human, log } = rig();
+    await human.dwell(3000, { wander: true });
+    await human.dwell(3000, { wander: false });
+    await human.dwell(0, comes);
+    expect(log).toEqual([]);
+  });
+});
+
 describe('a stretch of input set aside (F89)', () => {
   it('draws from its own stream, and the request’s stream goes on where it left off', async () => {
     const box = { x: 700, y: 300, width: 140, height: 40 };

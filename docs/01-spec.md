@@ -2626,7 +2626,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
 `motor-profile-v1`).
 
 - Mouse: Bezier curves with overshoot and correction, variable velocity,
-  micro-jitter, occasional idle wander; click after a short hover. On its
+  micro-jitter, occasional idle wander; click after a short hover. A visit
+  whose hand may wander moves it over each document it dwells on once, at a
+  time of the dwell drawn as a persona's thinking time is, unless it moved
+  there before, as a visit that scrolls does (F724). The dwell ends later only
+  by what of that movement does not fit into it. On its
   way to something beside, above or below what it rests on, no further off
   than that is large, the pointer stays level with the one or the other, by a
   smaller bend of the same movement: a menu that opened under it stays open
@@ -5323,7 +5327,9 @@ from (p95 at twice the median), never below the domain policy's
 `min_dwell` (2 s unless set) and at most 60 000, and the persona's own
 dwell when it is left out, above the same floor (§10.4). A
 policy with `behavior_locked` ignores both, and the result says so.
-At level 3 the pointer always wanders; a page nobody touches is level 2. How long the persona
+At level 3 the pointer comes over the page of every visit at least once,
+however short the dwell is, and wanders on in a longer one; a page nobody
+touches is level 2. How long the persona
 goes on scrolling a page is no field either: it is the patience Kage
 draws for every page (§10.4), and the result says what it was. `timeout_ms`
 is the time to reach the page, and in a browser bounds nothing after it;

@@ -335,9 +335,9 @@ pub(crate) struct WaitField {
 /// (median), which is about 100 pages an hour per persona. `scroll_depth:
 /// 0.3, dwell_ms: 3000` is about 11 s a page and still looks like someone
 /// skimming a listing; `scroll_depth: 0, dwell_ms: 3000` is about 5 s.
-/// There is no bare load: the pointer always moves, and the dwell never
-/// falls below the policy's `min_dwell` (2 s unless a domain says
-/// otherwise).
+/// There is no bare load: the pointer comes over the page at least once,
+/// however short the stay, and the dwell never falls below the policy's
+/// `min_dwell` (2 s unless a domain says otherwise).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BehaviorField {
