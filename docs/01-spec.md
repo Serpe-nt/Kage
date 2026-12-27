@@ -4509,8 +4509,12 @@ carries more than sixteen prefixes and no block is copied once per level
 
 The object: `title` (the document's `<title>`), `description`,
 `canonical` (absolute), `lang`, `published_at` and `modified_at` (from
-JSON-LD, then `article:*` metadata, then other metadata, then a `<time>`
-of the content; in UTC when the page named a zone, as written when not),
+JSON-LD, then `article:*` metadata, then other metadata, then the first
+`<time>` of the document that has a `datetime` and says it is that date
+(F695): `itemprop` `datePublished` or `dateModified`, the class `published`
+or `entry-date`, `updated` or `modified`, or `pubdate` for `published_at`;
+one without such a mark is not read; in UTC when the page named a zone, as
+written when not),
 `meta`, `opengraph` and `twitter` (a name to the list of its values, in
 document order), `jsonld` (every block that parses, a top-level array as
 its members, at most 64; `jsonld_skipped` counts the rest), `links`

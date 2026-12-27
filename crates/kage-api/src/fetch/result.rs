@@ -799,10 +799,15 @@ pub(crate) struct ExtractView {
     /// The language the document says it is in (`<html lang>`).
     pub(crate) lang: Option<String>,
     /// When the page says it was published: from its JSON-LD, else its
-    /// `article:` metadata, else other metadata, else a `<time>` of its
-    /// content. In UTC when the page named a zone, as written when not.
+    /// `article:` metadata, else other metadata, else the first `<time>`
+    /// that says it is that date: by `itemprop` (`datePublished`), by its
+    /// class (`published`, `entry-date`) or by `pubdate`. A `<time>` without
+    /// such a mark, or without a `datetime`, is not read. In UTC when the page
+    /// named a zone, as written when not.
     pub(crate) published_at: Option<String>,
-    /// When the page says it was last changed, read the same way.
+    /// When the page says it was last changed, read the same way; the marks of
+    /// a `<time>` are the `itemprop` `dateModified` and the classes `updated`
+    /// and `modified`.
     pub(crate) modified_at: Option<String>,
     /// Every `<meta name>` with content, by name in lower case: its values
     /// in document order.
