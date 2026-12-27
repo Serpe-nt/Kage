@@ -17,7 +17,7 @@ profile and an authenticated proxy. No script of Kage's runs in any page.
 | What a page can read | Where it comes from |
 |---|---|
 | operating system, `User-Agent`, `platform`, `oscpu`, `appVersion` | the persisted fingerprint: Windows or macOS (spec §6.1); Linux only when configured |
-| screen, window size | the fingerprint, a real device's values; a window recorded wider than its screen gets the screen's width ("The window's place" below) |
+| screen, window size | the fingerprint, a real device's values; a window recorded wider than its screen gets the screen's width, and one that would cover the whole screen ends above the taskbar ("The window's place" below) |
 | window position | where the pinned build can show it, not the recorded one ("The window's place" below) |
 | work area (`availWidth`, `availHeight`) | what Firefox's baseline fingerprinting protection reports of any screen, as a stock Firefox 156 does: the screen less a taskbar of the claimed system (48 px on Windows, 76 px on macOS). The 152 build showed the fingerprint's own |
 | time zone, languages, `Accept-Language`, `Intl` locale, position | the open request, always from Kage; nothing is looked up from the proxy's address |
@@ -85,6 +85,18 @@ persona's next start, as when a person moves a window.
 `window-place.integration.test.ts` holds that the place, the mouse and the
 size agree, in a page and in a frame, also in a profile that ran before
 with another window. What is left of F302 waits for a build of Firefox 159.
+
+A window that would cover the whole screen ends above the taskbar, as a
+maximised one does: its height is the screen's less what the claimed system
+keeps free (`TASKBAR_HEIGHT`, `launch-plan.ts`: 48 px on Windows, 76 px on
+macOS, nothing on Linux). The owner decided this on 2026-12-27, for new and
+stored personas alike, and nothing in the database is changed. It concerns
+the personas whose recorded window, without a maximised one's frame, covers
+the screen: with `camoufox-js` every Windows persona of 1600x900 (the window
+is 1600x852 now) and every macOS one of 1680x1050 (1680x974), with the second
+generator some of 1920x1080 and of 2560x1440. A site sees such a stored
+persona's window change its size once, at the first start with this version;
+it stays so from then on. Every other window keeps its size.
 
 The fontconfig file is the build's own for the claimed system with two
 changes: the font directory is absolute, and for Windows and macOS claims
@@ -1196,8 +1208,10 @@ need one to.
    not; `personaFontconfig` and `validateConfig` fail loudly when the
    fontconfig files or the property types no longer fit. Measure whether
    the new build can show the recorded windows ("The window's place"
-   above); taking `shownWindow` out moves the windows of stored personas
-   again, so that is the owner's decision.
+   above), and whether `TASKBAR_HEIGHT` is still what the browser reports
+   (`window-place.integration.test.ts` fails where it is not); taking
+   `shownWindow` out moves the windows of stored personas again, so that is
+   the owner's decision.
 3. **Audit the preferences.** Download Mozilla's Linux build of the same
    Firefox version (`archive.mozilla.org/pub/firefox/releases/<version>/`,
    checked against its `SHA256SUMS`), unpack it, and run, as a user that

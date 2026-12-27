@@ -151,6 +151,24 @@ than it would have. A pool of twenty has at least three screens in more than
 in more than 70 % instead of 92 %. The windows differ inside a class, which
 today's generator does not give.
 
+**The criterion since 2026-12-27** (the planning session). It was the one
+above: three different sizes as a page sees them. Since that day a window
+that would cover the whole screen ends above the taskbar, as a maximised one
+does (`shownWindow`), and so takes a size another window of its class may
+have. A class now needs at least three different sizes among its recorded
+windows that pass, and at least two of them as a page sees them. The test
+checks both, so a class that shrinks to a single size still falls out. What
+a page sees of the three classes:
+
+| Class | Sizes as recorded | As a page saw them | As it sees them now |
+|---|---|---|---|
+| 1920x1080 | 6 | 6 | 5 |
+| 2560x1440 | 3 | 3 | 2 |
+| 3440x1440 | 3 | 3 | 3 |
+
+The classes and their weights stay as they are, and so do the cards and
+processors: 600 personas drawn at 2560x1440 have 42 pairs of them.
+
 **macOS is not covered** (the owner, 2026-12-23). No macOS class has three
 windows that pass `window_position` on the pinned build. The mix may go on
 asking for macOS: those personas are drawn by `camoufox-js`, their

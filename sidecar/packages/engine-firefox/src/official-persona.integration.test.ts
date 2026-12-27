@@ -337,7 +337,7 @@ describe('a page reads the persona and nothing else', () => {
       }
       const top = readings.get('window');
       // Placed by the rule for every persona's window (F298).
-      const shown = shownWindow(config);
+      const shown = shownWindow(os, config);
       expect(top?.window).toMatchObject({
         outerWidth: shown['window.outerWidth'],
         outerHeight: shown['window.outerHeight'],

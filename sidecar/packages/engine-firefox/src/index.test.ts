@@ -770,7 +770,7 @@ describe('launchPlan', () => {
       'window.screenX': 0,
       'window.screenY': 0,
       'window.outerWidth': 1600,
-      'window.outerHeight': 900,
+      'window.outerHeight': 852,
       'locale:language': 'de',
       'locale:region': 'DE',
       'locale:all': 'de-DE, de, en',
@@ -990,6 +990,10 @@ describe('launchPlan', () => {
             Math.min(recorded['window.outerWidth'] as number, width),
           );
           expect(config['window.outerHeight'], label).toBeLessThanOrEqual(height);
+          // Where a window has the whole width it ends above the taskbar.
+          if (config['window.outerWidth'] === width) {
+            expect(config['window.outerHeight'], label).toBeLessThan(height);
+          }
           expect(display, label).toEqual({ width, height, depth: 24 });
           expect(document, label).toEqual(stored);
           moved += recorded['window.screenX'] === 0 && recorded['window.screenY'] === 0 ? 0 : 1;
@@ -1004,7 +1008,7 @@ describe('launchPlan', () => {
 
   it('changes the size of a window larger than its screen, and of no other (F298, F302, F340)', () => {
     const shown = (outerWidth: number, outerHeight: number, x = 0, y = 0) => {
-      const config = shownWindow({
+      const config = shownWindow('windows', {
         'screen.width': 1920,
         'screen.height': 1080,
         'window.outerWidth': outerWidth,
@@ -1025,13 +1029,42 @@ describe('launchPlan', () => {
     expect(shown(3000, 1000)).toEqual([1920, 984]);
     // Higher: a page reads the display as its screen, which must not be.
     expect(shown(1280, 1300)).toEqual([1280, 1080]);
-    expect(shown(1936, 1300)).toEqual([1920, 1080]);
+    expect(shown(1936, 1300)).toEqual([1920, 1032]);
     // A document that says nothing of the window gets its place alone.
-    expect(shownWindow({ 'screen.width': 1920 })).toEqual({
+    expect(shownWindow('windows', { 'screen.width': 1920 })).toEqual({
       'screen.width': 1920,
       'window.screenX': 0,
       'window.screenY': 0,
     });
+  });
+
+  it('ends a window that would cover the whole screen above the taskbar, and no other', () => {
+    const height = (
+      os: ClaimedOs,
+      screen: readonly [number, number],
+      outer: readonly [number, number],
+    ) =>
+      shownWindow(os, {
+        'screen.width': screen[0],
+        'screen.height': screen[1],
+        'window.outerWidth': outer[0],
+        'window.outerHeight': outer[1],
+      })['window.outerHeight'];
+    // Recorded with a maximized window's frame, without one, and higher still.
+    expect(height('windows', [1600, 900], [1616, 916])).toBe(852);
+    expect(height('windows', [2560, 1440], [2576, 1456])).toBe(1392);
+    expect(height('windows', [1920, 1080], [1920, 1080])).toBe(1032);
+    expect(height('macos', [1680, 1050], [1680, 1050])).toBe(974);
+    expect(height('macos', [1680, 1050], [1680, 1200])).toBe(974);
+    // By the rule, so also on a screen no class has today.
+    expect(height('windows', [1280, 800], [1296, 816])).toBe(752);
+    // Firefox reports no taskbar on Linux.
+    expect(height('linux', [1920, 1080], [1920, 1080])).toBe(1080);
+    // As it was recorded: a few pixels below the line, a pixel short of the
+    // screen, and as high as the screen but not as wide.
+    expect(height('windows', [1920, 1080], [1920, 1040])).toBe(1040);
+    expect(height('windows', [1920, 1080], [1920, 1079])).toBe(1079);
+    expect(height('windows', [3440, 1440], [1768, 1440])).toBe(1440);
   });
 
   it('gives a Windows persona the touch screen a Windows machine has, or none (F62)', () => {

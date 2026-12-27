@@ -80,10 +80,10 @@ export interface ScreenSize {
 /**
  * The screens this generator makes personas for: every class of Kage's own
  * table (`kage_core::persona::screen`) whose passing windows have at least
- * three sizes in the pinned model, as the launch plan has them shown
- * (`shownWindow`). A test counts them in the installed
- * model and holds the table on Kage's side to this list, so that a new
- * model cannot bring a class of one device unnoticed.
+ * three sizes in the pinned model as they were recorded, and at least two as
+ * the launch plan has them shown (`shownWindow`). A test counts both in the
+ * installed model and holds the table on Kage's side to this list, so that a
+ * new model cannot bring a class of one device unnoticed.
  */
 export const OFFICIAL_SCREENS: Readonly<Record<ClaimedOs, readonly ScreenSize[]>> = {
   windows: [

@@ -95,8 +95,8 @@ afterEach(() => {
 });
 
 describe('the screens of the installed model', () => {
-  /** The windows of a class that pass the checks, each once, as the launch plan has them shown. */
-  const windowsOf = (os: ClaimedOs, size: ScreenSize) => {
+  /** The sizes of a class's windows that pass the checks, each once: as recorded, and as the launch plan has them shown. */
+  const sizesOf = (os: ClaimedOs, size: ScreenSize) => {
     const passing = generator.recordedWindows(os, size).filter(({ window }) => {
       const device = {
         window,
@@ -108,25 +108,34 @@ describe('the screens of the installed model', () => {
       expect(checks).toHaveLength(2);
       return refusedBy(checks, device, { os, major: 156 }).length === 0;
     });
-    return new Set(
-      passing.map(({ window: { outerWidth, outerHeight, screenX, screenY } }) => {
-        const shown = shownWindow({
-          'screen.width': size.width,
-          'window.outerWidth': outerWidth,
-          'window.outerHeight': outerHeight,
-          'window.screenX': screenX,
-          'window.screenY': screenY,
-        });
-        return JSON.stringify(shown);
-      }),
-    );
+    const recorded = new Set<string>();
+    const shown = new Set<string>();
+    for (const { window } of passing) {
+      recorded.add(JSON.stringify([window.outerWidth, window.outerHeight]));
+      const config = shownWindow(os, {
+        'screen.width': size.width,
+        'screen.height': size.height,
+        'window.outerWidth': window.outerWidth,
+        'window.outerHeight': window.outerHeight,
+      });
+      shown.add(JSON.stringify([config['window.outerWidth'], config['window.outerHeight']]));
+    }
+    return { recorded: recorded.size, shown: shown.size };
   };
 
-  it.each(CLASSES)('%s %s has at least three windows', (os, _name, size) => {
-    expect(windowsOf(os, size).size).toBeGreaterThanOrEqual(3);
+  /** What a class needs (ADR 0019): three sizes as recorded, and two of them as a page sees them. */
+  const isOffered = (sizes: ReturnType<typeof sizesOf>) => sizes.recorded >= 3 && sizes.shown >= 2;
+
+  it('have as many sizes as ADR 0019 says', () => {
+    const counted = CLASSES.map(([os, name, size]) => [os, name, sizesOf(os, size)]);
+    expect(counted).toEqual([
+      ['windows', '1920x1080', { recorded: 6, shown: 5 }],
+      ['windows', '2560x1440', { recorded: 3, shown: 2 }],
+      ['windows', '3440x1440', { recorded: 3, shown: 3 }],
+    ]);
   });
 
-  it("are all of Kage's own classes that have three, and no other", async () => {
+  it("are all of Kage's own classes that have enough, and no other", async () => {
     const source = await readFile(
       new URL('../../../../crates/kage-core/src/persona/screen.rs', import.meta.url),
       'utf8',
@@ -152,7 +161,7 @@ describe('the screens of the installed model', () => {
       });
       // A list that is empty because nothing could be read would prove nothing.
       expect(recorded.length, os).toBeGreaterThanOrEqual(3);
-      const having = recorded.filter((size) => windowsOf(os, size).size >= 3);
+      const having = recorded.filter((size) => isOffered(sizesOf(os, size)));
       expect(having).toEqual(OFFICIAL_SCREENS[os]);
     }
   });
