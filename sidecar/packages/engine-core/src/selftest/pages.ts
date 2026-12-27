@@ -215,6 +215,79 @@ function percent(text: string, label: string): number | null {
 }
 
 /**
+ * The entries of CreepJS's "like headless", in its own order
+ * (`src/headless/index.ts` of abrahamjuliot/creepjs).
+ */
+const LIKE_HEADLESS_ENTRIES = [
+  'noChrome',
+  'hasPermissionsBug',
+  'noPlugins',
+  'noMimeTypes',
+  'notificationIsDenied',
+  'hasKnownBgColor',
+  'prefersLightColor',
+  'uaDataIsBlank',
+  'pdfIsDisabled',
+  'noTaskbar',
+  'hasVvpScreenRes',
+  'hasSwiftShader',
+  'noWebShare',
+  'noContentIndex',
+  'noContactsManager',
+  'noDownlinkMax',
+] as const;
+
+/** CreepJS's `hashMini` over one more piece of a text, from the hash of what came before. */
+function hashOn(before: number, text: string): number {
+  let hash = before;
+  for (let at = 0; at < text.length; at += 1) {
+    hash = (Math.imul(31, hash) + text.charCodeAt(at)) | 0;
+  }
+  return hash;
+}
+
+/**
+ * Which entries of "like headless" were true. The page's text names none of
+ * them: it has the share and a hash of all entries with their values. There
+ * are 65536 ways to set them, so the one that gives both is looked for.
+ *
+ * @returns `null` when not exactly one does: the page has other entries now,
+ *   or hashes them in another way.
+ */
+function likeHeadlessEntries(share: number, hash: string): string[] | null {
+  const wanted = Number.parseInt(hash, 16) | 0;
+  const total = LIKE_HEADLESS_ENTRIES.length;
+  const found: string[][] = [];
+  const look = (index: number, before: number, on: readonly string[]) => {
+    const entry = LIKE_HEADLESS_ENTRIES[index];
+    if (entry === undefined) {
+      if (hashOn(before, '}') === wanted && Math.round((on.length / total) * 100) === share) {
+        found.push([...on]);
+      }
+      return;
+    }
+    const named = hashOn(before, `${index === 0 ? '{' : ','}"${entry}":`);
+    look(index + 1, hashOn(named, 'false'), on);
+    look(index + 1, hashOn(named, 'true'), [...on, entry]);
+  };
+  look(0, 0x811c9dc5, []);
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+
+/** What the "like headless" line showed: the share, and the entries behind it where the page gives their hash. */
+function likeHeadlessShown(text: string, share: number): string {
+  const hash = /\blike[ \t]+headless[ \t]*:[ \t]*([0-9a-f]{8})\b/i.exec(text)?.[1];
+  if (hash === undefined) {
+    return `${share}%`;
+  }
+  const entries = likeHeadlessEntries(share, hash);
+  if (entries === null) {
+    return `${share}% (entries unknown, hash ${hash})`;
+  }
+  return `${share}% (${entries.length === 0 ? 'none' : entries.join(', ')})`;
+}
+
+/**
  * Judges CreepJS from the visible text of its page. It prints three shares:
  * "headless" (automation flags), "stealth" (tampered prototypes) and "like
  * headless" (traits headless browsers share with some real ones).
@@ -251,7 +324,7 @@ export function judgeCreepjs(
   share('creepjs.stealth', stealth);
   if (likeHeadless !== null) {
     list.add('creepjs.like_headless', likeHeadless > likeHeadlessWarn ? 'warn' : 'pass', {
-      observed: `${likeHeadless}%`,
+      observed: likeHeadlessShown(text, likeHeadless),
       expected: `at most ${likeHeadlessWarn}%`,
       weight: weight * LIKE_HEADLESS_WEIGHT,
     });
