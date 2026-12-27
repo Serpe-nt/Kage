@@ -57,6 +57,7 @@ import {
   READ_SHOWN,
   entriesToGoBack,
   errorPageTarget,
+  isBrowserErrorPage,
   nameable,
   plainAddress,
   type DriverPage,
@@ -183,6 +184,9 @@ describe('how far back in its tab a persona goes for a page', () => {
 const PERSONA_SEED = '0b6d1f4e8a2c5397b1d3f5a7c9e0b2d4f6a8c0e2b4d6f8a1c3e5a7c9e1b3d5f7';
 const REQUEST_SEED = '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac';
 
+/** The text of the page a scripted browser shows in place of one it could not load. */
+const BROWSERS_OWN = '<html><body>the browser’s own page</body></html>';
+
 /** What a scripted browser was asked to do, for assertions. */
 interface Driven {
   /** The addresses the driver was asked to load, in order. */
@@ -246,6 +250,22 @@ interface Tabs {
    * empty body: Firefox shows its own page under that address (F189, F273).
    */
   refuses: (url: string) => void;
+  /**
+   * The same in the order Firefox tells it: answered at once, by way of a
+   * redirect at `via` where one is given; `ends` ms later the driver says
+   * that the request finished, or, with a `failure`, that it failed so; and
+   * Firefox shows its own page after `shows` ms. Until then the page before
+   * is there and answers (F726).
+   */
+  replaces: (
+    url: string,
+    failure: string | null,
+    ends: number,
+    shows: number,
+    via?: string,
+  ) => void;
+  /** Has the browser show its own page for `url` at once, whatever the driver told of it (F726). */
+  fallsTo: (url: string) => void;
   /**
    * Has the page send the tab to `url`, answered with a redirect to `to`
    * that Firefox does not follow (F300): `failure` is the name it gives,
@@ -416,6 +436,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     },
     answers: () => undefined,
     refuses: () => undefined,
+    replaces: () => undefined,
+    fallsTo: () => undefined,
     bounces: () => undefined,
     mute: 0,
     drops: () => undefined,
@@ -542,6 +564,36 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         documentUri = `about:neterror?e=netReset&u=${encodeURIComponent(url)}&c=UTF-8`;
         moved();
       }, ms);
+    };
+    tabs.replaces = (url, failure, ends, shows, via) => {
+      const hop = via === undefined ? null : answer(via, 302, url);
+      if (hop !== null) {
+        emit('request', hop.request());
+        emit('response', hop);
+        emit('requestfinished', hop.request());
+      }
+      const refusal = answer(url, 403, undefined, hop?.request() ?? null);
+      emit('request', refusal.request());
+      emit('response', refusal);
+      tabs.failure = failure;
+      const end = () => {
+        emit(failure === null ? 'requestfinished' : 'requestfailed', refusal.request());
+      };
+      if (ends === 0) {
+        end();
+      } else {
+        setTimeout(end, ends);
+      }
+      showsLater(url, shows);
+    };
+    tabs.fallsTo = (url) => {
+      if (tabs.readsWait) {
+        address = 'chrome-error://chromewebdata/';
+      } else {
+        address = url;
+        documentUri = `about:neterror?e=netReset&u=${encodeURIComponent(url)}&c=UTF-8`;
+      }
+      moved();
     };
     tabs.bounces = (url, to, failure, shows, after = 0) => {
       const hop = answer(url, 302, to);
@@ -689,7 +741,11 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         const happens = tabs.whileRead;
         tabs.whileRead = null;
         happens?.();
-        return reading('<html><body><p>A page</p></body></html>');
+        return reading(
+          isBrowserErrorPage(documentUri ?? address)
+            ? BROWSERS_OWN
+            : '<html><body><p>A page</p></body></html>',
+        );
       },
       mainFrame: () => mainFrame,
       frames: () => [mainFrame],
@@ -7462,6 +7518,160 @@ describe('a page that stops answering (F103)', () => {
     const final = events.flatMap((event) => (event.type === 'final' ? [event.result] : []))[0];
     return { on, tabs, ran, final };
   };
+
+  // The answer is heard, its end told and the page shown one after the
+  // other, and the flow's last look may fall between any two of them. The
+  // first is what Camoufox 156 told of an empty `403`.
+  const NO_BODY = 'NS_ERROR_NET_EMPTY_RESPONSE';
+  it.each([
+    ['finished at once, shown a moment later', null, 0, 20],
+    ['finished at once, shown on a slow machine', null, 0, 700],
+    ['finished after it is shown', null, 120, 60],
+    ['failed, and shown a moment later', NO_BODY, 30, 90],
+    ['failed after it is shown', NO_BODY, 120, 60],
+  ])(
+    'reports an empty error answer a link led to as one, not Firefox’s own page nor the page before: %s (F726)',
+    async (_what, failure, ends, shows) => {
+      const empty = site('/empty');
+      for (const via of [undefined, site('/r')]) {
+        const { final } = await sentFrom((tab) => {
+          tab.replaces(empty, failure, ends, shows, via);
+        }, []);
+        expect(final, via).toMatchObject({
+          final_url: empty,
+          status: 403,
+          title: null,
+          dom_html: null,
+          unanswered_url: null,
+          error: { code: 'navigation_failed' },
+        });
+        expect(final?.error?.message, via).toContain(empty);
+        expect(final?.documents.at(-1), via).toBe(empty);
+      }
+    },
+  );
+
+  it('waits for no page of the browser’s once the site’s own error page is there (F726)', async () => {
+    const { final } = await sentFrom((tab) => {
+      tab.goes(site('/missing'), site('/missing'), 404);
+    }, []);
+    expect(final).toMatchObject({ final_url: site('/missing'), status: 404, error: null });
+    expect(final?.timing.total_ms ?? Infinity).toBeLessThan(1000);
+  });
+
+  // Whatever the order: the page went after it was looked at, and before it was read.
+  it.each([
+    ['Firefox', false],
+    ['Chrome', true],
+  ])(
+    'never gives the page %s shows in place of another as the site’s, however late it comes (F726)',
+    async (_browser, readsWait) => {
+      const gone = site('/gone');
+      const goes = (tabs: ReturnType<typeof scriptedDriver>['tabs'], how: string) => {
+        const falls = () => {
+          tabs.failure = readsWait ? 'net::ERR_CONNECTION_REFUSED' : 'NS_ERROR_CONNECTION_REFUSED';
+          const asked = tabs.answer(gone).request();
+          tabs.reports('request', asked);
+          tabs.reports('requestfailed', asked);
+          tabs.fallsTo(gone);
+          if (how === 'mute') {
+            // The first looks meet no document at all.
+            tabs.mute = Date.now() + 100;
+          }
+        };
+        if (how === 'asked') {
+          tabs.whileAsked = falls;
+        } else {
+          tabs.whileRead = falls;
+        }
+      };
+      const none = {
+        final_url: gone,
+        status: null,
+        title: null,
+        dom_html: null,
+        screenshot: null,
+        error: { code: 'navigation_failed' },
+      };
+      for (const how of ['asked', 'read', 'mute']) {
+        // A typed address, a page in the middle of a flow, and its last one.
+        const typed = session(5000);
+        typed.tabs.readsWait = readsWait;
+        goes(typed.tabs, how);
+        expect(await navigate(typed.session, site('/a')), how).toMatchObject(none);
+
+        for (const last of [false, true]) {
+          const { session: on, tabs } = session(5000);
+          tabs.readsWait = readsWait;
+          const events: FlowEvent[] = [];
+          await on.flow(
+            {
+              actions: [
+                { action: 'goto', url: site('/a') },
+                { action: 'extract', capture },
+              ],
+              capture,
+              timeout_ms: 20_000,
+            },
+            env,
+            (event) => {
+              events.push(event);
+              if (event.type === 'step' && event.index === (last ? 1 : 0)) {
+                goes(tabs, how);
+              }
+            },
+          );
+          const step = events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+          const final = events.flatMap((event) =>
+            event.type === 'final' ? [event.result] : [],
+          )[0];
+          expect(last ? final : step?.capture, `${how} ${String(last)}`).toMatchObject(none);
+        }
+      }
+    },
+  );
+
+  it('keeps no picture and no PDF of the browser’s own page (F726)', async () => {
+    const gone = site('/gone');
+    for (const what of ['screenshot', 'pdf'] as const) {
+      const written: string[] = [];
+      const { session: on, tabs, driver } = session(5000);
+      tabs.readsWait = false;
+      const taken = () => {
+        tabs.fallsTo(gone);
+        return { data: Buffer.from('x'), sideEffects: [], format: 'png' as const };
+      };
+      driver.screenshot = () => Promise.resolve(taken());
+      driver.pdf = () => Promise.resolve(taken());
+      const result = await on.navigate(
+        {
+          url: site('/a'),
+          wait: { until: 'load' },
+          capture: {
+            ...capture,
+            screenshot:
+              what === 'screenshot' ? { full_page: false, format: 'png', quality: null } : null,
+            pdf: what === 'pdf' ? {} : null,
+          },
+        } as NavigateRequest,
+        {
+          ...env,
+          artifacts: {
+            write: (path: string) => {
+              written.push(path);
+              return Promise.reject(new Error('no file is written'));
+            },
+          } as never,
+        },
+      );
+      expect(result, what).toMatchObject({
+        dom_html: null,
+        [what]: null,
+        error: { code: 'navigation_failed' },
+      });
+      expect(written, what).toEqual([]);
+    }
+  });
 
   // What Camoufox 156 told of each, after a link, a script, a form and a
   // `meta` refresh alike.
