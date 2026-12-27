@@ -55,7 +55,7 @@ git(work, 'push', '--quiet', 'origin', 'claude/nowhere');
 test('a tag on main, or on the branch of its own version, may be released', () => {
   assert.deepEqual(check('v2.2.1', fix), {
     ok: true,
-    stdout: 'latest=true',
+    stdout: 'latest=true\nminor=true',
     stderr: '',
   });
   assert.equal(check('v2.3.0', onMain).ok, true);
@@ -83,23 +83,51 @@ test('a fix of an older version leaves `latest` where it is', () => {
   // By the numbers, not by their letters: 2.10 is after 2.2.
   git(work, 'tag', 'v2.10.0', onMain);
   git(work, 'push', '--quiet', 'origin', 'v2.10.0');
-  assert.equal(check('v2.2.1', fix).stdout, 'latest=false');
-  assert.equal(check('v2.10.0', onMain).stdout, 'latest=true');
+  assert.equal(check('v2.2.1', fix).stdout, 'latest=false\nminor=true');
+  assert.equal(check('v2.10.0', onMain).stdout, 'latest=true\nminor=true');
 });
 
-test('the release asks the script first, and moves `latest` only as it says', () => {
+test('a release that is run again after a newer one takes no tag back', () => {
+  assert.equal(check('v2.10.0', onMain).stdout, 'latest=true\nminor=true');
+  // v2.1.0 and v2.100.0 are of another X.Y than 2.10.
+  for (const tag of ['v2.1.0', 'v2.10.1']) {
+    git(work, 'tag', tag, onMain);
+    git(work, 'push', '--quiet', 'origin', tag);
+  }
+  assert.equal(check('v2.10.0', onMain).stdout, 'latest=false\nminor=false');
+  assert.equal(check('v2.10.1', onMain).stdout, 'latest=true\nminor=true');
+  git(work, 'tag', 'v2.100.0', onMain);
+  git(work, 'push', '--quiet', 'origin', 'v2.100.0');
+  assert.equal(check('v2.10.1', onMain).stdout, 'latest=false\nminor=true');
+  assert.equal(check('v2.1.0', onMain).stdout, 'latest=false\nminor=true');
+});
+
+test('the release asks the script first, and again in each job that moves a tag', () => {
   const text = readFileSync(new URL('../.github/workflows/release.yaml', import.meta.url), 'utf8');
   const { verify, images, tags, publish } = parseYaml(text).jobs;
-  const asks = verify.steps.find(({ id }) => id === 'line');
-  assert.equal(
-    asks.run,
-    'scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"',
-  );
-  assert.equal(verify.outputs.latest, '${{ steps.line.outputs.latest }}');
+  const asks = 'scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}"';
+  assert.ok(verify.steps.some(({ run }) => run === asks));
   assert.equal(images.needs, 'verify');
+  // "Re-run failed jobs" keeps the outputs of the jobs that passed.
+  assert.doesNotMatch(text, /needs\.\w+\.outputs\.(?:latest|minor)/);
+  for (const [job, uses] of [
+    [tags, tags.steps.findIndex(({ id }) => id === 'meta')],
+    [publish, publish.steps.length - 1],
+  ]) {
+    const at = job.steps.findIndex(({ id }) => id === 'line');
+    assert.equal(job.steps[at].run, `${asks} >> "$GITHUB_OUTPUT"`);
+    assert.ok(at < uses);
+    // The script needs the history, and a checkout empties the folder.
+    assert.match(job.steps[0].uses, /^actions\/checkout@/);
+    assert.equal(job.steps[0].with['fetch-depth'], 0);
+  }
   const meta = tags.steps.find(({ id }) => id === 'meta');
-  assert.equal(meta.with.flavor, 'latest=${{ needs.verify.outputs.latest }}');
+  assert.equal(meta.with.flavor, 'latest=${{ steps.line.outputs.latest }}');
+  assert.deepEqual(meta.with.tags.trim().split('\n'), [
+    'type=semver,pattern={{version}}',
+    'type=semver,pattern={{major}}.{{minor}},enable=${{ steps.line.outputs.minor }}',
+  ]);
   const creates = publish.steps.at(-1);
-  assert.equal(creates.env.LATEST, '${{ needs.verify.outputs.latest }}');
+  assert.equal(creates.env.LATEST, '${{ steps.line.outputs.latest }}');
   assert.match(creates.run, /gh release create[^]* --latest="\$\{LATEST\}"/);
 });

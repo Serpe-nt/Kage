@@ -40,7 +40,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       owner: ${{ steps.names.outputs.owner }}
-      latest: ${{ steps.line.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,8 +47,7 @@ jobs:
           persist-credentials: false
 
       - name: The tag must point at a commit on main or on its release branch
-        id: line
-        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
       - name: The tag must match the workspace version
         run: |
@@ -244,6 +242,11 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ needs.verify.outputs.owner }}/${{ matrix.name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ matrix.name }}
@@ -257,15 +260,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # X.Y.Z and X.Y; `latest` only for the highest version (ADR 0025).
+      # Asked here and not in `verify`: "Re-run failed jobs" keeps what a job
+      # that passed said, and a newer version may be out since.
+      - name: Whether this version is the highest, as the tags are now
+        id: line
+        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      # X.Y.Z; X.Y only for the highest of its X.Y, and `latest` only for the
+      # highest version (ADR 0025).
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          flavor: latest=${{ needs.verify.outputs.latest }}
+          flavor: latest=${{ steps.line.outputs.latest }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.line.outputs.minor }}
 
       - name: Tag the signed digest, and check that every tag names it
         env:
@@ -310,6 +320,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -318,10 +329,15 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
+      # Again, for the same reason: this job may be the only one run again.
+      - name: Whether this version is the highest, as the tags are now
+        id: line
+        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
       - name: Create the release with digests and SBOMs
         env:
           GH_TOKEN: ${{ github.token }}
-          LATEST: ${{ needs.verify.outputs.latest }}
+          LATEST: ${{ steps.line.outputs.latest }}
         run: |
           {
             echo "## Images"

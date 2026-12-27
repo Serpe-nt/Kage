@@ -545,9 +545,11 @@ gh workflow run image-scan.yaml --ref main
    GitHub's OIDC token, and is recorded in Sigstore's transparency log), and
    attests its SLSA build provenance and its CycloneDX SBOM to the digest.
    Only when both images passed every step does the `tags` job give each
-   its tags `X.Y.Z` and `X.Y`, and `latest` where no version is higher, and
-   check that every tag names the signed digest. The GitHub release has each
-   digest and each SBOM.
+   its tags: `X.Y.Z`, `X.Y` where no version of that X.Y is higher, and
+   `latest` where none is at all. It checks that every tag names the signed
+   digest. The GitHub release has each digest and each SBOM.
+   Which version is the highest is asked when the tags move, so "Re-run
+   failed jobs" on an older release leaves a newer one's tags alone.
    A release whose image fails a step moves no tag of either image and
    has no GitHub release; its version tag stays where it is (D52), and
    the fix ships as the next patch version, as 2.0.3's refused image did
