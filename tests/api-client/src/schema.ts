@@ -1164,7 +1164,9 @@ export interface components {
             persona: boolean;
             /**
              * @description At least one browser sidecar answers, and speaks the contract of
-             *     this Kage.
+             *     this Kage. Also `false` under `egress.mode: proxies` while no proxy
+             *     provider is configured and the pool is empty: Kage has nothing to
+             *     fetch through then and asks no sidecar.
              */
             sidecar: boolean;
         };

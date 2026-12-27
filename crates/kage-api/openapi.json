@@ -3761,7 +3761,7 @@
           },
           "sidecar": {
             "type": "boolean",
-            "description": "At least one browser sidecar answers, and speaks the contract of\nthis Kage."
+            "description": "At least one browser sidecar answers, and speaks the contract of\nthis Kage. Also `false` under `egress.mode: proxies` while no proxy\nprovider is configured and the pool is empty: Kage has nothing to\nfetch through then and asks no sidecar."
           }
         }
       },
