@@ -73,7 +73,7 @@ use crate::advisory::{Advisory, Counting, Horizon, Readers, Volumes, before_on, 
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult, ErrorCode, Problem};
 use crate::extract::{Body, Params};
-use crate::fetch::request::{FetchRequest, Included, Planned};
+use crate::fetch::request::{Included, Planned};
 use crate::fetch::result::{Bodies, FetchResult, Viewer, from_stored};
 use crate::fetch::{conflict_of, gotos_of, pinned, scout_conflict};
 use crate::state::ApiState;
@@ -927,8 +927,8 @@ pub(crate) struct ItemsQuery {
     pub(crate) results: Option<bool>,
 }
 
-/// The stored result of an item, as its job's key sees it.
-fn result_of(read: &ReadItem, viewer: &Viewer<'_>) -> Option<FetchResult> {
+/// The stored result of an item of `job`, as the job's key sees it.
+fn result_of(job: &Job, read: &ReadItem, viewer: &Viewer<'_>) -> Option<FetchResult> {
     let item = &read.item;
     let request = item.request_id?;
     // An item that ended without its page has ended with what ended it, as
@@ -937,12 +937,10 @@ fn result_of(read: &ReadItem, viewer: &Viewer<'_>) -> Option<FetchResult> {
         Some(record) => Cow::Borrowed(record),
         None => Cow::Owned(crate::results::ended_with(item, request)?),
     };
-    // What the item asked for; a capture of a flow asked for what was
-    // kept of it.
-    let include = serde_json::from_value::<FetchRequest>(item.input.clone())
-        .ok()
-        .and_then(|request| Included::of(&request))
-        .unwrap_or_else(Included::everything);
+    // What the item asked for, a step of a flow among them; for the page a
+    // flow ended on, the flow itself did.
+    let last = item.input.get("final").and_then(Value::as_bool) == Some(true);
+    let include = Included::stored(if last { &job.spec } else { &item.input });
     // The document and the body stay artifacts: a page of items is a list.
     Some(from_stored(
         (&record, read.level),
@@ -1033,7 +1031,9 @@ pub(crate) async fn items(
     let items = listed
         .iter()
         .map(|read| {
-            let result = with_results.then(|| result_of(read, &viewer)).flatten();
+            let result = with_results
+                .then(|| result_of(&job, read, &viewer))
+                .flatten();
             JobItemView::of(&read.item, job.kind, result)
         })
         .collect();

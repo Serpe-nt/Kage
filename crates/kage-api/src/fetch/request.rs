@@ -44,6 +44,7 @@ use kage_http::headers::{CallerHeaders, HeaderError, denied_reason, plain_denied
 use kage_http::{Family, HttpError, RequestKind};
 use kage_scheduler::{BehaviorWish, FetchOrder, Keep};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use url::Url;
 use utoipa::ToSchema;
 
@@ -65,7 +66,7 @@ pub(crate) const REDACTED: &str = "[redacted]";
 /// # Errors
 ///
 /// Fails when the request cannot be written as JSON.
-pub(crate) fn kept_spec(request: &FetchRequest) -> Result<serde_json::Value, serde_json::Error> {
+pub(crate) fn kept_spec(request: &FetchRequest) -> Result<Value, serde_json::Error> {
     let mut kept = request.clone();
     for (name, value) in &mut kept.headers {
         if is_credential(name) {
@@ -658,8 +659,36 @@ impl Included {
         included(request, level).ok()
     }
 
+    /// What a stored request asked to have returned: a fetch, a flow or a
+    /// step of one that captured the page (F710). A request that was not made
+    /// through the API (`kage fetch`) asked for nothing in particular and gets
+    /// everything that was kept.
+    pub(crate) fn stored(spec: &Value) -> Self {
+        serde_json::from_value::<FetchRequest>(spec.clone())
+            .ok()
+            .and_then(|request| Self::of(&request))
+            .or_else(|| Self::of_flow(spec))
+            .unwrap_or_else(Self::everything)
+    }
+
+    /// What a flow asked of the page it ends on, or a step of one of the page
+    /// it captured; `None` for anything else.
+    fn of_flow(spec: &Value) -> Option<Self> {
+        let named = |name: &str| spec.get(name).and_then(Value::as_str);
+        match (named("action"), named("type")) {
+            (Some("screenshot"), _) => return Some(Self(BTreeSet::from([Include::Screenshot]))),
+            (Some("pdf"), _) => return Some(Self(BTreeSet::from([Include::Pdf]))),
+            (Some("extract"), _) | (None, Some("flow")) => {}
+            _ => return None,
+        }
+        match spec.get("include").filter(|include| !include.is_null()) {
+            Some(include) => BTreeSet::deserialize(include).ok().map(Self),
+            None => Some(Self(BTreeSet::from([Include::Dom, Include::Headers]))),
+        }
+    }
+
     /// Every part there is: for a stored request that named none.
-    pub(crate) fn everything() -> Self {
+    fn everything() -> Self {
         Self(BTreeSet::from([
             Include::Dom,
             Include::Raw,
@@ -1420,7 +1449,9 @@ mod tests {
     use kage_http::RequestKind;
     use serde_json::{Value, json};
 
-    use super::{FetchRequest, Include, Planned, kept_spec, lost_credential, plan, url_refused};
+    use super::{
+        FetchRequest, Include, Included, Planned, kept_spec, lost_credential, plan, url_refused,
+    };
     use crate::error::{ApiError, ErrorCode};
 
     const PROFILES: &str = "
@@ -1938,6 +1969,60 @@ fast:
             json!({ "method": "POST", "body": "a=1" }),
         )
         .unwrap();
+    }
+
+    /// F710: what a stored request asked for, a step of a flow among them, by
+    /// the item it is and by the request its capture became.
+    #[test]
+    fn a_stored_request_asks_for_what_it_named() {
+        let all = [
+            "console",
+            "dom",
+            "extract",
+            "headers",
+            "pdf",
+            "raw",
+            "screenshot",
+            "xhr",
+        ];
+        for (spec, parts) in [
+            (
+                json!({ "url": "https://a.example/", "level": 0 }),
+                &["headers", "raw"][..],
+            ),
+            (json!({ "action": "extract", "include": ["dom"] }), &["dom"]),
+            (json!({ "action": "extract" }), &["dom", "headers"]),
+            (
+                json!({ "flow": "f", "step": 4, "action": "extract", "include": ["xhr", "raw"] }),
+                &["raw", "xhr"],
+            ),
+            (
+                json!({ "flow": "f", "step": 4, "action": "extract", "include": null }),
+                &["dom", "headers"],
+            ),
+            (
+                json!({ "action": "screenshot", "include": null }),
+                &["screenshot"],
+            ),
+            (
+                json!({ "action": "pdf", "options": { "landscape": true } }),
+                &["pdf"],
+            ),
+            (
+                json!({ "type": "flow", "level": 3, "actions": [] }),
+                &["dom", "headers"],
+            ),
+            (
+                json!({ "type": "flow", "level": 3, "include": ["dom"] }),
+                &["dom"],
+            ),
+            // Of `kage fetch`, and what nobody can read any more.
+            (json!({ "source": "cli" }), &all),
+            (json!({ "action": "extract", "include": ["smell"] }), &all),
+            (Value::Null, &all),
+        ] {
+            assert_eq!(Included::stored(&spec).names(), parts, "{spec}");
+        }
     }
 
     #[test]
