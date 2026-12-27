@@ -4176,6 +4176,25 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('lists no redirect for an answer the browser shows as the page, whatever its Location', async () => {
+      await withContext('redirect-shown', async (context) => {
+        const shown = [named('/redirect/status?code=300'), named('/redirect/status?code=305')];
+        if (subject.name === 'chromium') {
+          // Firefox asks the page itself again for an empty one.
+          shown.push(named('/redirect/empty'));
+        }
+        for (const address of shown) {
+          const page = await go(context, address);
+          expect(page, address).toMatchObject({ final_url: address, redirects: [], error: null });
+          expect(page.status, address).toBeGreaterThanOrEqual(300);
+        }
+        const followed = await go(context, named('/redirect/status?code=302'));
+        expect(followed.redirects).toEqual([
+          { url: named('/redirect/status?code=302'), status: 302, location: '/landing' },
+        ]);
+      });
+    });
+
     it('takes a head with nothing behind it for no page, and names its status where the browser does (F646)', async () => {
       await withContext('head-alone', async (context) => {
         const asked = named('/half?by=head');
