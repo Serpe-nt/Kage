@@ -3594,7 +3594,8 @@ pub async fn run_worker(state: ApiState, shutdown: impl Future<Output = ()> + Se
 /// by this server while the fetch runs. Returns the job's id. When the
 /// server stops meanwhile, the job is taken up again under the same
 /// request after the restart. The job is in the fetch's session, so that
-/// whoever takes it up sends the session's persona (F514).
+/// whoever takes it up sends the session's persona (F514). `site` is the
+/// page's, and `counts_on` the sites whose day its attempts are of the key's.
 ///
 /// # Errors
 ///
@@ -3604,7 +3605,7 @@ pub(crate) async fn carry_on(
     key: &Arc<ApiKey>,
     running: Running,
     spec: Value,
-    site: String,
+    (site, counts_on): (String, Vec<String>),
 ) -> Result<JobId, StoreError> {
     let now = crate::stored(state.clock().now());
     let config = state.config().jobs;
@@ -3684,7 +3685,14 @@ pub(crate) async fn carry_on(
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let counted = Carried(state.clone());
     let held = (job, token, worked);
-    let carrying = carried(state.clone(), Arc::clone(key), held, item, running);
+    let carrying = carried(
+        state.clone(),
+        Arc::clone(key),
+        held,
+        item,
+        running,
+        counts_on,
+    );
     tokio::spawn(async move {
         carrying.await;
         drop(counted);
@@ -3747,6 +3755,7 @@ async fn carried(
     (job, token, worked): (Job, Uuid, Worked),
     item: JobItem,
     running: Running,
+    counts_on: Vec<String>,
 ) {
     let id = job.id;
     let Some(engine) = state.engine().cloned() else {
@@ -3779,6 +3788,11 @@ async fn carried(
             // One the cache held already was answered at once.
             if report.cached.is_some() {
                 runner.work.give_page_back(report.request).await;
+            } else {
+                // As in [`Work::fetch`]: before its job is over, and no page
+                // of the key's waits any more.
+                let tally = state.limits().tally();
+                tally.attempts(runner.work.key.id, &counts_on, &report.attempts);
             }
             let state = if report.outcome.is_success() {
                 JobItemState::Succeeded
