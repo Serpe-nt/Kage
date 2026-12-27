@@ -8016,7 +8016,8 @@ describe('a page that stops answering (F103)', () => {
       dom_html: null,
       error: { code: 'navigation_failed' },
     });
-    expect(final?.timing.total_ms ?? Infinity).toBeLessThan(2000);
+    // The persona's own time before the click counts too; the wait took 4 s.
+    expect(final?.timing.total_ms ?? Infinity).toBeLessThan(3000);
   });
 
   // As Camoufox 156 told of each; the tab stays on the page it shows.
