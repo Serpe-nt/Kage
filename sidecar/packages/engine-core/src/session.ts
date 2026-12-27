@@ -968,6 +968,8 @@ const GLIDE_DUE_MS = 500;
 const GLIDE_LIMIT_MS = 3000;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
+/** How much of a step's time its wait for a load leaves to the step itself: the look at what the tab shows then takes up to half a second. */
+const STEP_END_RESERVE_MS = 600;
 /**
  * How long a click on a link of the open page is watched once the page has
  * another address and the tab has asked for no document: a site that draws
@@ -5802,14 +5804,16 @@ export class PageSession {
    *
    * @param until when it ends at the latest, the wait for the page included.
    *   A page is waited for as reads wait for it ({@link PageSession.waitEnds}).
-   * @param watch whether it is a step's watch, whose own time covers the
-   *   load; else a load has {@link ARRIVAL_LOAD_MS}, from when the first page
-   *   came, whatever pages follow it.
+   * @param answersBy for a step's watch, whose own time covers the load: when
+   *   the watch ends. A page that has not answered by then is not the step's
+   *   to wait for, also where a redirect to it has (F733). Without it a load
+   *   has {@link ARRIVAL_LOAD_MS}, from when the first page came, whatever
+   *   pages follow it.
    * @returns whether it waited for anything.
    */
-  private async whole(until: number, watch = false): Promise<boolean> {
+  private async whole(until: number, answersBy?: number): Promise<boolean> {
     const over = Math.min(until, this.waitEndsBy ?? Number.POSITIVE_INFINITY);
-    let loadsBy = watch ? over : null;
+    let loadsBy = answersBy === undefined ? null : over;
     let waited = false;
     for (;;) {
       const { sending } = this;
@@ -5820,7 +5824,16 @@ export class PageSession {
         return waited;
       }
       waited = true;
-      if (!(await this.pageCame(loadsBy ?? over)) || this.document.brokenOff !== null) {
+      const came = await this.pageCame(
+        sending === null ? (loadsBy ?? over) : Math.min(over, answersBy ?? over),
+      );
+      if (!came && answersBy !== undefined && sending !== null && this.sending === null) {
+        // It answered as the watch ended, and is about to be shown.
+        if (this.stale() === null && this.unreadable(true) === null && this.gone === null) {
+          continue;
+        }
+      }
+      if (!came || this.document.brokenOff !== null) {
         return waited;
       }
       // The browser's own page for one that did not load has nothing to wait for.
@@ -8820,11 +8833,12 @@ export class PageSession {
         }
       },
       mark: () => this.mark(),
-      waitForNavigation: async (since, timeout) => {
+      waitForNavigation: async (since, timeout, left) => {
         // A click or a key may leave the page: by a request for a new
         // document, or, going back, by a page the browser kept. Either
         // shows as a new response or as another address.
         const limit = Date.now() + timeout;
+        const stepEnds = Date.now() + left;
         const how = await this.departed(since, limit);
         if (how === null) {
           return false;
@@ -8832,14 +8846,10 @@ export class PageSession {
         if (how === 'unanswered') {
           await this.adoptShown();
         }
-        if (how === 'unanswered' && this.sending !== null) {
-          // The page it still shows gave itself another address, and the one
-          // it was sent to has not answered: that is not the watch's to wait
-          // for, which would have ended without the new address (F732).
-          await this.loaded(limit + ARRIVAL_LOAD_MS);
-        } else {
-          await this.whole(limit + ARRIVAL_LOAD_MS, true);
-        }
+        // A page that never loads is no failure of the step's: the wait for
+        // its load ends before the step's own time does (F733).
+        const ends = Math.min(limit + ARRIVAL_LOAD_MS, stepEnds - STEP_END_RESERVE_MS);
+        await this.whole(ends, limit);
         this.failIfNotLoaded();
         return true;
       },

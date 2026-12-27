@@ -113,11 +113,13 @@ export interface FlowHost {
   /**
    * Waits for a navigation an action may have started since the mark was
    * taken, and for the page it led to; returns when none started within the
-   * time.
+   * time. A page that answers no sooner is not waited for, and one that does
+   * not finish loading no longer than the step's own time allows (F733).
    *
+   * @param leftMs what is left of the step's time.
    * @returns whether the page was left: a new document arrived, or the address changed.
    */
-  waitForNavigation(since: PageMark, timeoutMs: number): Promise<boolean>;
+  waitForNavigation(since: PageMark, timeoutMs: number, leftMs: number): Promise<boolean>;
   exists(selector: string): Promise<boolean>;
   /** The visible text of the page. */
   text(): Promise<string>;
@@ -612,11 +614,12 @@ const arrived: Performed = { capture: null, arrived: true };
 async function leaving(
   host: FlowHost,
   watchMs: number,
+  left: () => number,
   act: () => Promise<void>,
 ): Promise<Performed> {
   const before = host.mark();
   await act();
-  return { capture: null, arrived: await host.waitForNavigation(before, watchMs) };
+  return { capture: null, arrived: await host.waitForNavigation(before, watchMs, left()) };
 }
 
 /**
@@ -658,13 +661,15 @@ async function perform(
         await mayAct();
         await shutPicker(host, human);
         // A click may leave the page; the next step must not run into the old one.
-        return leaving(host, NAVIGATION_WATCH_MS, () => human.click(action.selector, shownBy));
+        return leaving(host, NAVIGATION_WATCH_MS, left, () =>
+          human.click(action.selector, shownBy),
+        );
       }
       await mayAct();
       const click = () =>
         inStepTime(action.action, timeout, () => host.driver.click(action.selector, left()));
       if (paced) {
-        return leaving(host, NAVIGATION_WATCH_MS, click);
+        return leaving(host, NAVIGATION_WATCH_MS, left, click);
       }
       await click();
       return stayed;
@@ -703,7 +708,7 @@ async function perform(
       if (humanly) {
         const human = await host.human();
         await mayAct();
-        return leaving(host, NAVIGATION_WATCH_MS, () => human.press(action.key));
+        return leaving(host, NAVIGATION_WATCH_MS, left, () => human.press(action.key));
       }
       await mayAct();
       const key = forSystem(action.key, host.shortcutKey);
@@ -716,7 +721,7 @@ async function perform(
         }
       };
       if (paced) {
-        return leaving(host, NAVIGATION_WATCH_MS, press);
+        return leaving(host, NAVIGATION_WATCH_MS, left, press);
       }
       await press();
       return stayed;
