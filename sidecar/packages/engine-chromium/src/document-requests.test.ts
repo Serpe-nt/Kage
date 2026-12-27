@@ -454,4 +454,35 @@ describe('a file the main frame was answered with (F120)', () => {
     requests.requested(asked('I', 'http://site.test/frame', false, 'FRAME'));
     expect(requests.savesFile(answered('I', { 'content-disposition': 'attachment' }))).toBe(false);
   });
+
+  it('is none that came with an error, whatever the driver calls the end of its load (F704)', () => {
+    const attachment = { 'content-disposition': 'attachment' };
+    const download = new Error('page.goto: Download is starting');
+    const url = 'http://site.test/gone.zip';
+    const ended = (status: number, type = 'Document') => {
+      const requests = new DocumentRequests(MAIN);
+      requests.requested(asked('G', url));
+      const event = { requestId: 'G', type, response: { url, status, headers: attachment } };
+      requests.answered(event);
+      return { saves: requests.savesFile(event), as: requests.notSaved(download) };
+    };
+    for (const status of [404, 500]) {
+      const { saves, as } = ended(status);
+      expect(saves).toBe(false);
+      expect(as).toMatchObject({ message: `page.goto: net::ERR_INVALID_RESPONSE at ${url}` });
+    }
+    expect(ended(200)).toEqual({ saves: true, as: download });
+    expect(ended(404, 'Image').as).toBe(download);
+    // Any other end is what the driver says.
+    const requests = new DocumentRequests(MAIN);
+    expect(requests.notSaved(download)).toBe(download);
+    requests.requested(asked('G', url));
+    requests.answered({
+      requestId: 'G',
+      type: 'Document',
+      response: { url, status: 404, headers: attachment },
+    });
+    const slow = new Error('page.goto: Timeout 5000ms exceeded.');
+    expect(requests.notSaved(slow)).toBe(slow);
+  });
 });

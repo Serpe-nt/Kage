@@ -401,7 +401,11 @@ export class ChromiumContext implements EngineContext, SessionDriver {
         listener,
       );
     }) as DriverPage['on'];
-    return { ...page, on };
+    const goto: DriverPage['goto'] = (url, options) =>
+      page.goto(url, options).catch((thrown: unknown) => {
+        throw requests.notSaved(thrown);
+      });
+    return { ...page, on, goto };
   }
 
   /** The documents of a tab as they were sent, told of by the tab's own debugger session. */
