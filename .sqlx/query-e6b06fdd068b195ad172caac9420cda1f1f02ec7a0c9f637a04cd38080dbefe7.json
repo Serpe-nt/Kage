@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,\n                    extract, xhr, artifacts, persona, block, cached, cached_at, reason,\n                    visit, reading, created_at\n             FROM results WHERE request_id = $1",
+  "query": "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,\n                    extract::text AS extract, xhr, artifacts, persona, block, cached,\n                    cached_at, reason, visit, reading, created_at\n             FROM results WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -94,13 +94,8 @@
       {
         "ordinal": 8,
         "name": "extract",
-        "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "results",
-            "name": "extract"
-          }
-        }
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 9,
@@ -227,7 +222,7 @@
       true,
       false,
       false,
-      true,
+      null,
       true,
       false,
       true,
@@ -240,5 +235,5 @@
       false
     ]
   },
-  "hash": "fe2604e165827aceb6c46d747e1679d7bbd2a3a861279a5ae7a21cfa7d54c615"
+  "hash": "e6b06fdd068b195ad172caac9420cda1f1f02ec7a0c9f637a04cd38080dbefe7"
 }

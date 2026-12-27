@@ -4,8 +4,8 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
 
@@ -56,6 +56,18 @@ pub(crate) fn from_json_opt<T: DeserializeOwned>(
     value: Option<serde_json::Value>,
 ) -> Result<Option<T>, StoreError> {
     value.map(|value| from_json(place, value)).transpose()
+}
+
+/// Reads a document out of the text of a jsonb column whole, without the
+/// limit `serde_json` sets on nesting (F686). Only for a column whose
+/// documents Kage built from parsed ones: their parse bounded them already.
+pub(crate) fn from_json_text(place: Place, text: &str) -> Result<serde_json::Value, StoreError> {
+    let mut reader = serde_json::Deserializer::from_str(text);
+    reader.disable_recursion_limit();
+    let value =
+        serde_json::Value::deserialize(&mut reader).map_err(|error| corrupt(place, error))?;
+    reader.end().map_err(|error| corrupt(place, error))?;
+    Ok(value)
 }
 
 /// The character Postgres takes in no `text` and no `jsonb`. A page may
@@ -157,12 +169,32 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        bits_to_i64, bits_to_u64, from_json, from_json_opt, parse, parse_opt, text, text_opt,
-        to_i32, to_i64, to_json, to_json_opt, to_u16, to_u16_opt, to_u32, to_u64,
+        bits_to_i64, bits_to_u64, from_json, from_json_opt, from_json_text, parse, parse_opt, text,
+        text_opt, to_i32, to_i64, to_json, to_json_opt, to_u16, to_u16_opt, to_u32, to_u64,
     };
     use crate::StoreError;
 
     const PLACE: (&str, &str) = ("t", "c");
+
+    #[test]
+    fn a_documents_text_is_read_whole_or_reported() {
+        let nested = format!("{}1{}", "[".repeat(140), "]".repeat(140));
+        assert_eq!(from_json_text(PLACE, &nested).unwrap().to_string(), nested);
+        for broken in ["", "[1", "{} {}"] {
+            let error = from_json_text(PLACE, broken).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    StoreError::Corrupt {
+                        table: "t",
+                        column: "c",
+                        ..
+                    }
+                ),
+                "{broken:?}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn text_columns_parse_or_report_their_place() {

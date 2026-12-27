@@ -87,7 +87,8 @@ sqlx = { version = "=0.9.1", default-features = false, features = [
 
 # --- Serialization, errors, CLI -------------------------------------------
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = { version = "=1.0.157" }
+# `unbounded_depth`: kage-store reads a stored extraction back whole (F686).
+serde_json = { version = "=1.0.157", features = ["unbounded_depth"] }
 # The path to the member a request body was refused for (kage-api).
 serde_path_to_error = { version = "=0.1.20" }
 thiserror = { version = "=2.0.21" }

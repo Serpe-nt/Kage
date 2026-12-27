@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.job_id, i.seq, i.state, i.input, i.site, i.request_id, i.outcome,\n                      i.output, i.error, i.not_before, i.claims, i.created_at, i.started_at,\n                      i.finished_at,\n                      q.level AS \"level?\", q.session_id AS \"session_id?\",\n                      to_jsonb(r) - 'reading' AS \"result?\",\n                      COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.n) FROM attempts a\n                                WHERE a.request_id = i.request_id), '[]'::jsonb) AS \"attempts!\"\n               FROM (SELECT * FROM job_items\n                     WHERE job_id = $1 AND ($2::bigint IS NULL OR seq > $2)\n                     ORDER BY seq\n                     LIMIT $3) AS i\n               LEFT JOIN requests q ON q.id = i.request_id\n               LEFT JOIN results r ON r.request_id = i.request_id\n               ORDER BY i.seq",
+  "query": "SELECT i.id, i.job_id, i.seq, i.state, i.input, i.site, i.request_id, i.outcome,\n                      i.output, i.error, i.not_before, i.claims, i.created_at, i.started_at,\n                      i.finished_at,\n                      q.level AS \"level?\", q.session_id AS \"session_id?\",\n                      to_jsonb(r) - 'reading' - 'extract' AS \"result?\",\n                      r.extract::text AS \"extract?\",\n                      COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.n) FROM attempts a\n                                WHERE a.request_id = i.request_id), '[]'::jsonb) AS \"attempts!\"\n               FROM (SELECT * FROM job_items\n                     WHERE job_id = $1 AND ($2::bigint IS NULL OR seq > $2)\n                     ORDER BY seq\n                     LIMIT $3) AS i\n               LEFT JOIN requests q ON q.id = i.request_id\n               LEFT JOIN results r ON r.request_id = i.request_id\n               ORDER BY i.seq",
   "describe": {
     "columns": [
       {
@@ -198,6 +198,12 @@
       },
       {
         "ordinal": 18,
+        "name": "extract?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 19,
         "name": "attempts!",
         "type_info": "Jsonb",
         "origin": "Expression"
@@ -229,8 +235,9 @@
       true,
       true,
       null,
+      null,
       null
     ]
   },
-  "hash": "c244995623b8d0f0330effb9d7a981eba6342fca582be350954ce3d072188357"
+  "hash": "c552817cd2e0446cc3b4d27adfe87b68e240bab6ed6968231f76c644bc337c01"
 }
