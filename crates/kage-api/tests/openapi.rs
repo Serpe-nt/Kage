@@ -166,6 +166,11 @@ fn every_request_names_its_level(document: &Value) {
         schemas["BatchJob"]["properties"]["items"]["items"]["$ref"],
         "#/components/schemas/BatchItem"
     );
+    // Its session is the job's: an item that names one is refused, so the
+    // document offers none (F707).
+    let item = schemas["BatchItem"]["properties"].as_object().unwrap();
+    assert!(item.contains_key("level") && !item.contains_key("session_id"));
+    assert!(request["properties"]["session_id"].is_object(), "{request}");
     let flow = &schemas["FlowJob"];
     assert!(required(flow).contains("level"), "{flow}");
     assert_eq!(flow["properties"]["level"]["minimum"], 2, "{flow}");
