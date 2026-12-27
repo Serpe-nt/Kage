@@ -1049,8 +1049,9 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         if (opensApp !== null) {
           // The page opens an app's link before its `load`, which never
           // comes (F290): `told`, as Chrome announces it, or not; `frame`, a
-          // frame's; `via`, by a redirect. With `busy` an image of the page
-          // stays on its way, though the driver called the network idle.
+          // frame's; `via`, by a redirect, and `debugged`, by one of which
+          // Chrome tells its debugger alone (F690). With `busy` an image of
+          // the page stays on its way, though the driver called the network idle.
           complete = opensApp !== 'untold';
           loads = new Promise(() => undefined);
           emit('requestfinished', response.request());
@@ -1070,6 +1071,12 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             const last = answer('zoommtg://join', 200, undefined, hop.request()).request();
             emit('request', last);
             emit('requestfailed', last);
+          } else if (opensApp === 'debugged') {
+            const asked = answer(site('/launch')).request();
+            emit('request', asked);
+            unanswered = [{ url: site('/launch'), status: 302, location: 'zoommtg://join' }];
+            tabs.failure = 'net::ERR_ABORTED';
+            emit('requestfailed', asked);
           } else if (opensApp !== 'untold') {
             const link = answer('zoommtg://join').request();
             const asked = opensApp === 'frame' ? { ...link, frame: () => ({}) as never } : link;
@@ -3295,6 +3302,44 @@ describe('the tab a request runs in (F96)', () => {
     expect(refused.redirects).toEqual([
       { url: site('/r'), status: 302, location: 'file:///etc/hosts' },
     ]);
+  }, 20_000);
+
+  it('takes a page for loaded that went to an app by a redirect before its load in Firefox (F690)', async () => {
+    const page = site('/a?opensapp=untold');
+    for (const [to, failure] of [
+      ['mailto:a@shop.example', null],
+      ['tel:+4930123', 'NS_ERROR_UNKNOWN_PROTOCOL'],
+    ] as const) {
+      const { session: on, tabs } = session();
+      tabs.readsWait = false;
+      tabs.untold = true;
+      const leaves = () => {
+        setTimeout(() => {
+          tabs.bounces(site('/r'), to, failure, null);
+        }, 100);
+      };
+      leaves();
+      const opened = await navigate(on, page, { timeout_ms: 8000 });
+      expect(opened, to).toMatchObject({
+        final_url: page,
+        status: 200,
+        redirects: [],
+        error: null,
+      });
+      leaves();
+      const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 8000 }]);
+      expect(run.steps[0], to).toMatchObject({ ok: true, error: null });
+      expect(run.final.result, to).toMatchObject({ final_url: page, status: 200, redirects: [] });
+    }
+  }, 40_000);
+
+  it('takes one for loaded whose redirect to an app Chrome tells its debugger alone (F690)', async () => {
+    const { session: on } = session();
+    const page = site('/a?opensapp=debugged');
+    const opened = await navigate(on, page, { timeout_ms: 8000 });
+    expect(opened).toMatchObject({ final_url: page, status: 200, redirects: [], error: null });
+    const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 8000 }]);
+    expect(run.steps[0]).toMatchObject({ ok: true, error: null });
   }, 20_000);
 
   it('waits for where such a page goes on to a moment later (F290)', async () => {
