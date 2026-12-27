@@ -115,7 +115,9 @@ level 3 unless it says otherwise.
 The answer is `200` with the result whenever a fetch was made. A block is
 not an HTTP error: `outcome` says `challenge_failed`, `forbidden`,
 `rate_limited`, …, and `block` says who and how. `outcome:
-"provider_error"` with a `reason` means nothing was attempted
+"provider_error"` with a `reason` means that Kage has no answer of the
+site to judge: `attempts` is empty where nothing was attempted, and has
+the tries where the site was asked and the connection broke, for example
 (`docs/runbooks/fetching.md` lists the reasons). A `4xx` problem document
 means the request cannot be made as asked, and its `code` says why; nothing
 was fetched then and nothing counted against the day's pages. The result
@@ -521,7 +523,10 @@ When the data is what a page's own scripts fetch, fetch the page and ask
 for `include: ["xhr"]`: the browser makes the requests as the page does,
 with everything a page's request carries, and the responses come back in
 `xhr` (`xhr.content_types` and `xhr.max_bytes` filter them). This works
-with every persona, at level 2 and 3.
+with every persona, at level 2 and 3. One difference: an answer of another
+origin that the browser kept from the page (no
+`Access-Control-Allow-Origin`) is in `xhr` with a Firefox persona and not
+with a Chrome one.
 
 `level: 1` with `request_kind: "fetch"` or `"xhr"` sends one request
 as a script's, without a browser: with the header order, `Sec-Fetch-*`,
@@ -1137,7 +1142,7 @@ scope besides `jobs`.
 | `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each and at most 512 bytes a pattern; a refusal names the pattern's place as `item`, or the 32 as `maximum`. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. Sitemaps are held to it too. |
 | `max_depth` | 3 | Links from a seed, by the shortest way the crawl finds; at most 32; 0 reads the seeds only. |
 | `max_pages` | 100 | Pages asked of the sites, a failed one included; at most `jobs.max_items`. |
-| `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. |
+| `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. A page that a redirect took to another site is kept, but the crawl does not go on from it: its `links.found` is 0 and nothing counts as skipped. |
 | `use_sitemaps` | false | See below: a sitemap request is a tell. |
 | `sitemaps` | none | Sitemaps to read first, with or without `use_sitemaps`: addresses on the sites of the seeds, at most `crawl.max_sitemaps` (10) of one site. Refused as a seed is (`ssrf_denied`, `invalid_url`, a match of `deny`), with its place as `item`. |
 | `defaults` | | What every page is fetched with: `level` (required), `include`, `pacing`, `behavior`, `persona`, … Not `url`, `session_id`, `method`, `body`, `request_kind`. At level 0 every page is typed, its links are read from the markup of an HTML page (a JSON, XML or plain-text answer gives none, at any level, typed or not: an answer of no type is HTML only when it begins as HTML does), and sitemaps are asked for by the plain client from the site's plain exit. |

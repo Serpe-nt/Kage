@@ -4318,8 +4318,10 @@ breaks, waking hours, breaker and cooldowns, and another persona takes
 over only when that one cannot go on. `visitors` asks for more, up to the
 `domain_concurrency` of the pacing in force, refused beyond; each has a
 tab of its own. A job-level `session_id` pins every page to the session's
-persona, and `visitors` above 1 beside it is refused (F709). A `max_pages` that is more than the visitors read of a site in a
-day is accepted with an advisory (§16.7). With `same_site_only: false` a
+persona, and `visitors` above 1 beside it is refused (F709). A `max_pages`
+that is more than the visitors read of a site in a day is accepted with an
+advisory (§16.7). A page that a redirect took off the crawl's sites is kept
+and not read on from: its `links.found` is 0. With `same_site_only: false` a
 link to any site is followed inside the same limits, each site with a visitor of its own; every address
 passes the SSRF guard before it is asked for, and one it refuses is
 counted (`ssrf_denied`) and never requested.
