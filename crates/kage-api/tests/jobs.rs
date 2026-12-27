@@ -455,6 +455,31 @@ async fn a_job_is_accepted_whole_or_not_at_all() {
             "level_required",
             Some(("field", json!("level"))),
         ),
+        // A null is no level: not the default's, not one that is left out, and
+        // it is refused where it was written, also when nobody uses it (F714).
+        (
+            batch(json!({ "items": [{ "url": Api::url("/b"), "level": null }] })),
+            "validation_failed",
+            Some(("field", json!("items[0].level"))),
+        ),
+        (
+            batch(json!({ "defaults": { "level": null } })),
+            "validation_failed",
+            Some(("field", json!("defaults.level"))),
+        ),
+        (
+            json!({
+                "type": "batch", "defaults": { "level": null },
+                "items": [{ "url": Api::url("/b"), "level": 1 }],
+            }),
+            "validation_failed",
+            Some(("field", json!("defaults.level"))),
+        ),
+        (
+            json!({ "type": "flow", "level": null, "actions": start }),
+            "validation_failed",
+            Some(("field", json!("level"))),
+        ),
         // An item is checked at its level as a fetch would be.
         (
             batch(json!({

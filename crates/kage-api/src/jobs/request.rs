@@ -45,8 +45,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::extract::typed_value;
 use crate::fetch::request::{
     ExtractField, FetchRequest, Include, PacingField, PdfField, PersonaHints, Planned,
-    ScreenshotField, XhrField, check_header_names, is_credential, level_of, pacing_of, plan,
-    url_refused,
+    ScreenshotField, XhrField, check_header_names, is_credential, level_of, named_level, pacing_of,
+    plan, url_refused,
 };
 use crate::fetch::terms::{CacheUse, check_level, settle};
 use crate::resolve::{HostResolver, guard};
@@ -569,7 +569,11 @@ pub(crate) struct FlowJob {
     /// browser's. At 2 the persona's idle hand rests while it dwells and
     /// its dwell is the policy's `min_dwell` drawn upward; `behavior` is
     /// level 3's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "named_level",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(required = true, value_type = u8, minimum = 2, maximum = 3, example = 3)]
     pub(crate) level: Option<u64>,
     /// The steps, at most 100. The first is a `goto`.
@@ -2127,8 +2131,6 @@ mod tests {
             assert_eq!(refused.code(), ErrorCode::ValidationFailed);
             assert_eq!(refused.problem().extensions["field"], "level");
         }
-        let missing = flow(body(Value::Null, None), &open).await.unwrap_err();
-        assert_eq!(missing.code(), ErrorCode::LevelRequired);
         // What a person's habits change is level 3's.
         let habits = json!({ "dwell_ms": 3000 });
         let still = flow(body(json!(2), Some(habits.clone())), &open)

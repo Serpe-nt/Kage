@@ -1196,6 +1196,12 @@ async fn a_crawl_is_accepted_whole_or_not_at_all_and_needs_its_scope() {
             "level_required",
             "defaults.level",
         ),
+        // A null is no level (F714).
+        (
+            json!({ "type": "crawl", "seeds": [Api::url("/")], "defaults": { "level": null } }),
+            "validation_failed",
+            "defaults.level",
+        ),
         // Visitors are personas, and a plain client has none.
         (
             json!({ "type": "crawl", "seeds": [Api::url("/")], "visitors": 1, "defaults": { "level": 0 } }),

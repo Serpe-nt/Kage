@@ -631,7 +631,8 @@ read along its links).
 ```
 
 Every item ends with a level: its own or the batch's `defaults.level`;
-one that has neither refuses the job (`level_required`). Items of one
+one that has neither refuses the job (`level_required`), and a `null` is no
+level but a refusal of its own (`validation_failed`). Items of one
 batch may differ in level. A job keeps its items until they run, so it
 refuses a caller's `Cookie` or `Authorization` header (`header_denied`), in
 `defaults` too where every item has headers of its own.
