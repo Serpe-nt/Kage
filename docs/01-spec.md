@@ -2634,8 +2634,11 @@ of a stream and keep the profile and its id (the review of #115 did, with
   way to something beside, above or below what it rests on, no further off
   than that is large, the pointer stays level with the one or the other, by a
   smaller bend of the same movement: a menu that opened under it stays open
-  (F699). Where a straight line leaves both, as to a lower row of the next
-  menu, the movement is as ever.
+  (F699). To a row further down, or up, in a menu that opened beside what it
+  rests on, it goes along that first and then along the menu, in two
+  movements: the menu is one that touches the element it is nested in, or that
+  what opened it names (`aria-controls`). Everywhere else where a straight
+  line leaves both, the movement is as ever.
 - Scroll: wheel events in chunks with reading pauses proportional to visible
   text density, of the text a person sees: what a box cuts off, as the lines
   a list would have to be scrolled to, counts no more than what is outside
