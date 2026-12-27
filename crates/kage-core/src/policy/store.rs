@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -236,6 +236,11 @@ impl PolicySet {
 pub struct PolicyStore {
     dir: PathBuf,
     current: RwLock<Arc<PolicySet>>,
+    /// Held for the whole of a reload: of two at the same moment (the
+    /// watcher's and an operator's) the later one reads the files after the
+    /// earlier one is done, so what is in force, and what the hook heard
+    /// last, is what was read last.
+    reloading: Mutex<()>,
     alerts: Arc<dyn AlertSink>,
     cache_bound: Option<Duration>,
     on_reload: Option<ReloadHook>,
@@ -269,6 +274,7 @@ impl PolicyStore {
         Ok(Self {
             dir,
             current: RwLock::new(Arc::new(set)),
+            reloading: Mutex::new(()),
             alerts,
             cache_bound: None,
             on_reload: None,
@@ -278,7 +284,8 @@ impl PolicyStore {
     /// The same store, telling `hook` of every policy a reload puts in
     /// force (not of the one it opened with, nor of a reload that failed):
     /// the server names a reload's domains for the metrics with it (QA
-    /// round four, obs-01).
+    /// round four, obs-01). The hook hears of the policies in the order
+    /// they came in force; it must not reload the store itself.
     #[must_use]
     pub fn with_reload_hook(mut self, hook: ReloadHook) -> Self {
         self.on_reload = Some(hook);
@@ -319,12 +326,17 @@ impl PolicyStore {
 
     /// Reads the directory again. On success the new policy takes effect for
     /// every later [`PolicyStore::current`]. On failure the policy in force
-    /// stays, an alert is raised, and the error is returned.
+    /// stays, an alert is raised, and the error is returned. Two reloads at
+    /// the same moment run one after the other.
     ///
     /// # Errors
     ///
     /// Fails when the directory does not load; nothing changes in that case.
     pub fn reload(&self) -> Result<Arc<PolicySet>, PolicyLoadError> {
+        let _alone = self
+            .reloading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         match self.read() {
             Ok(set) => {
                 let set = Arc::new(set);
@@ -676,6 +688,53 @@ rules:
         std::fs::write(dir.path().join(DOMAINS_FILE), "domains: [broken\n").unwrap();
         assert!(store.reload().is_err());
         assert_eq!(*heard.lock().unwrap(), vec![opened + 1]);
+    }
+
+    /// Of two reloads at the same moment the later one waits for the
+    /// earlier one, so the policy the hook heard of last is the one in force.
+    #[test]
+    fn two_reloads_at_once_run_one_after_the_other() {
+        let dir = policy_dir();
+        let write = |level: &str| {
+            let text = DOMAINS.replace("min_level: 3", &format!("min_level: {level}"));
+            std::fs::write(dir.path().join(DOMAINS_FILE), text).unwrap();
+        };
+        let sink: Arc<dyn AlertSink> = Arc::new(MemoryAlertSink::new());
+        let heard: Arc<std::sync::Mutex<Vec<Level>>> = Arc::default();
+        let listener = Arc::clone(&heard);
+        let (entered, first_is_in) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let store = PolicyStore::open(dir.path(), sink).unwrap();
+        let store = Arc::new(store.with_reload_hook(Arc::new(move |set: &PolicySet| {
+            let level = set.domains.resolve("example.org").min_level;
+            if level == Level::Emulated {
+                // The first reload stops here until the test lets it go on.
+                entered.send(()).unwrap();
+                held.lock().unwrap().recv().unwrap();
+            }
+            listener.lock().unwrap().push(level);
+        })));
+
+        write("1");
+        let reload = |store: &Arc<PolicyStore>| {
+            let store = Arc::clone(store);
+            std::thread::spawn(move || store.reload().unwrap())
+        };
+        let first = reload(&store);
+        first_is_in.recv().unwrap();
+        write("2");
+        let second = reload(&store);
+        // Time for the second to overtake the first, if it could.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(*heard.lock().unwrap(), Vec::<Level>::new());
+        release.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+
+        let in_force = floor_of(&store, "example.org");
+        assert_ne!(in_force, Level::Emulated);
+        assert_eq!(*heard.lock().unwrap(), vec![Level::Emulated, in_force]);
     }
 
     #[test]
