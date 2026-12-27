@@ -23,7 +23,7 @@ use kage_core::domain::Level;
 use kage_core::ids::{PersonaId, RequestId};
 use kage_core::urlnorm::{NormalizeOptions, normal_url, normalize};
 use kage_crawl::frontier::{Counts, Limits};
-use kage_crawl::scope::{Scope, ScopeError, ScopeRequest};
+use kage_crawl::scope::{MAX_PATTERNS, Scope, ScopeError, ScopeRequest};
 use kage_crawl::site;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -89,14 +89,14 @@ pub(crate) struct CrawlJob {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 32, example = json!(["^https://example\\.org/articles/"]))]
     pub(crate) allow: Vec<String>,
-    /// Regular expressions on the normalized address: a page one of them
-    /// matches is never read, whatever `allow` says, and neither is such a
-    /// sitemap. Nor is one reached by way of a redirect to such an address:
-    /// where Kage's own client asks (a page at levels 0 and 1, a sitemap at
-    /// level 0) the address is not asked for; a browser follows by itself,
-    /// and what it read is dropped after the fact. Such a page ends
-    /// `provider_error` with the reason `redirect_denied`, such a sitemap
-    /// `failed`.
+    /// Regular expressions on the normalized address, at most 32, each at
+    /// most 512 bytes: a page one of them matches is never read, whatever
+    /// `allow` says, and neither is such a sitemap. Nor is one reached by way
+    /// of a redirect to such an address: where Kage's own client asks (a page
+    /// at levels 0 and 1, a sitemap at level 0) the address is not asked for;
+    /// a browser follows by itself, and what it read is dropped after the
+    /// fact. Such a page ends `provider_error` with the reason
+    /// `redirect_denied`, such a sitemap `failed`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 32, example = json!(["/login"]))]
     pub(crate) deny: Vec<String>,
@@ -193,16 +193,19 @@ pub(crate) struct CrawlRules {
     pub(crate) visitors: u32,
 }
 
-fn refused(field: &str, error: &ScopeError) -> ApiError {
-    ApiError::field(field, error.to_string())
-}
-
-/// The field a refusal of the scope is about.
-const fn field_of(error: &ScopeError) -> &'static str {
-    match error {
-        ScopeError::TooManyPatterns { list, .. }
-        | ScopeError::PatternTooLong { list, .. }
-        | ScopeError::BadPattern { list, .. } => list,
+/// The refusal of a list of patterns: which list it is, and either the place
+/// of the pattern it is about or how many the list may have (F708).
+fn refused(error: &ScopeError) -> ApiError {
+    let (list, index) = match error {
+        ScopeError::TooManyPatterns { list, .. } => (list, None),
+        ScopeError::PatternTooLong { list, index } | ScopeError::BadPattern { list, index, .. } => {
+            (list, Some(*index))
+        }
+    };
+    let refusal = ApiError::field(list, error.to_string());
+    match index {
+        Some(index) => refusal.with("item", u64::try_from(index).unwrap_or(u64::MAX)),
+        None => refusal.with("maximum", u64::try_from(MAX_PATTERNS).unwrap_or(u64::MAX)),
     }
 }
 
@@ -324,7 +327,7 @@ pub(crate) fn rules(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResult<CrawlRule
         },
         &seeds,
     )
-    .map_err(|error| refused(field_of(&error), &error))?;
+    .map_err(|error| refused(&error))?;
     let normalize = checks.config.urls.clone();
     Ok(CrawlRules {
         seeds,
@@ -1179,6 +1182,36 @@ mod tests {
         let error = with(json!(many(11))).await.unwrap_err();
         assert_eq!(said(&error, "maximum"), "10");
         assert_eq!(field(&error), "sitemaps");
+    }
+
+    /// F708: which of the patterns it is, or how many there may be.
+    #[tokio::test]
+    async fn a_refused_pattern_is_named_by_its_place() {
+        for (body, name, value) in [
+            (
+                json!({ "seeds": ["https://example.org/"], "allow": ["/a", "("] }),
+                "item",
+                "1",
+            ),
+            (
+                json!({ "seeds": ["https://example.org/"], "deny": ["/a", "/b", "a".repeat(513)] }),
+                "item",
+                "2",
+            ),
+            (
+                json!({ "seeds": ["https://example.org/"], "allow": vec!["x"; 33] }),
+                "maximum",
+                "32",
+            ),
+            (
+                json!({ "seeds": ["https://example.org/"], "deny": vec!["x"; 33] }),
+                "maximum",
+                "32",
+            ),
+        ] {
+            let error = planned(body.clone()).await.unwrap_err();
+            assert_eq!(said(&error, name), value, "{body}");
+        }
     }
 
     #[tokio::test]
