@@ -7223,6 +7223,52 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  it('finds an element itself once a script sent the tab to a mail address, where Firefox’s driver waits for that to end', async () => {
+    const { session: on, tabs, driver } = session(5000);
+    tabs.readsWait = false;
+    // The driver finds nothing until it hears that the navigation ended.
+    tabs.bare = true;
+    const evaluate = driver.page.evaluate.bind(driver.page);
+    let there = false;
+    driver.page.evaluate = ((expression: string) =>
+      expression === 'document.querySelector("p") !== null'
+        ? Promise.resolve(there)
+        : evaluate(expression)) as typeof evaluate;
+    const run = async (leaves: boolean) => {
+      there = false;
+      const events: FlowEvent[] = [];
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: FF_PAGE },
+            { action: 'wait_for', selector: 'p', timeout_ms: 2000 },
+          ],
+          capture,
+          timeout_ms: 20_000,
+        },
+        env,
+        (event) => {
+          events.push(event);
+          if (event.type === 'step' && event.index === 0) {
+            if (leaves) {
+              tabs.bounces(site('/r'), 'mailto:a@shop.example', null, null);
+            }
+            setTimeout(() => {
+              there = true;
+            }, 800);
+          }
+        },
+      );
+      return events.flatMap((event) => (event.type === 'step' ? [event] : []))[1];
+    };
+    const found = await run(true);
+    expect(found).toMatchObject({ ok: true, error: null });
+    expect(found?.duration_ms ?? 0).toBeGreaterThan(700);
+    expect(found?.duration_ms ?? Infinity).toBeLessThan(1500);
+    // Any other wait stays the driver's own.
+    expect((await run(false))?.error).toBe('no element matched p within 2000 ms');
+  });
+
   it('ends the driver’s click once its link went to a mail address, and not before it clicked (F573)', async () => {
     for (const clicks of [true, false]) {
       const { session: on, tabs, driver } = session(5000);

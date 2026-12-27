@@ -1821,6 +1821,10 @@ const failureOf = (name: string): Failure => ({
   loop: REDIRECT_LOOP.exec(name)?.[0] ?? null,
 });
 
+/** Whether the document has an element. */
+const existsExpression = (selector: string): string =>
+  `document.querySelector(${JSON.stringify(selector)}) !== null`;
+
 /** Where a redirect hop pointed, resolved against its address; `null` without one. */
 const targetOf = (hop: RedirectHop | null): string | null => {
   if (hop?.location == null) {
@@ -4137,6 +4141,38 @@ export class PageSession {
         looks.stopped = true;
       },
     };
+  }
+
+  /**
+   * Waits until the page has an element. Firefox's driver first waits for
+   * the navigation the tab is on, and never hears that one ended which the
+   * site redirected to an app (`mailto:`): the page is asked itself then
+   * ({@link PageSession.silent}).
+   */
+  private async attached(selector: string, timeout: number): Promise<void> {
+    const until = Date.now() + timeout;
+    const looks = { over: false };
+    const byDriver = this.page.waitForSelector(selector, { state: 'attached', timeout });
+    const byPage = (async () => {
+      while (!looks.over && Date.now() < until) {
+        if (
+          this.silent !== null &&
+          (await this.read<boolean>(existsExpression(selector)).catch(() => false))
+        ) {
+          return;
+        }
+        await sleep(SILENT_LOOK_MS);
+      }
+      // The driver's own words end the wait.
+      await byDriver;
+    })();
+    byPage.catch(() => undefined);
+    try {
+      await Promise.race([byDriver, byPage]);
+    } finally {
+      looks.over = true;
+      byDriver.catch(() => undefined);
+    }
   }
 
   /**
@@ -7686,10 +7722,7 @@ export class PageSession {
           await this.networkIdle(remaining());
         }
         if (request.wait.selector != null) {
-          await page.waitForSelector(request.wait.selector, {
-            state: 'attached',
-            timeout: remaining(),
-          });
+          await this.attached(request.wait.selector, remaining());
         }
         if ((request.wait.extra_ms ?? 0) > 0) {
           await this.rest(Math.min(request.wait.extra_ms ?? 0, remaining()));
@@ -8238,7 +8271,7 @@ export class PageSession {
         const deadline = Date.now() + timeout;
         if (!forPage) {
           // The element a step acts on: waited for as ever.
-          await page.waitForSelector(selector, { state: 'attached', timeout });
+          await this.attached(selector, timeout);
           return;
         }
         await this.heldFor(deadline, `the element ${selector}`);
@@ -8246,10 +8279,7 @@ export class PageSession {
         // for the page fails at once, as a `goto` that met it does (F273),
         // before that page is asked for an element of its own.
         await this.failIfErrorPage();
-        const appeared = page.waitForSelector(selector, {
-          state: 'attached',
-          timeout: Math.max(1, deadline - Date.now()),
-        });
+        const appeared = this.attached(selector, Math.max(1, deadline - Date.now()));
         appeared.catch(() => undefined);
         const failed = this.failsOnErrorPage(deadline);
         try {
@@ -8326,8 +8356,7 @@ export class PageSession {
       },
       // What a step reads of the page is of the page the tab was sent to,
       // as on Chrome (F235).
-      exists: (selector) =>
-        this.read<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`, true),
+      exists: (selector) => this.read<boolean>(existsExpression(selector), true),
       text: () => this.read<string>(READ_TEXT, true),
       selectState: (selector, value) =>
         this.read<SelectState | null>(selectExpression(selector, value)),
