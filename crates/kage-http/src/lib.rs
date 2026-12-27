@@ -93,18 +93,20 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 /// A message that names the key when the file cannot be read or holds no
 /// valid PEM certificate.
 pub fn trust_anchor(config: &kage_core::config::HttpConfig) -> Result<Option<Vec<u8>>, String> {
-    let Some(path) = &config.ca_file else {
-        return Ok(None);
-    };
+    config
+        .ca_file
+        .as_deref()
+        .map(|path| certificates("http.ca_file", path))
+        .transpose()
+}
+
+/// The PEM certificates of the file that the configuration's `key` names.
+fn certificates(key: &str, path: &std::path::Path) -> Result<Vec<u8>, String> {
     let pem = std::fs::read(path)
-        .map_err(|error| format!("http.ca_file: cannot read {}: {error}", path.display()))?;
-    client::public_roots_and(&[&pem]).map_err(|_| {
-        format!(
-            "http.ca_file: {} holds no valid PEM certificate",
-            path.display()
-        )
-    })?;
-    Ok(Some(pem))
+        .map_err(|error| format!("{key}: cannot read {}: {error}", path.display()))?;
+    client::public_roots_and(&[&pem])
+        .map_err(|_| format!("{key}: {} holds no valid PEM certificate", path.display()))?;
+    Ok(pem)
 }
 
 /// Checks the parts of the configuration only this crate can judge: that
@@ -123,21 +125,7 @@ pub fn check_config(config: &kage_core::config::Config) -> Result<(), String> {
     )?;
     trust_anchor(&config.http)?;
     if let Some(path) = &config.selftest.http.echo_ca_file {
-        let pem = std::fs::read(path).map_err(|error| {
-            format!(
-                "selftest.http.echo_ca_file: cannot read {}: {error}",
-                path.display()
-            )
-        })?;
-        wreq::tls::trust::CertStore::builder()
-            .add_stack_pem_certs(&pem)
-            .build()
-            .map_err(|_| {
-                format!(
-                    "selftest.http.echo_ca_file: {} holds no valid PEM certificate",
-                    path.display()
-                )
-            })?;
+        certificates("selftest.http.echo_ca_file", path)?;
     }
     Ok(())
 }
@@ -411,15 +399,23 @@ mod tests {
         );
 
         let file = std::env::temp_dir().join(format!("kage-echo-ca-{}.pem", std::process::id()));
-        std::fs::write(
-            &file,
-            "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n",
-        )
-        .unwrap();
         let broken = config(&[("KAGE__SELFTEST__HTTP__ECHO_CA_FILE", file.to_str().unwrap())]);
-        let error = check_config(&broken).unwrap_err();
-        std::fs::remove_file(&file).unwrap();
-        assert!(error.contains("holds no valid PEM certificate"), "{error}");
+        // The last two hold no certificate at all, which is no broken one.
+        for text in [
+            "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n",
+            "no certificate here\n",
+            "",
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let checked = check_config(&broken);
+            std::fs::remove_file(&file).unwrap();
+            let error = checked.unwrap_err();
+            assert!(
+                error.starts_with("selftest.http.echo_ca_file: ")
+                    && error.contains("holds no valid PEM certificate"),
+                "{text:?}: {error}"
+            );
+        }
     }
 
     /// `http.ca_file` (F191): none by default; a file that cannot be read
