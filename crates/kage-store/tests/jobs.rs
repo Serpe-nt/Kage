@@ -2933,30 +2933,26 @@ async fn a_job_created_under_its_lease_makes_its_written_requests_its_own() {
     assert_eq!(kept.job_id, Some(carried.id));
 }
 
-/// The API writes what a crawl shows before its worker begins only while
-/// nobody holds it (F249).
+/// What a crawl shows before its worker begins is stored with it, and not
+/// where another job has its idempotency key.
 #[tokio::test]
-async fn what_a_crawl_shows_before_its_worker_begins_is_written_only_while_unclaimed() {
+async fn what_a_crawl_shows_before_its_worker_begins_is_stored_with_it() {
     let db = TestDb::migrated().await;
     let key = common::seed_key(&db.store).await;
     let start = now();
     let jobs = db.store.jobs();
-    let crawl = job(key.id, start, 0);
-    jobs.create(&crawl, &[], start).await.unwrap();
+    let mut crawl = job(key.id, start, 0);
+    crawl.idempotency_key = Some("once".to_owned());
     let first = serde_json::json!({ "progress": { "max_pages": 5 } });
-    assert!(jobs.set_crawl_unclaimed(crawl.id, &first).await.unwrap());
+    let made = jobs.create_crawl(&crawl, &[], start, &first).await;
+    assert!(matches!(made.unwrap(), Created::New));
     assert_eq!(jobs.crawl(crawl.id).await.unwrap(), first);
-    let held = common::hold(&db.store, crawl.id, start).await;
-    let worker = serde_json::json!({ "begun": 1 });
-    jobs.set_crawl(held, &worker).await.unwrap();
-    assert!(!jobs.set_crawl_unclaimed(crawl.id, &first).await.unwrap());
-    assert_eq!(jobs.crawl(crawl.id).await.unwrap(), worker);
-    assert!(
-        !jobs
-            .set_crawl_unclaimed(JobId::new(), &first)
-            .await
-            .unwrap()
-    );
+    let mut again = job(key.id, start, 0);
+    again.idempotency_key = Some("once".to_owned());
+    let second = serde_json::json!({ "progress": { "max_pages": 7 } });
+    let made = jobs.create_crawl(&again, &[], start, &second).await;
+    assert!(matches!(made.unwrap(), Created::Existing(existing) if existing.id == crawl.id));
+    assert_eq!(jobs.crawl(crawl.id).await.unwrap(), first);
 }
 
 fn items_of(job: &Job) -> Vec<JobItem> {
@@ -3014,7 +3010,12 @@ async fn jobs_are_listed_newest_first_by_key_and_for_the_operator() {
     }
 
     let kept = serde_json::json!({ "progress": { "max_pages": 5 } });
-    assert!(jobs.set_crawl_unclaimed(own[0].id, &kept).await.unwrap());
+    sqlx::query("UPDATE jobs SET crawl = $2 WHERE id = $1")
+        .bind(own[0].id.as_uuid())
+        .bind(&kept)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
     let crawls = jobs.crawls(&[own[0].id, own[1].id]).await.unwrap();
     assert_eq!(crawls, [(own[0].id, kept)].into());
 }

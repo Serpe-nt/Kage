@@ -389,9 +389,8 @@ pub(crate) async fn create(
     // the limits is decided below, under the key's lock.
     let asked = request.asked_items(state.config());
     if within_key_limits(&state, &caller, asked).await.is_err() {
-        // Another job of the key may be half stored: a crawl counts for as
-        // many pages as a job may have until its own number is written. A
-        // refusal is what the limits say once it is through.
+        // A refusal is what the limits say once the job of the key that is
+        // being stored now is through.
         let accepting = state.jobs().accepting(caller.key.id).await;
         // The same key sent twice at once: the job counted here may be the
         // one the other request made since the key was looked up.
@@ -599,29 +598,20 @@ pub(crate) async fn create(
     within_key_limits(&state, &caller, adding)
         .await
         .map_err(counted)?;
-    let created = state
-        .store()
-        .jobs()
-        .create(&job, &items, now)
-        .await
-        .map_err(|error| ApiError::internal(&error))?;
+    let jobs = state.store().jobs();
+    let created = if let Some(start) = crawl_start {
+        // With what the crawl shows until its worker has begun, its
+        // `max_pages` among it, by which the next job of the key is weighed.
+        let start = serde_json::to_value(start).map_err(|error| ApiError::internal(&error))?;
+        jobs.create_crawl(&job, &items, now, &start).await
+    } else {
+        jobs.create(&job, &items, now).await
+    }
+    .map_err(|error| ApiError::internal(&error))?;
     if let Created::Existing(existing) = created {
         // The same key came twice at the same moment: the first one won.
         drop(accepting);
         return replayed(&state, &existing, hash).await;
-    }
-    if let Some(start) = crawl_start {
-        // What the crawl shows until its worker has begun, its
-        // `max_pages` among it: kept before the next job of the key is
-        // weighed, which counts it. A worker that claimed the crawl
-        // meanwhile keeps what it wrote (F249).
-        let start = serde_json::to_value(start).map_err(|error| ApiError::internal(&error))?;
-        state
-            .store()
-            .jobs()
-            .set_crawl_unclaimed(id, &start)
-            .await
-            .map_err(|error| ApiError::internal(&error))?;
     }
     drop(accepting);
     metrics::counter!(
