@@ -645,12 +645,15 @@ fn a_cut_makes_no_page_a_block() {
         judged_when_cut,
         [
             ("cloudflare-turnstile-wall", ""),
+            ("cloudflare-turnstile-wall-unquoted", ""),
             ("f5-request-rejected", ""),
             ("f5-tspd-challenge", ""),
             ("hcaptcha-wall", ""),
+            ("hcaptcha-wall-unquoted", ""),
             ("imperva-incident", "generic-http-403"),
             ("imperva-incident-status-200", ""),
             ("recaptcha-wall", ""),
+            ("recaptcha-wall-single-quotes", ""),
             ("soft-blank-page", ""),
             ("soft-blank-page-commented-frame", ""),
             ("soft-blank-page-gtm-noscript", ""),
@@ -658,6 +661,8 @@ fn a_cut_makes_no_page_a_block() {
             ("soft-consent-wall", ""),
             ("soft-empty-body", ""),
             ("soft-js-required", ""),
+            ("soft-js-required-single-quotes", ""),
+            ("soft-js-required-unquoted", ""),
             ("soft-login-wall", ""),
         ]
     );
