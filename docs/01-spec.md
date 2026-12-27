@@ -2622,7 +2622,12 @@ of a stream and keep the profile and its id (the review of #115 did, with
 `motor-profile-v1`).
 
 - Mouse: Bezier curves with overshoot and correction, variable velocity,
-  micro-jitter, occasional idle wander; click after a short hover.
+  micro-jitter, occasional idle wander; click after a short hover. On its
+  way to something beside, above or below what it rests on, no further off
+  than that is large, the pointer stays level with the one or the other, by a
+  smaller bend of the same movement: a menu that opened under it stays open
+  (F699). Where a straight line leaves both, as to a lower row of the next
+  menu, the movement is as ever.
 - Scroll: wheel events in chunks with reading pauses proportional to visible
   text density, of the text a person sees: what a box cuts off, as the lines
   a list would have to be scrolled to, counts no more than what is outside

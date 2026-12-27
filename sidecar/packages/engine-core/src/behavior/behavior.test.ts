@@ -23,6 +23,7 @@ import {
   pathStatistics,
   planClickPoint,
   planMove,
+  type Neighbours,
   planWander,
   progress,
 } from './mouse.js';
@@ -447,6 +448,79 @@ describe('mouse paths', () => {
       expect(missed?.samples.at(-1)).toMatchObject(to);
       const near = plans(200, each, { x: from.x + OVERSHOOT_MIN_DISTANCE - 60, y: from.y });
       expect(near.some((path) => path.overshoot)).toBe(false);
+    }
+  });
+
+  it('stays level with what it rests on, on its way to something beside it (F699)', () => {
+    const rest: Box = { x: 1760, y: 130, width: 160, height: 30 };
+    const inside = ({ x, y }: Point, { x: left, y: top, width, height }: Box) =>
+      x >= left && x < left + width && y >= top && y < top + height;
+    // To its left, a lower one behind a gap, overlapping it, and below.
+    const targets: [Box, Box][] = [
+      [
+        { x: 1600, y: 130, width: 160, height: 30 },
+        { x: 1600, y: 130, width: 320, height: 30 },
+      ],
+      [
+        { x: 1440, y: 130, width: 172, height: 18 },
+        { x: 1440, y: 130, width: 480, height: 30 },
+      ],
+      [
+        { x: 1500, y: 125, width: 270, height: 40 },
+        { x: 1500, y: 125, width: 420, height: 40 },
+      ],
+      [
+        { x: 1760, y: 250, width: 160, height: 30 },
+        { x: 1760, y: 130, width: 160, height: 150 },
+      ],
+    ];
+    let left = 0;
+    for (const each of SEEDS) {
+      const profile = motorProfile(each);
+      const [points, free, kept] = [stream('points', each), stream('m', each), stream('m', each)];
+      for (const [target, room] of targets) {
+        for (let nth = 0; nth < 20; nth += 1) {
+          const [a, b] = [planClickPoint(rest, points), planClickPoint(target, points)];
+          const size = Math.min(target.width, target.height);
+          const bent = planMove(a, b, size, profile, free);
+          const path = planMove(a, b, size, profile, kept, { rest, target });
+          expect(path.samples.filter((at) => !inside(at, room))).toEqual([]);
+          expect(path.samples.at(-1)).toMatchObject(b);
+          if (bent.samples.every((at) => inside(at, room) && (at.x < 1760 || inside(at, rest)))) {
+            expect(path).toEqual(bent);
+          } else {
+            left += 1;
+          }
+        }
+        // As many draws as ever: what comes after is the same.
+        expect(kept.next()).toBe(free.next());
+      }
+    }
+    expect(left).toBeGreaterThan(100);
+  });
+
+  it('keeps the whole bend on the way to anything that is no neighbour (F699)', () => {
+    const rest: Box = { x: 1000, y: 500, width: 120, height: 30 };
+    const point = { x: 1060, y: 515 };
+    const others: Box[] = [
+      // Level with it and far away; near and not level with it; and one a straight line leaves it for.
+      { x: 200, y: 500, width: 120, height: 30 },
+      { x: 860, y: 560, width: 120, height: 30 },
+      { x: 860, y: 500, width: 130, height: 400 },
+    ];
+    for (const each of SEEDS) {
+      for (const target of others) {
+        const go = (neighbours?: Neighbours) =>
+          planMove(
+            point,
+            { x: target.x + 20, y: target.y + target.height - 5 },
+            30,
+            motorProfile(each),
+            stream('far', each),
+            neighbours,
+          );
+        expect(go({ rest, target })).toEqual(go());
+      }
     }
   });
 
@@ -1233,6 +1307,41 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     at.x <= box.x + box.width &&
     at.y >= box.y &&
     at.y <= box.y + box.height;
+
+  it('goes from row to row of a menu without leaving it, until a wheel turned (F699)', async () => {
+    const row = (nth: number): Box => ({ x: 900 - nth * 200, y: 200, width: 200, height: 14 });
+    const rows = { '#a': row(0), '#b': row(1), '#l': { ...row(2), width: 80 } };
+    let off = 0;
+    for (const hand of SEEDS) {
+      const { human, log } = rig({ boxes: rows, hand });
+      const moves = () =>
+        log
+          .filter((line) => line.startsWith('move'))
+          .map((line) => (line.split(' ')[1] ?? '').split(',').map(Number));
+      await human.hover('#a', 9000);
+      const before = moves().length;
+      await human.hover('#b', 9000);
+      await human.click('#l', 9000);
+      const ys = moves()
+        .slice(before)
+        .map(([, y = 0]) => y - 90);
+      expect(ys.filter((y) => y < 200 || y >= 214)).toEqual([]);
+      // What the pointer rested on is not there any more.
+      const other = rig({ boxes: rows, hand });
+      await other.human.hover('#a', 9000);
+      other.human.onNewPage();
+      const from = other.log.length;
+      await other.human.hover('#b', 9000);
+      off += other.log
+        .slice(from)
+        .filter((line) => line.startsWith('move'))
+        .filter((line) => {
+          const y = Number(/,(\d+)/.exec(line)?.[1]) - 90;
+          return y < 200 || y >= 214;
+        }).length;
+    }
+    expect(off).toBeGreaterThan(0);
+  });
 
   it('waits for what lies over an element to go, with the pointer there, and presses then', async () => {
     const { human, log, elapsed } = rig({

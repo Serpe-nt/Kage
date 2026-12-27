@@ -7161,6 +7161,28 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
       }, 240_000);
 
+      it('goes through a menu that is open for as long as the pointer is on it (F699)', async () => {
+        const came: (string | null)[] = [];
+        await withContext('menu', async (context) => {
+          for (const seed of [SEEDS.first, SEEDS.other]) {
+            const run = await flow(context, {
+              behavior: { seed, typos: false },
+              timeout_ms: 90_000,
+              actions: [
+                { action: 'goto', url: named('/input/menu') },
+                { action: 'hover', selector: '#a', timeout_ms: 8000 },
+                { action: 'hover', selector: '#b', timeout_ms: 8000 },
+                { action: 'click', selector: '#l', timeout_ms: 8000 },
+                { action: 'wait_for', selector: '#chosen' },
+              ],
+            });
+            came.push(run.steps.at(-1)?.error ?? null);
+          }
+        });
+        measured('a menu that opens under the pointer', { came });
+        expect(came).toEqual([null, null]);
+      }, 240_000);
+
       it('points at a picture its own card draws over, and at none that something else lies over (F669)', async () => {
         const found: Record<string, (string | null)[]> = {};
         const ours = ['tint', 'drawn', 'raised', 'slides'];

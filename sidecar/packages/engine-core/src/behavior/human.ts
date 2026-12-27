@@ -283,6 +283,8 @@ export class Human {
     wanders: 0,
   };
   private pointer: Point | null = null;
+  /** What the hand last went to, on the screen, for as long as the pointer rests there and no wheel turned. */
+  private restsOn: Box | null = null;
   /** Whether this persona has moved the mouse yet, on the document that is open. */
   private touched = false;
   private notchPx = ASSUMED_NOTCH_PX;
@@ -461,6 +463,7 @@ export class Human {
    */
   onNewPage(): void {
     this.touched = false;
+    this.restsOn = null;
     this.mayGlide = false;
   }
 
@@ -472,6 +475,7 @@ export class Human {
 
   private async play(path: PointerPath): Promise<void> {
     this.pointerUsed();
+    this.restsOn = null;
     const started = this.clock.now();
     for (const sample of path.samples) {
       const wait = started + sample.t - this.clock.now();
@@ -489,9 +493,22 @@ export class Human {
     }
   }
 
-  /** Moves the pointer to a point of the screen, aiming at something of the given size. */
-  private async moveToScreen(to: Point, targetSize: number): Promise<void> {
-    const path = planMove(await this.position(), to, targetSize, this.parts.profile, this.stream);
+  /**
+   * Moves the pointer to a point of the screen, aiming at something of the given size.
+   *
+   * @param target what it goes to, where it is to stay on that and what it rests on (F699).
+   */
+  private async moveToScreen(to: Point, targetSize: number, target?: Box): Promise<void> {
+    const from = await this.position();
+    const { restsOn: rest } = this;
+    const path = planMove(
+      from,
+      to,
+      targetSize,
+      this.parts.profile,
+      this.stream,
+      rest === null || target === undefined ? undefined : { rest, target },
+    );
     if (path.samples.length > 0) {
       this.counts.moves += 1;
       await this.play(path);
@@ -572,6 +589,7 @@ export class Human {
 
   private async flick(direction: 'up' | 'down', remaining: number): Promise<number> {
     this.pointerUsed();
+    this.restsOn = null;
     const flick = planFlick(direction, remaining, this.notchPx, this.parts.profile, this.stream);
     for (const gap of flick.gaps) {
       if (gap > 0) {
@@ -856,10 +874,13 @@ export class Human {
 
   /** Moves the pointer to a point of the window, on something of the given size, and rests there. */
   private async pointAt(point: Point, on: Box, { origin }: SurfaceMetrics): Promise<void> {
+    const target = { ...on, x: origin.x + on.x, y: origin.y + on.y };
     await this.moveToScreen(
       { x: origin.x + point.x, y: origin.y + point.y },
       Math.min(on.width, on.height),
+      target,
     );
+    this.restsOn = target;
     const { hover } = this.parts.profile;
     await this.clock.sleep(Math.min(1500, this.stream.logNormal(hover.median, hover.sigma)));
   }
