@@ -2226,6 +2226,10 @@ and 472,907,776 in all; the first part has at most 32,767 a side and
 something else than the page, without a word (F578): Kage asks it for no more
 than that, 16,383 for a WebP, and 48,000,000 in all. A picture or a PDF
 that comes as an empty file is one not taken.
+Firefox's driver draws no picture while a font of the page is on its way, and
+one that never answers would hold it for ever: 15 s after the picture was
+asked for it is one not taken, and the page stays `ok` (F702). A page that
+answers nothing by then is one that hangs, as before.
 `capture_notes` of the page result names the capture, what came of
 it (`cut`, `not_taken` where there is no file, which `missing` lists too,
 `options_ignored` where the browser cannot follow an option) and why;
