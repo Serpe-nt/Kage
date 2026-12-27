@@ -47,6 +47,7 @@ import {
 import { ArtifactWriter } from '../artifacts.js';
 import type { InputDevice, KeyEar } from '../behavior/device.js';
 import { Human } from '../behavior/human.js';
+import { drawThinking, tempo } from '../behavior/pace.js';
 import { HUMAN_BOUNDS, motorProfile, type MotorProfile } from '../behavior/profile.js';
 import { REPRESS_MS } from '../behavior/typing.js';
 import { truncateText } from '../capture.js';
@@ -59,6 +60,7 @@ import {
   type OperationEnv,
 } from '../engine.js';
 import type { FingerprintDocument } from '../fingerprint.js';
+import { SeededRandom } from '../seeded-random.js';
 import { judgeProbe, parseProbeReport, type ProbeReport } from '../selftest/probe.js';
 import { READ_LIMIT_MS } from '../session.js';
 import { OPCODE, X11Connection } from '../x11/connection.js';
@@ -1130,6 +1132,43 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
       measured('a short visit by a link', found);
       expect(found).toEqual({ 'comes-link': [true, false], 'comes-scroll': [true, true] });
+    }, 120_000);
+
+    it('comes over a page it is to scroll at the time its seed gives', async () => {
+      // When the hand of this persona comes, by the seed of the visit: an early one and a late one.
+      const drawn = (seed: string) =>
+        drawThinking(tempo(persona.seed), new SeededRandom(persona.seed, `behavior:${seed}`));
+      const seeds = Array.from({ length: 400 }, (_, nth) =>
+        (nth + 1).toString(16).padStart(64, '0'),
+      );
+      const [early = '', late = ''] = [
+        seeds.reduce((best, seed) => (drawn(seed) < drawn(best) ? seed : best)),
+        seeds.reduce((best, seed) => (drawn(seed) > drawn(best) ? seed : best)),
+      ];
+      const came: number[] = [];
+      await withContext('comes-when', async (context) => {
+        // The first page of a tab may be slow to draw: it counts for nothing.
+        for (const seed of [early, early, late]) {
+          const visit = await go(context, named('/input/'), {
+            tab: 'visit',
+            wait: { until: 'load', selector: 'body[data-ready]' },
+            capture: DOM,
+            dwell_ms: 600,
+            timeout_ms: 60_000,
+            // Too little to turn the wheel for, whose rests are long on a page of so much text.
+            behavior: { seed, scroll_depth: 0.01, wander: false },
+          });
+          expect(visit.behavior).toMatchObject({ moves: 1, clicks: 0 });
+          const { events } = inputReportOf(visit.dom_html);
+          const moves = events.filter((event) => event.type === 'mousemove');
+          // The browser may say one or two itself of a mouse that rests over a new page.
+          came.push(moves[2]?.t ?? Number.NaN);
+        }
+      });
+      const apart = drawn(late) - drawn(early);
+      measured('when the hand comes over a page', { came, apart });
+      expect(apart).toBeGreaterThan(900);
+      expect((came[2] ?? 0) - (came[1] ?? 0)).toBeGreaterThan(apart / 2);
     }, 120_000);
 
     it('sends nothing at all on a still visit, and reports the visit all the same', async () => {

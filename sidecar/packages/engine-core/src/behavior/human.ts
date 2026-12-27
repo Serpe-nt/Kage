@@ -553,7 +553,8 @@ export class Human {
       pointer.x < origin.x + viewport.width &&
       pointer.y >= origin.y &&
       pointer.y < origin.y + viewport.height;
-    if (!inside || !this.touched) {
+    // Another place where the first is the one it rests at: that is no movement.
+    for (let tries = 0; tries < 3 && !(this.touched && (inside || tries > 0)); tries += 1) {
       const random = this.stream;
       await this.moveToScreen(
         {
@@ -1190,8 +1191,9 @@ export class Human {
    *   another document ({@link Human.onNewPage}), after which the page is
    *   looked at again before the next turn. It draws nothing from the
    *   request's stream when it does nothing.
-   * @param upToo whether it goes up to a depth above where the page is; a
-   *   reader who only means to read on is there already.
+   * @param how `upToo` (as unsaid): whether it goes up to a depth above where the page is; a
+   *   reader who only means to read on is there already. `comes`: whether a hand that has not
+   *   moved over the document yet takes its time to ({@link Human.arrives}), as on a visit.
    * @returns why the scrolling ended. A depth that was reached with the
    *   last flick before the deadline counts as reached.
    */
@@ -1199,11 +1201,12 @@ export class Human {
     depth: number,
     deadline = Number.POSITIVE_INFINITY,
     between?: () => Promise<boolean>,
-    upToo = true,
+    { upToo = true, comes = false }: { readonly upToo?: boolean; readonly comes?: boolean } = {},
   ): Promise<ScrollOutcome> {
     const { surface, profile } = this.parts;
     const random = this.stream;
-    await this.seeing();
+    const seeing = () => (comes && !this.touched ? this.arrives(deadline) : this.seeing());
+    await seeing();
     let metrics = await surface.metrics();
     if (metrics.box == null) {
       await this.overPage(metrics);
@@ -1231,7 +1234,7 @@ export class Human {
         const another = !this.touched;
         if (another) {
           stuck = false;
-          await this.seeing();
+          await seeing();
         }
         metrics = await surface.metrics();
         if (another && metrics.box == null) {
@@ -2167,7 +2170,16 @@ export class Human {
     return drawThinking(this.parts.tempo ?? DEFAULT_TEMPO, this.stream);
   }
 
-  /** When in a dwell the hand comes over the page: drawn again while the dwell is over by then. */
+  /**
+   * Waits until the hand comes over a page it has not moved over yet: once
+   * that draws, and about as long as this persona takes to its next action,
+   * drawn again while `end` is over by then.
+   */
+  private async arrives(end: number): Promise<void> {
+    await this.seeing();
+    await this.clock.sleep(this.drawComing(end - this.clock.now()));
+  }
+
   private drawComing(within: number): number {
     for (let draw = 0; draw < MAX_REDRAWS; draw += 1) {
       const drawn = this.drawThinking();
@@ -2193,8 +2205,7 @@ export class Human {
     const random = this.stream;
     const end = this.clock.now() + ms;
     if (options.comes === true && !this.touched && ms > 0) {
-      await this.seeing();
-      await this.clock.sleep(this.drawComing(end - this.clock.now()));
+      await this.arrives(end);
       await this.overPage(await surface.metrics());
     }
     while (this.clock.now() < end) {
