@@ -228,8 +228,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// The proxy of a persona when it can carry traffic now: a site's
     /// plain exit under `egress.plain: pool` is its scout's when the pool
     /// has no plain exit of its own (spec §25). `None` when the persona is
-    /// gone or its proxy is not usable, or is held by a suspected outage of
-    /// the pool (F193).
+    /// gone or its proxy is not usable, leaves by another proxy's address, or
+    /// is held by a suspected outage of the pool (F193).
     async fn plain_exit(&self, persona: PersonaId) -> Result<Option<ProxyId>, SchedulerError>;
 
     /// The plain exit recorded for a site, and whether it can carry
@@ -559,8 +559,13 @@ impl Backend for StoreBackend {
             return Ok(None);
         };
         let (proxy, outage) = self.with_outage(persona.proxy_id).await?;
+        // As the forwarder judges it ([`PoolRoutes`]).
         Ok(proxy
-            .filter(|proxy| proxy.state.is_usable() && !machine::held_by_outage(proxy, outage))
+            .filter(|proxy| {
+                proxy.state.is_usable()
+                    && !proxy.exit_shared()
+                    && !machine::held_by_outage(proxy, outage)
+            })
             .map(|proxy| proxy.id))
     }
 
