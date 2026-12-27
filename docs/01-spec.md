@@ -1629,7 +1629,11 @@ one job's, begun once and ended once (QA round three's flows-03).
   that the check after the navigation finds too long ends the same way,
   nothing of it kept (F181). A flow's page is counted as a fetch's is, from
   the first address that redirected, and an address no redirect led to (a
-  script moved the page) is judged but not counted (F570).
+  script moved the page) is judged but not counted (F570). A redirect to the
+  page's own address counts as any other, and a chain the browser itself
+  follows no further, at about twenty, is too long whatever the limit is. An
+  answer the browser shows as the page (a `300`, a `305`, in Chrome a
+  redirect with an empty `Location`) is no redirect.
   A `Location` that is no UTF-8 (an old site's
   Latin-1) is asked for by its own bytes (`%FC`), as both browsers do. 301,
   302 and 303 turn a `POST` into a `GET`

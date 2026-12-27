@@ -871,6 +871,8 @@ addEventListener('scroll', tell, true);
     html(res, page(`Listing, page ${url.searchParams.get('page') ?? '1'}`, `<h1>Listing</h1><p id="referer">${req.headers.referer ?? 'none'}</p>`)),
   '/redirect/a': (_req, res) => send(res, 302, 'text/plain', '', { location: '/redirect/b' }),
   '/redirect/b': (_req, res) => send(res, 301, 'text/plain', '', { location: '/landing?from=redirect' }),
+  // It leads round to itself, whoever asks.
+  '/redirect/circle': (_req, res) => send(res, 302, 'text/plain', '', { location: '/redirect/circle' }),
   '/redirect/loopback': (_req, res) => send(res, 302, 'text/plain', '', { location: 'http://127.0.0.1:9/never' }),
   // A redirect to `to` that answers only after `ms` milliseconds (the
   // second review of #112).
