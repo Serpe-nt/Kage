@@ -1583,6 +1583,14 @@ Kage's, with both versions: a container left behind at an upgrade
 it. While the other engine's sidecar is of this release `/readyz` stays
 `200`: watch the member as well as the status.
 
+Under `egress.mode: proxies` without a proxy provider and with nothing left
+of an earlier one in the pool, Kage has nothing to fetch through and starts
+none of what uses a browser. It then asks no sidecar: `checks` says
+`persona: false` and `sidecar: false`, and `mismatched_sidecars` is empty,
+also where both sidecars run and answer. The log says "no proxy provider is
+configured" at the start. Configure one ([proxies.md](proxies.md)) or set
+`egress.mode: direct`, and start Kage again.
+
 `/metrics` on the API needs a key with the `admin` scope. For a Prometheus
 on the compose network set `server.metrics_bind` (for example
 `0.0.0.0:9464`): a second listener that serves `/metrics` and `/healthz`
