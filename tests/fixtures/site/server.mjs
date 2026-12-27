@@ -978,6 +978,9 @@ setInterval(() => {
   // it loaded (F261).
   '/leaves': (_req, res, url) =>
     html(res, page('Leaves', `<h1>Here for a moment</h1><script>addEventListener('load', () => setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, ${Number(url.searchParams.get('ms') ?? '300')}));</script>`)),
+  // It sends its tab to `to`, and shows an element a while after that.
+  '/leaves/stays': (_req, res, url) =>
+    html(res, page('Stays', `<h1>Here all the same</h1><script>addEventListener('load', () => { setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, 300); setTimeout(() => { const later = document.createElement('p'); later.id = 'later'; document.body.append(later); }, 2000); });</script>`)),
   // A page that opens an app's link (`to`) before its own `load`, which an
   // image holds back for `late` ms (F290): `after` ms into the load, or with
   // `at-once` before the page is parsed; with `frame` a frame of it does.

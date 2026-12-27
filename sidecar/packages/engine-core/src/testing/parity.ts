@@ -7800,6 +7800,33 @@ export function defineParitySuite(subject: ParitySubject): void {
       },
     );
 
+    it('finds an element of a page that sent its tab to a mail address by a redirect', async () => {
+      const mail = `/guard/redirect?to=${encodeURIComponent('mailto:someone@shop.example')}`;
+      const page = named(`/leaves/stays?to=${encodeURIComponent(mail)}`);
+      await withContext('mail-redirected-wait', async (context) => {
+        const visit = await go(context, page, {
+          wait: { until: 'load', selector: '#later' },
+          timeout_ms: 15_000,
+        });
+        expect(visit).toMatchObject({ final_url: page, error: null });
+        expect(visit.timing.total_ms).toBeLessThan(8000);
+        const run = await flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: page },
+            { action: 'wait_for', selector: '#later', timeout_ms: 15_000 },
+          ],
+        });
+        // Firefox's own choice of an app then stays in front of the page, as after a plain link.
+        expect(run.steps[1]?.error).toBe(
+          subject.name === 'firefox'
+            ? "a window of the browser's stays in front of the flow's page"
+            : null,
+        );
+        expect(run.steps[1]?.duration_ms).toBeLessThan(12_000);
+      });
+    });
+
     it('lets no wait find the page a click left for an address that refuses the connection (F300)', async () => {
       const gone = 'https://gone.kage.test/away';
       const page = named(`/onward?to=${encodeURIComponent(gone)}`);
