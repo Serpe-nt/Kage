@@ -1122,7 +1122,7 @@ scope besides `jobs`.
 | Field | Default | |
 |---|---|---|
 | `seeds` | | 1 to 100 addresses. A seed is read whatever `allow` says. |
-| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. Sitemaps are held to it too. |
+| `allow`, `deny` | none | Regular expressions on the normalized address, at most 32 each and at most 512 bytes a pattern; a refusal names the pattern's place as `item`, or the 32 as `maximum`. `deny` wins; a seed it matches refuses the job, and a page that redirects to an address it matches fails with `redirect_denied` and is not kept. Sitemaps are held to it too. |
 | `max_depth` | 3 | Links from a seed, by the shortest way the crawl finds; at most 32; 0 reads the seeds only. |
 | `max_pages` | 100 | Pages asked of the sites, a failed one included; at most `jobs.max_items`. |
 | `same_site_only` | true | A site is a registrable domain: `shop.example.org` and `www.example.org` are one. |

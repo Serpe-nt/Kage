@@ -4072,7 +4072,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Regular expressions on the normalized address: a page one of them\nmatches is never read, whatever `allow` says, and neither is such a\nsitemap. Nor is one reached by way of a redirect to such an address:\nwhere Kage's own client asks (a page at levels 0 and 1, a sitemap at\nlevel 0) the address is not asked for; a browser follows by itself,\nand what it read is dropped after the fact. Such a page ends\n`provider_error` with the reason `redirect_denied`, such a sitemap\n`failed`.",
+            "description": "Regular expressions on the normalized address, at most 32, each at\nmost 512 bytes: a page one of them matches is never read, whatever\n`allow` says, and neither is such a sitemap. Nor is one reached by way\nof a redirect to such an address: where Kage's own client asks (a page\nat levels 0 and 1, a sitemap at level 0) the address is not asked for;\na browser follows by itself, and what it read is dropped after the\nfact. Such a page ends `provider_error` with the reason\n`redirect_denied`, such a sitemap `failed`.",
             "example": [
               "/login"
             ],

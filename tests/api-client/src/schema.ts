@@ -1336,14 +1336,14 @@ export interface components {
             allow?: string[];
             defaults?: components["schemas"]["FreeForm"] | null;
             /**
-             * @description Regular expressions on the normalized address: a page one of them
-             *     matches is never read, whatever `allow` says, and neither is such a
-             *     sitemap. Nor is one reached by way of a redirect to such an address:
-             *     where Kage's own client asks (a page at levels 0 and 1, a sitemap at
-             *     level 0) the address is not asked for; a browser follows by itself,
-             *     and what it read is dropped after the fact. Such a page ends
-             *     `provider_error` with the reason `redirect_denied`, such a sitemap
-             *     `failed`.
+             * @description Regular expressions on the normalized address, at most 32, each at
+             *     most 512 bytes: a page one of them matches is never read, whatever
+             *     `allow` says, and neither is such a sitemap. Nor is one reached by way
+             *     of a redirect to such an address: where Kage's own client asks (a page
+             *     at levels 0 and 1, a sitemap at level 0) the address is not asked for;
+             *     a browser follows by itself, and what it read is dropped after the
+             *     fact. Such a page ends `provider_error` with the reason
+             *     `redirect_denied`, such a sitemap `failed`.
              * @example [
              *       "/login"
              *     ]
