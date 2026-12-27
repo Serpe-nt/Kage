@@ -50,6 +50,7 @@ use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::schema::FreeForm;
+use crate::selectors;
 
 /// The headers a caller may give at level 0 that carry its own
 /// credential: sent to the request's origin only, never stored, never
@@ -314,7 +315,8 @@ pub(crate) struct WaitField {
     /// The lifecycle point.
     #[serde(default)]
     pub(crate) until: WaitUntilField,
-    /// A CSS selector that must match an element afterwards.
+    /// A CSS selector that must match an element afterwards. What no browser
+    /// takes for one (`//h1`, `text=Login`) is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 1000)]
     pub(crate) selector: Option<String>,
@@ -1084,15 +1086,8 @@ fn capture_of(request: &FetchRequest, include: &Included) -> ApiResult<CaptureOp
 
 fn wait_of(request: &FetchRequest) -> ApiResult<Wait> {
     let wait = request.wait.clone().unwrap_or_default();
-    if wait
-        .selector
-        .as_ref()
-        .is_some_and(|selector| selector.is_empty() || selector.len() > 1000)
-    {
-        return Err(ApiError::field(
-            "wait.selector",
-            "a selector of 1 to 1000 characters",
-        ));
+    if let Some(wrong) = wait.selector.as_deref().and_then(selectors::wrong_with) {
+        return Err(ApiError::field("wait.selector", wrong));
     }
     if wait.extra_ms > 60_000 {
         return Err(ApiError::field("wait.extra_ms", "at most 60000"));
@@ -2161,6 +2156,7 @@ fast:
                 "xhr.max_responses",
             ),
             (json!({ "wait": { "selector": "" } }), "wait.selector"),
+            (json!({ "wait": { "selector": "//h1" } }), "wait.selector"),
             (json!({ "wait": { "extra_ms": 60001 } }), "wait.extra_ms"),
             (json!({ "max_body_bytes": 0 }), "max_body_bytes"),
             (json!({ "max_body_bytes": 100_000_001 }), "max_body_bytes"),

@@ -5329,6 +5329,104 @@ describe('a page that moves itself away under the hand (F192)', () => {
   });
 });
 
+describe('a selector of a request (F701)', () => {
+  const capture = {
+    dom: false,
+    raw: false,
+    xhr: null,
+    console: false,
+    screenshot: null,
+    pdf: null,
+  };
+  const env: OperationEnv = {
+    artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-selectors-unused')),
+    defaultArtifactPrefix: 'sidecar/test',
+  };
+  const navigate = (on: PageSession, url: string, change: Partial<NavigateRequest>) =>
+    on.navigate({ url, wait: { until: 'load' }, capture, ...change }, env);
+
+  /** A session with a tab of its own, whose browser takes `refused` for no CSS. */
+  const rig = (change: (page: DriverPage) => Partial<DriverPage> = () => ({})) => {
+    const { driver } = scriptedDriver();
+    const { page } = driver;
+    const refused = ['//h1', 'a:visible'];
+    const went: string[] = [];
+    const [evaluate, goto] = [page.evaluate.bind(page), page.goto.bind(page)];
+    Object.assign(page, {
+      evaluate: (expression: string) => {
+        const asked = /^\((\[.*?\])\)\.map.*createDocumentFragment/.exec(expression)?.[1];
+        return asked === undefined
+          ? evaluate(expression)
+          : Promise.resolve((JSON.parse(asked) as string[]).map((text) => !refused.includes(text)));
+      },
+      goto: (url: string, options: Parameters<typeof goto>[1]) => {
+        went.push(url);
+        return goto(url, options);
+      },
+    });
+    Object.assign(page, change(page));
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    return { on, went };
+  };
+
+  it('refuses one the browser takes for no CSS before it asks a site for anything', async () => {
+    const visit = rig();
+    await expect(
+      navigate(visit.on, site('/a'), { wait: { until: 'load', selector: '//h1' } }),
+    ).rejects.toMatchObject({
+      code: 'invalid_request',
+      // Kage tells such a refusal by its last words.
+      message: 'wait.selector: the browser takes "//h1" for no CSS selector',
+    });
+    expect(visit.went).toEqual([]);
+    const steps = rig();
+    const actions: FlowRequest['actions'] = [
+      { action: 'goto', url: site('/a') },
+      { action: 'wait_for', selector: '#there' },
+      { action: 'click', selector: 'a:visible' },
+    ];
+    await expect(
+      steps.on.flow({ capture, timeout_ms: 10_000, actions }, env, () => undefined),
+    ).rejects.toMatchObject({
+      code: 'invalid_request',
+      message: 'actions[2].selector: the browser takes "a:visible" for no CSS selector',
+    });
+    expect(steps.went).toEqual([]);
+    const fine = rig();
+    const there = await navigate(fine.on, site('/a'), {
+      wait: { until: 'load', selector: '#there' },
+    });
+    expect(there.error).toBeNull();
+    expect(fine.went).toEqual([site('/a')]);
+  });
+
+  it('asks the page itself for an element whose selector the driver cannot read', async () => {
+    const visit = (there: boolean) =>
+      navigate(
+        rig((page) => {
+          const evaluate = page.evaluate.bind(page);
+          return {
+            waitForSelector: () =>
+              Promise.reject(new Error('Unexpected token "|" while parsing css selector "*|a".')),
+            evaluate: <T>(expression: string) =>
+              expression.includes('*|a') && !expression.includes('createDocumentFragment')
+                ? Promise.resolve(there as T)
+                : evaluate<T>(expression),
+          };
+        }).on,
+        site('/a'),
+        { wait: { until: 'load', selector: '*|a' }, timeout_ms: 1500 },
+      );
+    expect((await visit(true)).error).toBeNull();
+    expect((await visit(false)).error?.code).toBe('timeout');
+  });
+});
+
 describe('a page the browser could not load (F102)', () => {
   const env: OperationEnv = {
     artifacts: new ArtifactWriter(path.join(tmpdir(), 'kage-unloaded-unused')),
@@ -7102,7 +7200,9 @@ describe('a page that stops answering (F103)', () => {
       },
     );
     await sleep(200);
-    expect(tabs.reads.filter((read) => read.what.includes('#given-up'))).toEqual([]);
+    // Whether it is one at all the browser was asked before the flow (F701).
+    const asked = tabs.reads.filter((read) => read.what.includes('#given-up'));
+    expect(asked.filter((read) => !read.what.includes('createDocumentFragment'))).toEqual([]);
   });
 
   it('fails no step that acts where a load the tab waited for failed and the tab still shows its page (F273, review)', async () => {

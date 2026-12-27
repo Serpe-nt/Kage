@@ -1717,6 +1717,12 @@ export const READ_ADDRESS = `location.href.slice(0, ${ADDRESS_LIMIT})`;
  */
 const ERROR_PAGE_LOOK_MS = 100;
 
+/** What Firefox's driver says of a selector its own parser does not know. */
+const UNKNOWN_TO_DRIVER = ' while parsing css selector ';
+
+/** How long the browser is given to say whether a selector is one. */
+const SELECTORS_LOOK_MS = 2000;
+
 /**
  * How long a page that opened an app's link before its `load` has to stay
  * as it is to count as loaded (F290). Such a page often goes on to a web
@@ -1852,6 +1858,10 @@ const failureOf = (name: string): Failure => ({
 /** Whether the document has an element. */
 const existsExpression = (selector: string): string =>
   `document.querySelector(${JSON.stringify(selector)}) !== null`;
+
+/** Which of `selectors` the browser takes for CSS. Asks nothing of the page it is read on. */
+const takesExpression = (selectors: readonly string[]): string =>
+  `(${JSON.stringify(selectors)}).map((selector) => { try { document.createDocumentFragment().querySelector(selector); return true; } catch { return false; } })`;
 
 /** Where a redirect hop pointed, resolved against its address; `null` without one. */
 const targetOf = (hop: RedirectHop | null): string | null => {
@@ -4235,21 +4245,37 @@ export class PageSession {
    * Waits until the page has an element. Firefox's driver first waits for
    * the navigation the tab is on, and never hears that one ended which the
    * site redirected to an app (`mailto:`): the page is asked itself then
-   * ({@link PageSession.silent}).
+   * ({@link PageSession.silent}). So it is where that driver's own parser
+   * does not know a selector the browser takes (`*|a`, `div[title`; F701).
    */
   private async attached(selector: string, timeout: number): Promise<void> {
     const until = Date.now() + timeout;
-    const looks = { over: false };
-    const byDriver = this.page.waitForSelector(selector, { state: 'attached', timeout });
+    const looks = { over: false, own: false };
+    const byDriver = this.page
+      .waitForSelector(selector, { state: 'attached', timeout })
+      .catch((thrown: unknown) => {
+        if (!String(thrown).includes(UNKNOWN_TO_DRIVER)) {
+          throw thrown;
+        }
+        looks.own = true;
+        return new Promise<never>(() => undefined);
+      });
     const byPage = (async () => {
       while (!looks.over && Date.now() < until) {
         if (
-          this.silent !== null &&
+          (looks.own || this.silent !== null) &&
           (await this.read<boolean>(existsExpression(selector)).catch(() => false))
         ) {
           return;
         }
         await sleep(SILENT_LOOK_MS);
+      }
+      if (looks.own) {
+        const late = new Error(
+          `Timeout ${timeout}ms exceeded while waiting for the selector ${selector}`,
+        );
+        late.name = 'TimeoutError';
+        throw late;
       }
       // The driver's own words end the wait.
       await byDriver;
@@ -7695,10 +7721,42 @@ export class PageSession {
     return this.granted(() => this.navigateNow(request, env), env);
   }
 
+  /**
+   * Refuses a request with a selector that is no CSS to the browser, before
+   * anything is asked of a site (F701). The browser says so itself: each
+   * engine takes a few of its own, and Firefox's driver would take an XPath
+   * for one. A tab that does not answer in time refuses nothing.
+   *
+   * @param named the selectors, each under the name of its field.
+   * @throws {EngineError} `invalid_request`, naming every field that holds none.
+   */
+  private async refuseNoSelectors(named: readonly (readonly [string, string])[]): Promise<void> {
+    if (named.length === 0) {
+      return;
+    }
+    const asked = this.page.evaluate<boolean[]>(takesExpression(named.map(([, text]) => text)));
+    const takes = await Promise.race([asked, sleep(SELECTORS_LOOK_MS)]).catch(() => null);
+    const wrong = named.filter((_, index) => Array.isArray(takes) && takes[index] === false);
+    if (wrong.length > 0) {
+      throw new EngineError(
+        'invalid_request',
+        wrong
+          .map(
+            ([field, text]) =>
+              `${field}: the browser takes ${JSON.stringify(text)} for no CSS selector`,
+          )
+          .join('; '),
+      );
+    }
+  }
+
   private async navigateNow(request: NavigateRequest, env: OperationEnv): Promise<PageResult> {
     const { driver } = this.parts;
     const asked = Date.now();
     await this.tabFor(request.tab ?? null);
+    if (request.wait.selector != null) {
+      await this.refuseNoSelectors([['wait.selector', request.wait.selector]]);
+    }
     const page = this.page;
     const started = Date.now();
     const timeout = request.timeout_ms ?? DEFAULT_NAVIGATE_TIMEOUT_MS;
@@ -8173,6 +8231,13 @@ export class PageSession {
     // first navigation is of another request.
     const asked = Date.now();
     await this.tabFor(null);
+    await this.refuseNoSelectors(
+      request.actions.flatMap((action, index) =>
+        'selector' in action && action.selector != null
+          ? [[`actions[${index}].selector`, action.selector] as const]
+          : [],
+      ),
+    );
     // A read that waits for the tab's next document waits no longer than
     // the flow's time (review of #112).
     const flowEnds = asked + (request.timeout_ms ?? DEFAULT_FLOW_TIMEOUT_MS);

@@ -51,6 +51,7 @@ use crate::fetch::request::{
 use crate::fetch::terms::{CacheUse, check_level, settle};
 use crate::resolve::{HostResolver, guard};
 use crate::schema::FreeForm;
+use crate::selectors;
 
 /// Most steps a flow may have: the contract's own limit.
 pub(crate) const MAX_FLOW_STEPS: usize = 100;
@@ -1225,14 +1226,10 @@ fn is_browser_key(key: &str) -> bool {
 }
 
 fn check_selector(index: usize, selector: &str) -> ApiResult<()> {
-    if selector.is_empty() || selector.len() > 1000 {
-        return Err(step_field(
-            index,
-            "selector",
-            "a selector of 1 to 1000 characters",
-        ));
+    match selectors::wrong_with(selector) {
+        Some(wrong) => Err(step_field(index, "selector", wrong)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// What a capturing step captures and keeps, checked by the code that

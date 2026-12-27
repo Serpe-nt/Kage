@@ -48,6 +48,7 @@ mod policies;
 pub mod resolve;
 mod results;
 mod schema;
+mod selectors;
 pub mod serve;
 mod sessions;
 mod shared;

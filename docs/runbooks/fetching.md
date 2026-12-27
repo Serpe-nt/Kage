@@ -146,6 +146,8 @@ away before it was done, `docs/runbooks/api.md`), `flow_not_permitted` (a
 flow that was not let act in time, there too),
 `answer_too_large` (a browser captured more than the 128 MiB Kage reads of
 it: not tried again, `docs/runbooks/api.md` says what to ask for less of),
+`invalid_selector` (the browser takes `wait.selector`, or a flow step's
+`selector`, for no CSS: no site was asked, and it is not tried again),
 `timeout`, and `interrupted`. `redirect_scout` spends no retry, and is not
 the trial of a half-open breaker: the site's answer, a redirect, says nothing
 of its health. A `POST` stopped so is never sent again: it ends with that

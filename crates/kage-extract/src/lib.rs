@@ -11,6 +11,7 @@
 //! - [`extract`]: everything `include: ["extract"]` returns.
 //! - [`main_content`]: the main content alone.
 //! - [`meta`]: what a page says about itself.
+//! - [`is_no_selector`]: whether a caller's CSS selector is none.
 
 #![forbid(unsafe_code)]
 
@@ -18,11 +19,13 @@ mod content;
 mod dom;
 pub mod meta;
 mod render;
+mod selector;
 mod words;
 
 pub use kage_crawl::html::Document;
 use kage_crawl::html::MAX_ADDRESS;
 use kage_crawl::site;
+pub use selector::is_no_selector;
 use serde::{Deserialize, Serialize};
 
 use crate::meta::Named;

@@ -2335,6 +2335,11 @@ pub const OTHER_CONTRACT: &str = "other_contract";
 /// an error (F32).
 pub const CORS_REFUSED: &str = "cors_refused";
 
+/// The reason of an attempt with a selector that its browser takes for no
+/// CSS: no site was asked, and another persona's browser would say the same
+/// (F701).
+pub const INVALID_SELECTOR: &str = "invalid_selector";
+
 /// How a failure of the persona's own plumbing is named.
 fn plumbing(error: &PersonaError) -> (&'static str, bool) {
     match error {
@@ -2363,6 +2368,7 @@ fn plumbing(error: &PersonaError) -> (&'static str, bool) {
             operation: "navigate" | "flow",
             ..
         }) => (ANSWER_TOO_LARGE, false),
+        PersonaError::Browser(browser) if browser.is_no_selector() => (INVALID_SELECTOR, false),
         PersonaError::Browser(_) => ("sidecar_error", true),
         // The persona's proxy, which both paths read first (F366), or its
         // jar, which its client is not made without.
@@ -5633,6 +5639,31 @@ mod tests {
             let refused = PathExecutor::unavailable(&of(StoreError::Unnamed));
             assert_eq!(refused.reason.as_deref(), Some("persona_error"));
         }
+    }
+
+    /// F701: a selector the persona's browser takes for no CSS is the
+    /// request's fault: no site was asked, and no other persona is tried.
+    /// What else the sidecar would not take is its own failure, as before.
+    #[test]
+    fn a_selector_that_is_no_css_is_an_attempt_never_made_and_tried_no_more() {
+        let refused = |message: &str| {
+            PathExecutor::unavailable(&super::PersonaError::Browser(
+                kage_browser::BrowserError::Refused {
+                    operation: "navigate",
+                    status: 400,
+                    code: kage_browser::contract::ErrorCode::InvalidRequest,
+                    message: message.to_owned(),
+                },
+            ))
+        };
+        let selector =
+            refused("wait.selector: the browser takes \"a:visible\" for no CSS selector");
+        assert_eq!(selector.reason.as_deref(), Some(super::INVALID_SELECTOR));
+        assert_eq!(selector.courtesy, Courtesy::NotTheSite);
+        assert!(!selector.classification.retryable);
+        let other = refused("actions: at least one step");
+        assert_eq!(other.reason.as_deref(), Some("sidecar_error"));
+        assert!(other.classification.retryable);
     }
 
     /// F649: an attempt that waited in vain for the browser of the persona
