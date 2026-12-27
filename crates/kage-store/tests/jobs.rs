@@ -3443,6 +3443,70 @@ async fn a_page_of_items_comes_with_all_that_is_stored_of_their_requests() {
     assert_eq!(page, expected[1..3]);
 }
 
+/// F686: a result with an extraction is read back as it was stored, by
+/// itself and in a page of its job's items.
+#[tokio::test]
+async fn an_extraction_is_read_back_as_it_was_stored() {
+    let db = TestDb::migrated().await;
+    let store = &db.store;
+    let key = common::seed_key(store).await;
+    let start = now();
+    // The deepest block the extraction takes from a page.
+    let block = (1..=1000)
+        .map(|depth| format!("{}1{}", r#"{"a":"#.repeat(depth), "}".repeat(depth)))
+        .map_while(|block| serde_json::from_str::<serde_json::Value>(&block).ok())
+        .last()
+        .unwrap();
+    let job = job(key.id, start, 2);
+    let mut stored = items(&job, &["a.example", "b.example"]);
+    store.jobs().create(&job, &stored, start).await.unwrap();
+    let mut records = Vec::new();
+    for (item, extract) in stored.iter_mut().zip([
+        serde_json::json!({ "jsonld": [block] }),
+        serde_json::json!({ "title": "b" }),
+    ]) {
+        let mut request = common::request(Some(key.id));
+        request.job_id = Some(job.id);
+        store.requests().insert(&request).await.unwrap();
+        item.request_id = Some(request.id);
+        assert!(store.job_items().update(item).await.unwrap());
+        let record = FetchRecord {
+            id: ResultId::new(),
+            request_id: request.id,
+            outcome: Outcome::Ok,
+            status: Some(200),
+            headers: Vec::new(),
+            final_url: None,
+            redirects: Vec::new(),
+            truncated: false,
+            extract: Some(extract),
+            xhr: None,
+            artifacts: Vec::new(),
+            persona: None,
+            block: None,
+            cached: false,
+            cached_at: None,
+            reason: None,
+            visit: Visit::default(),
+            reading: None,
+            created_at: start,
+        };
+        store.results().insert(&record).await.unwrap();
+        records.push(record);
+    }
+
+    for record in &records {
+        let results = store.results();
+        let by_id = results.get(record.id).await.unwrap();
+        assert_eq!(by_id.as_ref(), Some(record));
+        let by_request = results.get_by_request(record.request_id).await.unwrap();
+        assert_eq!(by_request.as_ref(), Some(record));
+    }
+    let read = store.job_items().list_read(job.id, None, 10).await.unwrap();
+    let read: Vec<_> = read.into_iter().filter_map(|read| read.result).collect();
+    assert_eq!(read, records);
+}
+
 /// F268: items a job's deadline ends say each what it waited for itself;
 /// one nothing is said of says what the job says. What is not of the job,
 /// or not waiting, is not touched by what is said of it.

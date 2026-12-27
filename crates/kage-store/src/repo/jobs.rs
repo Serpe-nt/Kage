@@ -1782,13 +1782,15 @@ impl JobItemRepo<'_> {
         const TABLE: &str = "job_items";
         let after = after.map(|seq| to_i64((TABLE, "seq"), seq)).transpose()?;
         // The page is cut before anything is joined to it. A result's
-        // `reading` is a crawl's own and can be large: it stays behind.
+        // `reading` is a crawl's own and can be large: it stays behind. Its
+        // `extract` comes as text, to be read back whole (F686).
         let rows = sqlx::query!(
             r#"SELECT i.id, i.job_id, i.seq, i.state, i.input, i.site, i.request_id, i.outcome,
                       i.output, i.error, i.not_before, i.claims, i.created_at, i.started_at,
                       i.finished_at,
                       q.level AS "level?", q.session_id AS "session_id?",
-                      to_jsonb(r) - 'reading' AS "result?",
+                      to_jsonb(r) - 'reading' - 'extract' AS "result?",
+                      r.extract::text AS "extract?",
                       COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.n) FROM attempts a
                                 WHERE a.request_id = i.request_id), '[]'::jsonb) AS "attempts!"
                FROM (SELECT * FROM job_items
@@ -1806,10 +1808,13 @@ impl JobItemRepo<'_> {
         .await?;
         rows.into_iter()
             .map(|row| {
-                let result = row
+                let mut result = row
                     .result
                     .map(|result| from_json::<ResultRow>(("results", "row"), result))
                     .transpose()?;
+                if let Some(result) = &mut result {
+                    result.extract = row.extract;
+                }
                 let attempts: Vec<AttemptRow> = from_json(("attempts", "row"), row.attempts)?;
                 Ok(ReadItem {
                     level: row.level.map(level_of).transpose()?,

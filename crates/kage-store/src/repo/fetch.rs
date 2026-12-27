@@ -12,8 +12,8 @@ use uuid::Uuid;
 use super::{Lease, begin_record, begin_unbounded, repository};
 use crate::StoreError;
 use crate::convert::{
-    from_json, from_json_opt, parse, parse_opt, to_i32, to_i64, to_json, to_json_opt, to_u16_opt,
-    to_u32, to_u64,
+    from_json, from_json_opt, from_json_text, parse, parse_opt, to_i32, to_i64, to_json,
+    to_json_opt, to_u16_opt, to_u32, to_u64,
 };
 
 repository!(
@@ -556,7 +556,10 @@ pub(super) struct ResultRow {
     final_url: Option<String>,
     redirects: Vec<String>,
     truncated: bool,
-    extract: Option<serde_json::Value>,
+    /// The document's text, for [`from_json_text`]; no part of the row's
+    /// JSON, whose reader has to put it here.
+    #[serde(skip)]
+    pub(super) extract: Option<String>,
     reading: Option<serde_json::Value>,
     xhr: Option<serde_json::Value>,
     artifacts: serde_json::Value,
@@ -584,7 +587,10 @@ impl TryFrom<ResultRow> for FetchRecord {
             final_url: row.final_url,
             redirects: row.redirects,
             truncated: row.truncated,
-            extract: row.extract,
+            extract: row
+                .extract
+                .map(|extract| from_json_text((TABLE, "extract"), &extract))
+                .transpose()?,
             reading: row.reading,
             xhr: row.xhr,
             artifacts: from_json((TABLE, "artifacts"), row.artifacts)?,
@@ -716,8 +722,8 @@ impl ResultRepo<'_> {
         sqlx::query_as!(
             ResultRow,
             "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,
-                    extract, xhr, artifacts, persona, block, cached, cached_at, reason,
-                    visit, reading, created_at
+                    extract::text AS extract, xhr, artifacts, persona, block, cached,
+                    cached_at, reason, visit, reading, created_at
              FROM results WHERE id = $1",
             id.as_uuid(),
         )
@@ -756,8 +762,8 @@ impl ResultRepo<'_> {
         sqlx::query_as!(
             ResultRow,
             "SELECT id, request_id, outcome, status, headers, final_url, redirects, truncated,
-                    extract, xhr, artifacts, persona, block, cached, cached_at, reason,
-                    visit, reading, created_at
+                    extract::text AS extract, xhr, artifacts, persona, block, cached,
+                    cached_at, reason, visit, reading, created_at
              FROM results WHERE request_id = $1",
             request_id.as_uuid(),
         )
