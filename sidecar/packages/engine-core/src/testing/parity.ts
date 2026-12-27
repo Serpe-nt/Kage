@@ -10228,6 +10228,10 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    // It names the time that was left, which can be a millisecond or two less than the step's.
+    const notIdle = expect.stringMatching(
+      /^the network was not idle within (3000|29\d\d) ms$/,
+    ) as string;
     it('counts no request whose end nobody tells, and fails a wait for one that is not answered (F543)', async () => {
       await withContext('network-idle', async (context) => {
         const idle = (timeout_ms: number) =>
@@ -10277,7 +10281,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           });
           expect(hangs.steps[1], how).toMatchObject({
             ok: false,
-            error: 'the network was not idle within 3000 ms',
+            error: notIdle,
           });
         }
         const late = await go(context, named('/network?hang'), {
@@ -10333,7 +10337,7 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(steps.at(-1), JSON.stringify(steps)).toMatchObject({
           index: 5,
           ok: false,
-          error: 'the network was not idle within 3000 ms',
+          error: notIdle,
         });
       });
     });
