@@ -21,6 +21,8 @@
 //! What is written has a limit ([`Limits`]). Past it nothing more is taken
 //! from the page, what is open is closed, and the result says it was cut.
 
+mod spans;
+
 use std::collections::HashSet;
 
 use ego_tree::NodeId;
@@ -31,6 +33,7 @@ use crate::content::{Content, data_tables};
 use crate::dom::{
     Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, naming, walk,
 };
+use crate::render::spans::{Covered, Span};
 
 /// How many quotes, lists, tables and terms in one another are written as
 /// such, and how many inline marks and links. One deeper is written as the paragraphs it holds, in the innermost quote or
@@ -61,6 +64,9 @@ pub(crate) struct Limits {
     /// The most bytes the marks before the lines of quotes and lists hold
     /// together. A quote or an item past it is written without.
     pub(crate) marks: usize,
+    /// The most empty cells written where a cell of a table spans columns or
+    /// rows (F692). Past it a cell stands right after the one before it.
+    pub(crate) empty_cells: usize,
 }
 
 impl Default for Limits {
@@ -69,6 +75,7 @@ impl Default for Limits {
             written: 16 * 1024 * 1024,
             addresses: 8 * 1024 * 1024,
             marks: 8 * 1024 * 1024,
+            empty_cells: 256 * 1024,
         }
     }
 }
@@ -163,6 +170,12 @@ struct Frame {
     rows: Vec<Vec<String>>,
     /// Whether a row holds header cells.
     header: bool,
+    /// How far a cell reaches.
+    span: Span,
+    /// The column after the last cell of a row, what that cell spans counted.
+    column: usize,
+    /// What the cells of a table cover of its next rows.
+    covered: Covered,
     /// The number of the next item of an ordered list.
     next: u64,
     /// The language of a code block.
@@ -194,6 +207,9 @@ impl Frame {
             broke: false,
             rows: Vec::new(),
             header: false,
+            span: Span::default(),
+            column: 0,
+            covered: Covered::default(),
             next: 1,
             language: None,
             id: None,
@@ -278,6 +294,8 @@ struct Writer<'a> {
     open_headings: usize,
     open_marks: usize,
     open_links: usize,
+    /// What of the page is no content.
+    dropped: &'a Dropped,
     /// The tables that hold data.
     data_tables: HashSet<NodeId>,
     /// What may still be written.
@@ -435,6 +453,50 @@ fn indent(block: &str, first: &str, rest: &str) -> String {
         }
     }
     out
+}
+
+/// Whether an element's markup takes it off the page. One whose `visibility`
+/// is hidden keeps its place there.
+fn has_no_box(element: &scraper::node::Element) -> bool {
+    element.attr("hidden").is_some()
+        || element.attr("style").is_some_and(|style| {
+            style
+                .split(';')
+                .filter_map(|declaration| declaration.split_once(':'))
+                .any(|(property, value)| {
+                    property.trim().eq_ignore_ascii_case("display")
+                        && value
+                            .split(['!', ' '])
+                            .find(|word| !word.is_empty())
+                            .is_some_and(|word| word.trim().eq_ignore_ascii_case("none"))
+                })
+        })
+}
+
+/// The elements of these names that stand right before what is open, `last`
+/// the nearest, and are no content though the page shows them (a byline, what
+/// is for sharing): a cell of a table has its column all the same.
+fn left_out<'a>(
+    last: Option<NodeRef<'a>>,
+    dropped: &Dropped,
+    names: &[&str],
+) -> Vec<&'a scraper::node::Element> {
+    let mut found = Vec::new();
+    let mut at = last;
+    while let Some(node) = at {
+        if let Some(element) = as_element(node) {
+            let is_one = names.contains(&element.name());
+            if is_one && !dropped.contains(&node.id()) {
+                break;
+            }
+            if is_one && !has_no_box(element) {
+                found.push(element);
+            }
+        }
+        at = node.prev_sibling();
+    }
+    found.reverse();
+    found
 }
 
 /// The language a code block names: a `language-…` or `lang-…` class of
@@ -719,6 +781,14 @@ impl Writer<'_> {
             // ends.
             self.flush_at(at);
         }
+        self.prepare(&mut frame, node, element);
+        self.push_frame(frame);
+        true
+    }
+
+    /// What a frame takes from its element, and from what is left out before
+    /// it.
+    fn prepare(&mut self, frame: &mut Frame, node: NodeRef<'_>, element: &scraper::node::Element) {
         match frame.kind {
             Kind::List { ordered: true } => {
                 frame.next = element
@@ -726,16 +796,28 @@ impl Writer<'_> {
                     .and_then(|start| start.trim().parse().ok())
                     .unwrap_or(1);
             }
+            Kind::Row => {
+                let rows = left_out(node.prev_sibling(), self.dropped, &["tr"]).len();
+                if let Some(table) = self.open_table() {
+                    (0..rows).for_each(|_| table.covered.next_row());
+                }
+            }
             Kind::Heading(_) => frame.id = element.attr("id").map(str::to_owned),
-            Kind::Cell => frame.header = name == "th",
+            Kind::Cell => {
+                if self.mode == Mode::Markdown {
+                    for cell in left_out(node.prev_sibling(), self.dropped, &["td", "th"]) {
+                        self.hand_to_row(String::new(), false, Span::of(cell));
+                    }
+                }
+                frame.header = element.name() == "th";
+                frame.span = Span::of(element);
+            }
             Kind::Pre => {
                 frame.language = language_of(node);
                 self.in_pre = true;
             }
             _ => {}
         }
-        self.push_frame(frame);
-        true
     }
 
     /// An `<hr>`: what was being written ends, and markdown has a rule.
@@ -876,8 +958,16 @@ impl Writer<'_> {
         if !self.framed.pop().unwrap_or(false) {
             return;
         }
-        if element.name() == "table" {
-            self.tables.pop();
+        match element.name() {
+            "table" => {
+                self.tables.pop();
+            }
+            "thead" | "tbody" | "tfoot" if self.tables.last() == Some(&true) => {
+                if let Some(table) = self.open_table() {
+                    table.covered.end_group();
+                }
+            }
+            _ => {}
         }
         let Some(mut frame) = self.pop_frame() else {
             return;
@@ -948,6 +1038,61 @@ impl Writer<'_> {
         }
         let block = self.finish(frame, markdown);
         self.hand_on(block);
+    }
+
+    /// The innermost table of data that is open.
+    fn open_table(&mut self) -> Option<&mut Frame> {
+        let at = self.open_tables.last().copied()?;
+        self.stack.get_mut(at)
+    }
+
+    /// How many empty cells go between the `written` cells of the open row and
+    /// the next one, which stands in the first column from `column` on that
+    /// nothing above covers; and the column after it (F692). None in text,
+    /// which has no columns.
+    fn empty_cells(&mut self, written: usize, column: usize, span: Span) -> (usize, usize) {
+        if self.mode == Mode::Text || (self.left.empty_cells == 0 && self.cut) {
+            return (0, column);
+        }
+        let Some(table) = self.open_table() else {
+            return (0, column);
+        };
+        let at = table.covered.free_column(column);
+        let after = table.covered.write(at, span);
+        let empty = at.saturating_sub(written);
+        let Some(left) = self.left.empty_cells.checked_sub(empty) else {
+            self.left.empty_cells = 0;
+            self.cut = true;
+            return (0, column);
+        };
+        self.left.empty_cells = left;
+        (empty, after)
+    }
+
+    /// Hands a cell to the open row; gives it back when there is none.
+    fn hand_to_row(&mut self, cell: String, header: bool, span: Span) -> Option<String> {
+        let at = self.open_rows.last().copied();
+        let Some((at, row)) = at.and_then(|at| Some((at, self.stack.get(at)?))) else {
+            return Some(cell);
+        };
+        let (empty, after) = self.empty_cells(row.blocks.len(), row.column, span);
+        let Some(row) = self.stack.get_mut(at) else {
+            return Some(cell);
+        };
+        row.header = row.header || header;
+        row.column = after;
+        let cells = row.blocks.len() + empty;
+        row.blocks.resize(cells, String::new());
+        match row.blocks.last_mut() {
+            Some(last) if cells >= MAX_COLUMNS => {
+                if !last.is_empty() && !cell.is_empty() {
+                    last.push(' ');
+                }
+                last.push_str(&cell);
+            }
+            _ => row.blocks.push(cell),
+        }
+        None
     }
 
     /// Lists a heading of the content.
@@ -1049,35 +1194,13 @@ impl Writer<'_> {
             }
             Kind::Cell => {
                 let cell = frame.blocks.join(" ").replace('\n', " ");
-                if let Some(row) = self
-                    .open_rows
-                    .last()
-                    .copied()
-                    .and_then(|at| self.stack.get_mut(at))
-                {
-                    row.header = row.header || frame.header;
-                    let full = row.blocks.len() >= MAX_COLUMNS;
-                    match row.blocks.last_mut() {
-                        Some(last) if full => {
-                            if !last.is_empty() && !cell.is_empty() {
-                                last.push(' ');
-                            }
-                            last.push_str(&cell);
-                        }
-                        _ => row.blocks.push(cell),
-                    }
-                    return String::new();
-                }
-                cell
+                self.hand_to_row(cell, frame.header, frame.span)
+                    .unwrap_or_default()
             }
             Kind::Row => {
                 let cells = std::mem::take(&mut frame.blocks);
-                if let Some(table) = self
-                    .open_tables
-                    .last()
-                    .copied()
-                    .and_then(|at| self.stack.get_mut(at))
-                {
+                if let Some(table) = self.open_table() {
+                    table.covered.next_row();
                     if !cells.is_empty() {
                         table.rows.push(cells);
                     }
@@ -1193,6 +1316,7 @@ pub(crate) fn render_with(
         open_headings: 0,
         open_marks: 0,
         open_links: 0,
+        dropped: &content.dropped,
         data_tables: HashSet::new(),
         left: limits,
         cut: false,
