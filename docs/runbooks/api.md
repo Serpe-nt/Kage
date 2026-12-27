@@ -350,6 +350,10 @@ leaves either out.
 - An exponent of digits and signs is written as in 10⁶, a footnote's bare
   number too (search for `10⁶` or `¹`, not `106` or `1`), and a fraction of
   a formula as `1/2`. Any other `<sup>` and every `<sub>` is its plain text.
+- The quotation marks around a `<q>` are drawn by the browser and are not in
+  the page, so `text` and `markdown` have its words without them:
+  `<q>Yes</q>, she said` is `Yes, she said`. Marks the page itself holds stay,
+  and a `<blockquote>` is a quote in the markdown (`> `).
 - `published_at` and `modified_at` come from the page's metadata, else from a
   `<time>` with a `datetime` that says it is that date by its `itemprop`,
   its class or `pubdate`. A plain `<time>` is text like any other.

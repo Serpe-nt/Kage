@@ -4606,7 +4606,8 @@ that has one; a fraction
 without its line (`linethickness="0"`, a binomial coefficient) has no slash,
 and `<sup>1</sup>/<sub>2</sub>` stays `1/2` (F696). The superscripts, this
 slash and these brackets are the only characters of the text that the page
-does not hold. The markdown is written by the same walk as the text:
+does not hold: the quotation marks a browser draws around a `<q>` are not
+added. The markdown is written by the same walk as the text:
 headings, nested lists with the numbers a browser shows (`start`, an item's
 own `value`, `reversed`; a `type` of letters stays numbers, and a number
 markdown has none for, below zero or of ten digits, is a `-`; F693), fenced
