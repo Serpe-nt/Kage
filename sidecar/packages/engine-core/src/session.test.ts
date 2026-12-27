@@ -1050,7 +1050,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           // The page opens an app's link before its `load`, which never
           // comes (F290): `told`, as Chrome announces it, or not; `frame`, a
           // frame's; `via`, by a redirect, and `debugged`, by one of which
-          // Chrome tells its debugger alone (F690). With `busy` an image of
+          // Chrome tells its debugger alone (F690), `debugged-late` behind
+          // another that its driver did tell of. With `busy` an image of
           // the page stays on its way, though the driver called the network idle.
           complete = opensApp !== 'untold';
           loads = new Promise(() => undefined);
@@ -1071,8 +1072,20 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
             const last = answer('zoommtg://join', 200, undefined, hop.request()).request();
             emit('request', last);
             emit('requestfailed', last);
-          } else if (opensApp === 'debugged') {
-            const asked = answer(site('/launch')).request();
+          } else if (opensApp.startsWith('debugged')) {
+            const first = answer(site('/hop'), 302, site('/launch'));
+            const behind = opensApp === 'debugged-late';
+            if (behind) {
+              emit('request', first.request());
+              emit('response', first);
+              emit('requestfinished', first.request());
+            }
+            const asked = answer(
+              site('/launch'),
+              200,
+              undefined,
+              behind ? first.request() : null,
+            ).request();
             emit('request', asked);
             unanswered = [{ url: site('/launch'), status: 302, location: 'zoommtg://join' }];
             tabs.failure = 'net::ERR_ABORTED';
@@ -3334,13 +3347,22 @@ describe('the tab a request runs in (F96)', () => {
   }, 40_000);
 
   it('takes one for loaded whose redirect to an app Chrome tells its debugger alone (F690)', async () => {
-    const { session: on } = session();
-    const page = site('/a?opensapp=debugged');
-    const opened = await navigate(on, page, { timeout_ms: 8000 });
-    expect(opened).toMatchObject({ final_url: page, status: 200, redirects: [], error: null });
-    const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 8000 }]);
-    expect(run.steps[0]).toMatchObject({ ok: true, error: null });
-  }, 20_000);
+    for (const how of ['debugged', 'debugged-late']) {
+      const { session: on } = session();
+      const page = site(`/a?opensapp=${how}`);
+      const opened = await navigate(on, page, { timeout_ms: 8000 });
+      expect(opened, how).toMatchObject({
+        final_url: page,
+        status: 200,
+        redirects: [],
+        // The redirect answered: no site is said to be silent.
+        unanswered_url: null,
+        error: null,
+      });
+      const run = await flow(on, [{ action: 'goto', url: page, timeout_ms: 8000 }]);
+      expect(run.steps[0], how).toMatchObject({ ok: true, error: null });
+    }
+  }, 40_000);
 
   it('waits for where such a page goes on to a moment later (F290)', async () => {
     for (const how of ['told', 'untold', 'told&slowly', 'untold&slowly']) {
