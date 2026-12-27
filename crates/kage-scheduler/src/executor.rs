@@ -989,6 +989,18 @@ impl AttemptOutput {
                 .is_some_and(|hop| !self.asked.iter().any(|asked| asked.as_str() == hop))
     }
 
+    /// Whether an attempt that counts as never made asked its site for
+    /// something all the same: its client stopped at a redirect
+    /// ([`Self::stopped_at_hop`]), or its browser was led on by one, or ran a
+    /// flow, before it got no further.
+    pub(crate) fn asked_before_it_stopped(&self) -> bool {
+        let led_on = self
+            .page
+            .as_deref()
+            .is_some_and(|page| !page.redirects.is_empty());
+        self.stopped_at_hop() || led_on || self.flow.is_some()
+    }
+
     /// Turns the attempt into one whose page may not be had: it was read
     /// over `hop`, which a rule keeps the request from (F53). Nothing that
     /// was read is kept; `final_url` names the hop, and `redirects` the
@@ -2084,7 +2096,8 @@ const PERSONA_GONE: &str = "persona_gone";
 /// or a failed proxy as the client names it) while Kage's own forwarder
 /// refused its caller a connection to one of its own targets ended at that
 /// refusal: `provider_error` with `reason` ([`FORWARDER_REFUSED`] for a
-/// credential, F211; [`PERSONA_GONE`] for the persona, F674), retried,
+/// credential, F211; [`PERSONA_GONE`] for the persona, F674;
+/// [`STORE_UNAVAILABLE`] where the database did not say its route), retried,
 /// nothing against the site and nothing against the proxy, which was never
 /// asked. Anything that has the site's answer is as it was.
 fn blame_the_forwarder(mut output: AttemptOutput, reason: &str) -> AttemptOutput {
@@ -2101,6 +2114,22 @@ fn blame_the_forwarder(mut output: AttemptOutput, reason: &str) -> AttemptOutput
     output.classification.evidence.extend(evidence);
     output.courtesy = Courtesy::NotTheSite;
     output.reason = Some(reason.to_owned());
+    output
+}
+
+/// [`blame_the_forwarder`] for a connection that got no route because the
+/// database did not answer: [`STORE_UNAVAILABLE`], as where the attempt's own
+/// look at it fails. A client that had followed a redirect by then stopped at
+/// the address it got no route to ([`AttemptOutput::stopped_at_hop`]).
+fn blame_the_store(output: AttemptOutput) -> AttemptOutput {
+    let mut output = blame_the_forwarder(output, STORE_UNAVAILABLE);
+    if output.reason.as_deref() == Some(STORE_UNAVAILABLE)
+        && output.asked.len() > 1
+        && let Some(hop) = output.asked.pop()
+    {
+        output.final_url = Some(hop.to_string());
+        output.redirects = output.asked.iter().map(Url::to_string).collect();
+    }
     output
 }
 
@@ -2164,6 +2193,12 @@ fn whose_failure(
         .any(|caller| meter.persona_gone_since(*caller, targets(), started))
     {
         return blame_the_forwarder(output, PERSONA_GONE);
+    }
+    if callers
+        .iter()
+        .any(|caller| meter.store_unavailable_since(*caller, targets(), started))
+    {
+        return blame_the_store(output);
     }
     if callers
         .iter()
@@ -4391,6 +4426,69 @@ mod tests {
             async fn resolve(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
                 std::future::pending().await
             }
+        }
+
+        /// Routes the database does not say.
+        #[derive(Debug)]
+        struct StoreAway;
+
+        #[async_trait]
+        impl Routes for StoreAway {
+            async fn upstream(&self, _: PersonaId) -> Result<Upstream, RouteRefusal> {
+                Err(RouteRefusal::StoreUnavailable)
+            }
+
+            async fn plain(&self, _: PlainRoute) -> Result<Upstream, RouteRefusal> {
+                Err(RouteRefusal::StoreUnavailable)
+            }
+        }
+
+        /// A connection that got no route because the database did not answer
+        /// failed at neither the proxy nor the site, whatever the client names
+        /// it. A client that had followed a redirect stopped at the address it
+        /// got no route to, so that a `POST` it sent is not sent again.
+        #[tokio::test]
+        async fn a_route_the_database_did_not_say_is_no_failure_of_the_proxy() {
+            let persona = PersonaId::new();
+            let (forwarder, serving) = forwarder(Arc::new(StoreAway)).await;
+            let page = Url::parse("https://shop.kage.test/a").unwrap();
+            let first = Url::parse("https://first.kage.test/").unwrap();
+            let started = tokio::time::Instant::now();
+            let connect = "CONNECT shop.kage.test:443 HTTP/1.1\r\nHost: shop.kage.test\r\n\r\n";
+            let answer = ask(&forwarder, persona, connect).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+            let judged = |output, url| {
+                let caller = Caller::Persona(persona);
+                whose_failure(Some(forwarder.meter()), output, caller, url, started)
+            };
+            let proxy_failed = |asked: &[&Url]| AttemptOutput {
+                asked: asked.iter().map(|url| (*url).clone()).collect(),
+                ..AttemptOutput::failed(
+                    Outcome::ProviderError,
+                    "proxy_failed",
+                    Courtesy::NotTheSite,
+                )
+            };
+
+            for output in [
+                proxy_failed(&[&page]),
+                unanswered(Outcome::ProviderError, "navigation_failed"),
+            ] {
+                let output = judged(output, &page);
+                assert_eq!(output.reason.as_deref(), Some("store_unavailable"));
+                assert_eq!(output.courtesy, Courtesy::NotTheSite);
+                assert!(output.classification.retryable);
+                assert!(!output.asked_before_it_stopped());
+            }
+            let led = judged(proxy_failed(&[&first, &page]), &first);
+            assert_eq!(led.reason.as_deref(), Some("store_unavailable"));
+            assert_eq!(led.final_url.as_deref(), Some(page.as_str()));
+            assert_eq!(led.redirects, [first.to_string()]);
+            assert!(led.stopped_at_hop() && led.asked_before_it_stopped());
+            // Another page's failure stays what it was.
+            let other = judged(proxy_failed(&[&first]), &first);
+            assert_eq!(other.reason.as_deref(), Some("proxy_failed"));
+            serving.abort();
         }
 
         /// F569: the attempt's time is up while its proxy has said nothing.

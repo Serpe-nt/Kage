@@ -212,6 +212,12 @@ as it is, without what the persona could not load any more. A persona that an
 operator retires or regenerates ends its page as if nothing had happened
 (F674), and so does one that begins to cool until a self-test passes (F682).
 
+`store_unavailable` is an attempt for which the database did not say which
+proxy the persona leaves by, or did not give its cookies. Nothing is counted
+against the site or the proxy, and the attempt is tried again. Before 3.0.1 it
+was `proxy_failed` where the database went away between the start of the
+attempt and its connection.
+
 `redirect_denied` is a page of a crawl whose redirect led to an address a
 `deny` pattern of the crawl names (`final_url` says which): nothing of it
 is kept.

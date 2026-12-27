@@ -643,6 +643,7 @@ async fn a_persona_that_may_not_send_is_not_relayed() {
         RouteRefusal::PersonaNotActive,
         RouteRefusal::ProxyNotUsable,
         RouteRefusal::Unavailable,
+        RouteRefusal::StoreUnavailable,
     ];
 
     for (number, refusal) in (1_u8..).zip(refusals) {
@@ -658,7 +659,7 @@ async fn a_persona_that_may_not_send_is_not_relayed() {
     let (_client, head) = rig.tunnel(id(77), "shop.kage.test:443").await;
     assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
     assert_eq!(rig.provider.seen().len(), 0);
-    assert_eq!(rig.forwarder.counts(), (0, 5));
+    assert_eq!(rig.forwarder.counts(), (0, 6));
     rig.stop().await;
 }
 

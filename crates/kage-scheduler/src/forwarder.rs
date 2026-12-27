@@ -569,7 +569,11 @@ pub enum RouteRefusal {
     PersonaNotActive,
     /// Its proxy is in backoff, being replaced, or gone.
     ProxyNotUsable,
-    /// The answer could not be found out: the store or the pool failed.
+    /// The answer could not be found out: the database could not be reached,
+    /// or did not answer in time.
+    StoreUnavailable,
+    /// The answer could not be found out for another reason: a row that does
+    /// not parse, credentials that cannot be opened.
     Unavailable,
 }
 
@@ -581,6 +585,7 @@ impl RouteRefusal {
             Self::NotConfigured => "not_configured",
             Self::PersonaNotActive => "persona_not_active",
             Self::ProxyNotUsable => "proxy_not_usable",
+            Self::StoreUnavailable => "store_unavailable",
             Self::Unavailable => "unavailable",
         }
     }
@@ -763,6 +768,9 @@ struct MeterState {
     /// When the forwarder last refused each persona a connection to each
     /// target because the persona may send nothing any more (F674).
     persona_gone: HashMap<Unrelayed, Instant>,
+    /// When a connection of each caller to each target last got no route
+    /// because the database did not answer.
+    store_unavailable: HashMap<Unrelayed, Instant>,
     /// When each caller's proxy last answered a tunnel to each target with
     /// a `5xx`: its exit could not reach the target (QA round four's
     /// guard-03).
@@ -1262,6 +1270,39 @@ impl Meter {
         targets.into_iter().any(|(host, port)| {
             state
                 .persona_gone
+                .get(&(caller, host.to_ascii_lowercase(), port))
+                .is_some_and(|at| *at >= since)
+        })
+    }
+
+    /// Notes that a connection of `caller` to `host`:`port` got no route
+    /// because the database did not answer: a page of that target that fails
+    /// meanwhile without an answer failed at Kage, neither at the proxy, which
+    /// may be as good as ever, nor at the site.
+    pub fn note_store_unavailable(&self, caller: Caller, host: &str, port: u16) {
+        let now = Instant::now();
+        let mut state = self.state();
+        state
+            .store_unavailable
+            .retain(|_, at| now.duration_since(*at) < UNRELAYED_KEPT);
+        state
+            .store_unavailable
+            .insert((caller, host.to_ascii_lowercase(), port), now);
+    }
+
+    /// Whether a connection of `caller` to one of `targets` got no route at
+    /// `since` or later because the database did not answer
+    /// ([`Meter::note_store_unavailable`]).
+    pub fn store_unavailable_since<'a>(
+        &self,
+        caller: Caller,
+        targets: impl IntoIterator<Item = (&'a str, u16)>,
+        since: Instant,
+    ) -> bool {
+        let state = self.state();
+        targets.into_iter().any(|(host, port)| {
+            state
+                .store_unavailable
                 .get(&(caller, host.to_ascii_lowercase(), port))
                 .is_some_and(|at| *at >= since)
         })
@@ -2302,7 +2343,8 @@ impl Forwarder {
     }
 
     /// Notes a connection that got no route, where the executor has to know
-    /// why: its proxy may not be used, or its persona may send nothing (F674).
+    /// why: its proxy may not be used, its persona may send nothing (F674), or
+    /// the database did not say.
     fn note_no_route(
         &self,
         refusal: RouteRefusal,
@@ -2314,6 +2356,9 @@ impl Forwarder {
             RouteRefusal::ProxyNotUsable => self.note_unasked(by, tunnel, (host, port)),
             RouteRefusal::PersonaNotActive => {
                 self.meter.note_persona_gone(by.caller, host, port);
+            }
+            RouteRefusal::StoreUnavailable => {
+                self.meter.note_store_unavailable(by.caller, host, port);
             }
             _ => {}
         }

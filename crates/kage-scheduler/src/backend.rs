@@ -29,7 +29,7 @@ use kage_core::schedule::planner::{Coming, DomainFacts, PersonaView};
 use kage_core::schedule::selection::Network;
 use kage_persona::identity::{LevelOne, at_level_one, profile_for};
 use kage_persona::manager::{REASON_OPERATOR, REASON_REGENERATED};
-use kage_proxy::{Pool, machine};
+use kage_proxy::{Pool, PoolError, machine};
 use kage_store::Store;
 use kage_store::repo::{HeldPersona, Lease, ResponseCacheEntry};
 use tokio::time::Instant;
@@ -943,16 +943,16 @@ impl PoolRoutes {
     }
 
     async fn look_up(&self, id: PersonaId) -> Result<Upstream, RouteRefusal> {
-        let unavailable = |error: &dyn fmt::Display| {
+        let unavailable = |error: &PoolError| {
             tracing::warn!(persona = %id, %error, "the forwarder cannot look up a persona's proxy");
-            RouteRefusal::Unavailable
+            not_found_out(error)
         };
         let persona = self
             .store
             .personas()
             .get(id)
             .await
-            .map_err(|error| unavailable(&error))?
+            .map_err(|error| unavailable(&error.into()))?
             .ok_or(RouteRefusal::UnknownPersona)?;
         // A retired persona sends nothing, nor one that cools for its proxy;
         // one that is still warming up does: its warm-up visits. One that
@@ -977,6 +977,14 @@ impl PoolRoutes {
             return Err(RouteRefusal::PersonaNotActive);
         }
         self.upstream_of(&proxy, &id)
+    }
+}
+
+/// Why a route could not be found out.
+fn not_found_out(error: &PoolError) -> RouteRefusal {
+    match error {
+        PoolError::Store(store) if store.is_connection() => RouteRefusal::StoreUnavailable,
+        _ => RouteRefusal::Unavailable,
     }
 }
 
@@ -1011,7 +1019,7 @@ impl Routes for PoolRoutes {
         };
         let live = self.pool.live().await.map_err(|error| {
             tracing::warn!(proxy = %id, %error, "the forwarder cannot look up a plain exit");
-            RouteRefusal::Unavailable
+            not_found_out(&error)
         })?;
         // Under a suspected outage of the pool an exit whose latest probe
         // failed carries nothing, as a persona's proxy does (F193).
@@ -1044,7 +1052,10 @@ impl Routes for PoolRoutes {
         let answer = self.look_up(persona).await;
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         // What could not be found out is asked again at once.
-        if !matches!(answer, Err(RouteRefusal::Unavailable)) {
+        if !matches!(
+            answer,
+            Err(RouteRefusal::StoreUnavailable | RouteRefusal::Unavailable)
+        ) {
             known.insert(persona, (Instant::now(), answer.clone()));
         }
         known.retain(|_, (at, _)| at.elapsed() < ROUTE_TTL);

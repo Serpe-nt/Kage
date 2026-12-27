@@ -3799,3 +3799,47 @@ async fn an_attempt_whose_client_was_not_made_is_none_of_the_sites() {
     assert_eq!(facts.breaker.unwrap().trial_started_at, None);
     lab.shut_down().await;
 }
+
+/// The database says which proxy the attempt has and does not answer when the
+/// forwarder asks the same a moment later. The proxy is as good as ever: the
+/// attempt was `proxy_failed`, for which the persona is set aside and the pool
+/// told.
+#[tokio::test]
+async fn a_route_the_database_does_not_say_is_not_held_against_the_proxy() {
+    let mut lab = Lab::start(1, 149, FAST).await;
+    serve(&lab, "/start", page("The shop")).await;
+    // Reads of one proxy are counted. The third, the forwarder's, is refused.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked;
+         ALTER TABLE proxies RENAME TO proxies_kept;
+         CREATE FUNCTION proxies_read() RETURNS SETOF proxies_kept LANGUAGE plpgsql AS $$
+         BEGIN
+             IF current_query() LIKE '%FROM proxies WHERE id = $1' AND nextval('asked') = 3 THEN
+                 RAISE EXCEPTION 'not now' USING ERRCODE = '57P03';
+             END IF;
+             RETURN QUERY SELECT * FROM proxies_kept;
+         END $$;
+         CREATE VIEW proxies AS SELECT * FROM proxies_read();",
+    )
+    .execute(lab.db.store.pool())
+    .await
+    .unwrap();
+
+    let report = lab.pipeline.fetch(http("/start")).await.unwrap();
+
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    let reasons: Vec<_> = report
+        .attempts
+        .iter()
+        .map(|attempt| attempt.reason.as_deref())
+        .collect();
+    assert_eq!(reasons, [Some("store_unavailable"), None]);
+    assert_eq!(
+        lab.pool.last_traffic_failure(lab.personas[0].proxy_id),
+        None
+    );
+    assert_eq!(lab.site.received_requests().await.unwrap().len(), 1);
+    let facts = lab.backend.facts(SITE).await.unwrap();
+    assert_eq!(facts.states[&lab.personas[0].id].requests_today, 1);
+    lab.shut_down().await;
+}
