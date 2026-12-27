@@ -235,6 +235,11 @@ the shipped compose file, name the file in `deploy/.env`
 container's user read it: `sudo chown 65532 <file> && sudo chmod 0400
 <file>`.
 
+The path in `deploy/.env` is always one of the host. In compose kage reads
+the file as `/run/kage/static-list` (`/run/kage/list-sources` for
+`KAGE_LIST_SOURCES_FILE`). With `just dev` kage runs on the host and opens
+that very file, so there your own user must be able to read it, not 65532.
+
 - **A file is read again at every sync** (`proxies.sync_interval`, 10 min)
   and at once by `kage proxy list --sync`. A new entry is adopted (`new`,
   probed, a persona); an entry taken out is retired after
