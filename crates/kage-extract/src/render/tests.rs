@@ -152,6 +152,46 @@ fn lists_are_numbered_and_nested() {
     assert_eq!(markdown("<li>Alone</li>"), "Alone");
 }
 
+/// F693: an item has the number the page shows before it.
+#[test]
+fn an_ordered_list_has_the_numbers_of_the_page() {
+    for (list, written) in [
+        ("<ol start=5><li>a<li>b</ol>", "5. a\n6. b"),
+        ("<ol><li value=10>a<li>b</ol>", "10. a\n11. b"),
+        ("<ol><li>a<li value=7>b<li>c</ol>", "1. a\n7. b\n8. c"),
+        ("<ol reversed><li>a<li>b<li>c</ol>", "3. a\n2. b\n1. c"),
+        ("<ol reversed start=10><li>a<li>b</ol>", "10. a\n9. b"),
+        // Its own number is counted down from; what is before it is not.
+        (
+            "<ol reversed><li>a<li value=9>b<li>c</ol>",
+            "3. a\n9. b\n8. c",
+        ),
+        // The items of a list in it are not its own.
+        (
+            "<ol reversed><li>a<ol><li>x<li>y</ol><li>b</ol>",
+            "2. a\n\n   1. x\n   2. y\n1. b",
+        ),
+        // An empty item has its number, a hidden one none.
+        ("<ol><li>a<li><li>c</ol>", "1. a\n3. c"),
+        ("<ol reversed><li>a<li><li>c</ol>", "3. a\n1. c"),
+        ("<ol reversed><li>a<li hidden>b<li>c</ol>", "2. a\n1. c"),
+        // Letters are numbers in markdown, and what is no number is nothing.
+        ("<ol type=a><li>a<li value=x>b</ol>", "1. a\n2. b"),
+        // Markdown has no number below zero or of ten digits.
+        ("<ol start=-1><li>a<li>b<li>c</ol>", "- a\n0. b\n1. c"),
+        (
+            "<ol reversed start=1><li>a<li>b<li>c</ol>",
+            "1. a\n0. b\n- c",
+        ),
+        ("<ol start=999999999><li>a<li>b</ol>", "999999999. a\n- b"),
+        ("<ol start=9223372036854775807><li>a<li>b</ol>", "- a\n- b"),
+        ("<ul><li value=4>a<li>b</ul>", "- a\n- b"),
+    ] {
+        assert_eq!(markdown(list), written, "{list}");
+    }
+    assert_eq!(text("<ol reversed><li>a<li>b</ol>"), "a\nb");
+}
+
 #[test]
 fn quotes_code_and_rules() {
     let markup = "<blockquote><p>First line.</p><p>Second line.</p></blockquote><hr>\
@@ -512,7 +552,8 @@ fn a_cell_that_spans_keeps_the_others_in_their_columns() {
 }
 
 /// What the content leaves out though the page shows it keeps its place: the
-/// values after a cell stay in their columns. What the markup hides has none.
+/// values after a cell stay in their columns, the items after one keep their
+/// numbers. What the markup hides has none.
 #[test]
 fn what_is_left_out_keeps_its_place() {
     let written = |markup: &str| {
@@ -556,6 +597,23 @@ fn what_is_left_out_keeps_its_place() {
     ] {
         let markup = format!("<table>{head}{rows}</table>");
         assert_eq!(written(&markup), format!("{lines}{expected}"), "{rows}");
+    }
+    for (list, expected) in [
+        ("<ol><li>a<li class=author>b<li>c</ol>", "1. a\n3. c"),
+        (
+            "<ol reversed><li>a<li class=author>b<li>c<li class=author>d</ol>",
+            "4. a\n2. c",
+        ),
+        (
+            "<ol><li>a</li><li class=author>b</li><div></div><li>c</li></ol>",
+            "1. a\n3. c",
+        ),
+        (
+            "<ol><li class=author value=5>a<li>b<li hidden>c<li>d</ol>",
+            "6. b\n7. d",
+        ),
+    ] {
+        assert_eq!(written(list), expected, "{list}");
     }
 }
 
