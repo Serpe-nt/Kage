@@ -222,6 +222,8 @@ proxies:
     # nobody outside sees both the host and the pool); under egress.mode
     # direct always the latter.
     host_ip_url: null
+    # How often that address is read again. Unused under egress.mode
+    # direct, where it is read at start and once per geo_interval.
     host_ip_refresh: 1h
     # Emulation profile of the probe client until personas bring their own.
     profile: chrome_149
