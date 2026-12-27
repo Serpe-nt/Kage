@@ -1094,7 +1094,15 @@ A flow is a script of steps in one browser, by one persona:
   page a step led to has loaded, at most 4 s after it came: a page that never
   finishes loading costs a flow that long, once. A `wait_for` of a `selector`
   or a `url` says that the page is ready, and nothing waits for its load after
-  it (F732).
+  it (F732). The last 4 s of a step's time are kept for the capture itself, so
+  an `extract`, a `screenshot` or a `pdf` with a `timeout_ms` of 4 s or less
+  does not wait for the load: put a `wait_for` before it. A `screenshot` with a
+  short `timeout_ms` fails where a stylesheet of the page does not come in that
+  time.
+- Give a `click` in Chrome a `timeout_ms` of 5 s at least, and more where the
+  page has to scroll to the element: the hand takes a person's time to get
+  there. In a new browser on a machine with one CPU for each browser, the first
+  click took up to 2.6 s until its button was up.
 - A click that leads to an address the browser cannot load (an error answer
   with no content, a connection closed without an answer) fails its step with
   `navigation_failed` in both engines, and the flow ends there: no later step
