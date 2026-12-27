@@ -558,7 +558,8 @@ gh workflow run image-scan.yaml --ref main
 
 ### A fix of a released version
 
-While `main` is past X.Y, a fix of it is released from `release/X.Y`
+[SECURITY.md](../../SECURITY.md) says which release lines get fixes. While
+`main` is past X.Y, a fix of it is released from `release/X.Y`
 ([ADR 0025](../adr/0025-release-branches.md)):
 
 1. Where the branch does not exist yet, make it at the last tag of X.Y, and

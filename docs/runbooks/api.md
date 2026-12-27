@@ -389,8 +389,12 @@ page (how far it was scrolled matters for what the document holds);
   is gone from the artifacts volume (a disk restored without it, a
   cleanup by hand), the next request is a visit, which fills the entry
   again; nobody gets `cached: true` without the body they asked for.
+- **The site's `Cache-Control` does not count.** You asked for the copy, so a
+  page sent with `no-store` is kept and answered from the cache like any
+  other. Leave `cache_ttl_s` out where that is not wanted.
 - `cache_ttl_s: 0` is "never from the cache", whatever the site's policy
-  says. More than the site allows (`cache.max_ttl`, a day unless
+  says. Such a visit is not kept either: a later request that accepts an
+  older result still gets the entry from before it. More than the site allows (`cache.max_ttl`, a day unless
   configured, never longer than results are kept) is refused with
   `cache_ttl_too_long`; `maximum_s` says the most.
 - A request in a session is never answered from the cache and never
@@ -1728,6 +1732,7 @@ behind a residential provider.
 | `invalid_request` | `400`: the body is not well-formed JSON, or a path parameter cannot be read (`%ff`). |
 | `unsupported_media_type` | `415`: a body is sent as `application/json`, a `+json` type is another. |
 | `validation_failed` | `422`; `field` names what is wrong. A field the API does not know is one, and so are a member given twice, a NUL character in a string, a null where a value belongs and a name outside an enumeration. |
+| `rate_limited`, `concurrency_limited`, `budget_exhausted`, `jobs_limited` | `429`: the limits above, each with `Retry-After`. |
 | `payload_too_large`, `uri_too_long`, `headers_too_large`, `request_timeout` | `413`, `414`, `431`, `408`: the limits above. |
 | `invalid_url`, `ssrf_denied` | The target (above). |
 | `header_denied`, `header_invalid`, `header_not_placeable` | A caller's header; `header` names it. |
