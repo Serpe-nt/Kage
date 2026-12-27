@@ -384,9 +384,10 @@ fn step_failure(error: &str, page: &PageResult) -> StepFailure {
             courtesy: Courtesy::NotTheSite,
             retryable: true,
         },
+        // As a visit to the same address says it.
         "navigation_failed" => StepFailure {
             outcome: Outcome::ProviderError,
-            reason: "connection_failed",
+            reason: "navigation_failed",
             courtesy: Courtesy::ServerError,
             retryable: true,
         },
@@ -3645,14 +3646,14 @@ mod tests {
         assert!(!answered.retryable);
         // Over plain http the proxy may have answered: a failed connection.
         let unknown = at("http://shop.kage.test/gone");
-        assert_eq!(unknown.reason, "connection_failed");
+        assert_eq!(unknown.reason, "navigation_failed");
         assert_eq!(unknown.courtesy, Courtesy::ServerError);
         assert!(unknown.retryable);
         // A server error stays one.
         let mut failing = page.clone();
         failing.final_url = "https://shop.kage.test/gone".to_owned();
         failing.status = Some(503);
-        assert_eq!(step_failure(error, &failing).reason, "connection_failed");
+        assert_eq!(step_failure(error, &failing).reason, "navigation_failed");
     }
 
     #[test]
