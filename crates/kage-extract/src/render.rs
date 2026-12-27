@@ -31,7 +31,7 @@ use url::Url;
 
 use crate::content::{Content, data_tables};
 use crate::dom::{
-    Dropped, NodeRef, Step, as_element, as_text, heading_level, is_block, naming, walk,
+    Dropped, NodeRef, Step, as_element, as_text, heading_level, integer, is_block, naming, walk,
 };
 use crate::render::spans::{Covered, Span};
 
@@ -152,6 +152,40 @@ impl Kind {
     }
 }
 
+/// The number a browser shows before an item of an ordered list (F693).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Number {
+    Is(i64),
+    /// This many above the count of the list's items: a `reversed` list that
+    /// names no number counts down to 1, and how many items it has is known
+    /// at its end.
+    AboveCount(i64),
+}
+
+impl Number {
+    const fn plus(self, step: i64) -> Self {
+        match self {
+            Self::Is(number) => Self::Is(number.saturating_add(step)),
+            Self::AboveCount(number) => Self::AboveCount(number.saturating_add(step)),
+        }
+    }
+
+    /// What stands before the item in markdown, which has numbers from 0 to
+    /// nine digits; an item with another one has the mark of a list without
+    /// numbers.
+    fn marker(self, count: i64) -> String {
+        let number = match self {
+            Self::Is(number) => number,
+            Self::AboveCount(number) => number.saturating_add(count),
+        };
+        if (0..=999_999_999).contains(&number) {
+            format!("{number}. ")
+        } else {
+            "- ".to_owned()
+        }
+    }
+}
+
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // Five things a writer has to remember, none a state of another.
 struct Frame {
@@ -176,8 +210,15 @@ struct Frame {
     column: usize,
     /// What the cells of a table cover of its next rows.
     covered: Covered,
-    /// The number of the next item of an ordered list.
-    next: u64,
+    /// The number of an item, and of the next item of an ordered list.
+    number: Number,
+    /// How much further the next number of a list is: -1 in one that counts
+    /// down.
+    step: i64,
+    /// How many items of a list were met.
+    met: i64,
+    /// The numbers of the items in `rows`.
+    numbers: Vec<Number>,
     /// The language of a code block.
     language: Option<String>,
     id: Option<String>,
@@ -210,7 +251,10 @@ impl Frame {
             span: Span::default(),
             column: 0,
             covered: Covered::default(),
-            next: 1,
+            number: Number::Is(1),
+            step: 1,
+            met: 0,
+            numbers: Vec::new(),
             language: None,
             id: None,
             guarded,
@@ -475,7 +519,8 @@ fn has_no_box(element: &scraper::node::Element) -> bool {
 
 /// The elements of these names that stand right before what is open, `last`
 /// the nearest, and are no content though the page shows them (a byline, what
-/// is for sharing): a cell of a table has its column all the same.
+/// is for sharing): a cell of a table has its column and an item its number
+/// all the same.
 fn left_out<'a>(
     last: Option<NodeRef<'a>>,
     dropped: &Dropped,
@@ -791,10 +836,19 @@ impl Writer<'_> {
     fn prepare(&mut self, frame: &mut Frame, node: NodeRef<'_>, element: &scraper::node::Element) {
         match frame.kind {
             Kind::List { ordered: true } => {
-                frame.next = element
-                    .attr("start")
-                    .and_then(|start| start.trim().parse().ok())
-                    .unwrap_or(1);
+                let reversed = element.attr("reversed").is_some();
+                frame.step = if reversed { -1 } else { 1 };
+                frame.number = match element.attr("start").and_then(integer) {
+                    Some(start) => Number::Is(start),
+                    None if reversed => Number::AboveCount(0),
+                    None => Number::Is(1),
+                };
+            }
+            Kind::Item => {
+                for item in left_out(node.prev_sibling(), self.dropped, &["li"]) {
+                    self.number_item(item);
+                }
+                frame.number = self.number_item(element);
             }
             Kind::Row => {
                 let rows = left_out(node.prev_sibling(), self.dropped, &["tr"]).len();
@@ -818,6 +872,21 @@ impl Writer<'_> {
             }
             _ => {}
         }
+    }
+
+    /// The number of an item that begins: its own `value`, else the next of
+    /// its list, which goes on from it. An item that says nothing is not
+    /// written, and has its number as in a browser.
+    fn number_item(&mut self, item: &scraper::node::Element) -> Number {
+        let own = item.attr("value").and_then(integer).map(Number::Is);
+        let list = self.open_lists.last().copied();
+        let Some(list) = list.and_then(|at| self.stack.get_mut(at)) else {
+            return Number::Is(1);
+        };
+        let number = own.unwrap_or(list.number);
+        list.number = number.plus(list.step);
+        list.met += 1;
+        number
     }
 
     /// An `<hr>`: what was being written ends, and markdown has a rule.
@@ -954,7 +1023,7 @@ impl Writer<'_> {
         }
     }
 
-    fn close(&mut self, element: &scraper::node::Element) {
+    fn close(&mut self, node: NodeRef<'_>, element: &scraper::node::Element) {
         if !self.framed.pop().unwrap_or(false) {
             return;
         }
@@ -973,6 +1042,11 @@ impl Writer<'_> {
             return;
         };
         let markdown = self.mode == Mode::Markdown;
+        if frame.kind == (Kind::List { ordered: true }) {
+            for _ in left_out(node.last_child(), self.dropped, &["li"]) {
+                frame.met += 1;
+            }
+        }
         if frame.kind == Kind::Pre {
             self.in_pre = false;
             let code = frame.inline.trim_matches('\n').trim_end();
@@ -1158,10 +1232,10 @@ impl Writer<'_> {
             }
             Kind::List { ordered } => {
                 let mut items = Vec::new();
-                for (number, row) in (frame.next..).zip(&frame.rows) {
+                for (number, row) in frame.numbers.iter().zip(&frame.rows) {
                     if markdown {
                         let marker = if ordered {
-                            format!("{number}. ")
+                            number.marker(frame.met)
                         } else {
                             "- ".to_owned()
                         };
@@ -1187,6 +1261,7 @@ impl Writer<'_> {
                     .and_then(|at| self.stack.get_mut(at))
                 {
                     list.rows.push(blocks);
+                    list.numbers.push(frame.number);
                     return String::new();
                 }
                 // An item outside a list is a paragraph.
@@ -1334,7 +1409,7 @@ pub(crate) fn render_with(
             }
             Step::Close(node) => {
                 if let Some(element) = as_element(node) {
-                    writer.close(element);
+                    writer.close(node, element);
                 }
             }
         });

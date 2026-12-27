@@ -4558,7 +4558,10 @@ bylines are metadata, not content; where the
 chosen element is one of three or more alike (the posts of a thread) the
 others are content too, and a figure between two parts of the content
 belongs to it. The markdown is written by the same walk as the text:
-headings, nested lists, fenced code with its language, GFM tables with a
+headings, nested lists with the numbers a browser shows (`start`, an item's
+own `value`, `reversed`; a `type` of letters stays numbers, and a number
+markdown has none for, below zero or of ten digits, is a `-`; F693), fenced
+code with its language, GFM tables with a
 header row as wide as the widest one (a shorter row stays short) and an
 empty cell for every place a `colspan` or a `rowspan` covers before a row's
 last value, so that each value stands under its column (F692; at most 262,144
