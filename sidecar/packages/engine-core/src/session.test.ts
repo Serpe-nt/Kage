@@ -623,6 +623,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
         headers: () => ({
           'content-type': 'text/html',
           ...(location === undefined ? {} : { location }),
+          ...(url.includes('says-length') ? { 'content-length': '4' } : {}),
         }),
         headersArray: () => {
           const then = onHeaders;
@@ -5626,6 +5627,32 @@ describe('a page the browser could not load (F102)', () => {
     // By these words Kage tells the one from the other.
     expect(result.error?.message.includes('broke off')).toBe(as === 'broken off');
     expect(result.headers.length > 0).toBe(as === 'broken off');
+  });
+
+  it('calls a 4xx that is a file to the browser the answer of the site, over plain http too (F704)', async () => {
+    const on = session();
+    const visit = (url: string) =>
+      on.navigate({ url, wait: { until: 'load' }, capture: { ...capture, dom: true } }, env);
+    const at = 'http://www.example.org/ffrefused/x?ends=NS_ERROR_NET_ERROR_RESPONSE&says-length';
+    const result = await visit(at);
+    expect(result).toMatchObject({
+      final_url: at,
+      status: 403,
+      // Kage tells such an answer by these words.
+      error: {
+        code: 'navigation_failed',
+        message: 'the browser saves no file that came with an error (403)',
+        net_error: null,
+      },
+      missing: [
+        { what: 'dom_html', reason: 'no_document' },
+        { what: 'raw_body', reason: 'no_document' },
+      ],
+    });
+    // One that may be empty may be a proxy's.
+    const unsure = await visit(at.replace('&says-length', ''));
+    expect(unsure).toMatchObject({ status: 403, missing: [] });
+    expect(unsure.error?.message).not.toContain('saves no file');
   });
 
   it('names what was asked for of an empty error answer of the site, in either engine (F615)', async () => {

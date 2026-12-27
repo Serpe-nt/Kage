@@ -2330,6 +2330,73 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('gives a 4xx that is a file to the browser as the site’s answer, and an empty one as any other (F704)', async () => {
+      const at = (status: number, more: string) => named(`/status/file?status=${status}${more}`);
+      const words = (status: number) =>
+        `the browser saves no file that came with an error (${status})`;
+      await withContext('error-files', async (context) => {
+        const visit = async (url: string) => {
+          const result = await go(context, url, { capture: DOM, timeout_ms: 20_000 });
+          measured('an error answer that is a file', {
+            url,
+            status: result.status,
+            error: result.error,
+            timing: result.timing,
+          });
+          expect(result, url).toMatchObject({ dom_html: null, raw_body: null, download: null });
+          return result;
+        };
+        const none = [{ what: 'dom_html', reason: 'no_document' }];
+        for (const [status, by] of [
+          [404, 'name'],
+          [404, 'type'],
+          [404, 'name&chunked'],
+          [403, 'name'],
+          [429, 'type'],
+        ] as const) {
+          const there = at(status, `&by=${by}`);
+          const answered = {
+            final_url: there,
+            status,
+            error: { code: 'navigation_failed', message: words(status), net_error: null },
+            missing: none,
+          };
+          expect(await visit(there), there).toMatchObject(answered);
+          // By a redirect too, and as a step of a flow.
+          const hop = named(`/guard/redirect?to=${encodeURIComponent(there)}`);
+          expect(await visit(hop), hop).toMatchObject(answered);
+          const { steps, final } = await flow(context, {
+            capture: DOM,
+            timeout_ms: 40_000,
+            actions: [
+              { action: 'goto', url: named('/landing') },
+              { action: 'goto', url: hop, timeout_ms: 20_000 },
+            ],
+          });
+          expect(steps.at(-1), there).toMatchObject({
+            ok: false,
+            error: `navigation_failed: ${words(status)}`,
+          });
+          expect(final.result, there).toMatchObject(answered);
+        }
+        // An empty one may be a proxy's; one of a server error is as ever.
+        for (const other of [
+          at(404, '&by=type&empty'),
+          at(404, '&by=type&empty&chunked'),
+          at(404, '&by=type&chunked'),
+          at(500, '&by=type'),
+        ]) {
+          const { error, missing } = await visit(other);
+          expect(error, other).not.toBeNull();
+          expect(error?.message, other).not.toContain('saves no file');
+          expect(missing, other).toEqual([]);
+        }
+        const saved = await go(context, at(200, '&by=type'), { capture: DOM });
+        expect(saved).toMatchObject({ status: 200, raw_body: { data: 'gone' } });
+        expect(saved.download).not.toBeNull();
+      });
+    }, 200_000);
+
     it('refuses what no browser takes for a selector and nothing it takes, and asks no site for it (F701)', async () => {
       const { taken, refused, taken_by_chromium: chrome, taken_by_firefox: firefox } = SELECTORS;
       const [own, foreign] = subject.name === 'chromium' ? [chrome, firefox] : [firefox, chrome];

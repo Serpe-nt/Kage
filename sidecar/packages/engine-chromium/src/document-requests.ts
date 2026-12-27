@@ -277,10 +277,15 @@ export class DocumentRequests {
    * save (`Content-Disposition: attachment`): the tab shows no page of it.
    * Over plain `http` Chrome holds such a download for the person to allow
    * and the driver hears of no download at all, so this answer is all that
-   * says the link led to a file (F120).
+   * says the link led to a file (F120). One that came with an error is none:
+   * Chrome saves no such file (F704).
    */
   savesFile(event: DocumentAnswered): boolean {
-    if (this.latest?.id !== event.requestId || event.type !== 'Document') {
+    if (
+      this.latest?.id !== event.requestId ||
+      event.type !== 'Document' ||
+      event.response.status >= 400
+    ) {
       return false;
     }
     return Object.entries(event.response.headers).some(

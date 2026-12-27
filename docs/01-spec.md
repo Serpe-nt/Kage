@@ -2191,6 +2191,17 @@ is unknown, so it is nobody's block; over `https` the status the browser saw
 is the site's verdict (§8.3, F189): a block for a `403` or `429`, `ok` with
 its status for any other `4xx` (QA round three, browser-02).
 
+Nor does a browser save a file that came with an error, or show it: a `4xx`
+with `Content-Disposition: attachment`, or of a type the browser does not show
+(`application/octet-stream`). Each browser has a name of its own for that
+failure, and the engine one for both: `navigation_failed` with the status and
+"the browser saves no file that came with an error", in a flow as well. That
+is the site's answer, over plain `http://` too, as one with a page in it is:
+`ok` with its status, a block for a `403` or `429` (§8.3), with `no_document`
+for what was asked of it. One that names no file has to say its length: where
+it does not, or says that it is empty, it may be a proxy's, and is judged as
+any other empty error answer (F704).
+
 A page that opens an app's link (`tel:`, `zoommtg:`) before its own `load`
 does not fire one after it, driven or not (F290). Chrome stops reading the
 page, drops the scripts it still waits for and calls it `complete` at once,

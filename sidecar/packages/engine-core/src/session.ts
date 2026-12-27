@@ -1835,6 +1835,57 @@ const isAppAddress = (to: string | null): boolean =>
 const leadsToApp = (response: DriverResponse): boolean =>
   isFollowed(response) && isAppAddress(redirectTarget(response));
 
+/** How the browsers name an error answer that they would have to save as a file. */
+const UNSAVED = /\b(?:ERR_INVALID_RESPONSE|NS_ERROR_NET_ERROR_RESPONSE)\b/;
+
+/**
+ * Kage tells the site's own answer by these words, over plain `http` too
+ * (`NOT_SAVED` in kage-scheduler's `verdicts.rs`).
+ */
+const NOT_SAVED = 'the browser saves no file that came with an error';
+
+const isClientError = (response: DriverResponse): boolean =>
+  response.status() >= 400 && response.status() <= 499;
+
+/**
+ * What a load came to that failed at a `4xx` the browser would have to save
+ * as a file: neither browser saves one that came with an error, nor shows
+ * it, and each has its own name for that (F704). `null` for any other. An
+ * answer that names no file, and is one by its type alone, has to say that
+ * there is something in it: an empty one may be a proxy's, sent in the site's
+ * place, and neither browser tells the two apart.
+ */
+function unsavedFile(
+  response: DriverResponse | null,
+  failure: NavigationError,
+): NavigationError | null {
+  if (
+    response === null ||
+    !isClientError(response) ||
+    (failure.code !== 'navigation_failed' && failure.code !== 'aborted')
+  ) {
+    return null;
+  }
+  if (failure.message.startsWith(NOT_SAVED)) {
+    return failure;
+  }
+  const headers = response.headers();
+  const said = `${failure.message} ${response.request().failure()?.errorText ?? ''}`;
+  const named = /^\s*attachment\b/i.test(headers['content-disposition'] ?? '');
+  if (
+    named
+      ? !UNSAVED.test(said) && !said.includes('NS_BINDING_ABORTED')
+      : !UNSAVED.test(said) || !(Number(headers['content-length']) > 0)
+  ) {
+    return null;
+  }
+  return {
+    code: 'navigation_failed',
+    message: `${NOT_SAVED} (${response.status()})`,
+    net_error: null,
+  };
+}
+
 /** A navigation that failed, and what is known of the page the tab goes on with (F300). */
 interface Failure {
   /** When the browser's error page is due no more: a tab that does not show it by then keeps its page. */
@@ -4490,7 +4541,9 @@ export class PageSession {
       response?.request() !== cutShort.request ||
       file !== null ||
       isFollowed(response) ||
-      noContentStatus(response) !== null
+      noContentStatus(response) !== null ||
+      // Chrome's name for a file it does not save (F704).
+      (isClientError(response) && cutShort.name === 'ERR_INVALID_RESPONSE')
     ) {
       return null;
     }
@@ -7399,7 +7452,7 @@ export class PageSession {
           : (unshownAt ??
             // Half a page is at the address that sent it, wherever a
             // redirect led: its status and head are of there (F622).
-            (empty || unseen || half !== null
+            (empty || unseen || half !== null || pageless !== null
               ? withoutFragment(response?.url() ?? url)
               : loaded
                 ? shown
@@ -7416,7 +7469,7 @@ export class PageSession {
     // An error answer the browser replaced with its own page failed
     // there, however long the wait for it lasted: the timeout of a load
     // that never fired is no answer of the site's (F189).
-    const failure: NavigationError | null =
+    const failed: NavigationError | null =
       (replacedStatus !== null &&
       extra.error?.code !== 'navigation_failed' &&
       extra.error?.code !== 'proxy_failed'
@@ -7440,17 +7493,21 @@ export class PageSession {
             net_error: this.failure?.loop ?? null,
           }
         : null);
+    const unsaved = failed === null || unread !== null ? null : unsavedFile(seenResponse, failed);
+    const failure = unsaved ?? failed;
     const fileBody = saved === null ? null : bodyOfFile(saved);
     // What was asked for and is not there though the site answered (F266).
     // A navigation that failed says why itself. An empty `4xx` the browser
     // replaced with its own page is the site's answer, with no document,
     // where only the site can have sent it (`https`, F615).
-    const emptyAnswer =
-      failure?.code === 'navigation_failed' &&
-      replacedStatus !== null &&
-      replacedStatus >= 400 &&
-      replacedStatus < 500 &&
-      /^https:/i.test(finalUrl);
+    // So is one the browser would have had to save (F704).
+    const errorAnswer =
+      unsaved !== null ||
+      (failure?.code === 'navigation_failed' &&
+        replacedStatus !== null &&
+        replacedStatus >= 400 &&
+        replacedStatus < 500 &&
+        /^https:/i.test(finalUrl));
     // Nor has a flow's tab one whose last `goto` was a file, or that went
     // nowhere yet (F633).
     const withoutPage =
@@ -7458,7 +7515,7 @@ export class PageSession {
       empty ||
       unshown !== null ||
       pageless !== null ||
-      emptyAnswer ||
+      errorAnswer ||
       (failure === null && !held);
     const missing: MissingPart[] = [];
     const lacks = (what: MissingPart['what'], there: boolean, reason: MissingPart['reason']) => {
@@ -7466,7 +7523,7 @@ export class PageSession {
         missing.push({ what, reason: withoutPage && what !== 'raw_body' ? 'no_document' : reason });
       }
     };
-    if (failure === null || (failure.code === 'aborted' && withoutPage) || emptyAnswer) {
+    if (failure === null || (failure.code === 'aborted' && withoutPage) || errorAnswer) {
       if (options.dom) {
         lacks('dom_html', domHtml !== null && domRead, cutOff ? 'timeout' : 'unreadable');
       }
@@ -8423,10 +8480,31 @@ export class PageSession {
             }
             return;
           }
-          throw new Error(`${error.code}: ${error.message}`, { cause: thrown });
+          const unsaved = unsavedFile(state.response, error);
+          if (unsaved !== null && error.code === 'aborted' && this.document === state) {
+            // Firefox stays on the page before: the capture reports the
+            // answer, as it does one with no page (F704).
+            state.brokenOff = {
+              error: unsaved,
+              url: withoutFragment(url),
+              at: withoutFragment(state.response?.url() ?? url),
+              head: null,
+              response: state.response,
+              unanswered,
+              shownAt: withoutFragment(page.url()),
+            };
+          }
+          const { code, message } = unsaved ?? error;
+          throw new Error(`${code}: ${message}`, { cause: thrown });
         }
         if (arrived === SHOWS_ERROR_PAGE) {
-          throw new Error(`navigation_failed: ${this.shownErrorPage(url)}`);
+          const shown = {
+            code: 'navigation_failed' as const,
+            message: this.shownErrorPage(url),
+            net_error: null,
+          };
+          const { message } = unsavedFile(this.document.response, shown) ?? shown;
+          throw new Error(`navigation_failed: ${message}`);
         }
         this.failIfHalfPage();
       },
