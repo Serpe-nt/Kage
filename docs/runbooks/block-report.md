@@ -23,8 +23,8 @@ object, and its `attempts` (`GET /v1/results/{id}`, or `kage fetch <url>
   "block": {
     "vendor": "cloudflare",
     "type": "managed_challenge",
-    "confidence": 0.95,
-    "evidence": ["header:cf-mitigated=challenge", "body:/cdn-cgi/challenge-platform/"]
+    "confidence": 0.98,
+    "evidence": ["header:cf-mitigated=challenge"]
   },
   "level": 3,
   "attempts": [
