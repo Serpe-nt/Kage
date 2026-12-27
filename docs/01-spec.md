@@ -4717,7 +4717,10 @@ who follows the redirect:
   hand the driver (F167). An address a script only wrote into the
   address bar (`history.pushState`, `replaceState`) asked the site for
   nothing and is not judged: the page was read from the last document.
-  Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site.
+  Nor is a link to an app (`tel:`, `whatsapp:`), which asks no site. Where a
+  page's script goes to an address of a site that redirects to an app, that
+  address was asked for and is judged; the tab keeps the page, which is the
+  result with its own status, and the redirect is none of the page's (F689).
   A script can do so within its document's origin only, so an address
   shown of another origin is judged whether or not a document names
   it. With an entry, what the browser asked for on the way back to the

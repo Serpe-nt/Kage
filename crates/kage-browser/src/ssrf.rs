@@ -838,6 +838,28 @@ mod tests {
         assert_eq!(relative.url, "https://10.0.0.1/x");
     }
 
+    #[test]
+    fn a_page_whose_script_went_to_an_app_by_a_redirect_is_no_refused_hop() {
+        // F689: the site was asked for the address that redirects, and the
+        // tab keeps the page.
+        let [page, hop] = ["https://example.org/", "https://example.org/r"];
+        let mut stayed = result(page, &[], page);
+        stayed.documents = vec![page.to_owned(), hop.to_owned()];
+        for checked in [
+            check_chain(&stayed, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+            check_capture(&stayed, &SsrfPolicy::default(), DEFAULT_MAX_REDIRECTS),
+        ] {
+            assert_eq!(checked, Ok(()));
+        }
+        // What Firefox's page said before: as a typed address that leads
+        // there does, it named a hop, and all of the page was refused.
+        for app in ["mailto:a@shop.example", "tel:+4930123"] {
+            let denied = check(page, &[(hop, app)], page).unwrap_err();
+            assert!(matches!(denied.reason, SsrfDenial::Scheme(_)), "{app}");
+            assert_eq!(denied.url, app);
+        }
+    }
+
     /// A page of `result`'s shape that the browser broke off with `net`.
     fn failed(url: &str, redirects: &[(&str, &str)], final_url: &str, net: &str) -> PageResult {
         let mut value = serde_json::to_value(result(url, redirects, final_url)).unwrap();

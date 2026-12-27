@@ -2139,6 +2139,49 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     }, 200_000);
 
+    it('gives a page as it is that sent its tab to an app by a redirect (F689)', async () => {
+      await withContext('app-by-redirect', async (context) => {
+        for (const app of [
+          'mailto:someone@shop.example',
+          'tel:+4930123',
+          'zoommtg://join.example/join?confno=1',
+        ]) {
+          const hop = `/guard/redirect?to=${encodeURIComponent(app)}`;
+          for (const [address, extra_ms] of [
+            [named(`/leaves?to=${encodeURIComponent(hop)}`), 1500],
+          ] as const) {
+            const page = await go(context, address, {
+              capture: DOM,
+              wait: { until: 'load', extra_ms },
+              timeout_ms: 20_000,
+            });
+            measured('an app by a redirect', {
+              address,
+              status: page.status,
+              error: page.error,
+              redirects: page.redirects,
+              documents: page.documents,
+              timing: page.timing,
+            });
+            expect(page, address).toMatchObject({
+              final_url: address,
+              status: 200,
+              redirects: [],
+              unanswered_url: null,
+              error: null,
+            });
+            expect(page.dom_html, address).toContain('<h1>');
+            expect(page.timing.total_ms, address).toBeLessThan(12_000);
+          }
+        }
+        // A typed address that leads there has no page: Kage is told where it pointed.
+        const typed = named(`/guard/redirect?to=${encodeURIComponent('tel:+4930123')}`);
+        const nowhere = await go(context, typed, { timeout_ms: 8000 });
+        expect(nowhere.error).not.toBeNull();
+        expect(nowhere.redirects).toEqual([{ url: typed, status: 302, location: 'tel:+4930123' }]);
+      });
+    }, 200_000);
+
     it('takes a page that opened an app’s link before its load for loaded, which no browser ever says (F290)', async () => {
       const app = 'zoommtg://join.example/join?confno=1';
       const opens = (more = '', to = app) =>
