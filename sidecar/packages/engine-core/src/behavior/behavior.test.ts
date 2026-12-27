@@ -1487,6 +1487,58 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     });
   });
 
+  it('presses again where the element slid away under the button, and says so where it always does (F700)', async () => {
+    /** An element that slides away under the first presses. */
+    const sliding = (times: number) => {
+      let ups = 0;
+      const made: ReturnType<typeof rig> = rig({
+        boxes,
+        look: (seen, _at, asked) => {
+          const now = made.log.filter((line) => line.startsWith('up')).length;
+          const slid = now > ups && now <= times;
+          ups = now;
+          return seen === null || asked === null || !slid ? undefined : { ...seen, slid };
+        },
+      });
+      return made;
+    };
+    const presses = ({ log }: { log: string[] }) =>
+      log.filter((line) => line.startsWith('down')).length;
+    const twice = sliding(2);
+    await twice.human.click('#go', 31_000);
+    expect(presses(twice)).toBe(3);
+    const steady = sliding(0);
+    await steady.human.click('#go', 31_000);
+    expect(presses(steady)).toBe(1);
+    const never = sliding(Infinity);
+    await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
+      reason: 'element_not_reachable',
+      message: '#go did not stay where it was',
+    });
+    expect(presses(never)).toBeGreaterThan(1);
+    expect(never.elapsed()).toBeLessThan(9000);
+    // Without a time to wait it is pressed once.
+    const once = sliding(Infinity);
+    await expect(once.human.click('#go')).rejects.toMatchObject({
+      reason: 'element_not_reachable',
+    });
+    expect(presses(once)).toBe(1);
+  });
+
+  it('takes a press for one where the page is gone after it (F700)', async () => {
+    const { human, log } = rig({
+      boxes,
+      look: (seen, _at, asked) => {
+        if (asked !== null && log.some((line) => line.startsWith('up'))) {
+          throw new Error('the page is gone');
+        }
+        return seen ?? undefined;
+      },
+    });
+    await human.click('#go', 31_000);
+    expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+  });
+
   it('waits for a control that is disabled, and presses nothing where it stays so (F545)', async () => {
     const until = (enabled: number) =>
       rig({

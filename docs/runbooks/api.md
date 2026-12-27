@@ -997,6 +997,9 @@ A flow is a script of steps in one browser, by one persona:
   `a window or a question of the browser's own lies over #go` is of something
   Chrome opened that the persona could not close, such as "Save card?": use an
   element further down the page, or a new flow (F636);
+  `#go did not stay where it was` is of an element that runs across the page
+  faster than a hand follows it: use one that stands still, or the address it
+  leads to (F700);
   `#go is disabled` wants what the page asks for first, a field or a box
   that is not filled in (F545); `the page showed nothing within … ms` is of
   a `press` on a page that is still blank, as one whose stylesheet has not

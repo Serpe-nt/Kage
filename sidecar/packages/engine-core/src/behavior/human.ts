@@ -220,6 +220,10 @@ const FELT_LOOK_MS = 50;
 /** How much the hold of the key that closes something of the browser's own varies, in ms, as in {@link closeByHand}. */
 const ESCAPE_HOLD_DEVIATION = 14;
 
+/** How long a page may take to say what became of a press, and the rest between two looks whether something came in front. */
+const PRESSED_MS = 1000;
+const PRESSED_LOOK_MS = 20;
+
 /** How often the hand closes what lies over the page unseen, for one element, before it gives up. */
 const UNSEEN_CLOSINGS = 2;
 
@@ -937,7 +941,7 @@ export class Human {
           return Human.unseen(selector, last);
         }
         return last.cover === null
-          ? new BehaviorError('element_not_reachable', `${selector} did not stay where it was`)
+          ? Human.astray(selector)
           : new BehaviorError('element_covered', `${selector} is covered by <${last.cover}>`);
       });
     }
@@ -1040,6 +1044,33 @@ export class Human {
     return planClickPoint(boxOfPart(shown, nearest), this.stream);
   }
 
+  private static astray(selector: string): BehaviorError {
+    return new BehaviorError('element_not_reachable', `${selector} did not stay where it was`);
+  }
+
+  /**
+   * Whether the element slid away under the button that just came up. A page
+   * that is on its way to another, that answers nothing in time, or that has
+   * something in front of it by now, was pressed.
+   */
+  private async slidAway(selector: string): Promise<boolean> {
+    let slid = null as boolean | null;
+    const asked = this.under(selector).then(
+      (look) => {
+        slid = look?.slid === true;
+      },
+      () => {
+        slid = false;
+      },
+    );
+    const by = this.clock.now() + PRESSED_MS;
+    const answered = () => slid !== null;
+    while (!answered() && !this.covered() && this.clock.now() < by) {
+      await Promise.race([asked, this.clock.sleep(PRESSED_LOOK_MS)]);
+    }
+    return slid === true;
+  }
+
   /** The element as it is now, and whether a press where the pointer rests is for it. */
   private async under(selector: string): Promise<ElementLook | null> {
     const { surface } = this.parts;
@@ -1049,30 +1080,39 @@ export class Human {
 
   /**
    * Clicks an element: the pointer travels there, rests, the button goes down and up.
+   * An element that slides away while the button is down was not clicked:
+   * the hand goes to it again (F700).
    *
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
    * @param first whether the hand is to type there: it clicks {@link ElementLook.first} where there is one (F529, F544).
-   * @throws {BehaviorError} when a press would not have been for the element: nothing was pressed.
+   * @throws {BehaviorError} when a press would not have been for the element, or it slid away under every one.
    */
   async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
     for (;;) {
       await this.shows(selector, until);
+      const began = this.clock.now();
       await this.hover(selector, until, first ? 'type' : 'press');
       try {
         const pressed = await this.pressButton(async () => {
           const look = await this.under(selector);
           return look?.on === true && !look.disabled && look.unpressed !== true;
         });
-        if (pressed) {
-          return;
+        if (!pressed) {
+          continue;
         }
       } catch (thrown) {
         // Something came in front as the button went down: the hand goes to it again.
         if (!(thrown instanceof InputCovered)) {
           throw thrown;
         }
+        continue;
       }
+      if (!(await this.slidAway(selector))) {
+        return;
+      }
+      // Another try takes about as long as this one: one without the time for it says why instead.
+      await this.waited(until - (this.clock.now() - began), () => Human.astray(selector));
     }
   }
 

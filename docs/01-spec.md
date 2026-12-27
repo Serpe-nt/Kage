@@ -3059,7 +3059,13 @@ time is over the step fails, nothing was pressed, and its error says why: `#go
 is in the page but not shown`, `#go is covered by <div#banner>`, `#go lies out
 of sight to the left` (or right), `#go did not stay where it was`, `#go is
 disabled`, `#go takes no press: a press there goes to what lies behind it
-(pointer-events: none)`. Before, a step could say `ok` though its element had not been
+(pointer-events: none)`. An element that slides away while the button is
+down, as a link in a running line, was not clicked: the browser gives the
+click to what is around it. Where the button went down on the element and came
+up beside where that was by then, the hand goes to it again for as long as the
+step has time for another try, and says `#go did not stay where it was` after
+that (F700). What a page does with the press itself, as putting the element
+away or laying something over it, is no reason to press again. Before, a step could say `ok` though its element had not been
 pressed, and an element without a box failed the step within a third of a
 second.
 

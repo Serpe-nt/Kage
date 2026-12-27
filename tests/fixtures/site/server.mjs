@@ -703,7 +703,17 @@ const FIELD_PAGES = {
   colour: '<input id="c" type="color"><input id="f" style="display:block;margin-top:40px"><button id="b" type="button" onclick="this.textContent = \'pressed\'">Go</button>',
 };
 
+/** A button of which the site is told each click, and what becomes of it as the button of the mouse goes down. */
+const slider = (down, click = '') =>
+  `<button id="t" style="position:relative" onmousedown="${down}" onclick="navigator.sendBeacon('/chosen');${click}">Go</button>`;
 const SEEN_PAGES = {
+  // One that slides away under the button of the mouse (F700): the first time, and every time.
+  slips: slider("this.style.left = '300px'"),
+  runs: slider("this.style.left = this.style.left === '300px' ? '0' : '300px'"),
+  // What a page makes of a press: moves what was clicked, puts it away, or lays something over it.
+  jumps: slider('', "this.style.left = '300px'"),
+  closes: slider("this.style.display = 'none'"),
+  drops: `${slider('other.hidden = false')}<div id="other" hidden style="${VEIL}"></div>`,
   // What a person can press, and what lies over it is no obstacle.
   plain: '<button id="t">Go</button>',
   label: '<div style="position:relative"><input id="t" style="width:240px;height:40px"><label for="t" style="position:absolute;left:0;top:0;width:240px;height:46px">Your name</label></div>',
