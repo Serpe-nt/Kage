@@ -922,8 +922,6 @@ const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
  */
 const CUT_SHORT =
   /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_(?!(?:EMPTY|ERROR)_RESPONSE)\w+)/;
-/** What Firefox calls an error answer that it puts its own page in place of, once it was heard (F726). */
-const ANSWER_REPLACED = /NS_ERROR_NET_(?:EMPTY|ERROR)_RESPONSE/;
 /**
  * How Firefox names an answer whose head came and that ended too soon. Where
  * not one byte came behind the head, its driver hears of no answer (F646).
@@ -944,7 +942,11 @@ const MAY_KEEP_PAGE = /NS_ERROR_(?:UNKNOWN_PROTOCOL|DOM_BAD_URI|PORT_ACCESS_NOT_
  * Chrome 155.
  */
 const ERROR_PAGE_DUE_MS = 2000;
-/** The same where the browser is known to keep the page: 70 ms at most, for a typed address. */
+/**
+ * The same where the browser is known to keep the page: 70 ms at most, for a
+ * typed address. So it does for a page that ended behind its head, whose
+ * answer the driver never names ({@link HEAD_CAME}, F729).
+ */
 const ERROR_PAGE_UNLIKELY_MS = 300;
 /**
  * How long after a page was redirected to what is no web address the driver
@@ -1856,6 +1858,10 @@ const UNSAVED = /\b(?:ERR_INVALID_RESPONSE|NS_ERROR_NET_ERROR_RESPONSE)\b/;
  */
 const NOT_SAVED = 'the browser saves no file that came with an error';
 
+/** Whether an answer names itself a file to save. */
+const isAttachment = (response: DriverResponse): boolean =>
+  /^\s*attachment\b/i.test(response.headers()['content-disposition'] ?? '');
+
 const isClientError = (response: DriverResponse): boolean =>
   response.status() >= 400 && response.status() <= 499;
 
@@ -1883,9 +1889,8 @@ function unsavedFile(
   }
   const headers = response.headers();
   const said = `${failure.message} ${response.request().failure()?.errorText ?? ''}`;
-  const named = /^\s*attachment\b/i.test(headers['content-disposition'] ?? '');
   if (
-    named
+    isAttachment(response)
       ? !UNSAVED.test(said) && !said.includes('NS_BINDING_ABORTED')
       : !UNSAVED.test(said) || !(Number(headers['content-length']) > 0)
   ) {
@@ -1913,7 +1918,11 @@ const REDIRECT_LOOP = /ERR_TOO_MANY_REDIRECTS|NS_ERROR_REDIRECT_LOOP/;
 
 /** A failure the driver names `name`, as of now. */
 const failureOf = (name: string): Failure => ({
-  settles: Date.now() + (MAY_KEEP_PAGE.test(name) ? ERROR_PAGE_UNLIKELY_MS : ERROR_PAGE_DUE_MS),
+  settles:
+    Date.now() +
+    (MAY_KEEP_PAGE.test(name) || name.includes(HEAD_CAME)
+      ? ERROR_PAGE_UNLIKELY_MS
+      : ERROR_PAGE_DUE_MS),
   shown: false,
   loop: REDIRECT_LOOP.exec(name)?.[0] ?? null,
 });
@@ -3734,9 +3743,15 @@ export class PageSession {
       'requestfailed',
       heard((failed: DriverRequest) => {
         if (live()) {
+          const answer = this.hopAnswers.get(failed);
           if (
             this.answerDue?.request === failed &&
-            !ANSWER_REPLACED.test(failed.failure()?.errorText ?? '')
+            // Firefox stays on the page it shows where it let go of the answer
+            // itself, and where an error names a file. After any other
+            // failure its own page comes, also for an error that is a file by
+            // its type alone, or that broke off behind its head (F729).
+            (BROKEN_OFF.test(failed.failure()?.errorText ?? '') ||
+              (answer !== undefined && isAttachment(answer)))
           ) {
             this.answerDue = null;
           }
