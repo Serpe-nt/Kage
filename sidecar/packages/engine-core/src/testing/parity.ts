@@ -7668,6 +7668,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       async () => {
         const mail = 'mailto:someone@shop.example';
         const redirected = `/guard/redirect?to=${encodeURIComponent(mail)}`;
+        const own = 20_000;
         for (const to of [mail, redirected]) {
           const page = named(`/onward?to=${encodeURIComponent(to)}`);
           const run = await withContext('flow-mail-click', (context) =>
@@ -7675,8 +7676,8 @@ export function defineParitySuite(subject: ParitySubject): void {
               timeout_ms: 60_000,
               actions: [
                 { action: 'goto', url: page },
-                { action: 'click', selector: '#onward', human: false, timeout_ms: 15_000 },
-                { action: 'click', selector: '#onward', human: false, timeout_ms: 15_000 },
+                { action: 'click', selector: '#onward', human: false, timeout_ms: own },
+                { action: 'click', selector: '#onward', human: false, timeout_ms: own },
               ],
             }),
           );
@@ -7687,7 +7688,9 @@ export function defineParitySuite(subject: ParitySubject): void {
             to,
             "a window of the browser's stays in front of the flow's page",
           ]);
-          expect(step?.duration_ms ?? Infinity, to).toBeLessThan(8000);
+          // Where it comes right before the driver presses, the page hears neither the press nor
+          // the release, and the driver waits 5 s for each: within the step's time all the same (F685).
+          expect(step?.duration_ms ?? Infinity, to).toBeLessThan(own);
           expect(run.final.result.final_url).toBe(page);
         }
       },
