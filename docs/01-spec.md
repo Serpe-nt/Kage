@@ -1710,7 +1710,8 @@ one job's, begun once and ended once (QA round three's flows-03).
   them, in one `Content-Encoding` or more, from the last back to the first,
   `deflate` with zlib's header or without, and of `gzip` the first member
   only; `Content-Encoding` and `Content-Length` are then not among the
-  headers. The limit counts the bytes undone. A body with a coding Kage does
+  headers, but for the answer to a `HEAD`, which has no body to undo. The
+  limit counts the bytes undone. A body with a coding Kage does
   not know (or with more than five) stays as it came, with its headers. A
   body that ends before the length its answer gave failed, on HTTP/2 too,
   where a stream may be reset without an error (F642). A known limit: an

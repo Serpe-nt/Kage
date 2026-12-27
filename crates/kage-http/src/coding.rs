@@ -21,7 +21,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use http::header::{
     ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, HeaderMap, HeaderValue, RANGE,
 };
-use http::{StatusCode, Version};
+use http::{Method, StatusCode, Version};
 use http_body_util::BodyExt;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, ReadBuf};
 
@@ -155,8 +155,12 @@ fn announced(response: &wreq::Response) -> Option<Announced> {
 
 /// Notes what [`read`] needs of the headers: the codings it will undo and
 /// the length the body has on the wire. The headers that describe the coded
-/// body go, as they do not describe the one the caller gets.
-pub(crate) fn note(response: &mut wreq::Response) {
+/// body go, as they do not describe the one the caller gets. The answer to a
+/// `HEAD` has none to undo, and keeps them: they are what was asked for.
+pub(crate) fn note(response: &mut wreq::Response, method: &Method) {
+    if *method == Method::HEAD {
+        return;
+    }
     if let Some(length) = announced(response) {
         response.extensions_mut().insert(length);
     }
