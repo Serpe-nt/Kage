@@ -110,7 +110,7 @@ pub struct Job {
     pub paused_reason: Option<String>,
     /// When the job was accepted.
     pub created_at: Timestamp,
-    /// When work started.
+    /// When work started; `None` for a job that ended before any did.
     pub started_at: Option<Timestamp>,
     /// When the job reached a terminal state.
     pub finished_at: Option<Timestamp>,

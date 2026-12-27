@@ -2485,7 +2485,7 @@ export interface components {
             session_id: string | null;
             /**
              * Format: date-time
-             * @description When work on it began.
+             * @description When work on it began; null for a job that never ran.
              */
             started_at: string | null;
             /** @description Where it stands. */

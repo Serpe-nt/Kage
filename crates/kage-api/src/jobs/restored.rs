@@ -93,7 +93,7 @@ async fn end_each(
 /// once the items are written, and by its request's result before that.
 async fn end(store: &Store, job: &Job, now: Timestamp) -> Result<(), StoreError> {
     let lease = Lease::new(job.id, Uuid::now_v7());
-    store.jobs().take(lease, now, now + HOLD).await?;
+    store.jobs().take(lease, now + HOLD).await?;
     let mut items = store.job_items().open(job.id).await?;
     let mut request = items.iter().find_map(|item| item.request_id);
     if let Some(id) = request {

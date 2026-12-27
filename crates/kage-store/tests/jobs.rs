@@ -1056,6 +1056,71 @@ async fn a_job_that_is_over_is_claimed_apart_when_nobody_works_it() {
     assert_eq!(state(&endless).await, JobState::Queued);
 }
 
+/// F706: a job that is claimed only to be ended never began, whichever claim
+/// takes it: one that had begun keeps when, and one that is worked begins.
+#[tokio::test]
+async fn a_job_that_is_claimed_to_be_ended_does_not_begin() {
+    let db = TestDb::migrated().await;
+    let key = common::seed_key(&db.store).await;
+    let off = common::api_key("off", &[Scope::Jobs]);
+    db.store.api_keys().insert(&off).await.unwrap();
+    let start = now();
+    let jobs = db.store.jobs();
+    let at = start + SignedDuration::from_hours(1);
+    let until = at + SignedDuration::from_mins(1);
+    for apart in [false, true] {
+        let began = job(key.id, start, 1);
+        jobs.create(&began, &[], start).await.unwrap();
+        let first = Uuid::now_v7();
+        let taken = jobs.claim(first, start, until, 5, &[]).await.unwrap();
+        assert_eq!(taken.len(), 1);
+        jobs.release(Lease::new(began.id, first), None)
+            .await
+            .unwrap();
+        let cancelled = job(key.id, start, 1);
+        let expired = Job {
+            deadline: Some(at),
+            ..job(key.id, start, 1)
+        };
+        let disabled = job(off.id, start, 1);
+        let endless = Job {
+            deadline: None,
+            ..job(key.id, start, 1)
+        };
+        for one in [&cancelled, &expired, &disabled, &endless] {
+            jobs.create(one, &[], start).await.unwrap();
+        }
+        for one in [&began, &cancelled] {
+            jobs.request_cancel(one.id).await.unwrap().unwrap();
+        }
+        let set = db.store.api_keys().set_disabled(off.id, Some(start)).await;
+        assert!(set.is_ok());
+
+        let worker = Uuid::now_v7();
+        if apart {
+            jobs.claim_over(worker, at, until, 9, &[]).await.unwrap();
+        }
+        jobs.claim(worker, at, until, 9, &[]).await.unwrap();
+
+        for (job, started) in [
+            (&began, Some(start)),
+            (&cancelled, None),
+            (&expired, None),
+            (&disabled, None),
+            (&endless, Some(at)),
+        ] {
+            let kept = stored(&db.store, job.id).await;
+            assert_eq!(kept.state, JobState::Running);
+            assert_eq!(kept.started_at, started, "apart: {apart}");
+        }
+        // Taken by the command that ends the flows of a restored backup.
+        let flow = job(key.id, start, 1);
+        jobs.create(&flow, &[], start).await.unwrap();
+        jobs.take(Lease::new(flow.id, worker), until).await.unwrap();
+        assert_eq!(stored(&db.store, flow.id).await.started_at, None);
+    }
+}
+
 /// A run that failed inside is given its time before the next, past the
 /// deadline too: past the limit nothing else would hold it back.
 #[tokio::test]
