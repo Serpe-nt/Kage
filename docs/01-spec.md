@@ -3230,7 +3230,10 @@ Firefox persona with a Mac whose layout has the `[` without another key (F576;
 with a layout that has not, such as the German one, it is the first pair
 there too). The page itself says which document it shows, so a
 way back to an entry with the address of the page that was left is seen as
-one. With no history the step fails after a second ("there is no page to
+one. So is one that only closes a layer of the page, such as a drawer or a
+large picture the page gave an entry of the history and no address of its
+own; a page that gives itself such an entry again at once was not left, and
+the step fails. With no history the step fails after a second ("there is no page to
 go back to") instead of reporting success; keys that made the browser ask
 for the page before are waited for as long as the step has. `wait_for url`
 matches the address with a matcher of its own (`**` anything, `*`

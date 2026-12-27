@@ -1124,8 +1124,19 @@ const READ_METRICS = `({
 export const READ_SHOWN = `(() => {
   const entry = performance.getEntriesByType('navigation')[0];
   const from = entry && typeof entry.name === 'string' && entry.name !== '' ? entry.name.slice(0, ${ADDRESS_LIMIT}) : null;
-  return { from, born: performance.timeOrigin };
+  const place = typeof navigation === 'object' ? (navigation?.currentEntry?.index ?? null) : null;
+  return { from, born: performance.timeOrigin, place };
 })()`;
+
+/** What {@link READ_SHOWN} tells of a document: `place` is where its history entry stands among the site's. */
+interface ShownDocument {
+  readonly born: number;
+  readonly place?: number | null;
+}
+
+/** Whether the tab went back between two looks at one document, to an entry the page had given itself. */
+const wentBackWithin = (before: ShownDocument, after: ShownDocument): boolean =>
+  before.place != null && after.place != null && after.place < before.place;
 
 /** A document the main frame asked for, or shows, and whether an answer to it was heard. */
 interface AskedDocument {
@@ -5695,9 +5706,7 @@ export class PageSession {
     // come, and the way back breaks that navigation off (QA round four,
     // flow-01). The way back is then seen by its response or its address.
     const before =
-      this.pending() !== null
-        ? null
-        : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
+      this.pending() !== null ? null : await this.read<ShownDocument>(READ_SHOWN).catch(() => null);
     const asked = this.documentsAsked;
     const { running } = this;
     const waitedFor = running.now();
@@ -5741,12 +5750,18 @@ export class PageSession {
     }
     if (how === null) {
       // Neither a response nor another address. The entry before may
-      // still be another document at this very address; the page knows.
+      // still be another document at this very address, or an entry the page
+      // gave itself with no address of its own, such as a layer it opened,
+      // which the way back closed; the page knows.
       // Where it was not asked before, there is nothing to compare: the tab
       // is not read then, since that may wait for the document it waits for.
       const after =
-        before === null ? null : await this.read<{ born: number }>(READ_SHOWN).catch(() => null);
-      if (before === null || after === null || after.born === before.born) {
+        before === null ? null : await this.read<ShownDocument>(READ_SHOWN).catch(() => null);
+      if (
+        before === null ||
+        after === null ||
+        (after.born === before.born && !wentBackWithin(before, after))
+      ) {
         if (brokenOff !== null) {
           throw brokenOff;
         }

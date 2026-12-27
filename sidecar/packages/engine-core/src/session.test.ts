@@ -3691,6 +3691,33 @@ describe('the tab a request runs in (F96)', () => {
     expect(driven.loaded).toEqual([site('/a'), site('/b'), site('/c')]);
   });
 
+  it('goes back out of a layer the page gave an entry of its own and no address', async () => {
+    for (const [after, error] of [
+      [0, null],
+      // Nothing moved, or the page gave itself the same entry again.
+      [1, `there is no page to go back to: the history of the tab ends at ${site('/layer')}`],
+    ] as const) {
+      const { session: on, driver } = session();
+      let place = 1;
+      const evaluate = driver.page.evaluate.bind(driver.page);
+      driver.page.evaluate = ((expression: string) =>
+        expression === READ_SHOWN
+          ? Promise.resolve({ from: site('/layer'), born: 1, place })
+          : evaluate(expression)) as typeof evaluate;
+      driver.page.entryBefore = () => Promise.resolve(site('/layer'));
+      driver.page.goBack = () => {
+        place = after;
+        return Promise.resolve(null);
+      };
+      const run = await flow(on, [
+        { action: 'goto', url: site('/layer') },
+        { action: 'back', human: false },
+      ]);
+      expect(run.steps[1]).toMatchObject({ action: 'back', ok: error === null, error });
+      expect(run.final.result).toMatchObject({ final_url: site('/layer'), status: 200 });
+    }
+  });
+
   it('lets a flow read nothing of the navigation before it', async () => {
     const { session: on, tabs } = session();
     const before = await navigate(on, site('/private'));
