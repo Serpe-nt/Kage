@@ -153,6 +153,9 @@ sets it for kage and for the sidecar, then:
 docker compose -f deploy/compose.yaml up --detach kage browser-firefox
 ```
 
+`just dev` gives the same variable to the sidecar and to the `kage serve` it
+runs on the host.
+
 `kage config check` says which one is set (`firefox_generator`), and
 `kage persona show` which one made a persona: its `tables` are `camoufox-v1`
 instead of `v1`.
