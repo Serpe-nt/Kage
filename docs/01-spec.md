@@ -638,7 +638,9 @@ one that is not among them (F428).
 
 Each persona has its own http jar (table `http_cookies`, keyed by proxy and
 persona, §9), and beside it what it remembers of the assets it fetched
-(`http_assets`, §9), which dies with it as the jar does. The jar dies with the persona and with the proxy: a replacement
+(`http_assets`, §9), which dies with it as the jar does. The jar dies with the
+persona and with the proxy (what the database could not delete then goes with
+the next sweep of the personas): a replacement
 never inherits cookies, because a new address presenting the old cookies
 links the two. Both directions of the handoff
 (`PersonaManager::browser_to_http`, `http_to_browser`) are refused when the
@@ -6418,7 +6420,7 @@ open items a job may have). Three kinds of work have limits of their own:
 - **What nothing bounds** has a limit only on each wait for a lock: a round
   of the retention job's deletion of jobs and requests or of a purge (one of
   50 jobs with 10 000 pages each took 41 s), the sweeps of expired sessions
-  and cache entries and of retired personas' assets, `kage cookies clear`
+  and cache entries and of retired personas' http cookies and assets, `kage cookies clear`
   and the read of a crawl's whole frontier (0.9 s for half a million
   addresses, but `crawl.max_frontier` has no largest value) 30 s, the end of
   a job's waiting items 10 minutes. The sweeps of audit events and artifact
