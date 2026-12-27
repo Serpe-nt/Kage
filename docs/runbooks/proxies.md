@@ -747,7 +747,8 @@ kage proxy health --id <proxy-id>
 ```
 
 which clears the flag when the exit address is distinct again, or, when the
-proxy is gone and cannot be probed, clear it by hand:
+proxy is gone and cannot be probed (a retired one is refused), clear it by
+hand:
 
 ```bash
 kage proxy egress --clear
