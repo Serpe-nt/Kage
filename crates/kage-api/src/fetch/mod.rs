@@ -568,8 +568,9 @@ pub(crate) async fn fetch(
             let carrying = {
                 let (state, key) = (state.clone(), std::sync::Arc::clone(&caller.key));
                 tokio::spawn(async move {
+                    let on = (site, counts_on);
                     let carried =
-                        crate::jobs::worker::carry_on(&state, &key, running, spec, site).await;
+                        crate::jobs::worker::carry_on(&state, &key, running, spec, on).await;
                     // Logged here: once the client hung up, nobody reads
                     // what the task came to.
                     if let Err(error) = &carried {

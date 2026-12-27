@@ -392,6 +392,35 @@ async fn a_fetch_that_is_carried_on_says_so_in_its_202() {
     api.shut_down().await;
 }
 
+/// Once such a fetch is over, its page was read today as any other.
+#[tokio::test]
+async fn a_fetch_that_was_carried_on_counts_as_read() {
+    clear_of_midnight().await;
+    let mut api = Api::start_with(2, 149, FAST, |config| {
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(300));
+    })
+    .await;
+    pages(&api, Duration::from_millis(900)).await;
+    let token = api.key(&[Scope::Fetch, Scope::Jobs]).await;
+    let body = json!({ "url": url(1), "level": 1 });
+    let carried = api.post(&token, "/v1/fetch", &body).await;
+    assert_eq!(carried.status, StatusCode::ACCEPTED, "{}", carried.json());
+    let id = carried.json()["job_id"].as_str().unwrap().to_owned();
+    let ended = |job: &Value| job["state"] == "succeeded";
+    api.job_until(&token, &id, ended).await;
+
+    let next = batch(2, &json!({ "level": 1, "pacing": custom(1) }));
+    let over = told(
+        &api.post(&token, "/v1/jobs", &next).await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(
+        (&over["read_today"], &over["waiting"]),
+        (&json!(1), &json!(0))
+    );
+    api.shut_down().await;
+}
+
 /// The review of #123, point 3: a page that no persona attempted is
 /// nobody's day.
 #[tokio::test]
