@@ -3745,11 +3745,6 @@ async fn carried(
                 .unread(&item, JobItemState::Cancelled, "cancelled")
                 .await
         }
-        // Asked again it would panic again (F456).
-        Err(SchedulerError::Panicked(error)) => {
-            tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
-            runner.unread(&item, JobItemState::Failed, "internal").await
-        }
         // Its caller's credential is kept nowhere (level 0): nobody could make
         // the request again, so it ends with what it would wait for (F536).
         Ok(JobFetch::Deferred(deferred))
@@ -3771,10 +3766,21 @@ async fn carried(
                 Err(error) => Err(error.into()),
             }
         }
-        Ok(JobFetch::Stopped) | Err(_) => match runner.defer(item.id, None).await {
-            Ok(()) => runner.release(None).await.map_err(WorkError::from),
-            Err(error) => Err(error.into()),
-        },
+        // So it does when the database was out of reach.
+        Ok(JobFetch::Stopped) | Err(SchedulerError::ShuttingDown) => {
+            runner.asked_again(item.id).await
+        }
+        Err(error) if error.is_store_unreachable() => {
+            tracing::warn!(job = %id, %error, "a fetch that is carried on as a job could not be written; it is taken up again");
+            runner.asked_again(item.id).await
+        }
+        // Any other failure inside is its end, as it is of a job's page: the
+        // site may have answered, and asked again Kage would panic or fail
+        // again (F456).
+        Err(error) => {
+            tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
+            runner.unread(&item, JobItemState::Failed, "internal").await
+        }
     };
     match written {
         Ok(()) => {}
@@ -3793,6 +3799,13 @@ async fn carried(
 }
 
 impl Runner {
+    /// Gives the job of a fetch that was carried on back, for the job worker to
+    /// ask for its page at its turn.
+    async fn asked_again(&self, item: JobItemId) -> Result<(), WorkError> {
+        self.defer(item, None).await?;
+        Ok(self.release(None).await?)
+    }
+
     /// Ends the job of a fetch that was carried on and came back without a page:
     /// as told, or by its result when that was stored after all. A database out
     /// of reach is waited for as long as the job is this server's: the next
