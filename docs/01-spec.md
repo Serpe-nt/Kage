@@ -4857,7 +4857,14 @@ minute like any call.
   new session whose site's scout could not be looked up or chosen: nothing
   was done, and no session was opened (F267). A database lost while a job
   itself is written is still `500 internal`: it may have been stored, and
-  its `Idempotency-Key` sent again says so. A database lost once the site may have been asked
+  its `Idempotency-Key` sent again says so. The opening of a session whose
+  own row could not be looked up or written, and the end of one, are
+  `500 internal` too: either may have been done, and the same request sent
+  again says so. An opening under the caller's own `id` is answered `200` for
+  a session that is open and `201` for a new one, and an end is
+  `404` (`session_not_found`) for one that has ended. A session opened without
+  an `id`, which nobody was told of then, ends by itself once it was idle for
+  `sessions.idle_ttl`. A database lost once the site may have been asked
   (an attempt, the result written) is `500 internal`: sending the
   request again would ask the site again (QA round four lock-01, review
   of #98). A cancel of a job, and every `GET` under `/v1`, may be sent again
