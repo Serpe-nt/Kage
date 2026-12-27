@@ -1812,6 +1812,20 @@ const FOLLOWED = new Set([301, 302, 303, 307, 308]);
 const isFollowed = (response: DriverResponse): boolean =>
   FOLLOWED.has(response.status()) && (response.headers()['location'] ?? '').trim() !== '';
 
+/** The addresses a browser shows by itself, or never lets a site send it to: no app opens for them. */
+const NO_APP = /^(?:https?|about|blob|chrome|data|file|ftp|javascript|resource|view-source):/i;
+
+/** Whether an address is an app's (`mailto:`, `tel:`). */
+const isAppAddress = (to: string | null): boolean =>
+  to !== null && /^[a-z][a-z0-9+.-]*:/i.test(to) && !NO_APP.test(to);
+
+/**
+ * Whether a redirect leads to an app (`mailto:`, `tel:`). Where a page that
+ * is open sent its tab there, the tab keeps it, as with a plain link.
+ */
+const leadsToApp = (response: DriverResponse): boolean =>
+  isFollowed(response) && isAppAddress(redirectTarget(response));
+
 /** A navigation that failed, and what is known of the page the tab goes on with (F300). */
 interface Failure {
   /** When the browser's error page is due no more: a tab that does not show it by then keeps its page. */
@@ -3668,6 +3682,9 @@ export class PageSession {
           if (!BROKEN_OFF.test(name)) {
             this.loadFailed = true;
             this.failure = failureOf(name);
+            if (MAY_KEEP_PAGE.test(name)) {
+              this.wentToApp(failed);
+            }
             if (this.idle) {
               // Its request is over, and so is any stop it was given: the
               // page Chrome shows for it now would ask for it again (F261).
@@ -3831,30 +3848,8 @@ export class PageSession {
           this.stays(this.left, address);
         }
       } else {
-        const { before, turn } = state;
-        state.before = null;
         this.stays(state, address);
-        if (turn === before.turn) {
-          state.response = before.response;
-          state.shownBy = before.shownBy;
-          return;
-        }
-        // A redirect came between, at whose end the state began anew: what
-        // came since is the page's as well. Its stretch of the log never
-        // ended.
-        for (const asker of this.askers) {
-          if (asker.state === state && asker.turn === turn) {
-            asker.turn = before.turn;
-          }
-        }
-        Object.assign(state, before, {
-          xhr: [...before.xhr, ...state.xhr],
-          bodies: [...before.bodies, ...state.bodies],
-          scriptUrls: new Set([...before.scriptUrls, ...state.scriptUrls]),
-          domContentLoaded: before.domContentLoaded ?? state.domContentLoaded,
-          load: before.load ?? state.load,
-          bytes: Number.POSITIVE_INFINITY,
-        });
+        this.shownAgain(state, state.before);
       }
     } else if (state.sentTo !== null && withoutFragment(state.sentTo) === address) {
       // Its answer was not named, or is not yet: Chrome's debugger may tell
@@ -3867,6 +3862,53 @@ export class PageSession {
       } else {
         state.file = address;
       }
+    }
+  }
+
+  /** Gives a state back what it said of the page the tab still shows, before the answer to where that page sent it. */
+  private shownAgain(state: DocumentState, before: ShownBefore): void {
+    const { turn } = state;
+    state.before = null;
+    if (turn === before.turn) {
+      state.response = before.response;
+      state.shownBy = before.shownBy;
+      return;
+    }
+    // A redirect came between, at whose end the state began anew: what
+    // came since is the page's as well. Its stretch of the log never
+    // ended.
+    for (const asker of this.askers) {
+      if (asker.state === state && asker.turn === turn) {
+        asker.turn = before.turn;
+      }
+    }
+    Object.assign(state, before, {
+      xhr: [...before.xhr, ...state.xhr],
+      bodies: [...before.bodies, ...state.bodies],
+      scriptUrls: new Set([...before.scriptUrls, ...state.scriptUrls]),
+      domContentLoaded: before.domContentLoaded ?? state.domContentLoaded,
+      load: before.load ?? state.load,
+      bytes: Number.POSITIVE_INFINITY,
+    });
+  }
+
+  /**
+   * Notes that a redirect the tab was answered with led to an app: the tab
+   * shows the page that sent it there, and the state is that page's again
+   * (F689). A typed address that leads there has no such page, and stays
+   * the hop it is.
+   */
+  private wentToApp(hop: DriverRequest): void {
+    const state = this.document;
+    const { response, before } = state;
+    if (before === null || response?.request() !== hop || !leadsToApp(response)) {
+      return;
+    }
+    this.shownAgain(state, before);
+    state.settled = this.documentsAsked;
+    state.sentTo = null;
+    for (let asked: DriverRequest | null = hop; asked !== null; asked = asked.redirectedFrom()) {
+      this.received(asked);
     }
   }
 
@@ -4903,9 +4945,9 @@ export class PageSession {
         this.freshOnNavigation = 'never';
       }
     } else {
-      if (!isFollowed(response)) {
+      if (!isFollowed(response) || leadsToApp(response)) {
         // A file leaves the tab on the page it shows, with all that page
-        // has (the review of #119).
+        // has (the review of #119), and so does a redirect to an app (F689).
         this.document.before = shownBefore(this.document);
       }
       if (holdsNoDocument(this.document)) {
@@ -5007,6 +5049,7 @@ export class PageSession {
             if (this.sending === sending) {
               this.sending = null;
               this.silent = asked;
+              this.wentToApp(asked);
             }
           }, SILENT_REDIRECT_MS).unref();
         }

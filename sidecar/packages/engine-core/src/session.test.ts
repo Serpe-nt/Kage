@@ -3247,6 +3247,56 @@ describe('the tab a request runs in (F96)', () => {
     }
   }, 30_000);
 
+  it('gives a page as it is that sent its tab to an app by a redirect in Firefox (F689)', async () => {
+    const page = site('/a');
+    const visit = async (hops: (tabs: ReturnType<typeof scriptedDriver>['tabs']) => void) => {
+      const { session: on, tabs } = session();
+      tabs.readsWait = false;
+      setTimeout(() => {
+        // Of the page, before it is sent on and after.
+        tabs.fetches(site('/before'), 1);
+        hops(tabs);
+        tabs.fetches(site('/after'), 1);
+      }, 100);
+      return navigate(on, page, {
+        wait: { until: 'load', extra_ms: 900 },
+        capture: { ...capture, xhr: { content_types: ['application/json'], max_bytes: 1000 } },
+      });
+    };
+    for (const [to, failure] of [
+      ['mailto:a@shop.example', null],
+      ['tel:+4930123', 'NS_ERROR_UNKNOWN_PROTOCOL'],
+      ['whatsapp://send?text=hi', 'NS_ERROR_UNKNOWN_PROTOCOL'],
+    ] as const) {
+      const stayed = await visit((tabs) => {
+        tabs.bounces(site('/r'), to, failure, null);
+      });
+      expect(PageResultSchema.parse(stayed)).toEqual(stayed);
+      expect(stayed, to).toMatchObject({
+        final_url: page,
+        status: 200,
+        redirects: [],
+        // Each in turn, and last the one the page was read from.
+        documents: [page, site('/r'), page],
+        documents_unanswered: [],
+        unanswered_url: null,
+        error: null,
+      });
+      expect(stayed.dom_html, to).toContain('A page');
+      expect(
+        stayed.xhr.map((record) => record.url),
+        to,
+      ).toEqual([site('/before'), site('/after')]);
+    }
+    // Where a site may send no browser is named as before, for Kage to refuse.
+    const refused = await visit((tabs) => {
+      tabs.bounces(site('/r'), 'file:///etc/hosts', 'NS_ERROR_DOM_BAD_URI', null);
+    });
+    expect(refused.redirects).toEqual([
+      { url: site('/r'), status: 302, location: 'file:///etc/hosts' },
+    ]);
+  }, 20_000);
+
   it('waits for where such a page goes on to a moment later (F290)', async () => {
     for (const how of ['told', 'untold', 'told&slowly', 'untold&slowly']) {
       const { session: on, tabs } = session();
