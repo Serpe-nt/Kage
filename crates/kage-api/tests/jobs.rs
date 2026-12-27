@@ -8446,6 +8446,30 @@ async fn a_carried_fetch_that_panics_ends_once_the_database_is_back() {
     api.shut_down().await;
 }
 
+/// What a fetch that is carried on as a job came to is refused by the database
+/// for what it is: the fetch fails, as a job's page does, and its site is not
+/// asked again. One that the database could not take just then is taken up
+/// again.
+#[tokio::test]
+async fn a_carried_fetch_that_fails_inside_is_asked_for_once() {
+    for (code, state, times) in [(NEVER, "failed", 1), (NOT_NOW, "succeeded", 2)] {
+        let mut api = Api::start_with(8, 149, FAST, carries_soon).await;
+        let token = api.key(&[Scope::Jobs, Scope::Fetch]).await;
+        refuse_one(&api, "results", code).await;
+        let work = api.work();
+        let (done, item, asks) = carried_to_its_end(&api, &token).await;
+        assert_eq!(done["state"], state, "{code}: {done}");
+        assert_eq!(asks, times, "{code}: {item}");
+        if code == NEVER {
+            assert_eq!(item["error"], "internal", "{item}");
+            let request = item["request_id"].as_str().unwrap();
+            assert_eq!(reason_of(&api, request).await.as_deref(), Some("internal"));
+        }
+        work.stop().await;
+        api.shut_down().await;
+    }
+}
+
 /// F456, of the sitemap a crawl reads first: it is noted as failed, and the
 /// pages are read.
 #[tokio::test]
