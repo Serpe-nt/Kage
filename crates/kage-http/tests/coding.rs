@@ -397,3 +397,39 @@ async fn an_answer_reset_before_its_length_is_not_whole() {
         }
     }
 }
+
+/// The answer to a `HEAD` names the coding and the length of the body it
+/// leaves out: they are among its headers as the site sent them, over both
+/// versions of HTTP.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_answer_to_a_head_keeps_what_it_says_of_the_body() {
+    let proxy = TestProxy::start().await;
+    let site = MockServer::start().await;
+    proxy.route("site.kage.test:80", *site.address());
+    Mock::given(path("/coded"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-encoding", "gzip")
+                .set_body_bytes(gzip(TEXT)),
+        )
+        .mount(&site)
+        .await;
+    let factory = ClientFactory::in_memory(HttpSettings::default());
+    let clients = Clients::new(&factory, &proxy);
+    let url = "http://site.kage.test/coded";
+    let mut asked = plain(url, &[], 1000);
+    asked.method = Method::HEAD;
+    let mut emulated = FetchSpec::get(Url::parse(url).unwrap(), STRICT);
+    emulated.method = Method::HEAD;
+
+    let answers = [
+        clients.plain.fetch(&asked).await.unwrap(),
+        clients.chrome.fetch(&emulated).await.unwrap(),
+    ];
+    let length = gzip(TEXT).len().to_string();
+    for (level, answer) in answers.iter().enumerate() {
+        assert_eq!(answer.header("content-encoding"), Some("gzip"), "{level}");
+        assert_eq!(answer.header("content-length"), Some(&*length), "{level}");
+        assert_eq!(answer.body, "", "{level}");
+    }
+}

@@ -1393,6 +1393,7 @@ impl HttpClient {
         (started, deadline): (Instant, Instant),
     ) -> Result<Incoming, HttpError> {
         coding::ask_for_parts_uncoded(request.headers_mut());
+        let method = request.method().clone();
         // The hook that orders the headers travels in the request's
         // extensions. wreq-proto installs it on an `http::Request`.
         let mut carrier = http::Request::new(());
@@ -1455,7 +1456,7 @@ impl HttpClient {
         if proxy_asked(url, response.status(), response.headers()) {
             return Err(HttpError::ProxyAuth);
         }
-        coding::note(&mut response);
+        coding::note(&mut response, &method);
         Ok(Incoming {
             response,
             setup: phases.setup(),

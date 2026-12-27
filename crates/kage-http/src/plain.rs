@@ -580,7 +580,7 @@ impl PlainClient {
         if crate::fetch::proxy_asked(url, response.status(), response.headers()) {
             return Err(HttpError::ProxyAuth);
         }
-        coding::note(&mut response);
+        coding::note(&mut response, method);
         Ok(crate::fetch::Incoming {
             response,
             setup: phases.setup(),
