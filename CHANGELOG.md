@@ -170,8 +170,11 @@ together. "Changed" lists what is refused now and was not before.
   could not read the policy files there, and a sidecar did not start.
 - **Running an older release's workflow again no longer takes the image tags
   back.** `latest` and `X.Y` stay with a newer version.
-- **With `just dev`, `KAGE_FIREFOX_GENERATOR` in `deploy/.env` reaches `kage
-  serve` too,** and not only the sidecar.
+- **With `just dev`, `kage serve` gets every setting that the compose file
+  gives Kage from `deploy/.env`.** `KAGE_EGRESS_MODE`,
+  `KAGE_STATIC_LIST_FILE`, `KAGE_LIST_SOURCES_FILE`, the two browser majors
+  and `KAGE_FIREFOX_GENERATOR` did not reach it, so it ran with the proxy pool
+  also where the file said `direct`.
 - **The documents say what was missing or wrong:** under `egress.mode: direct`
   the host's address is read at the start and once per `geo_interval`, and
   `host_ip_refresh` is unused (F717); a batch or a flow posts no
