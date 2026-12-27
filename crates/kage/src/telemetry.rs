@@ -24,13 +24,14 @@ use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanExporter, Tracer};
 use tracing::dispatcher::WeakDispatch;
-use tracing::{Dispatch, Subscriber};
+use tracing::field::{Field, Visit};
+use tracing::{Dispatch, Event, Subscriber};
 use tracing_opentelemetry::{OpenTelemetryLayer, OpenTelemetrySpanExt};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::Layer;
 use tracing_subscriber::fmt::format::{Format, Json, JsonFields, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -104,6 +105,7 @@ pub(crate) fn install(to_stderr: bool, telemetry: &TelemetryConfig) -> anyhow::R
     let spans = spans_layer(tracer);
     let registry = tracing_subscriber::registry()
         .with(filter)
+        .with(FailedExportOnce)
         .with(spans)
         .with(dispatcher);
     let installed = if to_stderr {
@@ -133,6 +135,51 @@ where
         .with_location(true)
         .with_error_events_to_status(false)
         .with_error_records_to_exceptions(false)
+}
+
+/// Drops the SDK's `ERROR` about a failed export that the exporter has
+/// warned of already, so that such an export is one warning (F716). Every
+/// other line of the SDK is written as before, an export that failed
+/// before anything was sent included: the exporter says nothing of that.
+struct FailedExportOnce;
+
+impl FailedExportOnce {
+    /// The target and the name of the SDK's line about any failed export.
+    const LINE: (&str, &str) = ("opentelemetry_sdk", "BatchSpanProcessor.ExportError");
+
+    /// What its `error` begins with once a request was made, where every
+    /// failure ends in a warning of `opentelemetry-otlp`.
+    const WARNED_OF: &str = "Operation failed: HTTP export failed";
+}
+
+impl<S: Subscriber> Layer<S> for FailedExportOnce {
+    fn event_enabled(&self, event: &Event<'_>, _: Context<'_, S>) -> bool {
+        let line = event.metadata();
+        if (line.target(), line.name()) != Self::LINE {
+            return true;
+        }
+        let mut error = ErrorField::default();
+        event.record(&mut error);
+        !error.0.starts_with(Self::WARNED_OF)
+    }
+}
+
+/// The text of a line's `error`.
+#[derive(Default)]
+struct ErrorField(String);
+
+impl Visit for ErrorField {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "error" {
+            value.clone_into(&mut self.0);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "error" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
 /// The W3C `traceparent` of the current span, when it has a trace.
@@ -192,7 +239,7 @@ where
         &self,
         ctx: &FmtContext<'_, S, JsonFields>,
         mut writer: Writer<'_>,
-        event: &tracing::Event<'_>,
+        event: &Event<'_>,
     ) -> fmt::Result {
         let Some(ids) = self.ids_of(ctx) else {
             return self.format.format_event(ctx, writer, event);
@@ -373,9 +420,11 @@ impl HttpClient for ToCollector {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::process::Command;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
+    use kage_core::config::TelemetryConfig;
     use opentelemetry::trace::TracerProvider as _;
     use opentelemetry_otlp::{Protocol, WithExportConfig, WithHttpConfig};
     use opentelemetry_sdk::error::OTelSdkResult;
@@ -387,7 +436,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        Dispatcher, EventsWithoutFields, ToCollector, WithTraceIds, spans_layer, traceparent,
+        Dispatcher, EventsWithoutFields, FailedExportOnce, ToCollector, WithTraceIds, spans_layer,
+        traceparent,
     };
 
     /// The lines a test subscriber wrote.
@@ -738,5 +788,145 @@ mod tests {
         assert!(shut.is_ok(), "{shut:?}");
         collector.verify().await;
         assert!(format!("{:?}", ToCollector::new(Duration::from_secs(1)).unwrap()).contains("1s"));
+    }
+
+    /// The collector's address for the process of [`a_process_that_traces`].
+    /// The batch processor logs from a thread of its own, so its lines
+    /// reach only a subscriber that is the whole process's.
+    const CHILD: &str = "KAGE_TEST_COLLECTOR";
+
+    /// Not a test of its own: the process [`lines_of_the_libraries`] starts.
+    #[test]
+    fn a_process_that_traces() {
+        let Ok(endpoint) = std::env::var(CHILD) else {
+            return;
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let telemetry = super::install(
+                false,
+                &TelemetryConfig {
+                    otlp_endpoint: Some(endpoint),
+                    ..TelemetryConfig::default()
+                },
+            )
+            .unwrap();
+            drop(tracing::info_span!("api.request").entered());
+            telemetry.shut_down().await;
+        });
+        println!("\nwent on");
+    }
+
+    /// Runs a process that sends one span to `endpoint`; the lines of the
+    /// OpenTelemetry crates in its log.
+    async fn lines_of_the_libraries(endpoint: String, rust_log: &str) -> Vec<serde_json::Value> {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "telemetry::tests::a_process_that_traces",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, endpoint)
+            .env("RUST_LOG", rust_log);
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("\nwent on\n"), "{stdout}");
+        stdout
+            .lines()
+            // The test runner's own words may stand before a line.
+            .filter_map(|line| line.find('{').map(|at| &line[at..]))
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|line| line["target"].as_str().unwrap().starts_with("opentelemetry"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_export_that_fails_is_one_warning() {
+        // F716: nobody listens at the collector's address.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let lines =
+            lines_of_the_libraries(format!("http://127.0.0.1:{port}/v1/traces"), "info").await;
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["level"], "WARN");
+        assert_eq!(lines[0]["fields"]["name"], "Export.Failed.Exhausted");
+
+        // A collector that refuses is one warning too, and the reason is
+        // where the runbook says.
+        let collector = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&collector)
+            .await;
+        let lines = lines_of_the_libraries(
+            format!("{}/v1/traces", collector.uri()),
+            "info,opentelemetry-otlp=debug",
+        )
+        .await;
+        let loud: Vec<_> = lines
+            .iter()
+            .filter(|line| line["level"] != "DEBUG")
+            .collect();
+        assert_eq!(loud.len(), 1, "{lines:?}");
+        assert_eq!(loud[0]["level"], "WARN");
+        assert_eq!(loud[0]["fields"]["name"], "Export.Failed.NonRetryable");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line["fields"]["name"] == "HttpClient.StatusError"
+                    && line["fields"]["status_code"] == 404),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn only_the_doubled_line_of_a_failed_export_is_dropped() {
+        let lines = Lines::default();
+        let subscriber = tracing_subscriber::registry().with(FailedExportOnce).with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(lines.clone()),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for error in [
+                "Operation failed: HTTP export failed: network error",
+                "Operation failed: HTTP export failed with status code: 500",
+                // Nothing was sent, and the exporter does not say so.
+                "Operation failed: OTLP HTTP uncompressed request body is too large",
+            ] {
+                tracing::error!(
+                    name: "BatchSpanProcessor.ExportError",
+                    target: "opentelemetry_sdk",
+                    error = error.to_owned()
+                );
+            }
+            tracing::error!(
+                name: "BatchSpanProcessor.Shutdown.Error",
+                target: "opentelemetry_sdk",
+                error = "Operation failed: HTTP export failed: another line"
+            );
+            tracing::error!(error = "Operation failed: HTTP export failed: Kage's own");
+        });
+        let written: Vec<String> = lines
+            .read()
+            .iter()
+            .map(|line| line["fields"]["error"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            written,
+            [
+                "Operation failed: OTLP HTTP uncompressed request body is too large",
+                "Operation failed: HTTP export failed: another line",
+                "Operation failed: HTTP export failed: Kage's own",
+            ]
+        );
     }
 }
