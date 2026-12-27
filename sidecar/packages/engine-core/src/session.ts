@@ -1515,6 +1515,8 @@ interface DocumentState {
   savedAt: string | null;
   /** Whether the page sent the tab to what is no web address, as far as the driver tells (F290). */
   openedApp: boolean;
+  /** Whether it did so by an address that redirected there, which Firefox's driver tells (F690). */
+  appByRedirect: boolean;
   /** Since when the page loads no further though it had no `load`; `null` while it may ({@link PageSession.loadsNoFurther}). */
   restsSince: number | null;
   /**
@@ -1660,6 +1662,7 @@ const newDocument = (restored: string | null = null): DocumentState => ({
   before: null,
   savedAt: null,
   openedApp: false,
+  appByRedirect: false,
   restsSince: null,
   settled: null,
   proxyChallenged: false,
@@ -3894,19 +3897,31 @@ export class PageSession {
 
   /**
    * Notes that a redirect the tab was answered with led to an app: the tab
-   * shows the page that sent it there, and the state is that page's again
-   * (F689). A typed address that leads there has no such page, and stays
-   * the hop it is.
+   * shows the page that sent it there, and the state is that page's again,
+   * in a load that is not over yet too (F689, F690). A typed address that
+   * leads there has no such page, and stays the hop it is.
    */
   private wentToApp(hop: DriverRequest): void {
-    const state = this.document;
-    const { response, before } = state;
-    if (before === null || response?.request() !== hop || !leadsToApp(response)) {
+    const { response, before } = this.document;
+    if (response?.request() !== hop || !leadsToApp(response)) {
       return;
     }
-    this.shownAgain(state, before);
+    if (before !== null) {
+      this.shownAgain(this.document, before);
+    } else {
+      // A flow gave the hop a state of its own; an entry's link does too,
+      // whose page is not the one asked for.
+      const { left } = this;
+      const from = left === null ? null : loadedFrom(left);
+      if (this.freshOnNavigation !== 'always' || left === null || from === null) {
+        return;
+      }
+      this.handOver(left, from);
+    }
+    const state = this.document;
     state.settled = this.documentsAsked;
     state.sentTo = null;
+    state.appByRedirect = true;
     for (let asked: DriverRequest | null = hop; asked !== null; asked = asked.redirectedFrom()) {
       this.received(asked);
     }
@@ -4977,6 +4992,7 @@ export class PageSession {
       this.document.held = true;
       this.document.shownBy = response;
       this.document.openedApp = false;
+      this.document.appByRedirect = false;
       this.document.restsSince = null;
       const reads = this.onTheWay.has(asked);
       this.onTheWay.clear();
@@ -5311,6 +5327,11 @@ export class PageSession {
    */
   private async loadsNoFurther(page: DriverPage, asked: LoadState): Promise<boolean> {
     const state = this.document;
+    // Chrome tells its driver of no answer that leads to an app: its
+    // debugger saw it (F690).
+    state.openedApp ||= isAppAddress(
+      this.parts.driver.unansweredRedirects?.().at(-1)?.location ?? null,
+    );
     const may = (): boolean =>
       (asked === 'load' || asked === 'domcontentloaded') &&
       this.stale() === null &&
@@ -5324,7 +5345,11 @@ export class PageSession {
       const { openedApp } = state;
       const looked = page.evaluate<string>(openedApp ? 'document.readyState' : STATE_UNLESS_SERVED);
       const said = await Promise.race([looked, sleep(ERROR_PAGE_LOOK_MS * 5)]).catch(() => null);
-      rests = may() && said === (openedApp ? 'complete' : 'interactive');
+      rests =
+        may() &&
+        (said === (openedApp ? 'complete' : 'interactive') ||
+          // Its `load` may have come: the driver's load ends no more all the same.
+          (state.appByRedirect && said === 'complete'));
     }
     if (!rests) {
       state.restsSince = null;

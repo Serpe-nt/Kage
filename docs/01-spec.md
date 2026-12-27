@@ -2204,9 +2204,10 @@ where no app opened, that page is waited for and is the result; one that goes
 on later is itself the result. A page that is only slow is waited for as
 before: what it waits for is on its way. Still ended at `timeout_ms` are a
 Firefox page that keeps asking for something, so that no 3 s pass without a
-request open, one there that a service worker serves (its driver tells of what
-the worker holds back only once that has answered) and a page that went to the
-app by a redirect.
+request open, and one there that a service worker serves (its driver tells of
+what the worker holds back only once that has answered). A page that went to
+the app by an address that redirects there counts as loaded in the same way
+(F690).
 
 Captures must not change what the page experiences. Bodies come from
 network events, never from request interception; the DOM is read in an

@@ -2139,7 +2139,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     }, 200_000);
 
-    it('gives a page as it is that sent its tab to an app by a redirect (F689)', async () => {
+    it('gives a page as it is that sent its tab to an app by a redirect, before its load too (F689, F690)', async () => {
       await withContext('app-by-redirect', async (context) => {
         for (const app of [
           'mailto:someone@shop.example',
@@ -2149,6 +2149,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           const hop = `/guard/redirect?to=${encodeURIComponent(app)}`;
           for (const [address, extra_ms] of [
             [named(`/leaves?to=${encodeURIComponent(hop)}`), 1500],
+            [named(`/opens-app?to=${encodeURIComponent(hop)}`), 0],
+            [named(`/opens-app?at-once&to=${encodeURIComponent(hop)}`), 0],
           ] as const) {
             const page = await go(context, address, {
               capture: DOM,
@@ -2174,6 +2176,27 @@ export function defineParitySuite(subject: ParitySubject): void {
             expect(page.timing.total_ms, address).toBeLessThan(12_000);
           }
         }
+        // A flow's `goto` to such a page ends as well, and the flow goes on there.
+        const opens = named(
+          `/opens-app?at-once&to=${encodeURIComponent(
+            `/guard/redirect?to=${encodeURIComponent('mailto:someone@shop.example')}`,
+          )}`,
+        );
+        const { steps, final } = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: opens, timeout_ms: 20_000 },
+            { action: 'wait_for', selector: '#late', timeout_ms: 5000 },
+          ],
+        });
+        measured('a flow to an app by a redirect', { steps, final: final.result.redirects });
+        expect(steps.map((step) => step.error)).toEqual([null, null]);
+        expect(final.result).toMatchObject({
+          final_url: opens,
+          status: 200,
+          redirects: [],
+          unanswered_url: null,
+        });
         // A typed address that leads there has no page: Kage is told where it pointed.
         const typed = named(`/guard/redirect?to=${encodeURIComponent('tel:+4930123')}`);
         const nowhere = await go(context, typed, { timeout_ms: 8000 });
