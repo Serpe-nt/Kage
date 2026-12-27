@@ -3030,7 +3030,7 @@ impl Pipeline {
     ) -> Result<Option<Network>, SchedulerError> {
         let unopened = output.unopened && unmade.is_none();
         // An attempt stopped at a redirect asked the site all the same.
-        if unopened || (unmade.is_some() && !output.stopped_at_hop()) {
+        if unopened || (unmade.is_some() && !output.asked_before_it_stopped()) {
             // Counted as a page when it was dispatched: taken back.
             steps.once(grant.take_back()).await?;
             // That it failed counts when the next visitor is chosen: one
@@ -3050,7 +3050,7 @@ impl Pipeline {
             // Nor is it the trial of the site's half-open breaker, whose
             // answer told nothing of the site's health: the trial goes back,
             // and whatever asks the site next is it (F53).
-            if output.stopped_at_hop() && dispatch.trial {
+            if unmade.is_some() && output.asked_before_it_stopped() && dispatch.trial {
                 steps
                     .once(self.verdicts.end_trial(&course.domain, dispatch.at, false))
                     .await?;

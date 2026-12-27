@@ -1085,7 +1085,11 @@ forwarder then
   answer from the site while the forwarder refused its persona as cooling
   or retired, for one of its own targets, is `provider_error` with the
   reason `persona_gone`, retried, with nothing against the site or the
-  proxy (F674);
+  proxy (F674). One for whose target the forwarder got no route because the
+  database did not answer is `store_unavailable`, as where the attempt's own
+  look at its proxy fails (§10.1), with nothing against the proxy either; a
+  client of level 0 or 1 that had followed a redirect by then stopped at the
+  address it got no route to (§25, *Where a redirect leads*);
 - relays `CONNECT host:port` and absolute-form `http://` requests only,
   and refuses every target the SSRF guard refuses by name or by range
   (loopback, private, link-local, metadata, single-label and local names,
@@ -1904,9 +1908,12 @@ that still ends refused
 either way asked the site nothing, spends no retry, is no page of the persona's day on the
 site and gives a breaker's trial back, up to three such attempts per
 request, after which they count as failures. So does an attempt whose
-persona's proxy (either path, F366) or cookie jar (the http path) could
+persona's proxy (either path, F366, by the attempt itself or by the
+forwarder, §7.5) or cookie jar (the http path) could
 not be read because the database could not be reached
-(`store_unavailable`, which asked the site nothing; review of #98). A job's
+(`store_unavailable`, which asked the site nothing; review of #98). Where a
+redirect or a flow had led it on before the database went away, it did ask:
+it is a page of the day. A job's
 page is not failed by the browsers a server before left open, its persona's
 (`context_conflict`) or those that take every place of the sidecar
 (`context_limit`): when three of its attempts met one, or no other persona is
