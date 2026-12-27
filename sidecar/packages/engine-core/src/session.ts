@@ -5816,8 +5816,9 @@ export class PageSession {
   private async redirects(response: DriverResponse | null): Promise<RedirectHop[]> {
     const hops: RedirectHop[] = [];
     // A redirect the browser was answered with last and did not get beyond
-    // (its target could not be loaded) is a hop of the chain too (F102).
-    if (response !== null && redirectTarget(response) !== null) {
+    // (its target could not be loaded) is a hop of the chain too (F102). An
+    // answer it shows as the page, whatever its `Location`, is none.
+    if (response !== null && isFollowed(response)) {
       hops.push({
         url: response.url(),
         status: response.status(),
