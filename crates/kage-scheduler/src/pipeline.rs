@@ -477,6 +477,9 @@ pub struct Capture<'a> {
     pub api_key: Option<ApiKeyId>,
     /// The job the flow belongs to.
     pub job: Option<JobId>,
+    /// The lease the job is held under: the capture is stored only while it
+    /// is. `None` for a flow of no job.
+    pub lease: Option<Lease>,
     /// The caller's session.
     pub session: Option<SessionId>,
     /// The persona that ran the flow.
@@ -1861,7 +1864,8 @@ impl Pipeline {
     ///
     /// # Errors
     ///
-    /// Fails when the backend fails.
+    /// Fails when the backend fails; [`SchedulerError::is_lease_lost`], and
+    /// nothing more is written, when the job is not held under its lease.
     pub async fn keep_capture(&self, capture: Capture<'_>) -> Result<Kept, SchedulerError> {
         let page = capture.page;
         let id = RequestId::new();
@@ -1886,7 +1890,9 @@ impl Pipeline {
             finished_at: Some(now),
             outcome: Some(outcome),
         };
-        self.backend().save_answered(&request).await?;
+        self.backend()
+            .save_answered(&request, capture.lease)
+            .await?;
 
         let block = classification.block.clone().filter(|_| outcome.is_block());
         let output = AttemptOutput::of_page(Box::new(page.clone()), classification);
@@ -1948,7 +1954,10 @@ impl Pipeline {
             reading: None,
             created_at: now,
         };
-        self.backend().finish(&record).await?;
+        match capture.lease {
+            Some(lease) => self.backend().finish_under(&record, lease).await?,
+            None => self.backend().finish(&record).await?,
+        }
         Ok(Kept {
             request: id,
             outcome,

@@ -155,7 +155,7 @@ async fn records_that_wait_leave_places_for_what_others_wait_for() {
     let mut records = JoinSet::new();
     for _ in 0..24 {
         let (store, request) = (store.clone(), common::request(Some(key.id)));
-        records.spawn(async move { store.requests().insert_answered(&request).await });
+        records.spawn(async move { store.requests().insert_answered(&request, None).await });
     }
     until_waiting(&mut watcher, RECORDS).await;
 

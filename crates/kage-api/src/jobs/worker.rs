@@ -2964,8 +2964,8 @@ impl Runner {
             };
             match end {
                 ItemEnd::Finished(report) => {
-                    // What it captured are rows that no lease guards: a runner
-                    // that lost the job while the flow ran stores none (F518).
+                    // A runner that lost the job while the flow ran stores
+                    // nothing of what it captured (F518).
                     if self.is_taken_over().await {
                         return Ok(());
                     }
@@ -3284,6 +3284,7 @@ impl Runner {
                         extract: kept.extract,
                         api_key: Some(self.work.key.id),
                         job: Some(self.job.id),
+                        lease: Some(self.lease()),
                         session: self.work.session.clone(),
                         persona: report.persona.clone(),
                         level,

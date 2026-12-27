@@ -3712,7 +3712,7 @@ async fn what_follows_an_answer_waits_longer_for_a_lock_than_what_comes_before_i
     limits!(PATIENT, store.results().insert(&result_of(page.id)));
     let mut captured = common::request(Some(key.id));
     captured.job_id = Some(mine.id);
-    limits!(PATIENT, store.requests().insert_answered(&captured));
+    limits!(PATIENT, store.requests().insert_answered(&captured, None));
     let result = result_of(captured.id);
     limits!(PATIENT, store.results().insert_under(&result, lease));
     let dir = tempfile::tempdir().unwrap();

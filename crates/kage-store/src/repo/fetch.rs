@@ -103,13 +103,22 @@ impl RequestRepo<'_> {
 
     /// As [`Self::insert`], for a request whose page a site has answered
     /// already (a page a flow captured): the write waits as those of an
-    /// answer do.
+    /// answer do. With a `lease`, only while the job is held under it, as
+    /// [`Self::insert_under`].
     ///
     /// # Errors
     ///
-    /// Fails when the query fails.
-    pub async fn insert_answered(&self, request: &RequestRecord) -> Result<(), StoreError> {
+    /// [`StoreError::LeaseLost`], and nothing is written, when the job is not
+    /// held under `lease`; fails when a query fails.
+    pub async fn insert_answered(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), StoreError> {
         let mut transaction = begin_record(self.places).await?;
+        if let Some(lease) = lease {
+            super::jobs::hold(&mut transaction, lease).await?;
+        }
         insert_request(&mut *transaction, request).await?;
         transaction.commit().await?;
         Ok(())

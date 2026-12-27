@@ -185,8 +185,13 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
     /// Stores a request that belongs to a page a site has answered already:
     /// a page a flow captured. What is written of an answer waits longer for
-    /// a locked table than what comes before one (F365).
-    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError>;
+    /// a locked table than what comes before one (F365). One of a job only
+    /// while the job is held under `lease`, as [`Self::save_request`].
+    async fn save_answered(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError>;
 
     /// Since when the flow of a request may have acted, when it may have
     /// (F388): written by whoever let it, before it did. Of a `POST`, when it
@@ -694,8 +699,16 @@ impl Backend for StoreBackend {
         Ok(())
     }
 
-    async fn save_answered(&self, request: &RequestRecord) -> Result<(), SchedulerError> {
-        Ok(self.store.requests().insert_answered(request).await?)
+    async fn save_answered(
+        &self,
+        request: &RequestRecord,
+        lease: Option<Lease>,
+    ) -> Result<(), SchedulerError> {
+        Ok(self
+            .store
+            .requests()
+            .insert_answered(request, lease)
+            .await?)
     }
 
     async fn acted_at(&self, request: RequestId) -> Result<Option<Timestamp>, SchedulerError> {
