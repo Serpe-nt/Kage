@@ -443,7 +443,8 @@ impl PlainClient {
         };
         let total = started.elapsed();
         tracing::debug!(
-            host = ?trail.current().host_str(),
+            // The host itself, never `Some("..")` (QA round four, guard-01).
+            host = trail.current().host_str(),
             status = status.as_u16(),
             redirects = trail.redirects(),
             http_version,
