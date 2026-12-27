@@ -343,6 +343,7 @@ async fn fetch_at_level_zero_is_a_plain_client_that_names_itself() {
     // it is Kage.
     let fetched = cli.json(&[&url, "--level", "0"]).await;
     assert_eq!(fetched["outcome"], "ok", "{fetched}");
+    assert_eq!(fetched["level"], 0);
     assert_eq!(fetched["persona"], Value::Null);
     let attempts = fetched["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 1);
@@ -487,6 +488,7 @@ async fn fetch_returns_what_the_page_says_and_the_cache_answers_the_second_time(
     assert_eq!(second["cached"], true);
     assert!(second["cached_at"].is_string(), "{second}");
     assert_eq!(second["attempts"], json!([]));
+    assert_eq!(second["level"], 1);
     assert_eq!(second["status"], 200);
     assert_eq!(second["extract"], first["extract"]);
     assert_eq!(second["document_bytes"], page.len());

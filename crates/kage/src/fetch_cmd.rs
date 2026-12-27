@@ -80,6 +80,9 @@ struct Relayed {
 /// What a report says besides what the pipeline reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shown {
+    /// The level the request asked for, which is the one it ran at: nothing
+    /// escalates.
+    level: Level,
     /// Everything this command's forwarder relayed for the request.
     relayed: Relayed,
     /// The size of the document: of the attempt, or of the stored one a
@@ -261,6 +264,7 @@ async fn run(
         _ => document_of(&report),
     };
     let shown = Shown {
+        level: options.level,
         relayed: Relayed { up, down },
         document_bytes: document.len(),
         cache_ttl,
@@ -546,6 +550,7 @@ fn json_report(report: &FetchReport, shown: &Shown) -> Value {
     json!({
         "request_id": report.request,
         "result_id": report.result,
+        "level": shown.level.number(),
         "outcome": report.outcome.as_str(),
         "reason": report.reason,
         "retry_at": report.retry_at,
@@ -812,6 +817,7 @@ domains:
 
     fn shown() -> Shown {
         Shown {
+            level: Level::Human,
             relayed: RELAYED,
             document_bytes: 0,
             cache_ttl: None,
@@ -1105,7 +1111,14 @@ domains:
             text.contains("attempts:\n  1  http     plain     exit pool  ok"),
             "{text}"
         );
-        let document = json_report(&plain, &shown());
+        let document = json_report(
+            &plain,
+            &Shown {
+                level: Level::Plain,
+                ..shown()
+            },
+        );
+        assert_eq!(document["level"], 0);
         assert_eq!(document["attempts"][0]["exit"], "pool");
         assert_eq!(document["attempts"][0]["engine"], serde_json::Value::Null);
         assert_eq!(
@@ -1178,6 +1191,7 @@ domains:
     fn the_json_report_carries_what_an_operator_and_a_test_look_for() {
         let document = json_report(&report(Outcome::Ok), &shown());
 
+        assert_eq!(document["level"], 3);
         assert_eq!(document["outcome"], "ok");
         assert_eq!(document["status"], 200);
         assert_eq!(document["attempts"][0]["render"], "browser");
