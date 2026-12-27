@@ -87,6 +87,22 @@ describe('the browser’s process while a browser is made ready (F285)', () => {
     expect(await browser.orEnd(Promise.resolve('ready'))).toBe('ready');
   });
 
+  it('gives a browser that runs and does not become ready its time, and no more once it is ready', async () => {
+    const slow = watch(0);
+    slow.readyWithin(50);
+    expect(await outcomeOf(slow.orEnd(never()))).toBe(
+      'Chrome did not start: it had not opened its first tab after 50 ms',
+    );
+    const ready = watch(0);
+    ready.readyWithin(20);
+    ready.release();
+    const waits = ready.orEnd(never()).then(
+      () => 'ended',
+      () => 'ended',
+    );
+    expect(await Promise.race([waits, aMoment().then(() => 'waits')])).toBe('waits');
+  });
+
   it('minds no other process, no first one the driver started again, and none once it is released', async () => {
     const browser = watch(0);
     let failed = false;

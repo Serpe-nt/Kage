@@ -537,6 +537,39 @@ describe('a page whose renderer crashes ends its own request only (F146)', () =>
     }
   });
 
+  it('a browser that stops answering as it starts fails its start, ends, and starts anew', async () => {
+    const launch = chromium.launchPersistentContext.bind(chromium);
+    let pid = 0;
+    const stops = vi
+      .spyOn(chromium, 'launchPersistentContext')
+      .mockImplementationOnce(async (...of) => {
+        const started = await launch(...of);
+        pid = await browserIn(profileOf('stops'));
+        process.kill(pid, 'SIGSTOP');
+        return started;
+      });
+    const begun = Date.now();
+    try {
+      await expect(open('stops')).rejects.toMatchObject({
+        code: 'browser_launch_failed',
+        message: 'Chrome did not start: it had not opened its first tab after 20000 ms',
+      });
+      expect(Date.now() - begun).toBeLessThan(45_000);
+      // It is gone, and its profile is free.
+      expect(pid).toBeGreaterThan(1);
+      expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+      pid = 0;
+      const again = await open('stops');
+      expect(await go(again, '/plain')).toMatchObject({ error: null });
+      await again.close();
+    } finally {
+      stops.mockRestore();
+      if (pid > 1) {
+        kill(pid);
+      }
+    }
+  }, 90_000);
+
   it('a browser that ends at any moment of a request ends that request', async () => {
     const ended: string[] = [];
     for (const after of [0, 10, 20, 30, 40, 60, 80]) {

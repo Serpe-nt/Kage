@@ -33,6 +33,7 @@ export class BrowserProcess {
   exitCode: number | null = null;
   private child: ChildProcess | null = null;
   private bound: NodeJS.Timeout | null = null;
+  private limit: NodeJS.Timeout | null = null;
   private fail: (error: Error) => void = () => undefined;
   private readonly ended = new Promise<never>((_resolve, reject) => {
     this.fail = reject;
@@ -63,9 +64,25 @@ export class BrowserProcess {
     return Promise.race([work, this.ended]);
   }
 
+  /**
+   * Fails what waits for the browser once `limitMs` are over from now: one
+   * that runs and answers nothing never ends by itself.
+   */
+  readyWithin(limitMs: number): void {
+    this.limit = setTimeout(() => {
+      this.fail(
+        new EngineError(
+          'browser_launch_failed',
+          `Chrome did not start: it had not opened its first tab after ${String(limitMs)} ms`,
+        ),
+      );
+    }, limitMs);
+  }
+
   /** Watches no more: the browser is ready, or given up. */
   release(): void {
     unsubscribe(CHANNEL, this.made);
+    clearTimeout(this.limit ?? undefined);
     this.child = null;
     this.forget();
   }
