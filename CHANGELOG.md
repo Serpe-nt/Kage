@@ -7,6 +7,8 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-27
+
 Kage 3.0.1 has the fixes of a second round on the released 3.0.0: a thousand
 small checks, each on a running Kage with both real browsers, and what the
 first round had left open. Nothing in the database or the configuration has to
@@ -42,9 +44,26 @@ together. "Changed" lists what is refused now and was not before.
   `selftest.http.echo_ca_file` without a certificate.
 - **The sidecar contract is 2.1.0:** `DELETE /v1/contexts/{id}?end=true`
   closes a browser that is still busy.
+- **In Chrome, a click that leads to an empty error answer always fails its
+  step.** Where a site answers with a `404` or `500` and nothing in it, Chrome
+  shows its own error page, and the step is `navigation_failed`, as for any
+  address the browser could not load. Before, it was `ok` most of the time, by
+  which of the two came first.
+- **A capture of a flow waits for the page to load,** 4 s at most and once for
+  each page: an `extract`, a `screenshot`, a `pdf` and the page a flow ends
+  on. A flow whose last step sends the tab on ends later for it. A `wait_for`
+  of a `selector` or a `url` says that the page is ready, and nothing waits
+  for its load after it.
 
 ### Fixed
 
+- **What a flow gives is the page its steps led to, once it has loaded (F726,
+  F727, F730, F732).** A flow that ended, or captured something, right after a
+  click, a key, a `select` or a page that went on by itself could be given the
+  page before, or the new one before its scripts had run, as a success; for an
+  empty error answer in Firefox also the browser's own error page. It came
+  with sites that take some tenths of a second to answer and with machines of
+  few CPUs, most of all after a redirect, in both browsers.
 - **A flow's `select` finds an option far down a long list in a few seconds
   (F698).** A year two hundred places away ran out of the step's 30 seconds
   and ended the flow. Only an option far from both ends of a list whose
@@ -6329,7 +6348,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/Serpe-nt/Kage/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...v3.0.0
 [2.2.1]: https://github.com/Serpe-nt/Kage/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Serpe-nt/Kage/compare/v2.1.0...v2.2.0
