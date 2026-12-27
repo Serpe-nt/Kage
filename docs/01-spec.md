@@ -5872,7 +5872,9 @@ told to stop waits for no page (F675): its request ends in the same words
 (`interrupted`, or `shutting_down` where it still waited for a persona),
 its audit event is written, and the command then waits until the browser it
 opened runs nothing and closes it, for `sidecar.timeout` at most. Told
-again, it leaves at once.
+again, it leaves at once. A self-test in a browser (`kage selftest
+browser`, `kage persona selftest`) does the same: its audit event is a
+failure, no run is stored and the persona stays as it was.
 
 **Webhooks.** `webhook: { url, secret, progress_every? }` on a job. The
 receiver must be an origin the operator listed in

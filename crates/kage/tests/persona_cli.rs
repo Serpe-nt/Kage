@@ -68,6 +68,14 @@ impl Cli {
 
     /// The same, with `env` over the environment of every run.
     async fn run_with(&self, arguments: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut command = self.command(arguments);
+        command.envs(env.iter().copied());
+        tokio::task::spawn_blocking(move || command.output().expect("cannot run the kage binary"))
+            .await
+            .unwrap()
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kage"));
         command.env_clear();
         // Coverage runs collect profiles from the child process through this.
@@ -75,11 +83,8 @@ impl Cli {
             command.env("LLVM_PROFILE_FILE", profile);
         }
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
-        command.envs(env.iter().copied());
         command.arg("--config").arg(&self.config).args(arguments);
-        tokio::task::spawn_blocking(move || command.output().expect("cannot run the kage binary"))
-            .await
-            .unwrap()
+        command
     }
 
     /// Runs a command that must succeed and returns its stdout.
@@ -361,4 +366,74 @@ async fn the_persona_commands_inspect_test_replace_and_retire_personas() {
             .iter()
             .all(|event| !event.details.to_string().contains("secret-pass"))
     );
+}
+
+/// A self-test of a persona that is told to stop closes the persona's
+/// browser once it is free, and says nothing of the persona.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_self_test_told_to_stop_closes_the_personas_browser() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let harness = Harness::with(149, 151, |_| {}).await;
+    let (_, persona) = harness.persona("DE").await;
+    let dir = tempfile::tempdir().unwrap();
+    let cli = Cli::new(&harness, dir.path());
+    let id = persona.id.to_string();
+    let sidecar = harness.sidecar(persona.engine);
+    sidecar.with(|state| state.selftest_takes = Duration::from_mins(10));
+
+    let mut child = cli
+        .command(&["selftest", "browser", "--persona", &id])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_mins(1);
+    while sidecar.with(|state| state.selftested.is_empty()) {
+        assert!(Instant::now() < until, "no self-test was asked for");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The pages load on in the browser after the caller hung up.
+    sidecar.with(|state| {
+        state.busy = state
+            .contexts
+            .values()
+            .map(|(context, _)| context.clone())
+            .collect();
+        assert_eq!(state.busy.len(), 1);
+    });
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+
+    // The command waits for them.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(child.try_wait().unwrap().is_none(), "it did not wait");
+    assert_eq!(sidecar.with(|state| state.closed.len()), 0);
+    sidecar.with(|state| state.busy.clear());
+    let output = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+        .await
+        .unwrap();
+
+    let said = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("waiting for the browser to close"), "{said}");
+    assert!(said.contains("did not end"), "{said}");
+    assert_eq!(sidecar.with(|state| state.closed.len()), 1);
+    let audit = harness.store().audit_events().list(None, 50).await.unwrap();
+    let event = audit
+        .iter()
+        .find(|event| event.action == "persona.selftest")
+        .expect("the self-test is audited");
+    assert_eq!(event.outcome, AuditOutcome::Failure);
+    assert_eq!(event.target.as_deref(), Some(id.as_str()));
+    // No run is stored, and the persona is as it was.
+    let runs = harness.store().selftest_runs();
+    assert_eq!(runs.count(persona.id, Render::Browser).await.unwrap(), 0);
+    let after = harness.store().personas().get(persona.id).await.unwrap();
+    assert_eq!(after.unwrap().state, PersonaState::Active);
 }

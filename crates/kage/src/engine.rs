@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
+use kage_browser::SidecarClient;
 use kage_core::alert::AlertSink;
 use kage_core::config::{Config, EgressMode};
 use kage_core::ids::PersonaId;
@@ -50,6 +51,7 @@ use kage_store::{ArtifactStore, Store};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
 
 use crate::persona_cmd;
 
@@ -185,6 +187,39 @@ pub(crate) fn routes(config: &Config, store: &Store, pool: &Arc<Pool>) -> PoolRo
     }
 }
 
+/// Closes the persona's context, where one is open, once it runs nothing:
+/// what a command that was cut short left running on it is waited for,
+/// `within` at most. No call of a sidecar takes longer than its timeout.
+pub(crate) async fn close_once_free(
+    personas: &PersonaManager,
+    persona: PersonaId,
+    within: Duration,
+) {
+    let closing = async {
+        // Waits for whoever holds it, and for a browser that is starting.
+        let Some(lease) = personas.contexts().hold(persona).await else {
+            return;
+        };
+        let sidecar = personas.sidecars().of(lease.engine());
+        until_free(sidecar, lease.context()).await;
+        lease.close().await;
+    };
+    if tokio::time::timeout(within, closing).await.is_err() {
+        tracing::warn!(
+            %persona,
+            "the browser was still busy: it is left to the sidecar's idle limit"
+        );
+    }
+}
+
+/// Resolves once `context` runs nothing any more: the sidecar closes none
+/// that does.
+pub(crate) async fn until_free(sidecar: &SidecarClient, context: Uuid) {
+    while probe_context(sidecar, context, PROBE_TIMEOUT).await == ContextRuns::Operation {
+        tokio::time::sleep(STOP_AGAIN).await;
+    }
+}
+
 impl Engine {
     /// Composes the engine and starts the forwarder and the scheduler.
     /// The forwarder listens on `bind`; a port of 0 takes a free one,
@@ -235,7 +270,7 @@ impl Engine {
         let backend: Arc<dyn Backend> = Arc::new(stored);
         // A UUIDv7 carries 74 random bits; the seed draws ties and pauses,
         // it guards nothing.
-        let seed = Seed::derive("scheduler", &[uuid::Uuid::now_v7().as_bytes()]);
+        let seed = Seed::derive("scheduler", &[Uuid::now_v7().as_bytes()]);
         let scheduler = Scheduler::new(
             planner_rules(config),
             seed,
@@ -408,29 +443,9 @@ impl Engine {
         // Before the wait, which a second signal ends with the process.
         self.write_counts().await;
         if let Some(persona) = persona {
-            let closed = tokio::time::timeout(within, self.close_once_free(persona)).await;
-            if closed.is_err() {
-                tracing::warn!(
-                    %persona,
-                    "the browser was still busy: it is left to the sidecar's idle limit"
-                );
-            }
+            close_once_free(&self.personas, persona, within).await;
         }
         self.finish().await;
-    }
-
-    /// Closes the persona's context, where one is open, once it runs nothing.
-    async fn close_once_free(&self, persona: PersonaId) {
-        // Waits for whoever holds it, and for a browser that is starting.
-        let Some(lease) = self.personas.contexts().hold(persona).await else {
-            return;
-        };
-        let sidecar = self.personas.sidecars().of(lease.engine());
-        while probe_context(sidecar, lease.context(), PROBE_TIMEOUT).await == ContextRuns::Operation
-        {
-            tokio::time::sleep(STOP_AGAIN).await;
-        }
-        lease.close().await;
     }
 
     /// Stops everything: what waits is refused, the browsers this process

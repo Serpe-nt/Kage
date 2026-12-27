@@ -869,3 +869,154 @@ async fn the_browser_self_test_of_firefox_asks_its_own_sidecar_for_a_windows_per
                   AND details ->> 'browser_version' = '156.0.1'";
     assert_eq!(count(&db, "audit_events", filter).await, 3);
 }
+
+/// A `kage selftest browser` that is told to stop while its pages load.
+#[cfg(unix)]
+mod told_to_stop {
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::http_support::TestProxy;
+    use super::pool_support::TestDb;
+    use super::{CONTEXT, adopt_proxy, contract_example, count, environment, kage, text};
+
+    /// How long whatever a test waits for may take.
+    const SOON: Duration = Duration::from_secs(60);
+
+    /// A sidecar whose self-test takes longer than any test, and goes on
+    /// for `busy` probes after its caller hung up.
+    async fn at_work(busy: u64) -> MockServer {
+        let server = MockServer::start().await;
+        let answers = |status: u16, body: Value| ResponseTemplate::new(status).set_body_json(body);
+        let of_the_context = |operation: &str| path(format!("/v1/contexts/{CONTEXT}{operation}"));
+        for (asked, answer) in [
+            (
+                Mock::given(method("GET")).and(path("/v1/health")),
+                answers(200, contract_example("HealthResponse")),
+            ),
+            (
+                Mock::given(method("POST")).and(path("/v1/personas/generate")),
+                answers(200, contract_example("GeneratePersonaResponse")),
+            ),
+            (
+                Mock::given(method("POST")).and(path("/v1/contexts")),
+                answers(201, contract_example("OpenContextResponse")),
+            ),
+            (
+                Mock::given(method("POST")).and(of_the_context("/selftest")),
+                answers(200, contract_example("SelftestResponse")).set_delay(SOON * 10),
+            ),
+            (
+                Mock::given(method("DELETE")).and(of_the_context("")),
+                ResponseTemplate::new(204),
+            ),
+        ] {
+            asked.respond_with(answer).mount(&server).await;
+        }
+        if busy > 0 {
+            Mock::given(method("POST"))
+                .and(of_the_context("/state/export"))
+                .respond_with(answers(
+                    409,
+                    json!({ "code": "context_busy", "message": "an operation runs" }),
+                ))
+                .up_to_n_times(busy)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(of_the_context("/state/export"))
+            .respond_with(answers(200, contract_example("ExportStateResponse")))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The calls of the context's `operation` so far; its close is the one
+    /// without a name.
+    async fn calls(server: &MockServer, operation: &str) -> usize {
+        let path = format!("/v1/contexts/{CONTEXT}{operation}");
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == path)
+            .count()
+    }
+
+    async fn called(server: &MockServer, operation: &str) {
+        let until = Instant::now() + SOON;
+        while calls(server, operation).await == 0 {
+            assert!(Instant::now() < until, "nobody asked for {operation:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// What Ctrl-C sends.
+    fn interrupt(child: &Child) {
+        let sent = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_browser_self_test_told_to_stop_closes_its_browser_once_it_is_free() {
+        let db = TestDb::migrated().await;
+        let proxy = TestProxy::start().await;
+        let dir = TempDir::new().unwrap();
+        let mut env = environment(&db, &proxy, &dir.path().join("unused.pem"));
+        env.retain(|(name, _)| !name.starts_with("KAGE__SELFTEST__HTTP__ECHO"));
+        let id = adopt_proxy(&env).await;
+        let start = |server: &MockServer| {
+            let mut env = env.clone();
+            env.push(("KAGE__SIDECAR__CHROMIUM_URL".to_owned(), server.uri()));
+            kage(&env)
+                .args(["selftest", "browser", "--proxy", &id, "--third-party"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let end_of = async |child: Child| {
+            tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+                .await
+                .unwrap()
+        };
+
+        // Told once: the browser is closed when it runs nothing any more.
+        let server = at_work(2).await;
+        let child = start(&server);
+        called(&server, "/selftest").await;
+        interrupt(&child);
+        let output = end_of(child).await;
+        let said = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        assert!(said.contains("waiting for the browser to close"), "{said}");
+        assert!(said.contains("the browser self-test did not end"), "{said}");
+        assert_eq!(calls(&server, "/state/export").await, 3);
+        assert_eq!(calls(&server, "").await, 1);
+        let audited = "action = 'selftest.browser' AND outcome = 'failure'";
+        assert_eq!(count(&db, "audit_events", audited).await, 1);
+
+        // Told twice: it leaves the browser to the sidecar. The event was
+        // written before the wait.
+        let server = at_work(u64::MAX).await;
+        let child = start(&server);
+        called(&server, "/selftest").await;
+        interrupt(&child);
+        called(&server, "/state/export").await;
+        interrupt(&child);
+        let output = end_of(child).await;
+        assert_eq!(output.status.code(), Some(130), "{}", text(&output.stderr));
+        assert_eq!(calls(&server, "").await, 0);
+        assert_eq!(count(&db, "audit_events", audited).await, 2);
+    }
+}

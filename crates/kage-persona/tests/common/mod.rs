@@ -273,6 +273,8 @@ pub struct SidecarState {
     pub export_cookies: Value,
     /// The answer of a self-test.
     pub selftest: Value,
+    /// How long a self-test takes to answer.
+    pub selftest_takes: Duration,
     /// Contexts the container holds at once.
     pub capacity: usize,
     /// How long a browser takes to start: the container counts it from the
@@ -636,7 +638,9 @@ impl Respond for SidecarResponder {
             }
             ("POST", "selftest") => {
                 state.selftested.push(body);
-                ResponseTemplate::new(200).set_body_json(state.selftest.clone())
+                ResponseTemplate::new(200)
+                    .set_body_json(state.selftest.clone())
+                    .set_delay(state.selftest_takes)
             }
             _ => ResponseTemplate::new(404),
         }
@@ -660,6 +664,7 @@ impl MockSidecar {
             refuses_navigation: None,
             export_cookies: json!([]),
             selftest: selftest_answer(true),
+            selftest_takes: Duration::ZERO,
             capacity: 64,
             opens_after: Duration::ZERO,
             closes_after: Duration::ZERO,

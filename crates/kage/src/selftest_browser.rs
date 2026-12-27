@@ -45,9 +45,12 @@ use kage_persona::selftest::{Verdict, browser_verdict};
 use kage_scheduler::forwarder::RouteRefusal;
 use kage_scheduler::{Routes, Upstream};
 use serde_json::json;
+use uuid::Uuid;
 
+use crate::engine::until_free;
 use crate::persona_cmd::OwnForwarder;
 use crate::proxy_cmd::{Session, table};
+use crate::stop::{Told, stoppable};
 
 /// What was not tested by a run that is no verdict: its table's last line.
 pub(crate) fn inconclusive_line(report: &SelftestResponse) -> &'static str {
@@ -305,8 +308,21 @@ fn stand_in(proxy: &Proxy, options: &BrowserSelftestOptions) -> anyhow::Result<S
     })
 }
 
+/// What the sidecar was asked for and answered.
+struct Conversation {
+    summary: PersonaSummary,
+    /// The context, which is still open.
+    context: Uuid,
+    /// How the self-test ended; `None` when the command was told to stop
+    /// before it did, and the browser may be at it still.
+    outcome: Option<Result<SelftestResponse, BrowserError>>,
+}
+
 /// The conversation with the sidecar: a persona, a context through the
-/// proxy, the self-test, and the context closed again whatever it found.
+/// proxy, and the self-test. The caller closes the context, whatever the
+/// test found. A command that is told to stop waits for its browser to be
+/// there, so that it can be closed, and for nothing after that.
+#[allow(clippy::too_many_arguments)] // One caller, which has each of them.
 async fn converse(
     client: &SidecarClient,
     config: &Config,
@@ -315,7 +331,8 @@ async fn converse(
     endpoint: &ProxyEndpoint,
     seed: &str,
     pages: Vec<SelftestPage>,
-) -> anyhow::Result<(PersonaSummary, Result<SelftestResponse, BrowserError>)> {
+    told: &mut Told,
+) -> anyhow::Result<Conversation> {
     let generator = generator_of(config, options);
     let claimed_os = claim_of(options);
     let persona = client
@@ -349,18 +366,6 @@ async fn converse(
         .await
         .context("the sidecar could not open a context")?;
 
-    // What a browser sends when nobody uses it (updates, safe browsing) is
-    // only visible on the wire. The gated live suite measures it in this
-    // pause; the sidecar's idle limit must be longer, or it closes the
-    // context meanwhile.
-    if let Some(idle) = options.idle_before {
-        tracing::info!(
-            seconds = idle.as_secs(),
-            "the context is open; leaving it idle"
-        );
-        tokio::time::sleep(idle).await;
-    }
-
     let selftest = &config.selftest.browser;
     let request = SelftestRequest {
         artifact_prefix: None,
@@ -380,11 +385,51 @@ async fn converse(
         pages: Some(pages),
         timeout_ms: u64::try_from(selftest.page_timeout.get().as_millis()).ok(),
     };
-    let outcome = client.selftest(context.context_id, &request).await;
-    if let Err(error) = client.close_context(context.context_id).await {
+    let testing = async {
+        // What a browser sends when nobody uses it (updates, safe browsing)
+        // is only visible on the wire. The gated live suite measures it in
+        // this pause; the sidecar's idle limit must be longer, or it closes
+        // the context meanwhile.
+        if let Some(idle) = options.idle_before {
+            tracing::info!(
+                seconds = idle.as_secs(),
+                "the context is open; leaving it idle"
+            );
+            tokio::time::sleep(idle).await;
+        }
+        client.selftest(context.context_id, &request).await
+    };
+    let outcome = tokio::select! {
+        biased;
+        () = told.wait() => None,
+        outcome = testing => Some(outcome),
+    };
+    Ok(Conversation {
+        summary,
+        context: context.context_id,
+        outcome,
+    })
+}
+
+/// Closes the context of a test that was cut, once its browser runs nothing.
+async fn close_once_free(
+    client: &SidecarClient,
+    context: Uuid,
+    own: &mut OwnForwarder,
+    config: &Config,
+) {
+    // First: a page that is still loading ends soon without it.
+    own.stop().await;
+    // No call of a sidecar takes longer.
+    let within = config.sidecar.timeout.get();
+    let _ = tokio::time::timeout(within, until_free(client, context)).await;
+    close(client, context).await;
+}
+
+async fn close(client: &SidecarClient, context: Uuid) {
+    if let Err(error) = client.close_context(context).await {
         tracing::warn!(error = %error, "the self-test's context could not be closed");
     }
-    Ok((summary, outcome))
 }
 
 async fn browser_in(
@@ -414,7 +459,7 @@ async fn browser_in(
     // a sidecar on the compose network `browsers` reaches kage and nothing
     // else, so it could never reach the provider's proxy itself (F105).
     let persona = PersonaId::from_uuid(endpoint.id.as_uuid());
-    let own = OwnForwarder::with_routes(
+    let mut own = OwnForwarder::with_routes(
         config,
         std::sync::Arc::new(StandInRoute {
             persona,
@@ -427,12 +472,9 @@ async fn browser_in(
     // The stand-in's context is this command's own, opened by it on a
     // forwarder of its own: its browser is relayed from the start (F241).
     handout.own_browser(persona);
-    let conversed = converse(&client, config, options, &identity, &handed, &seed, pages).await;
-    own.stop().await;
-    let (summary, outcome) = conversed?;
-
-    let details = |passed: Option<bool>, score: Option<f64>| {
-        json!({
+    // `passed` is `None` for a test that gave no report.
+    let audit = async |summary: &PersonaSummary, passed: Option<bool>, score: Option<f64>| {
+        let details = json!({
             "engine": options.engine.as_str(),
             "browser_version": summary.browser_version,
             "third_party": options.third_party,
@@ -441,36 +483,53 @@ async fn browser_in(
             "seed": seed,
             "passed": passed,
             "score": score,
-        })
+        });
+        let outcome = if passed == Some(true) {
+            AuditOutcome::Success
+        } else {
+            AuditOutcome::Failure
+        };
+        let target = Some(proxy.id.to_string());
+        session
+            .audit("selftest.browser", target, outcome, details)
+            .await;
     };
+    let conversed = stoppable(async |mut told| {
+        let conversed = converse(
+            &client, config, options, &identity, &handed, &seed, pages, &mut told,
+        )
+        .await;
+        match &conversed {
+            Err(_) => {}
+            Ok(ended) if ended.outcome.is_some() => close(&client, ended.context).await,
+            Ok(cut) => {
+                // Before the wait, which a second signal ends with the
+                // process.
+                audit(&cut.summary, None, None).await;
+                close_once_free(&client, cut.context, &mut own, config).await;
+            }
+        }
+        own.stop().await;
+        conversed
+    })
+    .await;
+    let Conversation {
+        summary, outcome, ..
+    } = conversed?;
+    let Some(outcome) = outcome else {
+        bail!("stopped: the browser self-test did not end");
+    };
+
     let report = match outcome {
         Ok(report) => report,
         Err(error) => {
-            session
-                .audit(
-                    "selftest.browser",
-                    Some(proxy.id.to_string()),
-                    AuditOutcome::Failure,
-                    details(None, None),
-                )
-                .await;
+            audit(&summary, None, None).await;
             return Err(error).context("the self-test could not be run");
         }
     };
     let verdict = browser_verdict(&report);
     let passed = verdict == Verdict::Passed;
-    session
-        .audit(
-            "selftest.browser",
-            Some(proxy.id.to_string()),
-            if passed {
-                AuditOutcome::Success
-            } else {
-                AuditOutcome::Failure
-            },
-            details(Some(passed), report.known_score()),
-        )
-        .await;
+    audit(&summary, Some(passed), report.known_score()).await;
 
     write_report(out, options, &seed, &summary, &report).context("cannot write the result")?;
     match verdict {

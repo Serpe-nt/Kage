@@ -38,7 +38,9 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use url::Url;
 
+use crate::engine::close_once_free;
 use crate::proxy_cmd::{Session, table};
+use crate::stop::{Told, stoppable};
 
 /// What `kage persona list` was asked to show.
 #[derive(Debug, Clone, Copy)]
@@ -178,8 +180,8 @@ where
 /// credentials stay in this process (spec §7.5, security review G4).
 pub(crate) struct OwnForwarder {
     forwarder: Arc<Forwarder>,
-    stop: oneshot::Sender<()>,
-    task: JoinHandle<()>,
+    /// How it is told to stop, and its task, until it was.
+    running: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
 impl OwnForwarder {
@@ -216,8 +218,7 @@ impl OwnForwarder {
         }));
         Ok(Self {
             forwarder,
-            stop,
-            task,
+            running: Some((stop, task)),
         })
     }
 
@@ -230,9 +231,13 @@ impl OwnForwarder {
         self.forwarder.egress()
     }
 
-    pub(crate) async fn stop(self) {
-        let _ = self.stop.send(());
-        if let Err(error) = self.task.await {
+    /// Stops it, when it still runs.
+    pub(crate) async fn stop(&mut self) {
+        let Some((stop, task)) = self.running.take() else {
+            return;
+        };
+        let _ = stop.send(());
+        if let Err(error) = task.await {
             tracing::warn!(
                 panicked = error.is_panic(),
                 "the command's forwarder ended badly"
@@ -242,16 +247,20 @@ impl OwnForwarder {
 }
 
 /// [`with_manager`] for work that opens a persona's browser or sends its
-/// http client out: the manager hands out a forwarder of the command's own.
+/// http client out: the manager hands out a forwarder of the command's own,
+/// which the work may stop before it ends.
 async fn with_forwarded_manager<T, F>(config: &Config, work: F) -> anyhow::Result<T>
 where
-    F: AsyncFnOnce(&Session, &PersonaManager) -> anyhow::Result<T>,
+    F: AsyncFnOnce(&Session, &PersonaManager, &mut OwnForwarder) -> anyhow::Result<T>,
 {
     let session = Session::open(config).await?;
     let result = match OwnForwarder::start(config, &session).await {
-        Ok(own) => {
+        Ok(mut own) => {
             let result = match manager(&session, config) {
-                Ok(manager) => work(&session, &manager.with_egress(own.egress())).await,
+                Ok(manager) => {
+                    let manager = manager.with_egress(own.egress());
+                    work(&session, &manager, &mut own).await
+                }
                 Err(error) => Err(error),
             };
             own.stop().await;
@@ -1019,6 +1028,37 @@ async fn run_selftests(
     Ok(Tested { http, browser })
 }
 
+/// [`run_selftests`], or `None` when the command was told to stop: then the
+/// audit event is written and the persona's browser is closed. A run that
+/// was cut is not stored and says nothing of the persona.
+async fn run_unless_told(
+    config: &Config,
+    session: &Session,
+    manager: &PersonaManager,
+    own: &mut OwnForwarder,
+    options: &SelftestOptions,
+    mut told: Told,
+) -> Option<anyhow::Result<Tested>> {
+    tokio::select! {
+        biased;
+        () = told.wait() => {}
+        tested = run_selftests(config, manager, options) => return Some(tested),
+    }
+    // Before the wait, which a second signal ends with the process.
+    session
+        .audit(
+            "persona.selftest",
+            Some(options.id.to_string()),
+            AuditOutcome::Failure,
+            json!({ "third_party": options.third_party, "stopped": true }),
+        )
+        .await;
+    // First: a page that is still loading ends soon without it.
+    own.stop().await;
+    close_once_free(manager, options.id, config.sidecar.timeout.get()).await;
+    None
+}
+
 /// `kage persona selftest`, `kage selftest http --persona` and `kage
 /// selftest browser --persona`.
 pub(crate) async fn selftest(
@@ -1026,9 +1066,19 @@ pub(crate) async fn selftest(
     options: &SelftestOptions,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    with_forwarded_manager(config, async |session, manager| {
+    with_forwarded_manager(config, async |session, manager, own| {
         let persona = manager.get(options.id).await?;
-        let tested = run_selftests(config, manager, options).await?;
+        let tested = stoppable(async |told| {
+            run_unless_told(config, session, manager, own, options, told).await
+        })
+        .await;
+        let Some(tested) = tested else {
+            bail!(
+                "stopped: the self-test of persona {} did not end",
+                options.id
+            );
+        };
+        let tested = tested?;
         let verdicts = tested.verdicts();
         let failure = failure_of(options.id, &verdicts);
         session

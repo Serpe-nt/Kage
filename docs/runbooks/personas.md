@@ -97,6 +97,12 @@ operator's own echo, or pass --third-party)`); `kage persona selftest`
 takes no `--echo`, `kage selftest http --persona <id> --echo <url>` does.
 The scheduled runs are unchanged: an inconclusive run cools nobody down.
 
+Ctrl-C ends a self-test: the command waits until its browser has finished
+the page it is loading, closes it and exits non-zero. No run is stored and
+the persona stays as it was. A second Ctrl-C leaves at once with exit code
+130, and the sidecar closes the browser when it was idle for
+`SIDECAR_CONTEXT_IDLE_MS`.
+
 - **retire.** The persona is gone for good: its sessions end and its http
   cookies are deleted at once. Its proxy gets a new persona at the server's
   next sweep (one minute), which inherits nothing. A page it is reading is
