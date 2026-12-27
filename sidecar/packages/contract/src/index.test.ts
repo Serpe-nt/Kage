@@ -131,7 +131,7 @@ describe('the hosts the contract takes (F368)', () => {
 describe('contract basics', () => {
   it('serves everything under the versioned prefix', () => {
     expect(CONTRACT_VERSION).toBe('v1');
-    expect(CONTRACT_SEMVER).toBe('2.0.0');
+    expect(CONTRACT_SEMVER).toBe('2.1.0');
     // What a sidecar says of itself is where every Kage looks for it.
     expect(HealthResponseSchema.shape).toHaveProperty('contract_version');
     expect(HEALTH_PATH).toBe('/v1/health');

@@ -612,12 +612,17 @@ export class ContextManager {
   /**
    * Closes a context and flushes its profile.
    *
-   * @throws {EngineError} `context_not_found`, `context_busy` while an operation runs on it, or `internal` when its browser did not end within `closeBoundMs`: the context is gone, its profile may not be flushed.
+   * @param end whether an operation that runs on it ends with its browser, as at a shutdown.
+   * @throws {EngineError} `context_not_found`, `context_busy` while an operation runs on it and `end` is not set, or `internal` when its browser did not end within `closeBoundMs`: the context is gone, its profile may not be flushed.
    */
-  async close(id: string): Promise<void> {
+  async close(id: string, end = false): Promise<void> {
     const entry = this.entry(id);
-    if (entry.busy) {
+    if (entry.busy && !end) {
       throw new EngineError('context_busy', `context ${id} is running an operation`);
+    }
+    // The browser that takes the place of a worn one is closed once it is there.
+    if (entry.replacing) {
+      await entry.replacing.catch(() => undefined);
     }
     if ((await this.remove(entry, 'requested')?.inTime) === false) {
       throw new EngineError(

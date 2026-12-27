@@ -1010,8 +1010,11 @@ async fn stop_the_engine(
     }
     close_the_browsers(
         async {
-            if let Some(engine) = engine {
-                engine.stop().await;
+            match engine {
+                // Another server may read in these browsers by now.
+                Some(engine) if fenced => engine.stop().await,
+                Some(engine) => engine.stop_with_every_browser().await,
+                None => {}
             }
         },
         fenced,

@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use uuid::Uuid;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "client-test-token-0123456789abcdef";
@@ -936,6 +936,16 @@ async fn closing_a_context_the_sidecar_forgot_counts_as_closed() {
     // Busy is not gone: the caller must know the context is still there.
     let busy = client.close_context(context()).await.unwrap_err();
     assert_eq!(busy.code(), Some(ErrorCode::ContextBusy));
+    // A process that stops has it end with what runs on it.
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/contexts/{CONTEXT}")))
+        .and(query_param("end", "true"))
+        .respond_with(ResponseTemplate::new(204))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(client.end_context(context()).await.unwrap(), Closed::Closed);
 
     // A navigation on a forgotten context says so, and the caller reopens.
     let gone = client

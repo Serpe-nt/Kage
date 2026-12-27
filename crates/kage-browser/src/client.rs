@@ -619,9 +619,24 @@ impl SidecarClient {
     ///
     /// See [`BrowserError`]; `context_busy` while an operation runs on it.
     pub async fn close_context(&self, context: Uuid) -> Result<Closed, BrowserError> {
-        let path = format!("/v1/contexts/{context}");
+        self.close(&format!("/v1/contexts/{context}")).await
+    }
+
+    /// `DELETE /v1/contexts/{id}?end=true`: closes a context as
+    /// [`Self::close_context`] does, and with it whatever still runs on it.
+    /// For a process that stops, when nobody waits for that any more.
+    ///
+    /// # Errors
+    ///
+    /// See [`BrowserError`].
+    pub async fn end_context(&self, context: Uuid) -> Result<Closed, BrowserError> {
+        self.close(&format!("/v1/contexts/{context}?end=true"))
+            .await
+    }
+
+    async fn close(&self, path: &str) -> Result<Closed, BrowserError> {
         let (status, bytes) = self
-            .send("close_context", wreq::Method::DELETE, &path, None)
+            .send("close_context", wreq::Method::DELETE, path, None)
             .await?;
         if (200..300).contains(&status) {
             return Ok(Closed::Closed);

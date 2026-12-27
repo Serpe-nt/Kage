@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kage browser sidecar",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Internal contract between Kage and its browser sidecars (spec §10.2). Generated from the zod schemas in sidecar/packages/contract; do not edit by hand. Regenerate with `just openapi`.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -368,6 +368,19 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "description": "Whether an operation that still runs on the context ends with its browser, for a Kage that stops: nobody waits for it any more. Left out or `false`: such a context stays open, and the call is refused with `context_busy`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
             }
           }
         ],
@@ -3694,7 +3707,7 @@
             "contexts_in_use": 1,
             "max_contexts": 3,
             "uptime_seconds": 86.4,
-            "contract_version": "2.0.0"
+            "contract_version": "2.1.0"
           },
           {
             "status": "ok",
@@ -3703,7 +3716,7 @@
             "contexts_in_use": 0,
             "max_contexts": 3,
             "uptime_seconds": 0,
-            "contract_version": "2.0.0"
+            "contract_version": "2.1.0"
           }
         ]
       },

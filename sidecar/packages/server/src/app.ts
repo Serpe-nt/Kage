@@ -4,6 +4,7 @@ import {
   CONSENT_ANSWER_ALLOWANCE_MS,
   CONTRACT_SEMVER,
   DEFAULT_CONSENT_LOOK_MS,
+  CloseContextQuerySchema,
   ContextParamsSchema,
   DEFAULT_NAVIGATE_TIMEOUT_MS,
   ENDPOINTS,
@@ -499,7 +500,8 @@ export function buildApp(options: AppOptions): App {
   );
 
   server.delete(routePath(ENDPOINTS.closeContext), async (request, reply) => {
-    await manager.close(contextId(request));
+    const { end } = parse(CloseContextQuerySchema, request.query);
+    await manager.close(contextId(request), end === 'true');
     await reply.code(ENDPOINTS.closeContext.response.status).send();
   });
 

@@ -565,6 +565,32 @@ describe('ContextManager', () => {
     expect(engine.contexts[0]?.closes).toBe(1);
   });
 
+  it('ends what runs on a context with its browser for a caller that stops, and for no other', async () => {
+    const { engine, manager } = setup();
+    const { managed } = await manager.open(request());
+    const visited = browser(engine, 0);
+    let end: () => void = () => undefined;
+    const close = visited.close.bind(visited);
+    visited.close = async () => {
+      await close();
+      end();
+    };
+    const visit = manager.run(
+      managed.id,
+      'loads',
+      () => new Promise<void>((resolve) => (end = resolve)),
+    );
+    await expect(manager.close(managed.id)).rejects.toMatchObject({ code: 'context_busy' });
+    expect(visited.closes).toBe(0);
+    await manager.close(managed.id, true);
+    await visit;
+    expect(visited.closes).toBe(1);
+    expect(manager.count).toBe(0);
+    await expect(manager.close(managed.id, true)).rejects.toMatchObject({
+      code: 'context_not_found',
+    });
+  });
+
   it('closes a context an operation runs on, and one while another still opens, when it shuts down (F515)', async () => {
     const { engine, manager } = setup();
     const { managed } = await manager.open(request());

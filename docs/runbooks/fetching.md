@@ -297,6 +297,8 @@ while one is open and no time when none is.
   waited ends with it. A `POST` is not sent again unless its request gave
   `max_retries`: it ends with `post_not_repeated`
   ([api.md](api.md#what-only-the-http-path-sends)).
+- Then every browser is closed. A page that was cut ends with its browser,
+  and none stays open until the sidecar's idle limit.
 - `jobs.wind_down: 0s` is a stop that waits for nothing: every page under
   way is cut and written down.
 - Docker kills a container that has not stopped after

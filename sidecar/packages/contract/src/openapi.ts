@@ -81,6 +81,17 @@ function errorResponses(endpoint: Endpoint): JsonObject {
   return responses;
 }
 
+function queryParameters(query: z.ZodObject): JsonObject[] {
+  const { properties, required } = z.toJSONSchema(query, { target: 'draft-2020-12' });
+  return Object.entries(properties ?? {}).map(([name, property]) => {
+    const { description, ...schema } = property as JsonObject;
+    if (typeof description !== 'string') {
+      throw new Error(`the query parameter ${name} has no description`);
+    }
+    return { name, in: 'query', required: required?.includes(name) === true, description, schema };
+  });
+}
+
 function operation(endpoint: Endpoint): JsonObject {
   const { response } = endpoint;
   const success: JsonObject = { description: response.description };
@@ -92,16 +103,21 @@ function operation(endpoint: Endpoint): JsonObject {
     };
   }
   const result: JsonObject = { operationId: endpoint.operation, summary: endpoint.summary };
+  const parameters: Json[] = [];
   if (endpoint.path.includes('{id}')) {
-    result['parameters'] = [
-      {
-        name: 'id',
-        in: 'path',
-        required: true,
-        description: 'The context id returned by `POST /v1/contexts`.',
-        schema: { type: 'string', format: 'uuid' },
-      },
-    ];
+    parameters.push({
+      name: 'id',
+      in: 'path',
+      required: true,
+      description: 'The context id returned by `POST /v1/contexts`.',
+      schema: { type: 'string', format: 'uuid' },
+    });
+  }
+  if (endpoint.query !== undefined) {
+    parameters.push(...queryParameters(endpoint.query));
+  }
+  if (parameters.length > 0) {
+    result['parameters'] = parameters;
   }
   if (endpoint.request !== null) {
     result['requestBody'] = {

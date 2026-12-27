@@ -548,13 +548,15 @@ async fn fetch_returns_what_the_page_says_and_the_cache_answers_the_second_time(
 /// A `kage fetch` that is told to stop while it runs (F675).
 #[cfg(unix)]
 mod told_to_stop {
+    use std::io::Write as _;
+    use std::net::{TcpListener, TcpStream};
     use std::process::{Child, Command, Output, Stdio};
     use std::time::{Duration, Instant};
 
     use kage_core::domain::{AuditEvent, AuditOutcome};
     use kage_core::ids::RequestId;
     use kage_core::outcome::Outcome;
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
 
@@ -709,6 +711,65 @@ mod told_to_stop {
         let output = end_of(child).await;
         assert!(told.elapsed() < Duration::from_secs(10));
         assert_eq!(output.status.code(), Some(130), "{}", text(&output.stderr));
+        lab.shut_down().await;
+    }
+
+    /// A page the stop cut runs on in its browser, for minutes under `human`:
+    /// the browser is closed all the same, and not left to the sidecar.
+    #[tokio::test]
+    async fn a_server_that_is_told_to_stop_closes_the_browser_of_a_page_it_cut() {
+        let mut lab = Lab::start(2, 149, FAST).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = Cli::new(&lab, dir.path());
+        let key = cli
+            .run(&["key", "create", "--name", "x", "--scope", "fetch", "--json"])
+            .await;
+        assert!(key.status.success(), "{}", text(&key.stderr));
+        let key: Value = serde_json::from_slice(&key.stdout).unwrap();
+        let free = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().to_string()
+        };
+        let (address, forwarder) = (free(), free());
+        let child = cli
+            .command(&["serve", "--bind", &address])
+            .env("KAGE__FORWARDER__BIND", forwarder)
+            .env("KAGE__JOBS__WIND_DOWN", "0s")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        lab.chromium
+            .with(|sidecar| sidecar.page_delay = Some(SOON * 5));
+        let until = Instant::now() + SOON;
+        let mut asking = loop {
+            if let Ok(stream) = TcpStream::connect(&address) {
+                break stream;
+            }
+            assert!(Instant::now() < until, "the server does not listen");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let body = json!({ "url": format!("http://{SITE}/page"), "level": 3 }).to_string();
+        write!(
+            asking,
+            "POST /v1/fetch HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\
+             Authorization: Bearer {}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            key["token"].as_str().unwrap(),
+            body.len()
+        )
+        .unwrap();
+        page_under_way(&lab, 1).await;
+        interrupt(&child);
+        let told = Instant::now();
+        let output = end_of(child).await;
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(told.elapsed() < SOON, "{}", text(&output.stderr));
+        let left = lab
+            .chromium
+            .with(|sidecar| (sidecar.contexts.len(), sidecar.closed.len()));
+        assert_eq!(left, (0, 1), "{}", text(&output.stderr));
         lab.shut_down().await;
     }
 }
