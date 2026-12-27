@@ -3843,3 +3843,30 @@ async fn a_route_the_database_does_not_say_is_not_held_against_the_proxy() {
     assert_eq!(facts.states[&lab.personas[0].id].requests_today, 1);
     lab.shut_down().await;
 }
+
+/// Level 0 of a site whose scout leaves by another proxy's address waits, as
+/// it does where the site's own plain exit does. The forwarder refused its
+/// connection, which read as a proxy that failed.
+#[tokio::test]
+async fn level_zero_waits_while_the_scout_leaves_by_another_proxys_address() {
+    let mut lab = Lab::start(2, 149, FAST).await;
+    serve(&lab, "/start", page("The shop")).await;
+    let plain = || at(Level::Plain, "/start");
+    let read = lab.pipeline.fetch(plain()).await.unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    let site = kage_crawl::site::of_host(SITE);
+    let scout = persona_of(&lab, lab.backend.scout(&site).await.unwrap().unwrap());
+    sqlx::query("UPDATE proxies SET last_health = last_health || $1 WHERE id = $2")
+        .bind(json!({ "exit_shared_with": ProxyId::new() }))
+        .bind(scout.proxy_id.as_uuid())
+        .execute(lab.db.store.pool())
+        .await
+        .unwrap();
+
+    let waits = lab.pipeline.fetch(plain()).await.unwrap();
+
+    assert_eq!(waits.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert_eq!(waits.attempts, []);
+    assert_eq!(lab.received("/start").await.len(), 1);
+    lab.shut_down().await;
+}
