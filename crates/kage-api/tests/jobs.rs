@@ -4189,6 +4189,51 @@ fn ordering() -> Value {
     })
 }
 
+/// A job of `ordering` whose flow began and acted at the moments given, and
+/// whose server went away then. Its row is changed as `change` says.
+async fn acted_and_left(
+    api: &Api,
+    (key, token): (ApiKeyId, &str),
+    (began, acted): (Timestamp, Timestamp),
+    change: &str,
+) -> (String, RequestId) {
+    let created = api.post(token, "/v1/jobs", &ordering()).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let job = created.json()["id"].as_str().unwrap().to_owned();
+    let request = RequestId::new();
+    let store = api.lab.store();
+    let record = RequestRecord {
+        id: request,
+        api_key_id: Some(key),
+        job_id: Some(job.parse().unwrap()),
+        session_id: None,
+        url: Api::url("/start"),
+        method: "GET".to_owned(),
+        domain: SITE.to_owned(),
+        level: Level::Human,
+        spec: ordering(),
+        created_at: began,
+        finished_at: None,
+        outcome: None,
+    };
+    store.requests().insert(&record).await.unwrap();
+    for change in [
+        format!("UPDATE requests SET acted_at = '{acted}' WHERE job_id = $1::uuid AND id = $2"),
+        "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0".to_owned(),
+        format!("UPDATE jobs SET {change} WHERE id = $1::uuid AND $2::uuid IS NOT NULL"),
+    ] {
+        let changed = sqlx::query(sqlx::AssertSqlSafe(change))
+            .bind(&job)
+            .bind(request.as_uuid())
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    }
+    left_by_its_server(api, &job).await;
+    (job, request)
+}
+
 /// F388: a server went away while a flow ran that had typed, and wrote down
 /// no more than that. The next claim does not run it again, and says so to
 /// its caller, also past the job's deadline; a cancel stays a cancel.
@@ -4204,40 +4249,8 @@ async fn a_flow_that_acted_as_its_server_went_away_is_not_run_again() {
         ("deadline = now()", "failed", "flow_acted"),
         ("cancel_requested = true", "cancelled", "cancelled"),
     ] {
-        let created = api.post(&token, "/v1/jobs", &ordering()).await;
-        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
-        let job = created.json()["id"].as_str().unwrap().to_owned();
-        let request = RequestId::new();
-        let store = api.lab.store();
-        let began = RequestRecord {
-            id: request,
-            api_key_id: Some(key),
-            job_id: Some(job.parse().unwrap()),
-            session_id: None,
-            url: Api::url("/start"),
-            method: "GET".to_owned(),
-            domain: SITE.to_owned(),
-            level: Level::Human,
-            spec: ordering(),
-            created_at: Timestamp::now(),
-            finished_at: None,
-            outcome: None,
-        };
-        store.requests().insert(&began).await.unwrap();
-        for change in [
-            "UPDATE requests SET acted_at = now() WHERE job_id = $1::uuid AND id = $2".to_owned(),
-            "UPDATE job_items SET request_id = $2 WHERE job_id = $1::uuid AND seq = 0".to_owned(),
-            format!("UPDATE jobs SET {change} WHERE id = $1::uuid AND $2::uuid IS NOT NULL"),
-        ] {
-            let changed = sqlx::query(sqlx::AssertSqlSafe(change))
-                .bind(&job)
-                .bind(request.as_uuid())
-                .execute(store.pool())
-                .await
-                .unwrap();
-            assert_eq!(changed.rows_affected(), 1);
-        }
-        left_by_its_server(&api, &job).await;
+        let now = Timestamp::now();
+        let (job, request) = acted_and_left(&api, (key, &token), (now, now), change).await;
         jobs.push((job, request.to_string(), state, said));
     }
     let work = api.work();
@@ -4248,6 +4261,51 @@ async fn a_flow_that_acted_as_its_server_went_away_is_not_run_again() {
         assert_eq!(items[3]["error"], said, "{items:?}");
         assert_eq!(items[3]["request_id"], request.as_str(), "{items:?}");
         assert_eq!(reason_of(&api, &request).await.as_deref(), Some(said));
+    }
+    let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
+    assert_eq!(flows, 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// Such a flow whose attempt was stored, though not its result, ends with what
+/// stopped the attempt, also where the job's deadline ends it before anything
+/// is run; one whose attempt was the last anyway says why that ended.
+#[tokio::test]
+async fn a_flow_that_acted_keeps_what_stopped_its_attempt() {
+    let mut api = Api::start_with(1, 149, BROWSER_FAST, quick).await;
+    let (key, token) = api
+        .key_with(&[Scope::Jobs, Scope::Fetch], common::ROOMY)
+        .await;
+    let persona = api.lab.personas[0].id;
+    let began = Timestamp::now() - jiff::SignedDuration::from_secs(20);
+    let acted = began + jiff::SignedDuration::from_secs(5);
+    let mut jobs = Vec::new();
+    for (outcome, own) in [
+        (Outcome::Captcha, None),
+        (Outcome::Timeout, Some("step_timeout")),
+    ] {
+        let left = acted_and_left(&api, (key, &token), (began, acted), "deadline = now()");
+        let (job, request) = left.await;
+        let attempt = Attempt {
+            outcome,
+            reason: own.map(str::to_owned),
+            is_final: own.is_some(),
+            ..flow_attempt(request, persona, began, Api::url("/start"))
+        };
+        api.lab.store().attempts().insert(&attempt).await.unwrap();
+        jobs.push((job, request, outcome, own.unwrap_or("flow_acted")));
+    }
+    let work = api.work();
+    for (job, request, outcome, said) in jobs {
+        let done = api.job_until(&token, &job, ended).await;
+        assert_eq!(done["state"], "failed", "{done}");
+        let items = api.job_items(&token, &job).await;
+        assert_eq!(items[3]["outcome"], outcome.as_str(), "{items:?}");
+        assert_eq!(items[3]["error"], said, "{items:?}");
+        let result = api.get(&token, &format!("/v1/results/{request}")).await;
+        assert_eq!(result.json()["outcome"], outcome.as_str());
+        assert_eq!(result.json()["reason"], said);
     }
     let flows = api.lab.chromium.with(|sidecar| sidecar.flows.len());
     assert_eq!(flows, 0);
