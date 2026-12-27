@@ -393,7 +393,8 @@ pub(crate) struct BehaviorView {
     /// The time spent on the page after it loaded, in milliseconds. For a
     /// flow, the sum over the pages it arrived at.
     pub(crate) dwell_ms: Option<u64>,
-    /// Movements of the pointer; for a flow, over all of it.
+    /// Movements of the pointer, an idle hand's included; for a flow, over
+    /// all of it.
     pub(crate) moves: Option<u64>,
     /// Notches of the wheel; for a flow, over all of it.
     pub(crate) notches: Option<u64>,

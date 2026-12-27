@@ -8144,6 +8144,8 @@ export class PageSession {
           acting.human,
           deadline,
         );
+        // What it moved over was the page with the link (F724).
+        acting.human.onNewPage();
         typed = entryReport.outcome === 'fell_back';
         if (entryReport.outcome === 'blocked') {
           // Nothing of the page with the link is the result of this request.
@@ -8415,7 +8417,8 @@ export class PageSession {
               patience === null && behavior.dwell === 'human' ? Math.min(wanted, budget()) : wanted;
             ownEnd = Math.max(ownEnd, Date.now() + dwelled);
             this.boundReads(ownEnd);
-            await acting.human.dwell(dwelled, { wander: behavior.wander ?? true });
+            const wander = behavior.wander ?? true;
+            await acting.human.dwell(dwelled, { wander, comes: wander });
           } else if ((request.dwell_ms ?? 0) > 0) {
             // A bare load and a still visit rest alike: a plain wait, no hand.
             // In full, however long the page took to come (F626).

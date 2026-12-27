@@ -383,7 +383,7 @@ pub struct BehaviorDone {
     /// The time spent on the page after it loaded, in milliseconds.
     #[serde(default)]
     pub dwell_ms: Option<u64>,
-    /// Movements of the pointer.
+    /// Movements of the pointer, those of an idle hand included.
     #[serde(default)]
     pub moves: Option<u64>,
     /// Notches of the wheel.

@@ -5315,6 +5315,45 @@ describe('a still visit', () => {
     expect(driven).toEqual({ loaded: [], input: [], opened: 0 });
   });
 
+  it('is none where a human visit is short: the mouse comes over the page once, each time (F724)', async () => {
+    const { driver } = scriptedDriver();
+    const device = await driver.openInput();
+    let sent = 0;
+    driver.openInput = () =>
+      Promise.resolve({
+        ...device,
+        pointerPosition: () => Promise.resolve({ x: 900, y: 500 }),
+        pointerMove: () => {
+          sent += 1;
+          return Promise.resolve();
+        },
+      });
+    const on = new PageSession({
+      driver,
+      personaSeed: PERSONA_SEED,
+      selftestPages: [],
+      log: silentLog,
+    });
+    for (const wander of [undefined, true, false]) {
+      sent = 0;
+      const { result } = await navigate(on, {
+        dwell_ms: 300,
+        behavior: {
+          seed: REQUEST_SEED,
+          scroll_depth: 0,
+          ...(wander === undefined ? {} : { wander }),
+        },
+      });
+      expect(result.error).toBeNull();
+      expect(result.behavior, String(wander)).toMatchObject({
+        ...nothing,
+        moves: wander === false ? 0 : 1,
+        positions: sent,
+      });
+      expect(sent > 0, String(wander)).toBe(wander !== false);
+    }
+  });
+
   it('leaves a human visit as it was: the hand is there, absent a mode or named', async () => {
     const { session: on, driven } = session();
     for (const mode of [undefined, 'human'] as const) {

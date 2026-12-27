@@ -1066,6 +1066,72 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('moves the mouse over every page of a visit once, however short that is (F724)', async () => {
+      const found: Record<string, unknown> = {};
+      await withContext('comes', async (context) => {
+        await site.reset();
+        const visit = async (run: string, behavior: NavigateRequest['behavior']) => {
+          const { error, behavior: did } = await go(context, secure(`/leave/?run=${run}`), {
+            tab: 'visit',
+            wait: { until: 'load', selector: 'body[data-ready]' },
+            dwell_ms: 2000,
+            behavior,
+          });
+          expect(error, run).toBeNull();
+          return did?.moves ?? null;
+        };
+        const short = { scroll_depth: 0 };
+        const sent = {
+          'comes-1': await visit('comes-1', { seed: SEEDS.first, ...short }),
+          // The mouse rests over the page by now.
+          'comes-2': await visit('comes-2', { seed: SEEDS.other, ...short }),
+          'comes-3': await visit('comes-3', { seed: SEEDS.first, ...short, wander: false }),
+          'comes-4': await visit('comes-4', { seed: SEEDS.first, mode: 'still' }),
+        };
+        await go(context, secure('/landing?from=comes'), { tab: 'visit' });
+        for (const [run, moves] of Object.entries(sent)) {
+          const left = await leaveReport(run);
+          // A browser may say one or two itself of a mouse that rests over a new page.
+          found[run] = [moves, left.moves > 5, left.wheels];
+        }
+      });
+      measured('a short visit', found);
+      expect(found).toEqual({
+        'comes-1': [1, true, 0],
+        'comes-2': [1, true, 0],
+        'comes-3': [0, false, 0],
+        'comes-4': [0, false, 0],
+      });
+    }, 120_000);
+
+    it('moves the mouse over the page a link led to, too, whether it scrolls or not (F724)', async () => {
+      const found: Record<string, unknown> = {};
+      await withContext('comes-by-link', async (context) => {
+        await site.reset();
+        const visit = (url: string, behavior: NavigateRequest['behavior']) =>
+          go(context, url, { tab: 'crawl', dwell_ms: 2000, timeout_ms: 60_000, behavior });
+        for (const [run, depth, seed] of [
+          ['comes-link', 0, SEEDS.other],
+          ['comes-scroll', 0.3, SEEDS.first],
+        ] as const) {
+          const target = secure(`/leave/?run=${run}`);
+          const from = secure(`/guard/link?to=${encodeURIComponent(target)}`);
+          expect((await visit(from, { seed: SEEDS.first, wander: false })).error).toBeNull();
+          const { behavior } = await visit(target, {
+            seed,
+            scroll_depth: depth,
+            entry: { from_url: from, max_backs: 0 },
+          });
+          expect(behavior, run).toMatchObject({ clicks: 1, entry: { outcome: 'arrived' } });
+          await go(context, secure('/landing?from=comes'), { tab: 'crawl' });
+          const left = await leaveReport(run);
+          found[run] = [left.moves > 5, left.wheels > 0];
+        }
+      });
+      measured('a short visit by a link', found);
+      expect(found).toEqual({ 'comes-link': [true, false], 'comes-scroll': [true, true] });
+    }, 120_000);
+
     it('sends nothing at all on a still visit, and reports the visit all the same', async () => {
       await withContext('still', async (context) => {
         await site.reset();
