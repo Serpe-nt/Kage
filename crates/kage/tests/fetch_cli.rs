@@ -364,6 +364,44 @@ async fn fetch_at_level_zero_is_a_plain_client_that_names_itself() {
     let stored = lab.store().requests().get(request).await.unwrap().unwrap();
     assert_eq!(stored.spec["level"], 0);
 
+    // A fetch that gets no page leaves the file an earlier one wrote.
+    let kept = dir.path().join("kept.html");
+    let file = kept.to_str().unwrap();
+    cli.json(&[&url, "--level", "0", "--output", file]).await;
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), article("Plain"));
+    Mock::given(method("GET"))
+        .and(path("/down"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("down"))
+        .mount(&lab.site)
+        .await;
+    let down = format!("http://{SITE}/down");
+    let missed = cli
+        .run(&[
+            "fetch",
+            &down,
+            "--level",
+            "0",
+            "--retries",
+            "0",
+            "--output",
+            file,
+        ])
+        .await;
+    assert_eq!(missed.status.code(), Some(1), "{}", text(&missed.stderr));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), article("Plain"));
+
+    // What is no file is written to all the same, though nothing can be
+    // made beside it: here the pipe the test reads the command's errors from.
+    #[cfg(target_os = "linux")]
+    {
+        let piped = cli
+            .run(&["fetch", &url, "--level", "0", "--output", "/proc/self/fd/2"])
+            .await;
+        let said = text(&piped.stderr);
+        assert!(piped.status.success(), "{said}");
+        assert!(said.contains(&article("Plain")), "{said}");
+    }
+
     // A plain client has no persona to name.
     let persona = lab.personas[0].id.to_string();
     let refused = cli

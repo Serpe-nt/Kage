@@ -31,7 +31,7 @@ it (`invalid_url`).
 | `--timeout 45s` | Longest one attempt may take (default 60 s in the browser, 30 s over http; at least 15 s at level 2 and 3 and 1 s at 0 and 1, at most 300 s, as `timeout_ms` of the API: anything else is refused before anything starts, never cut). A browser attempt includes the time the persona spends on the page. |
 | `--retries N` | Retries after the first attempt, instead of the policy's. |
 | `--pacing <profile>` | A pacing profile instead of the policy's, unless the policy locks pacing. Refused at level 0, which has no persona to pace. |
-| `--output FILE` | Write the document there. Whether the file can be written is checked before a site is asked; the result is shown before the file is written, so a write that fails still leaves what was fetched on the screen. In the `kage` container the root file system is read-only: name a file on a volume. |
+| `--output FILE` | Write the document there. Whether the file can be written is checked before a site is asked; the result is shown before the file is written, so a write that fails still leaves what was fetched on the screen. A fetch that did not get the page writes nothing: the file keeps what an earlier one put there. In the `kage` container the root file system is read-only: name a file on a volume. |
 | `--extract` | Also read what the page says from the document that was fetched (`docs/runbooks/api.md`, "What a page says"): the title, the words of the main content and the links in a sentence, everything under `extract` with `--json`. Nothing is extracted from a page that was not fetched or from a response that is no HTML document. |
 | `--cache-ttl 10m` | For how long the result may be answered from the response cache; `0s` is never; left out, the site's policy decides (`cache.ttl`). Longer than results of the site are served for is refused, not cut. |
 
@@ -55,8 +55,8 @@ release after it: the key is at version 4 there.
 
 Ctrl-C ends the request, which stays in the store as `provider_error` with
 the reason `interrupted` (`shutting_down` when it still waited for a
-persona), and writes the audit event. A file named with `--output` is left
-as it was. At levels 2 and 3 the command then waits for its browser: a page
+persona), and writes the audit event. At levels 2 and 3 the command then
+waits for its browser: a page
 that is still loading ends soon, one the persona is reading ends with its
 dwell, and the browser is closed after that. A second Ctrl-C leaves at once
 with exit code 130; the sidecar then closes the browser when it was idle for
