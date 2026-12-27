@@ -774,6 +774,11 @@
   "links_truncated": false,
   "headings": [
     {
+      "level": 1,
+      "text": "Dunmarrow Head Lighthouse",
+      "id": "firstHeading"
+    },
+    {
       "level": 3,
       "text": "Lantern and optic",
       "id": "Lantern_and_optic"

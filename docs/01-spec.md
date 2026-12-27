@@ -4519,7 +4519,14 @@ written when not),
 document order), `jsonld` (every block that parses, a top-level array as
 its members, at most 64; `jsonld_skipped` counts the rest), `links`
 (`url` absolute, `text`, `rel`, `same_site`; what a reader can see, at
-most 5000, with `links_truncated`), `headings` (`level`, `text`, `id`),
+most 5000, with `links_truncated`), `headings` (`level`, `text`, `id`:
+those of the main content, and before them, when it holds no `h1`, the
+page's first one that a reader sees, which is in neither `text` nor
+`markdown`; one in a `nav`, an `aside`, a `footer`, a `dialog` or an element
+with such a role or the role `banner`, `search`, `alert` or `menu` is left
+out, one in the page's own `<header>`, often the site's name, gives way to
+any other before or in the content, and one after the content is taken only
+when there is no other, F694),
 `text` and `markdown` (the main content), `word_count`, `thin_content`,
 `truncated` (null for a whole document; `max_body_bytes` when the body
 was cut at the limit, §9, `parse_time` when the parse stopped before its end:

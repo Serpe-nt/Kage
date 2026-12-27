@@ -1413,5 +1413,78 @@ pub(crate) fn find(root: NodeRef<'_>) -> Content<'_> {
     }
 }
 
+/// The page's headline when the `content` holds none, as content of its own:
+/// the first `<h1>` that a reader sees and that says something, wherever it
+/// stands (F694) but in what the markup calls furniture. One in the header of
+/// the page itself is as often the name of the site, and gives way to any
+/// other; one after the content is the headline of something else, and counts
+/// only when there is no other.
+pub(crate) fn headline<'a>(root: NodeRef<'a>, content: &Content<'_>) -> Option<Content<'a>> {
+    let mut dropped = unseen_in(root);
+    dropped.extend(
+        root.descendants()
+            .filter(|node| as_element(*node).is_some_and(is_furniture))
+            .map(|node| node.id()),
+    );
+    let parts: HashSet<NodeId> = content.parts.iter().map(NodeRef::id).collect();
+    // The `<h1>` that is open, and whether it says something. One left open
+    // around the content is no headline.
+    let mut open: Option<NodeId> = None;
+    let (mut says, mut around_content) = (false, false);
+    // How many sections, and headers of the page itself, are open.
+    let (mut sections, mut page_header) = (0_usize, None);
+    // Whether the content has begun, and whether a part of it is open.
+    let (mut begun, mut within) = (false, false);
+    let (mut found, mut in_page_header, mut after) = (None, None, None);
+    walk(root, &dropped, |step| match step {
+        Step::Open(node) => {
+            if parts.contains(&node.id()) {
+                (begun, within, around_content) = (true, true, true);
+            }
+            let Some(element) = as_element(node) else {
+                says |= as_text(node).is_some_and(|text| !text.trim().is_empty());
+                return;
+            };
+            match element.name() {
+                "article" | "main" | "section" => sections += 1,
+                "header" if sections == 0 && page_header.is_none() => page_header = Some(node.id()),
+                "h1" if open.is_none() => {
+                    open = Some(node.id());
+                    (says, around_content) = (false, false);
+                }
+                _ => {}
+            }
+        }
+        Step::Close(node) => {
+            if open == Some(node.id()) {
+                open = None;
+                if says && !around_content {
+                    let first = if begun && !within {
+                        &mut after
+                    } else if page_header.is_some() {
+                        &mut in_page_header
+                    } else {
+                        &mut found
+                    };
+                    first.get_or_insert(node);
+                }
+            }
+            within &= !parts.contains(&node.id());
+            if page_header == Some(node.id()) {
+                page_header = None;
+            }
+            if as_element(node)
+                .is_some_and(|element| matches!(element.name(), "article" | "main" | "section"))
+            {
+                sections = sections.saturating_sub(1);
+            }
+        }
+    });
+    found.or(in_page_header).or(after).map(|heading| Content {
+        parts: vec![heading],
+        dropped,
+    })
+}
+
 #[cfg(test)]
 mod tests;

@@ -551,6 +551,11 @@
   "links_truncated": false,
   "headings": [
     {
+      "level": 1,
+      "text": "La tourte aux poireaux de tante Lucette, celle des dimanches de pluie",
+      "id": null
+    },
+    {
       "level": 2,
       "text": "Une recette née au potager",
       "id": "une-recette-nee-au-potager"
