@@ -594,7 +594,9 @@ refused. When a redirect leads to another origin, ten of them go on
 `X-Requested-With`. Everything else stays behind: `Cookie`,
 `Authorization`, `X-Api-Key`, a `Referer`, any name Kage does not know.
 (Level 1 sends its persona's own `User-Agent` and `Accept-Language`, and
-takes your `Referer` along, shortened as a browser does.) Without a
+takes your `Referer` along, shortened as a browser does. Where you name
+none, the first page of a visit has none, and a later one names the page
+the persona read before it on the site.) Without a
 `User-Agent` of yours every address sees Kage's (`kage/<version>`, or the
 operator's `egress.plain_user_agent`). **Ask for the final address**:
 where `http://example.org/` leads to `https://www.example.org/`, name the
@@ -1323,7 +1325,8 @@ listed, and `kage config check` refuses a private origin that is not also
 an allowed one.
 
 What arrives: `POST` with a JSON body `{ "id", "type", "created_at",
-"job" }`, where `job` is what `GET /v1/jobs/{id}` shows. The body names no
+"job" }`, where `job` is what `GET /v1/jobs/{id}` shows, but for
+`webhook.deliveries`, which is empty here. The body names no
 page and no persona: read the items with your key. Verify every delivery:
 
 ```js
