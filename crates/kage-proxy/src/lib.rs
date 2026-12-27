@@ -72,8 +72,12 @@ pub fn check_config(config: &Config) -> Result<(), String> {
 /// The ids of the declared list's entries that name no country: they get
 /// no persona and serve as plain exits (level 0) only (ADR 0013). `kage
 /// serve` warns about them at start, and `kage config check` lists them.
-/// Empty without a declared list, or with one that does not parse.
+/// Empty without a declared list, with one that does not parse, and where
+/// another provider is in force.
 pub fn plain_exit_entries(config: &Config) -> Vec<String> {
+    if config.proxy_provider() != ResolvedProvider::Static {
+        return Vec::new();
+    }
     config
         .proxies
         .static_list
@@ -98,8 +102,11 @@ pub fn declared_list_is_empty(config: &Config) -> bool {
 
 /// What the operator declared about the lists served at a URL
 /// (`list_url.sources`): by name, for where a list is served is a secret.
-/// Empty without sources.
+/// Empty without sources, and where another provider is in force.
 pub fn list_sources(config: &Config) -> Vec<kage_core::config::ListSource> {
+    if config.proxy_provider() != ResolvedProvider::ListUrl {
+        return Vec::new();
+    }
     config
         .list_url
         .sources
@@ -112,7 +119,9 @@ pub fn list_sources(config: &Config) -> Vec<kage_core::config::ListSource> {
 mod tests {
     use kage_core::config::Config;
 
-    use super::{CRATE_NAME, check_config, declared_list_is_empty, plain_exit_entries};
+    use super::{
+        CRATE_NAME, check_config, declared_list_is_empty, list_sources, plain_exit_entries,
+    };
 
     #[test]
     fn a_declared_list_that_names_no_proxy_is_told_from_none() {
@@ -138,6 +147,32 @@ mod tests {
             "198.51.100.10:8080:user:pass:AT\n198.51.100.11:8080:user:pass\n",
         )]);
         assert_eq!(plain_exit_entries(&listed), ["198.51.100.11:8080"]);
+    }
+
+    /// What `kage serve` and `kage config check` warn about is what the
+    /// pool is made from.
+    #[test]
+    fn a_list_that_is_not_in_force_names_no_plain_exits() {
+        let entries = (
+            "KAGE__PROXIES__STATIC_LIST",
+            "198.51.100.11:8080:user:pass\n",
+        );
+        let sources = (
+            "KAGE__LIST_URL__SOURCES",
+            "sources:\n  - {name: exits, url: 'https://lists.example/a'}\n",
+        );
+        let named = |provider: &str| {
+            let provider = ("KAGE__PROXIES__PROVIDER", provider);
+            let key = ("KAGE__WEBSHARE__API_KEY", "key");
+            let config = config(&[entries, sources, key, provider]);
+            (
+                plain_exit_entries(&config).len(),
+                list_sources(&config).len(),
+            )
+        };
+        assert_eq!(named("static"), (1, 0));
+        assert_eq!(named("list_url"), (0, 1));
+        assert_eq!(named("webshare"), (0, 0));
     }
 
     fn config(extra: &[(&str, &str)]) -> Config {
