@@ -140,6 +140,87 @@ function sample(
   }
 }
 
+/** What the pointer rests on and what it goes to, on the screen. */
+export interface Neighbours {
+  readonly rest: Box;
+  readonly target: Box;
+}
+
+/** The first and the last pixel of something along one axis. */
+type Span = readonly [first: number, last: number];
+
+const spanOf = (start: number, size: number): Span => [
+  Math.ceil(start),
+  Math.ceil(start + size) - 1,
+];
+const holds = ([first, last]: Span, at: number) => at >= first && at <= last;
+const around = (a: Span, b: Span): Span => [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
+/** How many pixels lie between two spans; how many both have, where negative. */
+const between = (a: Span, b: Span) => Math.max(a[0], b[0]) - Math.min(a[1], b[1]) - 1;
+
+/**
+ * Where a hand keeps the pointer on its way to something beside, below or
+ * above what it rests on: a menu that opened under the pointer closes once
+ * that leaves it (F699). As long as the pointer is beside no part of the
+ * target yet it stays level with what it rested on, and then with either.
+ *
+ * @returns `null` for what is no neighbour: nothing of the one is level
+ *   with the other, or they are further apart than the first is large.
+ */
+function roomBetween({ rest, target }: Neighbours): ((at: Point) => boolean) | null {
+  const [restX, restY] = [spanOf(rest.x, rest.width), spanOf(rest.y, rest.height)];
+  const [targetX, targetY] = [spanOf(target.x, target.width), spanOf(target.y, target.height)];
+  const beside = between(restX, targetX) >= between(restY, targetY);
+  const [along, alongTarget] = beside ? [restX, targetX] : [restY, targetY];
+  const [level, levelTarget] = beside ? [restY, targetY] : [restX, targetX];
+  if (
+    between(level, levelTarget) >= 0 ||
+    between(along, alongTarget) > Math.max(rest.width, rest.height)
+  ) {
+    return null;
+  }
+  const [way, either] = [around(along, alongTarget), around(level, levelTarget)];
+  return ({ x, y }) => {
+    const [on, off] = beside ? [x, y] : [y, x];
+    return holds(way, on) && holds(holds(along, on) ? level : either, off);
+  };
+}
+
+/**
+ * The same movement with less of a bend, where it would leave `room`: as
+ * much of it as stays inside. One that leaves it on a straight line, too,
+ * stays as it is.
+ */
+function keptIn(
+  room: (at: Point) => boolean,
+  samples: readonly PointerSample[],
+  from: Point,
+  to: Point,
+): readonly PointerSample[] {
+  const length = distance(from, to);
+  const along = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+  const bent = (share: number) =>
+    samples.map(({ t, x, y }) => {
+      const gone = (x - from.x) * along.x + (y - from.y) * along.y;
+      const on = Math.max(0, Math.min(length, gone));
+      const [lineX, lineY] = [from.x + along.x * on, from.y + along.y * on];
+      return {
+        t,
+        x: Math.round(lineX + (x - lineX) * share),
+        y: Math.round(lineY + (y - lineY) * share),
+      };
+    });
+  for (let tenths = 10; tenths >= 0; tenths -= 1) {
+    const less = tenths === 10 ? samples : bent(tenths / 10);
+    if (less.every(room)) {
+      return less.filter(
+        ({ x, y }, nth) => nth === 0 || x !== less[nth - 1]?.x || y !== less[nth - 1]?.y,
+      );
+    }
+  }
+  return samples;
+}
+
 /**
  * Plans how the pointer gets from one point to another.
  *
@@ -150,6 +231,8 @@ function sample(
  * miss past the target and a short correction back.
  *
  * @param targetSize the smaller side of what is aimed at, in pixels.
+ * @param neighbours what it rests on and goes to, where that is known: between two that lie
+ *   beside one another it leaves neither, by a smaller bend of the same movement (F699).
  */
 export function planMove(
   from: Point,
@@ -157,6 +240,7 @@ export function planMove(
   targetSize: number,
   profile: MotorProfile,
   random: SeededRandom,
+  neighbours?: Neighbours,
 ): PointerPath {
   const start = { x: Math.round(from.x), y: Math.round(from.y) };
   const end = { x: Math.round(to.x), y: Math.round(to.y) };
@@ -189,7 +273,9 @@ export function planMove(
   if (final?.x !== end.x || final.y !== end.y) {
     samples.push({ t: (final?.t ?? 0) + profile.pollInterval, x: end.x, y: end.y });
   }
-  return { from: start, to: end, samples, overshoot, duration: samples.at(-1)?.t ?? 0 };
+  const room = neighbours === undefined ? null : roomBetween(neighbours);
+  const kept = room === null ? samples : keptIn(room, samples, start, end);
+  return { from: start, to: end, samples: kept, overshoot, duration: kept.at(-1)?.t ?? 0 };
 }
 
 /**

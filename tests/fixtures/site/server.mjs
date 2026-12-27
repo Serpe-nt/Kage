@@ -1888,6 +1888,15 @@ tell();
     ),
   '/input/selects': (_req, res, url) =>
     html(res, page('Select', `<pre id="had"></pre><form action="/chosen">${SELECT_PAGES[url.searchParams.get('name') ?? ''] ?? ''}<p><button id="send">Send</button></p></form>`)),
+  // A menu of long, low rows, each open only while the pointer is on it (F699).
+  '/input/menu': (_req, res) =>
+    html(res, page('Menu', `<style>
+ul { list-style: none; margin: 0; padding: 0; font-size: 11px; line-height: 14px; }
+#menu { position: absolute; right: 0; top: 200px; }
+li { position: relative; width: 420px; height: 14px; background: #eee; }
+li ul { display: none; position: absolute; right: 420px; top: 0; }
+li:hover > ul { display: block; }
+</style><ul id="menu"><li id="a">Home<ul><li id="b">Light<ul><li><a id="l" href="/chosen?s=lamps">Desk lamps</a></li></ul></li><li>Beds</li></ul></li><li>Garden</li></ul>`)),
   '/chosen': (_req, res, url) => html(res, page('Chosen', `<pre id="chosen">${url.searchParams.getAll('s').filter((value) => /^[\p{L}\d ]*$/u.test(value)).join('+')}</pre>`)),
   // A page that counts what reaches it of the persona's keys, buttons and
   // wheel, and how often its form was submitted: `options` fills its select,
