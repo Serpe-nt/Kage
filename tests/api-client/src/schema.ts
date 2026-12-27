@@ -1659,7 +1659,14 @@ export interface components {
             canonical: string | null;
             /** @description `<meta name="description">`. */
             description: string | null;
-            /** @description The headings of the main content, in order. */
+            /**
+             * @description The headings of the main content, in order. When it holds no `h1`, the
+             *     page's first one that a reader sees stands before them: a headline is
+             *     often beside the content, and is in neither `text` nor `markdown` then.
+             *     One in a navigation, a side bar, a footer, a dialog or an element with
+             *     the role `banner` is left out; one in the `<header>` of the page itself
+             *     gives way to any other before or in the content.
+             */
             headings: components["schemas"]["HeadingView"][];
             /**
              * @description Every JSON-LD block that parses, a top-level array as its members;

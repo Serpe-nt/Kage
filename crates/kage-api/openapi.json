@@ -4623,7 +4623,7 @@
             "items": {
               "$ref": "#/components/schemas/HeadingView"
             },
-            "description": "The headings of the main content, in order."
+            "description": "The headings of the main content, in order. When it holds no `h1`, the\npage's first one that a reader sees stands before them: a headline is\noften beside the content, and is in neither `text` nor `markdown` then.\nOne in a navigation, a side bar, a footer, a dialog or an element with\nthe role `banner` is left out; one in the `<header>` of the page itself\ngives way to any other before or in the content."
           },
           "jsonld": {
             "type": "array",

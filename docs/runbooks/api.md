@@ -295,9 +295,9 @@ leaves either out.
 - `thin_content: true` says the main content has fewer than
   `extract.thin_words` (80) words. `word_count` counts what stands between
   white spaces, and every letter of a script that is written without them
-  (Chinese, Japanese, Thai, Lao, Khmer, Burmese). At level 0 or 1 it usually means
-  the page is built by scripts or a wall stands in front of it: fetch it
-  at level 2 or 3. The result does not guess which.
+  (Chinese, Japanese, Thai, Lao, Khmer, Burmese). At level 0 or 1 a thin
+  page is usually built by scripts, or a wall stands in front of it: fetch
+  it at level 2 or 3. The result does not guess which.
 - `extract` is null when the fetch did not get its page (a block, a
   failure) and for a response that is no HTML document (a PDF, JSON, or
   bytes of no `Content-Type` that are no text: whatever has no
@@ -333,7 +333,10 @@ leaves either out.
   than sixteen are written as the paragraphs they hold, in the sixteenth,
   and emphasis nested as deep as its text.
 - `title` is the document's `<title>`, as written; the headline is in
-  `headings`, what the page says to social networks in `opengraph`.
+  `headings`, what the page says to social networks in `opengraph`. A
+  headline that stands beside the main content is the first of `headings`
+  and is not in `text` or `markdown`. On a page whose only `h1` is the
+  site's name in its `<header>`, that name stands there.
 - `published_at` and `modified_at` come from the page's metadata, else from a
   `<time>` with a `datetime` that says it is that date by its `itemprop`,
   its class or `pubdate`. A plain `<time>` is text like any other.

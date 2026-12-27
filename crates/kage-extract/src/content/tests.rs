@@ -3,8 +3,8 @@
 use scraper::Html;
 
 use super::{
-    Rules, Shape, bylines, clean, commas_in, data_tables, find, has_hid, is_share, measure,
-    name_weight, runs_of, strip,
+    Content, Rules, Shape, bylines, clean, commas_in, data_tables, find, has_hid, is_share,
+    measure, name_weight, runs_of, strip,
 };
 use crate::dom::{Dropped, as_element, text_under, unseen_in};
 
@@ -553,4 +553,45 @@ fn a_byline_is_as_long_as_what_a_reader_sees_of_it() {
         .collect();
     named.sort_unstable();
     assert_eq!(named, ["a", "b", "d"]);
+}
+
+/// F694: an `<h1>` left open around the content is the content, not its
+/// headline.
+#[test]
+fn a_heading_around_the_content_is_no_headline() {
+    let found = |markup: &str| {
+        let html = Html::parse_document(markup);
+        let part = html
+            .tree
+            .nodes()
+            .find(|node| {
+                as_element(*node).is_some_and(|element| element.attr("id") == Some("part"))
+            })
+            .unwrap();
+        let content = Content {
+            parts: vec![part],
+            dropped: Dropped::new(),
+        };
+        super::headline(html.tree.root(), &content)
+            .map(|headline| text_under(headline.parts[0], &headline.dropped))
+    };
+    assert_eq!(found("<h1>a <div id=part>b</div></h1>"), None);
+    assert_eq!(
+        found("<h1>a <div id=part>b</div></h1><h1>c</h1>").as_deref(),
+        Some("c")
+    );
+    assert_eq!(
+        found("<h1>c</h1><div id=part>b</div>").as_deref(),
+        Some("c")
+    );
+    // One after the content is the headline of something else.
+    assert_eq!(
+        found("<header><h1>c</h1></header><div id=part>b</div><section><h1>d</h1></section>")
+            .as_deref(),
+        Some("c")
+    );
+    assert_eq!(
+        found("<div id=part>b</div><h1>d</h1>").as_deref(),
+        Some("d")
+    );
 }

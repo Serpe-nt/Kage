@@ -26,7 +26,7 @@ use kage_crawl::site;
 use serde::{Deserialize, Serialize};
 
 use crate::meta::Named;
-use crate::render::{Limits, Mode, Rendered};
+use crate::render::{Limits, MAX_HEADINGS, Mode, Rendered};
 
 /// Name of this crate as recorded in its manifest.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -85,7 +85,8 @@ pub struct MainContent {
     pub text: String,
     /// As markdown.
     pub markdown: String,
-    /// Its headings, in order.
+    /// Its headings, in order; before them the page's headline, when the
+    /// content holds no `h1`.
     pub headings: Vec<Heading>,
 }
 
@@ -144,7 +145,10 @@ pub struct Extract {
     /// Whether the page held more links than are listed: too many, too much
     /// together, or one to an address that is too long.
     pub links_truncated: bool,
-    /// The headings of the main content, in order.
+    /// The headings of the main content, in order; before them the page's
+    /// headline, when the content holds no `h1`: the first that a reader
+    /// sees and that is not in the page's furniture, one in the page's own
+    /// `<header>` or after the content only when there is no other.
     pub headings: Vec<Heading>,
     /// The main content as text.
     pub text: String,
@@ -256,12 +260,24 @@ fn found(
     } else {
         Rendered::default()
     };
-    let cut = text.cut || markdown.cut;
+    let mut cut = text.cut || markdown.cut;
+    let mut headings = text.headings;
+    if headings.iter().all(|heading| heading.level != 1)
+        && let Some(headline) = content::headline(document.tree().tree.root(), content)
+    {
+        // The headline stands beside the content as often as in it.
+        let headline = render::render_with(&headline, &resolve, Mode::Text, Limits::default());
+        cut |= headline.cut;
+        headings.splice(0..0, headline.headings);
+        if headings.len() > MAX_HEADINGS {
+            headings.truncate(MAX_HEADINGS);
+            cut = true;
+        }
+    }
     let main = MainContent {
         markdown: markdown.text,
         text: text.text,
-        headings: text
-            .headings
+        headings: headings
             .into_iter()
             .map(|heading| Heading {
                 level: heading.level,
@@ -527,6 +543,89 @@ mod tests {
         );
         assert_eq!(short.word_count, 7);
         assert!(short.thin_content);
+    }
+
+    /// F694: the headline is in the headings wherever it stands, and in the
+    /// text and the markdown only as a part of the content.
+    #[test]
+    fn a_headline_beside_the_content_is_in_the_headings() {
+        let body = "<p>The harbour was quiet that morning, and the boats, which had come in late, \
+                    lay side by side along the quay, their nets drying in the wind.</p>"
+            .repeat(6);
+        let headings = |html: &str| -> Vec<(u8, String, Option<String>)> {
+            let extracted = extract(&document(html), &Options::default());
+            assert!(!extracted.text.contains("Headline"), "{}", extracted.text);
+            assert!(!extracted.markdown.unwrap().contains("Headline"));
+            assert_eq!(
+                extracted.headings,
+                main_content(&document(html)).headings,
+                "{html}"
+            );
+            extracted
+                .headings
+                .into_iter()
+                .map(|heading| (heading.level, heading.text, heading.id))
+                .collect()
+        };
+        let headline = || (1, "The Headline".to_owned(), None);
+        let part = || (2, "A part".to_owned(), None);
+        for html in [
+            format!(
+                "<h1>The <i>Headline</i></h1><div class=body>{body}<h2>A part</h2>{body}</div>"
+            ),
+            format!(
+                "<article><header><h1>The Headline</h1></header>\
+                 <div class=body>{body}<h2>A part</h2>{body}</div></article>"
+            ),
+            // One in the page's furniture, one that is hidden and one that is
+            // only a picture is no headline; the first of the rest is.
+            format!(
+                "<div role=banner><h1>The site's Headline</h1></div><nav><h1>Headline</h1></nav>\
+                 <h1 hidden>Hidden Headline</h1><dialog><h1>Closed Headline</h1></dialog>\
+                 <h1><img src=logo.png alt=Logo></h1><h1>The Headline</h1><h1>Second Headline</h1>\
+                 <div class=body>{body}<h2>A part</h2>{body}</div>"
+            ),
+        ] {
+            assert_eq!(headings(&html), [headline(), part()], "{html}");
+        }
+        // A page without content has its headline too, with its id.
+        assert_eq!(
+            headings("<header><h1 id=top>The Headline</h1></header>"),
+            [(1, "The Headline".to_owned(), Some("top".to_owned()))]
+        );
+        assert_eq!(headings("<p>x</p>"), []);
+
+        // One in the page's own header gives way to any other.
+        assert_eq!(
+            headings(&format!(
+                "<header><h1>The site's Headline</h1></header>\
+                 <article><header><h1>The Headline</h1></header>\
+                 <div class=body>{body}<h2>A part</h2></div></article>"
+            )),
+            [headline(), part()]
+        );
+        // The content's own is enough.
+        let own = extract(
+            &document(&format!(
+                "<header><h1>The site</h1></header><div class=body><h1>Its own</h1>{body}</div>"
+            )),
+            &Options::default(),
+        );
+        assert_eq!(own.headings.len(), 1);
+        assert_eq!(own.headings[0].text, "Its own");
+        assert!(own.text.starts_with("Its own"));
+
+        // The list keeps its limit.
+        let many = extract(
+            &document(&format!(
+                "<h1>The Headline</h1><div class=body>{body}{}</div>",
+                "<h2>A part</h2>".repeat(render::MAX_HEADINGS)
+            )),
+            &Options::default(),
+        );
+        assert_eq!(many.headings.len(), render::MAX_HEADINGS);
+        assert_eq!(many.headings[0].text, "The Headline");
+        assert_eq!(many.truncated, Some(Truncated::ExtractSize));
     }
 
     /// QA round one's extract-06 (F123): a link the browser reports hidden
