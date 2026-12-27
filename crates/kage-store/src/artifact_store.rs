@@ -580,9 +580,12 @@ fn list_blobs(root: &Path, cutoff: std::time::SystemTime) -> Result<Vec<BlobFile
 }
 
 /// Removes the plain files below the sidecars' part of the artifacts
-/// directory that were last modified before `cutoff`. The directories stay:
-/// a sidecar may be about to write into one. A link is neither followed nor
-/// removed: the sweep goes only by real directories below its root.
+/// directory that were last modified before `cutoff`, and the directories
+/// below it that are empty and were last changed before then: a sidecar
+/// makes one for the files of each context, and may be about to write into
+/// a younger one. A file that is removed changes its directory, which so
+/// goes with a later sweep. A link is neither followed nor removed: the
+/// sweep goes only by real directories below its root.
 fn sweep_sidecar_area(
     root: &Path,
     cutoff: std::time::SystemTime,
@@ -594,6 +597,8 @@ fn sweep_sidecar_area(
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(source) => return Err(io_error(root)(source)),
     };
+    // Each after the one it lies in; the first is the area itself.
+    let mut seen = Vec::new();
     while let Some(directory) = left.pop() {
         let Some(entries) = read_real_directory(&directory)? else {
             continue;
@@ -604,8 +609,38 @@ fn sweep_sidecar_area(
             cutoff,
             &mut report,
         )?);
+        seen.push(directory);
+    }
+    for directory in seen.iter().skip(1).rev() {
+        remove_old_empty_directory(directory, cutoff)?;
     }
     Ok(report)
+}
+
+/// Removes `directory` when it is a real one ([`is_real_directory`]), empty,
+/// and was last changed before `cutoff`.
+fn remove_old_empty_directory(
+    directory: &Path,
+    cutoff: std::time::SystemTime,
+) -> Result<(), ArtifactError> {
+    use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
+    if !is_real_directory(directory)? {
+        return Ok(());
+    }
+    let removed = std::fs::symlink_metadata(directory)
+        .and_then(|metadata| metadata.modified())
+        .and_then(|changed| {
+            if changed < cutoff {
+                std::fs::remove_dir(directory)
+            } else {
+                Ok(())
+            }
+        });
+    match removed {
+        // Something is in it, or it is gone already.
+        Err(source) if matches!(source.kind(), DirectoryNotEmpty | NotFound) => Ok(()),
+        removed => removed.map_err(io_error(directory)),
+    }
 }
 
 /// Removes the old plain files among the `entries` of one directory of the
@@ -695,7 +730,8 @@ mod tests {
     };
     #[cfg(unix)]
     use super::{
-        SIDECAR_AREA, SweepReport, read_real_directory, sweep_sidecar_area, sweep_sidecar_directory,
+        SIDECAR_AREA, SweepReport, read_real_directory, remove_old_empty_directory,
+        sweep_sidecar_area, sweep_sidecar_directory,
     };
 
     #[tokio::test]
@@ -874,6 +910,36 @@ mod tests {
         let report = sweep_sidecar_area(dir.path(), cutoff).unwrap();
         assert_eq!((report.blobs_deleted, report.bytes_freed), (1, 20));
         assert!(kept.exists() && !aside.join("shot.webp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_directory_of_the_sidecars_goes_once_it_is_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let area = dir.path().join(SIDECAR_AREA);
+        let (old, kept) = (area.join("old"), area.join("kept"));
+        std::fs::create_dir_all(old.join("deeper")).unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("shot.webp"), [7; 20]).unwrap();
+        let hour = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now();
+
+        // Younger than the limit: a sidecar may be about to write there.
+        sweep_sidecar_area(dir.path(), now - hour).unwrap();
+        assert!(old.join("deeper").is_dir());
+
+        // Old and not empty is not removed, whatever its age.
+        remove_old_empty_directory(&kept, now + hour).unwrap();
+        assert!(kept.join("shot.webp").exists());
+
+        // Old: the inner one, then the one it lay in. The files are what
+        // is counted, and the area itself stays.
+        let report = sweep_sidecar_area(dir.path(), now + hour).unwrap();
+        assert_eq!((report.blobs_deleted, report.bytes_freed), (1, 20));
+        assert!(!old.exists() && !kept.exists() && area.is_dir());
+
+        // One that is gone by now is no error.
+        remove_old_empty_directory(&old, now + hour).unwrap();
     }
 
     #[test]
