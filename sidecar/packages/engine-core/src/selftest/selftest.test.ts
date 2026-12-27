@@ -918,15 +918,41 @@ describe('CreepJS', () => {
     const chrome = 'chromium-155-2026-10-19';
     const chromeBefore = 'chromium-155-2026-10-09';
     const firefox = 'firefox-156-2026-10-18';
-    expect(await judged(chrome, 40)).toEqual(['pass', '38%', 'at most 40%']);
+    const chromeShows =
+      '38% (hasKnownBgColor, prefersLightColor, noWebShare, noContentIndex, noContactsManager, noDownlinkMax)';
+    const chromeBeforeShows =
+      '44% (hasKnownBgColor, prefersLightColor, noTaskbar, noWebShare, noContentIndex, noContactsManager, noDownlinkMax)';
+    expect(await judged(chrome, 40)).toEqual(['pass', chromeShows, 'at most 40%']);
     // One trait more, as Chrome showed it before the launch-switch audit.
-    expect(await judged(chromeBefore, 40)).toEqual(['warn', '44%', 'at most 40%']);
-    expect(await judged(firefox, 10)).toEqual(['pass', '6%', 'at most 10%']);
+    expect(await judged(chromeBefore, 40)).toEqual(['warn', chromeBeforeShows, 'at most 40%']);
+    expect(await judged(firefox, 10)).toEqual(['pass', '6% (prefersLightColor)', 'at most 10%']);
     // What is ordinary for Chrome is a rise for a Firefox.
-    expect(await judged(chrome, 10)).toEqual(['warn', '38%', 'at most 10%']);
+    expect(await judged(chrome, 10)).toEqual(['warn', chromeShows, 'at most 10%']);
     // The threshold itself is still allowed, and without one the old 50 % stands.
     expect((await judged(chrome, 38))[0]).toBe('pass');
-    expect(await judged(chromeBefore)).toEqual(['pass', '44%', 'at most 50%']);
+    expect(await judged(chromeBefore)).toEqual(['pass', chromeBeforeShows, 'at most 50%']);
+  });
+
+  it('names the entries behind "like headless" from the hash the page prints', () => {
+    const shown = (line: string) =>
+      (judgeCreepjs(`${line}\n0% headless: 52defe05\n0% stealth: 0c019315`, 'creepjs', 1, 10) ?? [])
+        .filter(({ check }) => check === 'creepjs.like_headless')
+        .map(({ status, observed }) => [status, observed])[0];
+    expect(shown('13% like headless: 46931c61')).toEqual(['warn', '13% (noPlugins, noMimeTypes)']);
+    expect(shown('6% like headless: 05afaeba')).toEqual(['pass', '6% (hasSwiftShader)']);
+    expect(shown('0% like headless: bada4467')).toEqual(['pass', '0% (none)']);
+    // A page with other entries, or a hash of another share, names none, and says which hash it was.
+    expect(shown('13% like headless: 00000000')).toEqual([
+      'warn',
+      '13% (entries unknown, hash 00000000)',
+    ]);
+    expect(shown('6% like headless: 46931c61')).toEqual([
+      'pass',
+      '6% (entries unknown, hash 46931c61)',
+    ]);
+    // Without a hash the share stands alone.
+    expect(shown('13% like headless: noTaskbar')).toEqual(['warn', '13%']);
+    expect(shown('like headless: 13%')).toEqual(['warn', '13%']);
   });
 
   it('is unparsed when neither share is there', () => {

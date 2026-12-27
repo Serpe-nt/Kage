@@ -366,8 +366,12 @@ highest share without a warning, by engine:
 The check weighs a quarter of the page's others, so a warning alone fails no
 run at the default `min_score` of 90, not even of CreepJS alone; the live
 suite fails on it, because the recorded baseline passed. When the share
-rises, find the trait before touching the threshold: compare with a stock
-browser of the same major on the same host, against a copy of CreepJS served
+rises, find the trait before touching the threshold: the finding names the
+entries that were true, `6% (prefersLightColor)` for Firefox. The page prints
+only the share and a hash of its sixteen entries, and the sidecar looks for
+the one set of them that gives both; `entries unknown` means that the page has
+other entries now (`LIKE_HEADLESS_ENTRIES`, engine-core). Then compare with a
+stock browser of the same major on the same host, against a copy of CreepJS served
 locally. Raise the threshold only when the stock browser shows the same. The
 sidecar judges at the threshold the request names.
 
