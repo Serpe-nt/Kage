@@ -7184,6 +7184,16 @@ from then on); when that proxy cannot carry traffic the request waits or
 is refused (`plain_exit_unavailable`), never sent from another address. A
 proxy that leaves by an older proxy's address carries no level 0, nor one
 a suspected outage of the pool holds (§7.3, F193).
+The pool **has** plain exits of its own while one entry without a country is
+in it, in any state but `retired`: not probed yet, in backoff, being replaced,
+leaving by another proxy's address, or a former provider's (§7.1). While none
+of them is usable, a site that has no exit yet waits as one whose exit is down
+does, and is given no scout for it: the scout's address now and an exit's
+later would be two addresses for one site (the owner, 2026-12-27). Only an
+exit whose address a persona ever read the site from (below) is not waited
+for: it can never be that site's. What does not come back is `retired`: by the
+sync, when its entry is off the list (§7.3), or by `kage proxy retire`. After
+the last one sites leave by their scouts.
 Sitemaps at level 0 go the same way, and so does a redirect hop of
 a level 0 fetch that leads to another site: it is
 asked for from that site's own plain exit (the site's own, else its
@@ -7212,7 +7222,8 @@ A request that nobody else could make ends with the reason
 closed too: a proxy whose entry loses its country becomes a plain exit, and
 is never chosen for a site a persona ever read from its address
 (`persona_domain_state` says so, the rows of retired personas included);
-the site gets another exit, or its scout's. The exit a site has is weighed
+the site gets another exit, waits for one that is down, or, without any
+other, leaves by its scout's. The exit a site has is weighed
 the same way before each request, and once more when the request's turn
 comes: a vendor may have moved it. The record has no end, unlike §14's
 quarantine. A browser follows a redirect before

@@ -1056,3 +1056,19 @@ async fn a_request_refused_for_its_persona_being_the_scout_is_counted_once() {
     assert_eq!(counted.all("kage_scheduler_refusals_total"), 1);
     world.shut_down().await;
 }
+
+/// Nor is a scout needed, or chosen, while every plain exit of the pool's own
+/// is down: the plain client waits for one, for a sitemap as for a page.
+#[tokio::test(start_paused = true)]
+async fn a_plain_exit_that_is_down_makes_nobody_a_scout() {
+    let mut world = World::new(3, SITES);
+    world.backend.put_plain_exit(ProxyId::new(), false);
+    let needed = world.pipeline.needs_scout("shop.example", Level::Plain);
+    assert!(!needed.await.unwrap());
+    assert_eq!(asker(&world, &[], Level::Plain).await, None);
+    let file = world.pipeline.fetch(plain(SITEMAP)).await.unwrap();
+    assert_eq!(file.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert_eq!(world.backend.scout_of("shop.example"), None);
+    assert!(world.script.plain_seen().is_empty());
+    world.shut_down().await;
+}

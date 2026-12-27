@@ -445,3 +445,32 @@ async fn a_persona_made_while_a_request_waits_does_not_serve_it() {
     busy.await.unwrap();
     world.shut_down().await;
 }
+
+/// A plain exit whose address a persona read the site from is never the
+/// site's: the site waits for another that is down, and leaves by its scout
+/// where there is no other.
+#[tokio::test(start_paused = true)]
+async fn a_site_waits_for_no_exit_that_can_never_be_its_own() {
+    let mut world = World::new(3, SITES);
+    let url = "https://shop.example/a";
+    let read = world.pipeline.fetch(get(Level::Human, url)).await.unwrap();
+    let reader = read.attempts[0].persona_id.unwrap();
+    let number = (0..3).find(|number| id(*number) == reader).unwrap();
+    world.backend.remove_persona(reader);
+    let known = common::persona(number, true).proxy_id;
+    world.backend.put_plain_exit(known, true);
+    let down = ProxyId::new();
+    world.backend.put_plain_exit(down, false);
+
+    let waits = world.pipeline.fetch(get(Level::Plain, url)).await.unwrap();
+    assert_eq!(waits.reason.as_deref(), Some("plain_exit_unavailable"));
+    assert_eq!(world.backend.scout_of("shop.example"), None);
+    assert!(world.script.plain_seen().is_empty());
+
+    world.backend.release_plain_exit(down);
+    let read = world.pipeline.fetch(get(Level::Plain, url)).await.unwrap();
+    assert_eq!(read.outcome, Outcome::Ok, "{:?}", read.reason);
+    assert!(world.backend.scout_of("shop.example").is_some());
+    assert_eq!(world.backend.site_exit_of("shop.example"), None);
+    world.shut_down().await;
+}

@@ -378,8 +378,10 @@ site as a person, so level 0 prefers it: a site whose plain traffic has no
 exit yet gets one of the usable plain exits (a draw seeded by the site, kept
 for the site from then on), and sitemaps at level 0 go the same way. Only when
 the pool has none does a site's level 0 leave by its scout's address (spec
-§25). While a site's plain exit cannot carry traffic its level 0 waits or is
-refused (`plain_exit_unavailable`), never sent from another address. An
+§25). An entry that is down, or not probed yet, is one the pool has: with no
+other, a site without an exit waits for it. So take an entry that is dead for
+good off the list. While a site's plain exit cannot carry traffic its level 0
+waits or is refused (`plain_exit_unavailable`), never sent from another address. An
 operator who wants level 0 at scale dedicates a few entries without a country
 to it.
 
@@ -402,7 +404,8 @@ exit; `kept_from` of the proxy in `GET /v1/admin/proxies`, and
 **The other way round costs less, and is not free either.** An entry that
 loses its country becomes a plain exit, and its persona is retired. It is
 never the exit of a site that persona, or one before it, ever read; those
-sites take another exit, or their scout's address.
+sites take another exit, wait for one that is down, or, where the pool has no
+other, take their scout's address.
 
 What this rule cannot know (F74):
 
@@ -622,6 +625,8 @@ Kage syncs the pool with one provider, the configured one. After you change
   not reach them, and nobody replaces one that dies. `kage proxy list`, the
   log at start and `former_provider` in `GET /v1/admin/pool` say how many
   there are. When you no longer rent them, retire them.
+- **A dead plain exit of the former provider** is still one the pool has: where
+  no other works, level 0 waits (`plain_exit_unavailable`) until you retire it.
 - A replacement the former provider was still working on is given up once
   another provider is configured; the proxy is back in `backoff`. With none
   configured it waits, since the provider may be back.

@@ -238,12 +238,12 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// means "choose again" (ADR 0013, spec §25).
     async fn site_exit(&self, site: &str) -> Result<Option<(ProxyId, bool)>, SchedulerError>;
 
-    /// The pool's own plain exits that can carry traffic by their state:
-    /// proxies that carry no persona (a declared entry without a country),
-    /// oldest first. A site's plain traffic prefers them, since they never
-    /// read any site as a person. A site's exit is drawn from these, held
-    /// or not, and whether it can carry traffic now is [`Self::site_exit`]'s.
-    async fn plain_exits(&self) -> Result<Vec<ProxyId>, SchedulerError>;
+    /// The pool's own plain exits, whatever state they are in, oldest first:
+    /// the live proxies of declared entries without a country, which never
+    /// read any site as a person. Beside each, whether it may be drawn as a
+    /// site's exit now, by its state and its address; whether it can carry
+    /// traffic under a suspected outage too is [`Self::site_exit`]'s.
+    async fn plain_exits(&self) -> Result<Vec<(ProxyId, bool)>, SchedulerError>;
 
     /// Whether the site is known to have met `proxy` as a plain exit at the
     /// address it leaves by now; not after a vendor moved it (F74).
@@ -782,14 +782,14 @@ impl Backend for StoreBackend {
         Ok(Some((id, usable)))
     }
 
-    async fn plain_exits(&self) -> Result<Vec<ProxyId>, SchedulerError> {
+    async fn plain_exits(&self) -> Result<Vec<(ProxyId, bool)>, SchedulerError> {
         Ok(self
             .pool
             .live()
             .await?
             .into_iter()
-            .filter(|proxy| proxy.is_plain_exit() && proxy.state.is_usable())
-            .map(|proxy| proxy.id)
+            .filter(Proxy::undeclared)
+            .map(|proxy| (proxy.id, proxy.is_plain_exit() && proxy.state.is_usable()))
             .collect())
     }
 
