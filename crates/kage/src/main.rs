@@ -182,7 +182,8 @@ struct FetchArgs {
     #[arg(long, value_name = "PROFILE")]
     pacing: Option<String>,
     /// Write the document (the DOM of a browser attempt, the body of
-    /// an http one) to this file.
+    /// an http one) to this file. A fetch that did not get the page
+    /// leaves the file as it is.
     #[arg(long, short, value_name = "FILE")]
     output: Option<PathBuf>,
     /// Print one JSON document instead of sentences.

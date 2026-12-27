@@ -142,23 +142,38 @@ pub(crate) fn check_options(options: &FetchOptions) -> anyhow::Result<()> {
 }
 
 /// Whether the document can be written where `--output` says, before a
-/// site is visited for it: a file is made beside it and taken away again.
+/// site is visited for it. A file that is there is opened for writing and
+/// left as it is; for one that is not, a file is made beside it and taken
+/// away again. A device or a pipe (`/dev/null`) is not tried: opening one
+/// may do something already.
 fn writable(path: &Path) -> anyhow::Result<()> {
-    if path.is_dir() {
-        bail!("--output {} is a directory; name a file", path.display());
-    }
-    let dir = match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let probe = dir.join(format!(".kage-output-{}", std::process::id()));
-    std::fs::write(&probe, b"").with_context(|| {
+    let refused = || {
         format!(
             "--output {} cannot be written: nothing was fetched",
             path.display()
         )
-    })?;
-    let _ = std::fs::remove_file(&probe);
+    };
+    match std::fs::metadata(path) {
+        Ok(there) if there.is_dir() => {
+            bail!("--output {} is a directory; name a file", path.display())
+        }
+        Ok(there) if there.is_file() => {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .with_context(refused)?;
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let dir = match path.parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+                _ => PathBuf::from("."),
+            };
+            let probe = dir.join(format!(".kage-output-{}", std::process::id()));
+            std::fs::write(&probe, b"").with_context(refused)?;
+            let _ = std::fs::remove_file(&probe);
+        }
+    }
     Ok(())
 }
 
@@ -264,10 +279,10 @@ async fn run(
         write_report(out, &report, &shown)?;
     }
     // After the report: what was fetched is shown even when the file then
-    // cannot be written (F137).
-    // A command that was stopped before it had the page leaves the file alone.
+    // cannot be written (F137). A fetch that did not get the page leaves the
+    // file alone: it may hold what an earlier one got.
     if let Some(path) = &options.output
-        && (!stopped || report.outcome.is_success())
+        && report.outcome.is_success()
     {
         std::fs::write(path, &document)
             .with_context(|| format!("cannot write {}", path.display()))?;

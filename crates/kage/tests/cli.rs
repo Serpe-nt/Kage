@@ -327,6 +327,18 @@ fn fetch_refuses_what_it_cannot_do_before_anything_is_opened() {
             ],
             "cannot be written",
         ),
+        // A file that is there and cannot be written: a program that runs,
+        // which here is the command itself.
+        (
+            vec![
+                "http://fixture.kage.test/",
+                "--level",
+                "0",
+                "--output",
+                env!("CARGO_BIN_EXE_kage"),
+            ],
+            "cannot be written",
+        ),
     ] {
         let started = Instant::now();
         let output = run(kage(&secrets(
