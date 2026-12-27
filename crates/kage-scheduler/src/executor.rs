@@ -2138,6 +2138,7 @@ fn blame_the_store(output: AttemptOutput) -> AttemptOutput {
 /// http path, every address its client sent a request to (the hop it
 /// failed on included). A third party's host the page
 /// loaded something from is none of them.
+/// Each as the forwarder names it ([`target_of`]).
 fn targets_of(url: &Url, output: &AttemptOutput) -> Vec<(String, u16)> {
     let hops = output
         .redirects
@@ -2147,11 +2148,18 @@ fn targets_of(url: &Url, output: &AttemptOutput) -> Vec<(String, u16)> {
     std::iter::once(url.clone())
         .chain(hops)
         .chain(output.asked.iter().cloned())
-        .filter_map(|url| {
-            let host = url.host_str()?.to_ascii_lowercase();
-            Some((host, url.port_or_known_default()?))
-        })
+        .filter_map(|url| target_of(&url))
         .collect()
+}
+
+/// The host and port of an address as the forwarder names them: the host in
+/// lower case and its normal form, without the one dot it may end with.
+fn target_of(url: &Url) -> Option<(String, u16)> {
+    let url = kage_core::urlnorm::normal_url(url).ok()?;
+    Some((
+        url.host_str()?.to_ascii_lowercase(),
+        url.port_or_known_default()?,
+    ))
 }
 
 /// Whose failure an attempt of `caller` for `url` that began at `started`
@@ -2258,10 +2266,8 @@ fn kept_out(
     };
     let by = (Caller::Persona(persona), client);
     output.reason.as_deref() == Some(PROXY_FAILED)
-        && first
-            .host_str()
-            .zip(first.port_or_known_default())
-            .is_some_and(|target| meter.kept_out_since(by, target, started))
+        && target_of(first)
+            .is_some_and(|(host, port)| meter.kept_out_since(by, (&host, port), started))
 }
 
 /// The reason of an attempt whose persona's context ran another operation
@@ -4426,6 +4432,51 @@ mod tests {
             async fn resolve(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
                 std::future::pending().await
             }
+        }
+
+        /// The forwarder names a host without the dot it may end with, and an
+        /// attempt whose page has one asks for that host: the proxy's refusal
+        /// of it, and a proxy that was asked for nothing, are the attempt's.
+        #[tokio::test]
+        async fn a_host_with_a_dot_at_its_end_is_the_one_the_forwarder_noted() {
+            let (dead, refusing) = (PersonaId::new(), PersonaId::new());
+            let (gone, _held) = dead_proxy();
+            let (forwarder, serving) = forwarder(Arc::new(Two {
+                dead: (dead, endpoint(gone)),
+                refusing: (refusing, endpoint(refusing_proxy(FORBIDDEN).await)),
+            }))
+            .await;
+            let meter = Arc::clone(forwarder.meter());
+            let dotted = Url::parse("https://Shop.Kage.Test./a").unwrap();
+            let home = Url::parse("https://first.kage.test/").unwrap();
+            let started = tokio::time::Instant::now();
+            for persona in [dead, refusing] {
+                let connect =
+                    "CONNECT shop.kage.test.:443 HTTP/1.1\r\nHost: shop.kage.test.\r\n\r\n";
+                ask(&forwarder, persona, connect).await;
+            }
+
+            // Asked for itself, and where a page led to it.
+            let mut led = unanswered(Outcome::ProviderError, "navigation_failed");
+            led.final_url = Some(dotted.to_string());
+            let asked = unanswered(Outcome::ProviderError, "navigation_failed");
+            for (output, url) in [(asked, &dotted), (led, &home)] {
+                let caller = Caller::Persona(refusing);
+                let output = whose_failure(Some(&meter), output, caller, url, started);
+                assert_eq!(output.reason.as_deref(), Some("proxy_refused"), "{url}");
+                assert_eq!(output.courtesy, Courtesy::NotTheSite, "{url}");
+            }
+            let failed = AttemptOutput {
+                asked: vec![dotted.clone()],
+                ..AttemptOutput::failed(
+                    Outcome::ProviderError,
+                    "proxy_failed",
+                    Courtesy::NotTheSite,
+                )
+            };
+            let of = (dead, &dotted, Render::Http);
+            assert!(kept_out(Some(&meter), &failed, of, started));
+            serving.abort();
         }
 
         /// Routes the database does not say.
