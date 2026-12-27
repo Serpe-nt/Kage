@@ -30,6 +30,11 @@ fi
 if [ -n "${KAGE_ABUSEIPDB_KEY:-}" ]; then
     export KAGE__REPUTATION__ABUSEIPDB_KEY="${KAGE_ABUSEIPDB_KEY}"
 fi
+# Who draws new Firefox personas: compose gives browser-firefox the same
+# value (docs/runbooks/engine-firefox.md, "The second generator").
+if [ -n "${KAGE_FIREFOX_GENERATOR:-}" ]; then
+    export KAGE__ENGINES__FIREFOX__GENERATOR="${KAGE_FIREFOX_GENERATOR}"
+fi
 # The sidecars run in containers and kage on the host: they reach kage's
 # forwarder by the name deploy/compose.dev.yaml gives the host
 # (docs/runbooks/fetching.md).
