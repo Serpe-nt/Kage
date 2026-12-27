@@ -538,7 +538,8 @@ impl Respond for SidecarResponder {
             }));
         }
         let import_busy = state.import_busy && operation == "state/import";
-        let close_busy = method == "DELETE" && state.busy_closes > 0;
+        let ends = request.url.query() == Some("end=true");
+        let close_busy = method == "DELETE" && !ends && state.busy_closes > 0;
         if close_busy {
             state.busy_closes -= 1;
         }

@@ -241,6 +241,32 @@ describe.each(ENGINES)(
       },
     );
 
+    it('closes a browser in the middle of a visit for a Kage that stops, and for no other', async () => {
+      await start();
+      const id = await open('ended');
+      await read(id);
+      await visit(id, '/partition/set');
+      const browser = await browserOf('ended');
+      const visited = visit(id, '/slow?ms=59000');
+      await vi.waitFor(
+        async () => {
+          expect((await site.requests()).some(({ path: at }) => at === '/slow?ms=59000')).toBe(
+            true,
+          );
+        },
+        { timeout: 30_000, interval: 50 },
+      );
+      expect((await call('DELETE', `/v1/contexts/${id}`)).status).toBe(409);
+      expect((await call('DELETE', `/v1/contexts/${id}?end=true`)).status, said).toBe(204);
+      await ends(browser);
+      const { status, json } = await visited;
+      expect(status === 200 && PageResultSchema.parse(json).error === null).toBe(false);
+      // It closed as one that nobody uses does: what the site stored is there.
+      expect((await read(await open('ended')))?.split('; ')).toContain(
+        'kage_partition=first-party',
+      );
+    });
+
     it('told to stop again while it closes its browser, closes it all the same (F650)', async () => {
       const child = await start();
       await read(await open('again'));

@@ -865,7 +865,9 @@ impl Respond for SidecarResponder {
             }
             return ResponseTemplate::new(200).set_body_json(json!({ "taken": taken }));
         }
-        if state.runs(context) {
+        // A server that stops has what runs there end with its browser.
+        let ends = method == "DELETE" && request.url.query() == Some("end=true");
+        if state.runs(context) && !ends {
             state.refused_busy.push(format!("{method} {operation}"));
             return refusal(
                 409,

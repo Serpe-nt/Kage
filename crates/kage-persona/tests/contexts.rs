@@ -727,6 +727,117 @@ async fn idle_contexts_are_closed_and_held_ones_never() {
     assert_eq!(closed(&harness).len(), 2);
 }
 
+/// A server that stops leaves no browser behind: one whose cut page still
+/// runs, one that is held and one that is only starting are closed too.
+#[tokio::test]
+async fn a_server_that_stops_ends_every_browser() {
+    let harness = Harness::start_with(chromium_only).await;
+    let contexts = Arc::clone(harness.manager.contexts());
+    let (_, cut) = harness.persona("DE").await;
+    let (_, held) = harness.persona("DE").await;
+    let (_, starting) = harness.persona("DE").await;
+    let cut_endpoint = endpoint(&harness, &cut).await;
+    let held_endpoint = endpoint(&harness, &held).await;
+    let starting_endpoint = endpoint(&harness, &starting).await;
+    let runs = contexts.acquire(&cut, &cut_endpoint).await.unwrap();
+    let mut wanted = vec![runs.context().to_string()];
+    runs.keep(false);
+    let lease = contexts.acquire(&held, &held_endpoint).await.unwrap();
+    wanted.push(lease.context().to_string());
+
+    harness.chromium.with(|sidecar| {
+        sidecar.busy_closes = usize::MAX;
+        sidecar.opens_after = Duration::from_secs(2);
+    });
+    let soon = Duration::from_millis(300);
+    let begins = tokio::time::timeout(soon, contexts.acquire(&starting, &starting_endpoint)).await;
+    assert!(begins.is_err());
+
+    let patience = Duration::from_secs(10);
+    let ended = tokio::time::timeout(patience, contexts.end_all(patience)).await;
+    assert_eq!(ended.unwrap(), 3);
+    assert_eq!(contexts.open(), []);
+    let mut gone = closed(&harness);
+    assert_eq!(gone.len(), 3);
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.contexts.len()), 0);
+    gone.truncate(2);
+    gone.sort();
+    wanted.sort();
+    assert_eq!(gone, wanted);
+    assert_eq!(contexts.end_all(patience).await, 0);
+}
+
+/// The close of a browser gives its room to whoever waits for one: at a stop
+/// it opens none in it, and neither does anybody who asks later.
+#[tokio::test]
+async fn a_server_that_stops_opens_no_browser_any_more() {
+    let harness = Harness::start_with(|config| {
+        chromium_only(config);
+        config.scheduler.max_contexts_per_engine = 1;
+    })
+    .await;
+    let contexts = Arc::clone(harness.manager.contexts());
+    let (_, first) = harness.persona("DE").await;
+    let (_, second) = harness.persona("DE").await;
+    let first_endpoint = endpoint(&harness, &first).await;
+    let second_endpoint = endpoint(&harness, &second).await;
+    let _held = contexts.acquire(&first, &first_endpoint).await.unwrap();
+    let waiting = tokio::spawn({
+        let contexts = Arc::clone(&contexts);
+        async move { contexts.acquire(&second, &second_endpoint).await.map(drop) }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished());
+
+    let patience = Duration::from_secs(10);
+    assert_eq!(contexts.end_all(patience).await, 1);
+    let refused = |outcome: Result<(), PersonaError>| {
+        matches!(
+            outcome,
+            Err(PersonaError::Held {
+                held: Held::Stopped("shutting_down"),
+                ..
+            })
+        )
+    };
+    let waited = tokio::time::timeout(patience, waiting).await.unwrap();
+    assert!(refused(waited.unwrap()));
+    assert!(refused(
+        contexts.acquire(&first, &first_endpoint).await.map(drop)
+    ));
+    assert_eq!(contexts.open(), []);
+    assert_eq!(harness.chromium.with(|sidecar| sidecar.contexts.len()), 0);
+    assert_eq!(closed(&harness).len(), 1);
+}
+
+/// A sidecar that hangs holds a stop no longer than the stop may take, be it
+/// at a start or at a close.
+#[tokio::test]
+async fn a_server_that_stops_waits_for_no_sidecar_that_hangs() {
+    let hangs = Duration::from_secs(60);
+    let within = Duration::from_secs(1);
+    let patience = Duration::from_secs(10);
+    for at_start in [true, false] {
+        let harness = Harness::start_with(chromium_only).await;
+        let contexts = Arc::clone(harness.manager.contexts());
+        let (_, persona) = harness.persona("DE").await;
+        let endpoint = endpoint(&harness, &persona).await;
+        harness.chromium.with(|sidecar| {
+            if at_start {
+                sidecar.opens_after = hangs;
+            } else {
+                sidecar.closes_after = hangs;
+            }
+        });
+        let soon = Duration::from_secs(3);
+        let opened = tokio::time::timeout(soon, contexts.acquire(&persona, &endpoint)).await;
+        assert_eq!(opened.is_err(), at_start);
+        drop(opened);
+        let ended = tokio::time::timeout(patience, contexts.end_all(within)).await;
+        assert_eq!(ended.unwrap(), 0, "at a start: {at_start}");
+    }
+}
+
 /// F682: the browser of a persona whose self-test failed reads nothing until
 /// one passes. It stayed open for the idle limit.
 #[tokio::test]

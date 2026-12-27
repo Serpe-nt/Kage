@@ -372,6 +372,25 @@ describe('operations on a context', () => {
     ).toBe(200);
   });
 
+  it('closes a context that still loads a page for a caller that stops, and says so to the page’s', async () => {
+    const { app, engine } = await start();
+    const id = await open(app);
+    let release: (result: PageResult) => void = () => undefined;
+    engine.onNavigate = () => new Promise((resolve) => (release = resolve));
+    const running = post(app, `/v1/contexts/${id}/navigate`, exampleOf('NavigateRequest'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const close = (query: string) =>
+      app.server.inject({ method: 'DELETE', url: `/v1/contexts/${id}${query}`, headers: AUTH });
+    expectError(await close('?end=false'), 409, 'context_busy');
+    expectError(await close('?end=yes'), 400, 'invalid_request');
+    expect(engine.contexts[0]?.closes).toBe(0);
+    expect((await close('?end=true')).statusCode).toBe(204);
+    expect(engine.contexts[0]?.closes).toBe(1);
+    release(exampleOf<PageResult>('PageResult'));
+    await running;
+    expectError(await close('?end=true'), 404, 'context_not_found');
+  });
+
   it('tells a flow whose caller hung up to stop before its next step (F175)', async () => {
     const { app, engine } = await start();
     const id = await open(app);

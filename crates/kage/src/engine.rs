@@ -63,6 +63,14 @@ const TEND_EVERY: Duration = Duration::from_secs(5);
 /// asks for, and asks whether the browser it left is free.
 const STOP_AGAIN: Duration = Duration::from_secs(1);
 
+/// How long a server that stops takes at most to end what runs beside its
+/// browsers and to close them, whatever a sidecar does. Its container has
+/// 50 s for the rest of a stop once `jobs.wind_down` is over.
+const BROWSERS_WITHIN: Duration = Duration::from_secs(30);
+
+/// How much of [`BROWSERS_WITHIN`] what runs beside them has to end in.
+const TASKS_WITHIN: Duration = Duration::from_secs(10);
+
 /// Why nothing may leave, as the forwarder is told.
 #[derive(Debug, Default)]
 struct Stops {
@@ -448,6 +456,26 @@ impl Engine {
         self.finish().await;
     }
 
+    /// Stops as [`Self::stop`] does, for a server: a page it cut runs on in
+    /// its browser, and ends with it. Not for one that lost its lock, or for
+    /// a command: the page may be another process's. All but the counts takes
+    /// [`BROWSERS_WITHIN`] at most, whatever a sidecar does.
+    pub(crate) async fn stop_with_every_browser(mut self) {
+        let until = tokio::time::Instant::now() + BROWSERS_WITHIN;
+        if tokio::time::timeout(TASKS_WITHIN, self.end_tasks())
+            .await
+            .is_err()
+        {
+            tracing::warn!("a task of the engine had not ended in time");
+        }
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        let closed = self.personas.contexts().end_all(left).await;
+        if closed > 0 {
+            tracing::info!(closed, "browser contexts closed");
+        }
+        self.write_counts().await;
+    }
+
     /// Stops everything: what waits is refused, the browsers this process
     /// opened are closed, and what the forwarder counted is written.
     pub(crate) async fn stop(mut self) {
@@ -504,24 +532,31 @@ async fn tend(
             () = &mut shutdown => break,
             _ = ticker.tick() => {}
         }
-        if pooled {
-            match pool.egress_unsafe().await {
-                Ok(leak) => stops.leak.store(leak, Ordering::Relaxed),
-                Err(error) => tracing::warn!(%error, "cannot read the egress flag"),
+        let looks = async {
+            if pooled {
+                match pool.egress_unsafe().await {
+                    Ok(leak) => stops.leak.store(leak, Ordering::Relaxed),
+                    Err(error) => tracing::warn!(%error, "cannot read the egress flag"),
+                }
             }
-        }
-        stops.apply(&forwarder);
-        let contexts = personas.contexts();
-        if stops.close_due.swap(false, Ordering::Relaxed) {
-            let closed = contexts.close_all().await;
-            tracing::warn!(closed, "browser contexts closed: nothing may be fetched");
-        }
-        let idle_since = pool.clock().now().checked_sub(context_idle).ok();
-        if let Some(before) = idle_since {
-            let closed = contexts.close_idle(before).await;
-            if closed > 0 {
-                tracing::debug!(closed, "idle browser contexts closed");
+            stops.apply(&forwarder);
+            let contexts = personas.contexts();
+            if stops.close_due.swap(false, Ordering::Relaxed) {
+                let closed = contexts.close_all().await;
+                tracing::warn!(closed, "browser contexts closed: nothing may be fetched");
             }
+            let idle_since = pool.clock().now().checked_sub(context_idle).ok();
+            if let Some(before) = idle_since {
+                let closed = contexts.close_idle(before).await;
+                if closed > 0 {
+                    tracing::debug!(closed, "idle browser contexts closed");
+                }
+            }
+        };
+        // A sidecar that hangs at a close holds no stop.
+        tokio::select! {
+            () = &mut shutdown => break,
+            () = looks => {}
         }
     }
 }

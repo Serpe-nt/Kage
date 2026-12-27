@@ -94,3 +94,14 @@ export const ContextParamsSchema = z.strictObject({
   id: uuid('The context id returned by `POST /v1/contexts`.'),
 });
 export type ContextParams = z.infer<typeof ContextParamsSchema>;
+
+/** Query of `DELETE /v1/contexts/{id}`. */
+export const CloseContextQuerySchema = z.strictObject({
+  end: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe(
+      'Whether an operation that still runs on the context ends with its browser, for a Kage that stops: nobody waits for it any more. Left out or `false`: such a context stays open, and the call is refused with `context_busy`.',
+    ),
+});
+export type CloseContextQuery = z.infer<typeof CloseContextQuerySchema>;

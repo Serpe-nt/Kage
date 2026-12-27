@@ -19,7 +19,10 @@
 //! - when another persona needs the engine's slot and none is free: the
 //!   least recently used context that is not held goes, one whose persona
 //!   is not in the middle of a visit before one whose persona is;
-//! - all at once, at the hard stop and at shutdown ([`Contexts::close_all`]).
+//! - all that nobody holds, at the hard stop and as a command ends
+//!   ([`Contexts::close_all`]);
+//! - all at once, one that still reads a page too, when the server stops
+//!   ([`Contexts::end_all`]).
 //!
 //! The sidecar's own idle limit is the backstop, not the rule: a context it
 //! closed by itself is simply opened again by the next lease.
@@ -49,6 +52,7 @@ use kage_core::outcome::Outcome;
 use kage_proxy::Clock;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, OwnedMutexGuard};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -315,6 +319,9 @@ struct State {
     /// How many requests of the http path each persona has under way
     /// ([`Contexts::sends`]).
     sending: HashMap<PersonaId, usize>,
+    /// Whether the server stops: no context is opened any more
+    /// ([`Contexts::end_all`]).
+    ending: bool,
 }
 
 impl State {
@@ -652,7 +659,8 @@ impl Contexts {
     /// `context_conflict` when it is open with other parameters than these
     /// (another process opened it), `context_limit` when the sidecar is
     /// full of contexts Kage does not know. [`PersonaError::Retired`] for a
-    /// persona that is gone.
+    /// persona that is gone, [`PersonaError::Held`] with [`Held::Stopped`]
+    /// once the server stops ([`Self::end_all`]).
     pub async fn acquire(
         self: &Arc<Self>,
         persona: &Persona,
@@ -669,6 +677,12 @@ impl Contexts {
             let freed = self.freed.notified();
             let evict = {
                 let mut state = self.state();
+                if state.ending {
+                    return Err(PersonaError::Held {
+                        persona: persona.id,
+                        held: Held::Stopped("shutting_down"),
+                    });
+                }
                 if state.retired.contains(&persona.id) {
                     return Err(PersonaError::Retired(persona.id));
                 }
@@ -942,9 +956,63 @@ impl Contexts {
         closed
     }
 
-    /// Closes every context nobody holds: at the hard stop and at
-    /// shutdown. Returns how many.
+    /// Closes every context nobody holds: at the hard stop and as a command
+    /// ends. Returns how many.
     pub async fn close_all(self: &Arc<Self>) -> usize {
         self.close_idle(Timestamp::MAX).await
+    }
+
+    /// Closes every context, all at once, for a server that stops: a page
+    /// that was cut runs on in its browser, for minutes under `human`, and
+    /// ends with it. No context is opened from here on: whoever asks for one,
+    /// or waits for room, is refused. A browser that is still starting is
+    /// waited for. All of it takes `within` at most, however a sidecar
+    /// answers. Returns how many were closed by then.
+    ///
+    /// Not for a server that lost its lock: another one may read in these
+    /// browsers by now.
+    pub async fn end_all(self: &Arc<Self>, within: Duration) -> usize {
+        let until = Instant::now() + within;
+        self.state().ending = true;
+        self.freed.notify_waiters();
+        let mut closed = 0;
+        while Instant::now() < until {
+            let freed = self.freed.notified();
+            let (open, starting) = {
+                let state = self.state();
+                let open: Vec<_> = state
+                    .open
+                    .iter()
+                    .map(|(persona, open)| (*persona, open.engine, open.context))
+                    .collect();
+                (open, state.starting.len())
+            };
+            if open.is_empty() {
+                if starting == 0 {
+                    return closed;
+                }
+                let _ = tokio::time::timeout_at(until, freed).await;
+                continue;
+            }
+            let mut ending = JoinSet::new();
+            for (persona, engine, context) in open {
+                let contexts = Arc::clone(self);
+                ending.spawn(
+                    async move {
+                        let ended = contexts.sidecars.of(engine).end_context(context).await;
+                        contexts.forget(persona, context, ended.err());
+                    }
+                    .in_current_span(),
+                );
+            }
+            while let Ok(Some(ended)) = tokio::time::timeout_at(until, ending.join_next()).await {
+                closed += usize::from(ended.is_ok());
+            }
+        }
+        tracing::warn!(
+            within_s = within.as_secs(),
+            "not every browser had closed in time: what is left is the sidecar's"
+        );
+        closed
     }
 }

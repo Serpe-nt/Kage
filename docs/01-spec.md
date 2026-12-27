@@ -2007,7 +2007,7 @@ when it is Kage's again. `/readyz` lists such a sidecar in
 | `POST /v1/personas/generate` | input: constraints; output: fingerprint JSON and summary |
 | `POST /v1/personas/upgrade` | input: a stored fingerprint; output: the same persona moved to the engine's browser major (deterministic), its summary, and whether it changed (1.4.0) |
 | `POST /v1/contexts` | open a persona context: persona id, fingerprint, proxy, locale, timezone, geolocation, screen, profile dir; returns context id |
-| `DELETE /v1/contexts/{id}` | close, flush profile |
+| `DELETE /v1/contexts/{id}` | close, flush profile; `context_busy` while an operation runs on it, unless `end=true`: it then ends with its browser, for a server that stops (§16.6) |
 | `POST /v1/contexts/{id}/navigate` | url, wait, behavior, capture → page result |
 | `POST /v1/contexts/{id}/flow` | actions[] → NDJSON stream of step results, final page result; one line more, with a permit, when the flow is about to act for the first time (§10.5) |
 | `POST /v1/contexts/{id}/flow/permit` | lets the flow that waits with this permit act, while the context is busy with it; says whether it was let, the same each time |
@@ -2300,7 +2300,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 2.0.0; what each version before it added is in the
+The contract is at 2.1.0; what each version added is in the
 changelog. Beside what §10.4 and §10.5 say of a visit and a flow:
 
 - **What kind of visit** (`behavior.mode`, §25): `human`, the default, or
@@ -5908,7 +5908,11 @@ after the restart, with that attempt in its record, and the persona that
 made it may make the next one (F631); a fetch whose caller
 still waited ends with it. `jobs.wind_down: 0s` waits for nothing. The
 container must be given the time: `stop_grace_period` of the `kage`
-service is 200 s (§22). A process that is killed writes nothing; its
+service is 200 s (§22). The server then closes every browser, one that is
+still starting or still at a page that was cut too: that page ends with it.
+It opens none any more, and waits 30 s at most, however a sidecar answers.
+A server that stops because it lost its lock closes only those that run
+nothing: another server may read in the rest by then. A process that is killed writes nothing; its
 pages are fetched again when the lease has run out. `kage fetch` that is
 told to stop waits for no page (F675): its request ends in the same words
 (`interrupted`, or `shutting_down` where it still waited for a persona),

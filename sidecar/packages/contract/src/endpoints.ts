@@ -1,7 +1,11 @@
 import type { z } from 'zod';
 
 import { CONTRACT_VERSION, ErrorResponseSchema, type ErrorCode } from './common.js';
-import { OpenContextRequestSchema, OpenContextResponseSchema } from './contexts.js';
+import {
+  CloseContextQuerySchema,
+  OpenContextRequestSchema,
+  OpenContextResponseSchema,
+} from './contexts.js';
 import {
   FlowEventSchema,
   FlowRequestSchema,
@@ -61,6 +65,8 @@ export interface Endpoint {
   /** Path in OpenAPI notation, with `{id}` for the context id. */
   readonly path: string;
   readonly summary: string;
+  /** Its query parameters, where it has any. */
+  readonly query?: z.ZodObject;
   readonly request: z.ZodType | null;
   readonly response: EndpointResponse;
   /** Error codes the endpoint itself can answer, besides `unauthorized`, `invalid_request` and `internal`. */
@@ -141,6 +147,7 @@ export const ENDPOINTS = {
     method: 'DELETE',
     path: `${prefix}/contexts/{id}`,
     summary: 'Close a context and flush its profile to disk.',
+    query: CloseContextQuerySchema,
     request: null,
     response: { status: 204, schema: null, media: null, description: 'The context is closed.' },
     errors: ['context_not_found', 'context_busy'],
