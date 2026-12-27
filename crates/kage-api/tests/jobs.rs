@@ -2648,6 +2648,51 @@ async fn a_disabled_key_ends_its_waiting_jobs_at_once() {
     api.shut_down().await;
 }
 
+/// A job whose key was disabled cannot be ended, as the database is away: it is
+/// given back, also where that has to wait for the database, and does not wait
+/// for its lease as if it had lost its worker. The next claim ends it.
+#[tokio::test]
+async fn a_job_that_could_not_be_ended_is_given_back() {
+    let mut api = Api::start_with(1, 149, FAST, quick).await;
+    let (key, token) = api.key_with(&[Scope::Jobs], common::ROOMY).await;
+    let auditor = api.key(&[Scope::Jobs, Scope::Admin]).await;
+    let order = batch_of(&urls("/off", 1));
+    let reply = api.post(&token, "/v1/jobs", &order).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    refuse(&api, "job_items", 1).await;
+    let pool = api.lab.store().pool().clone();
+    for statement in [
+        "CREATE SEQUENCE refused_releases",
+        "CREATE FUNCTION refuse_release() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('refused_releases') = 1 THEN
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '40001';
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER refuse_release BEFORE UPDATE ON jobs FOR EACH ROW
+         WHEN (NEW.paused_reason = 'error') EXECUTE FUNCTION refuse_release()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE api_keys SET disabled_at = now() WHERE id = $1")
+        .bind(key.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let work = api.work();
+    let given_back = api.job_until(&auditor, &id, ended_or_given_back).await;
+    assert_eq!(given_back["state"], "paused", "{given_back}");
+    assert_eq!(lost_by(&api).await, 0);
+    claimed_again(&api, &id).await;
+    let done = api.job_until(&auditor, &id, ended).await;
+    assert_eq!(done["error"], "key_disabled", "{done}");
+    assert_eq!(asked(&api, "/off").await.len(), 0);
+    work.stop().await;
+    api.shut_down().await;
+}
+
 /// F520: a crawl whose frontier the database never takes is tried again every
 /// half a minute, and a cancel ends it all the same.
 #[tokio::test]
