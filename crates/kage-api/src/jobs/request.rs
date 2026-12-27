@@ -174,7 +174,8 @@ pub(crate) struct BatchJob {
     /// the pool each reads from an address of its own, so more visitors
     /// read more in a day without one address reading more than a person
     /// does. Under `egress.mode: direct` every persona has the host's one
-    /// address: more visitors are more pages from it.
+    /// address: more visitors are more pages from it. With a `session_id`
+    /// no more than 1: a session is one persona.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, example = 1)]
     pub(crate) visitors: Option<u32>,
@@ -1006,6 +1007,24 @@ fn check_default_headers(defaults: &Map<String, Value>) -> ApiResult<()> {
     check_header_names(headers.keys())
 }
 
+/// Refuses more than one visitor of a batch or a crawl in a session, which is
+/// one persona (F709). For a job that is asked for: one that was accepted
+/// before runs with the session's persona.
+pub(super) fn check_visitors_in_session(
+    visitors: Option<u32>,
+    session: Option<&str>,
+) -> ApiResult<()> {
+    if session.is_some() && visitors.is_some_and(|visitors| visitors > 1) {
+        return Err(ApiError::field(
+            "visitors",
+            "a session is one persona, which reads every page: leave visitors out, or \
+             session_id",
+        )
+        .with("maximum", 1_u32));
+    }
+    Ok(())
+}
+
 /// Checks the items of a batch, each as the fetch it is.
 ///
 /// # Errors
@@ -1116,6 +1135,7 @@ pub(crate) async fn plan_batch(
     if visitors == 0 {
         return Err(ApiError::field("visitors", "at least 1"));
     }
+    check_visitors_in_session(batch.visitors, batch.session_id.as_deref())?;
     if visitors > 1 {
         for (index, item) in planned.iter().enumerate() {
             let policy = checks.domains().resolve(&item.site);
@@ -2331,6 +2351,22 @@ mod tests {
             .code(),
             ErrorCode::ValidationFailed
         );
+        // A session is one persona (F709).
+        for (visitors, most) in [(json!(1), None), (json!(null), None), (json!(3), Some(1))] {
+            let body = json!({
+                "type": "batch", "urls": urls, "visitors": visitors, "session_id": "s-1",
+            });
+            match (batch(body, &config, &human).await, most) {
+                (Ok(items), None) => assert_eq!(items, 2),
+                (Err(refused), Some(most)) => {
+                    let problem = refused.problem();
+                    assert_eq!(refused.code(), ErrorCode::ValidationFailed);
+                    assert_eq!(problem.extensions["field"], "visitors");
+                    assert_eq!(problem.extensions["maximum"], most);
+                }
+                (found, _) => panic!("{visitors}: {found:?}"),
+            }
+        }
         // A faster pacing allows more, where the policy does not lock it.
         let fast = json!({
             "type": "batch", "urls": urls, "visitors": 8,

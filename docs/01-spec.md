@@ -4318,7 +4318,7 @@ breaks, waking hours, breaker and cooldowns, and another persona takes
 over only when that one cannot go on. `visitors` asks for more, up to the
 `domain_concurrency` of the pacing in force, refused beyond; each has a
 tab of its own. A job-level `session_id` pins every page to the session's
-persona. A `max_pages` that is more than the visitors read of a site in a
+persona, and `visitors` above 1 beside it is refused (F709). A `max_pages` that is more than the visitors read of a site in a
 day is accepted with an advisory (§16.7). With `same_site_only: false` a
 link to any site is followed inside the same limits, each site with a visitor of its own; every address
 passes the SSRF guard before it is asked for, and one it refuses is
@@ -5540,7 +5540,7 @@ with 44 changes of address. `visitors` asks for more than one, up to the
 `domain_concurrency` of the pacing in force for the site; more is refused,
 never reduced. That is the way to trade stealth for time. A job-level
 `session_id` pins every item to the session's persona under a fetch's
-session rules, and the job counts as use of the session while it is worked;
+session rules, `visitors` above 1 beside it is refused (F709), and the job counts as use of the session while it is worked;
 one that is `paused` does not (§16.7). A batch is planned by the same
 planner as everything else (D37): it never wakes a sleeper and has the
 priority of a job.

@@ -707,7 +707,8 @@ not see more than 20 needs a profile with a lower `domain_rpm`.
 `visitors` is the way to trade stealth for time: up to the
 `domain_concurrency` of the pacing in force for the site (3 under
 `human`), refused beyond it and never reduced, and refused at level 0,
-which has no persona. Sites of one batch are
+which has no persona. In a session no more than 1 is taken: a session is one
+persona. Sites of one batch are
 independent and are read side by side, each by its own visitor. A faster
 `pacing` does the rest where the policy does not lock it. Every page
 counts against the key's daily page budget when it is begun.
@@ -1129,7 +1130,7 @@ scope besides `jobs`.
 | `use_sitemaps` | false | See below: a sitemap request is a tell. |
 | `sitemaps` | none | Sitemaps to read first, with or without `use_sitemaps`: addresses on the sites of the seeds, at most `crawl.max_sitemaps` (10) of one site. Refused as a seed is (`ssrf_denied`, `invalid_url`, a match of `deny`), with its place as `item`. |
 | `defaults` | | What every page is fetched with: `level` (required), `include`, `pacing`, `behavior`, `persona`, … Not `url`, `session_id`, `method`, `body`, `request_kind`. At level 0 every page is typed, its links are read from the markup of an HTML page (a JSON, XML or plain-text answer gives none, at any level, typed or not: an answer of no type is HTML only when it begins as HTML does), and sitemaps are asked for by the plain client from the site's plain exit. |
-| `visitors` | 1 | Personas that read one site at a time; at most the `domain_concurrency` of the pacing in force, refused beyond, and refused at level 0. |
+| `visitors` | 1 | Personas that read one site at a time; at most the `domain_concurrency` of the pacing in force, refused beyond, and refused at level 0. No more than 1 with a `session_id`. |
 | `session_id` | | An open session: its persona reads every page. |
 
 **It reads like a reader, and takes a reader's time.** The first page is
