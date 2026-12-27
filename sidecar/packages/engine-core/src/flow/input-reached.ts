@@ -53,10 +53,12 @@ export const inputSeenExpression = (selector: string | null): string => `((selec
   };
   walk(window);
   const count = (type) => windows.reduce((all, win) => all + (win.performance.eventCounts.get(type) ?? 0), 0);
+  // On a page without a doctype a ':hover' that stands alone is of links only (F684).
+  const hovered = ':is(:hover)';
   const under = [];
   for (const win of windows) {
     for (let root = win.document; root; ) {
-      const over = Array.from(root.querySelectorAll(':hover'));
+      const over = Array.from(root.querySelectorAll(hovered));
       under.push(...over);
       root = over.at(-1)?.shadowRoot ?? null;
     }
@@ -83,7 +85,7 @@ export const inputSeenExpression = (selector: string | null): string => `((selec
     downs: count('keydown'),
     ups: count('keyup'),
     overs: count('mouseover'),
-    onTarget: target ? target.matches(':hover') || hit?.matches(':hover') === true : null,
+    onTarget: target ? target.matches(hovered) || hit?.matches(hovered) === true : null,
     overOther: under.some(sealed),
     otherAt: other ? [placed.x, placed.y, placed.width, placed.height, styleOf(other).visibility, styleOf(other).opacity].join(' ') : '',
     keysElsewhere: below || at?.localName === 'select' || (at?.localName === 'input' && (lists.includes(at.type) || at.list !== null)),

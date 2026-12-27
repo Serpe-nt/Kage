@@ -6936,6 +6936,65 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 120_000);
     });
 
+    describe('a page without a doctype (F684)', () => {
+      /** Does the steps on the page: what they said, and what the page heard. */
+      const heardBy = async (name: string, actions: readonly FlowAction[]) => {
+        await site.reset();
+        const run = await withContext(`old-${name}`, (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 110_000,
+            actions: [
+              { action: 'goto', url: named(`/input/old?name=${name}`) },
+              ...actions,
+              { action: 'wait_for', ms: 300 },
+            ],
+          }),
+        );
+        const told = (await site.reports()).filter((report) => report['page'] === 'old');
+        const of = (what: string) =>
+          told.filter((report) => report['what'] === what).map((report) => String(report['of']));
+        const found = {
+          modes: [...new Set(told.map((report) => report['mode']))],
+          errors: run.steps.map((step) => step.error).filter((error) => error !== null),
+          presses: of('press'),
+          keys: of('key'),
+          changes: of('change'),
+          overs: [...new Set(of('over'))],
+        };
+        measured('a page without a doctype', { name, ...found });
+        return found;
+      };
+
+      it('feels the hand on whatever a step is for, a link or not', async () => {
+        const found = await heardBy('plain', [
+          { action: 'type', selector: '#f', text: 'lamp' },
+          { action: 'click', selector: '#b' },
+          { action: 'click', selector: '#d' },
+          { action: 'hover', selector: '#i' },
+          { action: 'assert', selector: '#i:is(:hover)' },
+          { action: 'select', selector: '#s', value: 'b' },
+        ]);
+        expect(found).toMatchObject({ modes: ['BackCompat'], errors: [] });
+        expect(found.presses.slice(0, 3)).toEqual(['f', 'b', 'd']);
+        expect(found.keys.join(' ')).toMatch(/^l a m p\b/);
+        expect(found.keys).not.toContain('Escape');
+        expect(found.changes).toEqual(['f=lamp', 's=b']);
+        expect(found.overs).toContain('i');
+      }, 150_000);
+
+      it('has nothing pressed that something of its own lies over', async () => {
+        const found = await heardBy('covered', [
+          { action: 'click', selector: '#b', timeout_ms: 6000 },
+        ]);
+        expect(found).toMatchObject({
+          errors: ['#b is covered by <div#other>'],
+          presses: [],
+          keys: [],
+        });
+      }, 120_000);
+    });
+
     describe('a tab a page uses again by its name (F531)', () => {
       /** Runs the steps on the page, and says what each of the pages there heard. */
       const heardOn = async (name: string, steps: FlowRequest['actions']) => {

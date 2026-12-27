@@ -56,6 +56,9 @@ const hungUp = new Map();
 const page = (title, body, head = '') =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
 
+/** The same without a doctype, as many an old site has it: the browser shows it in its quirks mode (F684). */
+const oldPage = (title, body) => page(title, body).replace('<!doctype html>', '');
+
 const HOME = page(
   'Fixture home',
   `<h1 id="title">Fixture home</h1>
@@ -764,6 +767,15 @@ const PICTURE_PAGES = {
   loading: `${SHOP}<div style="position:relative;display:flex;width:930px">${cardOf('id="t"')}${cardOf('')}${cardOf('')}<div id="other" class="lid"></div></div>`,
   stuck: `${SHOP}${cardOf('id="t"', '<div id="other" class="lid" style="position:fixed"></div>')}`,
   unseen: `${SHOP}<style>#t{visibility:hidden}</style>${cardOf('id="t"')}`,
+};
+
+/** Pages without a doctype (F684): each tells of the presses, the keys and the choices it hears. */
+const OLD_PAGES = {
+  plain: `<p><input id="f"></p><p><button id="b" type="button">Go</button></p><p><img id="i" alt="A lamp" src="/pixel.png" width="160" height="120"></p><div id="d" style="width:240px;height:40px;background:#eee">Open</div><p><select id="s">${optionsOf([[''], ['a'], ['b'], ['c']])}</select></p>`,
+  // What really lies over an element does so here as well.
+  covered: `<button id="b" type="button">Go</button><div id="other" style="${VEIL}"></div>`,
+  // Far down, in a page that is laid out by places: the document's own element is no higher than the window.
+  far: '<div style="position:absolute;left:20px;top:0;width:600px;height:5200px">Lamps<button id="b" type="button" style="position:absolute;left:0;top:4700px">Go</button></div>',
 };
 
 /** A PDF of one empty page and at least `most` bytes, most of them in a stream no page uses. */
@@ -1808,6 +1820,20 @@ addEventListener('mousedown', (event) => {
       ),
     );
   },
+  '/input/old': (_req, res, url) =>
+    html(
+      res,
+      oldPage(
+        'Old',
+        `${OLD_PAGES[url.searchParams.get('name') ?? 'plain'] ?? ''}<script>
+const tell = (what, of) => navigator.sendBeacon('/__kage/report', JSON.stringify({ page: 'old', mode: document.compatMode, what, of }));
+addEventListener('mousedown', ({ target }) => tell('press', target.id), true);
+addEventListener('keydown', ({ key }) => tell('key', key), true);
+addEventListener('mouseover', ({ target }) => target.id && tell('over', target.id), true);
+addEventListener('change', ({ target }) => tell('change', target.id + '=' + target.value), true);
+</script>`,
+      ),
+    ),
   '/input/fields': (_req, res, url) =>
     html(
       res,
