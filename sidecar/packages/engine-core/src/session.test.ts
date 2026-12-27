@@ -7551,6 +7551,39 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  it.each([
+    ['at once', 1],
+    ['a moment later', 20],
+    ['on a slow machine', 700],
+  ])(
+    'reports the page a link led to where Firefox shows it %s after it finished, not the one before (F727)',
+    async (_when, shows) => {
+      const next = site('/next');
+      for (const via of [undefined, site('/r')]) {
+        const { final } = await sentFrom((tab) => {
+          const hop = via === undefined ? null : tab.answer(via, 302, next);
+          const there = tab.answer(next, 203, undefined, hop?.request());
+          for (const answer of hop === null ? [there] : [hop, there]) {
+            tab.reports('request', answer.request());
+            tab.reports('response', answer);
+            tab.reports('requestfinished', answer.request());
+          }
+          setTimeout(() => {
+            tab.brings(next);
+          }, shows);
+        }, []);
+        expect(final, via).toMatchObject({
+          final_url: next,
+          status: 203,
+          error: null,
+          unanswered_url: null,
+          redirects: via === undefined ? [] : [{ url: via, status: 302 }],
+        });
+        expect(final?.documents.at(-1), via).toBe(next);
+      }
+    },
+  );
+
   it('waits for no page of the browser’s once the site’s own error page is there (F726)', async () => {
     const { final } = await sentFrom((tab) => {
       tab.goes(site('/missing'), site('/missing'), 404);
