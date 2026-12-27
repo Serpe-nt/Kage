@@ -3538,7 +3538,7 @@
       },
       "BehaviorField": {
         "type": "object",
-        "description": "What the persona does on a browser page, where the request wants less\nthan the domain policy's default. What is left out is the policy's.\nIgnored, and reported as ignored, when the policy sets\n`behavior_locked`.\n\nWhat it costs: with the policy's default a page takes about 35 s\n(median), which is about 100 pages an hour per persona. `scroll_depth:\n0.3, dwell_ms: 3000` is about 11 s a page and still looks like someone\nskimming a listing; `scroll_depth: 0, dwell_ms: 3000` is about 5 s.\nThere is no bare load: the pointer comes over the page at least once,\nhowever short the stay, and the dwell never falls below the policy's\n`min_dwell` (2 s unless a domain says otherwise).",
+        "description": "What the persona does on a browser page, where the request wants less\nthan the domain policy's default. What is left out is the policy's.\nIgnored, and reported as ignored, when the policy sets\n`behavior_locked`.\n\nWhat it costs: with the policy's default a page takes about 35 s\n(median), which is about 100 pages an hour per persona. `scroll_depth:\n0.3, dwell_ms: 3000` is about 11 s a page and still looks like someone\nskimming a listing; `scroll_depth: 0, dwell_ms: 3000` is about 5 s.\nThere is no bare load: on every visit the pointer comes over the page\nat least once, however short that is, and the dwell never falls below\nthe policy's `min_dwell` (2 s unless a domain says otherwise). A flow is\nno visit: a short stay on one of its pages may pass without a movement.",
         "properties": {
           "dwell_ms": {
             "type": [

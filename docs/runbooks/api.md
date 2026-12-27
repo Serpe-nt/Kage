@@ -228,9 +228,10 @@ sites.)
   otherwise). Left out, the persona dwells by its own habit (4.5 to 8.1 s
   in the middle, at most 45 s), above the same floor. The result's
   `behavior.dwell_ms` is what it dwelt.
-- At level 3 the pointer comes over the page at least once, however short the
-  dwell is (F724); the result's `behavior.moves` counts every movement, an
-  idle hand's included. A page that is loaded and left with
+- On every visit at level 3 the pointer comes over the page at least once,
+  however short the dwell is (F724); a flow is no visit: a short stay on
+  one of its pages may pass without a movement. The result's `behavior.moves`
+  counts every movement, an idle hand's included. A page that is loaded and left with
   no input is level 2, which the caller asks for by name: a site that
   watches learns from it that the visitor is a script, so give such a site
   `min_level: 3`.

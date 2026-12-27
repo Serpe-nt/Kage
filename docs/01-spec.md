@@ -5331,8 +5331,8 @@ from (p95 at twice the median), never below the domain policy's
 dwell when it is left out, above the same floor (§10.4). A
 policy with `behavior_locked` ignores both, and the result says so.
 At level 3 the pointer comes over the page of every visit at least once,
-however short the dwell is, and wanders on in a longer one; a page nobody
-touches is level 2. How long the persona
+however short the dwell is, and wanders on in a longer one; a flow is no
+visit: a short stay on one of its pages may pass without a movement. A page nobody touches is level 2. How long the persona
 goes on scrolling a page is no field either: it is the patience Kage
 draws for every page (§10.4), and the result says what it was. `timeout_ms`
 is the time to reach the page, and in a browser bounds nothing after it;
