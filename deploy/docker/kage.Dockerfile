@@ -69,6 +69,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && install --directory --mode 0750 /out/var/lib/kage/artifacts/sidecar \
     && install --directory --mode 0750 /out/var/lib/kage/personas
 
+# --- policies: what the image ships, readable by its user -------------------
+# A copy from the build context keeps the modes of the checkout, and under
+# `umask 077` git makes files that nobody but their owner can read. The
+# runtime image has no shell to mend them in.
+FROM ${RUST_IMAGE} AS policies
+COPY policies /policies
+RUN chmod -R u=rwX,go=rX /policies
+
 # --- runtime ---------------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
 
@@ -84,7 +92,7 @@ COPY --from=builder /out/usr/local/bin/kage /usr/local/bin/kage
 COPY --from=builder --chown=65532:65532 /out/var/lib/kage /var/lib/kage
 # The policy files shipped with this version, read-only. Mount a directory
 # over /etc/kage/policies to change them; kage reloads them on change.
-COPY policies /etc/kage/policies
+COPY --from=policies /policies /etc/kage/policies
 
 USER 65532:65532
 ENV KAGE__SERVER__BIND=0.0.0.0:8080 \

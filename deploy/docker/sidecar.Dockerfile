@@ -46,6 +46,9 @@ COPY sidecar/packages/engine-core/package.json packages/engine-core/
 COPY sidecar/packages/engine-chromium/package.json packages/engine-chromium/
 COPY sidecar/packages/engine-firefox/package.json packages/engine-firefox/
 COPY sidecar/packages/server/package.json packages/server/
+# The files copied above are in the image, with the modes of the checkout:
+# under `umask 077` git makes files that the image's user could not read.
+RUN chmod -R u=rwX,go=rX .
 RUN --mount=type=cache,id=kage-pnpm-store,target=/pnpm/store \
     case "${ENGINE}" in \
         chromium) other=firefox ;; \
