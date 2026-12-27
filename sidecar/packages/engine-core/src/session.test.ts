@@ -676,6 +676,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           'content-type': 'text/html',
           ...(location === undefined ? {} : { location }),
           ...(url.includes('says-length') ? { 'content-length': '4' } : {}),
+          ...(url.includes('attached') ? { 'content-disposition': 'attachment' } : {}),
         }),
         headersArray: () => {
           const then = onHeaders;
@@ -8016,6 +8017,60 @@ describe('a page that stops answering (F103)', () => {
       error: { code: 'navigation_failed' },
     });
     expect(final?.timing.total_ms ?? Infinity).toBeLessThan(2000);
+  });
+
+  // As Camoufox 156 told of each; the tab stays on the page it shows.
+  it.each([
+    ['an error that names a file', 404, '/attached', 'NS_ERROR_NET_ERROR_RESPONSE'],
+    ['an empty one that does', 404, '/attached', 'NS_ERROR_NET_EMPTY_RESPONSE'],
+    ['a file it saves', 200, '/attached', null],
+    ['no content', 204, '/none', 'NS_BINDING_ABORTED'],
+    ['a page the browser let go', 200, '/next', 'NS_BINDING_ABORTED'],
+  ])(
+    'waits no longer once Firefox says that nothing is shown of %s (F729)',
+    async (_what, status, path, failure) => {
+      const { final } = await sentFrom((tab) => {
+        const there = tab.answer(site(path), status);
+        tab.failure = failure;
+        tab.reports('request', there.request());
+        tab.reports('response', there);
+        setTimeout(() => {
+          if (failure === null) {
+            tab.reports('download', { url: () => site(path) });
+          }
+          tab.reports(failure === null ? 'requestfinished' : 'requestfailed', there.request());
+        }, 40);
+      }, []);
+      expect(final).toMatchObject({ final_url: FF_PAGE, status: 200, error: null });
+      expect(final?.dom_html).toContain('A page');
+      expect(final?.timing.total_ms ?? Infinity).toBeLessThan(700);
+    },
+  );
+
+  it('waits for Firefox’s own page where an error broke off behind its head (F729)', async () => {
+    const cut = site('/cut');
+    const { final } = await sentFrom((tab) => {
+      tab.replaces(cut, 'NS_ERROR_NET_PARTIAL_TRANSFER', 0, 60);
+    }, []);
+    expect(final).toMatchObject({
+      final_url: cut,
+      status: 403,
+      dom_html: null,
+      error: { code: 'navigation_failed' },
+    });
+  });
+
+  it('waits a moment only for the page that ended behind its head, for which Firefox shows nothing (F729)', async () => {
+    const { ran, final } = await sentFrom(
+      (tab) => {
+        tab.failure = 'NS_ERROR_NET_PARTIAL_TRANSFER';
+        tab.sendOn(site('/head'), true, true);
+      },
+      [{ action: 'wait_for', selector: 'p', timeout_ms: 5000 }],
+    );
+    expect(ran[0]).toMatchObject({ ok: true, error: null });
+    expect(ran[0]?.duration_ms ?? Infinity).toBeLessThan(1000);
+    expect(final).toMatchObject({ final_url: FF_PAGE, error: null });
   });
 
   it('waits for no page of the browser’s once the site’s own error page is there (F726)', async () => {
