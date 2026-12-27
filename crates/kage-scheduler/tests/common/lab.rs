@@ -68,6 +68,10 @@ pub const MASTER_KEY: &str = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
 /// The name the site is reached by.
 pub const SITE: &str = "shop.kage.test";
 
+/// How long a mock browser says a flow dwelt on each page a `goto` brought,
+/// whatever it was asked for.
+pub const FLOW_DWELL_MS: u64 = 1_700;
+
 /// A name of the operator's own network: it resolves to a private address
 /// under the lab's lookups.
 pub const HIDDEN: &str = "hidden.kage.test";
@@ -688,6 +692,7 @@ impl SidecarResponder {
         let paced = !body["behavior"]["pace"].is_null();
         let mut url = String::from("about:blank");
         let mut history: Vec<String> = Vec::new();
+        let mut arrived = 0_u64;
         let mut lines: Vec<String> = Vec::new();
         let mut ok = true;
         let mut asked_to_act = false;
@@ -710,6 +715,7 @@ impl SidecarResponder {
             if !failed {
                 match name {
                     "goto" => {
+                        arrived += 1;
                         history.push(std::mem::take(&mut url));
                         action["url"]
                             .as_str()
@@ -756,10 +762,27 @@ impl SidecarResponder {
         }
         if script["interrupted"].as_bool() != Some(true) {
             let mut result = Self::served(&url);
+            // What the persona did is the flow's to say, not its last page's.
+            let mut done = result["behavior"].take();
             Self::lay(&mut result, state.pages.get(&url).cloned());
             Self::lay(&mut result, script.get("final").cloned());
+            // Every page a `goto` brought was dwelt on; the hand moved once
+            // for each.
+            for (name, value) in [
+                ("dwell_ms", json!(FLOW_DWELL_MS * arrived)),
+                ("moves", json!(arrived)),
+                ("notches", json!(0)),
+                ("entry", Value::Null),
+                ("patience_ms", Value::Null),
+                ("scroll_reached", Value::Null),
+                ("scroll_ended_by", Value::Null),
+                ("consent", Value::Null),
+            ] {
+                done[name] = value;
+            }
+            let done = (paced && arrived > 0).then_some(done);
             lines.push(
-                json!({ "type": "final", "ok": ok, "result": result, "behavior": null })
+                json!({ "type": "final", "ok": ok, "result": result, "behavior": done })
                     .to_string(),
             );
         }

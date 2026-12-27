@@ -954,7 +954,9 @@ A flow is a script of steps in one browser, by one persona:
   action. Nothing turns that off. Budget for it: `timeout_ms` is the
   whole flow's (3 minutes unless said, at most 5), and a flow with ten
   page loads at the persona's own dwell needs more than a minute for the
-  dwells alone.
+  dwells alone. `behavior.dwell_ms` in the result of the last item is what it
+  dwelt on all of them together, and each step's `paced_ms` what it took
+  before the step.
 - Steps are done by the persona's own mouse and keyboard. `human: false`
   (the browser's driver, which a page can tell apart) is refused with
   `driver_input_denied` unless the policy of the site whose page the step

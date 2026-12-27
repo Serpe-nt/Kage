@@ -2968,7 +2968,7 @@ impl PathExecutor {
         context: uuid::Uuid,
         acted: &AtomicBool,
     ) -> Result<(Box<PageResult>, BehaviorApplied, FlowRun), Failed> {
-        let (request, behavior) = flow_for(job, plan, &self.browser);
+        let (request, mut behavior) = flow_for(job, plan, &self.browser);
         let sidecar = self.manager.sidecars().of(job.persona.engine);
         let mark = self.denials_mark();
         let asked = ask_waiting(sidecar, context, job.timeout + BROWSER_GRACE, || {
@@ -3013,12 +3013,16 @@ impl PathExecutor {
                     capture: capture.map(Box::new),
                     opened_tabs,
                 }),
-                FlowEvent::Final { ok, result, .. } => last = Some((ok, Box::new(result))),
+                FlowEvent::Final {
+                    behavior,
+                    ok,
+                    result,
+                } => last = Some((ok, Box::new(result), behavior)),
                 // The client answers it and returns none.
                 FlowEvent::Acts { .. } => {}
             }
         }
-        let Some((ok, mut page)) = last else {
+        let Some((ok, mut page, done)) = last else {
             // The client returns no events without the final one.
             return Err(Box::new(AttemptOutput::failed(
                 Outcome::ProviderError,
@@ -3026,6 +3030,11 @@ impl PathExecutor {
                 Courtesy::NotTheSite,
             )));
         };
+        // What the persona did is told of the whole flow, not of the page it
+        // ended on. Where nothing is, it dwelt nowhere, whatever was asked for
+        // (F705).
+        behavior.dwell = behavior.dwell.filter(|_| done.is_some());
+        page.behavior = done;
         // Everything the flow brought back is checked like a navigation's
         // chain; one refused hop and nothing of the flow is kept. (A page
         // that is still the empty tab, after a `goto` that did not arrive,

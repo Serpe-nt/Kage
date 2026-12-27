@@ -3619,7 +3619,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The time spent on the page after it loaded, in milliseconds.",
+            "description": "The time spent on the page after it loaded, in milliseconds. For a\nflow, the sum over the pages it arrived at.",
             "minimum": 0
           },
           "moves": {
@@ -3628,7 +3628,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Movements of the pointer.",
+            "description": "Movements of the pointer; for a flow, over all of it.",
             "minimum": 0
           },
           "notches": {
@@ -3637,7 +3637,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Notches of the wheel.",
+            "description": "Notches of the wheel; for a flow, over all of it.",
             "minimum": 0
           },
           "patience_ms": {
