@@ -1400,6 +1400,28 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     expect(never.log.filter((line) => line.startsWith('move'))).not.toEqual([]);
   });
 
+  it('waits for a link or a button no press reaches, and presses nothing where it stays so', async () => {
+    const until = (ready: number) =>
+      rig({
+        boxes,
+        look: (seen, at) =>
+          seen === null || at > ready ? undefined : { ...seen, unpressed: true },
+      });
+    const soon = until(4000);
+    await soon.human.click('#go', 31_000);
+    expect(soon.elapsed()).toBeGreaterThan(4000);
+    expect(inside(pressedAt(soon.log), go)).toBe(true);
+    const never = until(Infinity);
+    await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
+      reason: 'element_disabled',
+      message:
+        '#go takes no press: a press there goes to what lies behind it (pointer-events: none)',
+    });
+    expect(pressedAt(never.log)).toBeNull();
+    await never.human.hover('#go', 9000);
+    expect(never.log.filter((line) => line.startsWith('move'))).not.toEqual([]);
+  });
+
   it('clicks the first part of a date’s field where it is to type there, and its middle otherwise (F544)', async () => {
     const wide = { x: 300, y: 300, width: 200, height: 30 };
     const first = { x: 306, y: 300, width: 15, height: 30 };

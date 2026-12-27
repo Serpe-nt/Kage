@@ -6883,9 +6883,9 @@ export function defineParitySuite(subject: ParitySubject): void {
           ...['lines', 'tall', 'hover', 'part', 'terms', 'cropped'],
         ];
         // The button and the link that take the press for what is seen in them.
-        const stands = ['icon', 'card'];
-        expect(await clicksOn([...own, ...stands])).toEqual({
-          ...all(own, 't'),
+        const stands = ['icon', 'card', 'passcard', 'passbox', 'passfield'];
+        expect(await clicksOn([...own, 'passinner', ...stands])).toEqual({
+          ...all([...own, 'passinner'], 't'),
           ...all(stands, 'hit'),
         });
       }, 240_000);
@@ -6896,11 +6896,13 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 180_000);
 
       it('waits for a veil to go and for a button to come, and follows one that moved', async () => {
-        const names = ['moved', 'veil', 'late', 'grey'];
+        const names = ['moved', 'veil', 'late', 'grey', 'passing'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 
       it('presses nothing where nobody could press the element, and says why', async () => {
+        const past =
+          '#t takes no press: a press there goes to what lies behind it (pointer-events: none)';
         const why = {
           covered: '#t is covered by <div#other>',
           dialog: '#t is covered by <dialog#other>',
@@ -6912,6 +6914,8 @@ export function defineParitySuite(subject: ParitySubject): void {
           foot: '#t is covered by <div#other>',
           greyed: '#t is disabled',
           offwords: '#t is disabled',
+          passed: past,
+          passedin: past,
         };
         const found = await clicksOn(Object.keys(why), 6000);
         expect(found).toEqual(
@@ -6971,14 +6975,19 @@ export function defineParitySuite(subject: ParitySubject): void {
               { action: 'goto', url: seen('label') },
               { action: 'type', selector: '#t', text: 'lamp' },
               { action: 'assert', selector: '#t:focus' },
+              { action: 'goto', url: seen('passfield') },
+              { action: 'type', selector: '#t', text: 'lamp' },
+              { action: 'assert', selector: '#t:focus' },
             ],
           }),
         );
-        expect(run.steps.map((step) => step.error)).toEqual([null, null, null, null, null]);
+        expect(run.steps.map((step) => step.error)).toEqual(run.steps.map(() => null));
+        expect(run.steps).toHaveLength(8);
         const pressed = (await site.reports()).filter((report) => report['page'] === 'seen');
         expect(pressed.map((report) => [report['name'], report['met']])).toEqual([
           ['plain', 'page'],
           ['label', 't'],
+          ['passfield', 'hit'],
         ]);
       }, 120_000);
     });

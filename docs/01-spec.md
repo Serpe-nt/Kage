@@ -3028,12 +3028,16 @@ height, or half of a lower one (F671). An element that is in the page but does
 not show, or that something else lies over, is waited for until the step's
 time is over, as one that is not there yet is. So is a control that is
 `disabled`, but for a `hover` (F545); a link in the label of such a field is
-none (F670). The flow counts as having acted (D63, below) once the element has
+none (F670). So is a link or a button that no press reaches, by a
+`pointer-events: none` of its own or of what it is in, where what lies behind
+it is no link and no control either and shows no hand (`cursor: pointer`): a
+`hover` points at it all the same. The flow counts as having acted (D63, below) once the element has
 a place on the page and takes a press, before the hand goes there. When the
 time is over the step fails, nothing was pressed, and its error says why: `#go
 is in the page but not shown`, `#go is covered by <div#banner>`, `#go lies out
 of sight to the left` (or right), `#go did not stay where it was`, `#go is
-disabled`. Before, a step could say `ok` though its element had not been
+disabled`, `#go takes no press: a press there goes to what lies behind it
+(pointer-events: none)`. Before, a step could say `ok` though its element had not been
 pressed, and an element without a box failed the step within a third of a
 second.
 

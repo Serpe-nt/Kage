@@ -33,6 +33,13 @@ export interface ElementLook {
   /** Whether it is a control that takes no press now, or is in one, or is the label of one (`disabled`; F545). */
   readonly disabled: boolean;
   /**
+   * Whether it is a link or a button that no press reaches: the browser
+   * passes it on (`pointer-events: none`) to what lies behind, and that is
+   * nothing to press. Absent where one does, and for a field: what is around
+   * it may give it the focus, and who types looks whether it has it.
+   */
+  readonly unpressed?: boolean;
+  /**
    * Where a hand that is to type clicks, where that is not anywhere on the
    * element: the first part of a date's or a time's field, as day or hour
    * (F544), and the field in what is only the frame of one (F529).
@@ -127,7 +134,8 @@ const OPERABLE = [
  *   take its presses (a card whose link covers it, a chooser of files over
  *   its button);
  * - through an element that takes no presses (`pointer-events`), or between
- *   the lines of a drawing;
+ *   the lines of a drawing; a link or a button that takes none is
+ *   {@link ElementLook.unpressed} where nothing behind it is to be pressed;
  * - on what is drawn within the element's own box (the words in an empty
  *   field), or on another part of what shows a hand as a whole;
  * - inside a component that lets nobody look into it.
@@ -330,7 +338,12 @@ export function lookExpression(selector: string, at: Point | null): string {
     for (let node = hit; node && node !== common; node = up(node)) if (/fixed|sticky/.test(styleOf(node).position)) return true;
     return false;
   };
+  // Whether a press goes past a link or a button to what is no such thing. A page that acts there shows a hand.
+  const pressed = 'a, button, summary, [role="button"], [role="link"], input:is([type="button"], [type="submit"], [type="reset"], [type="image"])';
+  const past = own !== null && own.matches(pressed) && styleOf(own).pointerEvents === 'none';
+  let lost = false;
   const isFor = (hit, x, y) => {
+    lost = false;
     if (!hit) return false;
     if (within(element, hit)) return true;
     // The list around an option is its scroll bar there, or another option's place.
@@ -341,8 +354,11 @@ export function lookExpression(selector: string, at: Point | null): string {
     if (owner && !drawn(hit, owner, x, y) && !stays(hit, common)) return true;
     const around = within(hit, element);
     if (drawing && (around || within(drawing, hit))) return true;
-    if (style.pointerEvents === 'none' && (around || common === up(element))) return true;
     if (around && hit.localName.includes('-') && !hit.shadowRoot) return true;
+    if (style.pointerEvents === 'none' && (around || common === up(element))) {
+      lost = past && !owner && styleOf(hit).cursor !== 'pointer';
+      return true;
+    }
     if (!common || (owner && owner !== own)) return false;
     if ([element, hit, common].every((node) => styleOf(node).cursor === 'pointer')) return true;
     const over = hit.getBoundingClientRect();
@@ -362,6 +378,7 @@ export function lookExpression(selector: string, at: Point | null): string {
   };
   const [wide, high] = [seen.right - seen.left, seen.bottom - seen.top];
   let covering = null;
+  let reached = false;
   const takes = [];
   for (const part of order) {
     const x = seen.left + ((part % parts) + 0.5) * wide / parts;
@@ -369,8 +386,10 @@ export function lookExpression(selector: string, at: Point | null): string {
     const hit = hitAt(x, y);
     takes[part] = isFor(hit, x, y);
     if (!takes[part]) covering ||= hit;
+    else reached ||= !lost;
   }
   look.takes = takes;
+  if (past && !reached && takes.includes(true)) look.unpressed = true;
   if (at !== null) {
     const hit = hitAt(at.x, at.y);
     const inside = rects.some((each) => holds(each, at.x, at.y, 1));
