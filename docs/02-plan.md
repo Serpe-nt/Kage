@@ -4605,6 +4605,17 @@ What the lanes found beside their work (2026-12-23):
   it inside the pipeline, whose failures are all `500`. The pipeline says
   when nothing was asked yet, and makes all lookups of a new fetch before it
   stores it.
+- **F684 (high, new with F636 and never released; its second half low; fixed):**
+  a page without a doctype is in the browser's quirks mode, where a `:hover`
+  that stands alone is of links only. In Chrome every step on a field or a
+  button of such a page failed. The look asks with `:is(:hover)`. Such a page
+  scrolls its body, so what was asked of the document's own element was
+  wrong where the content is placed absolutely: `document.scrollingElement`
+  is asked now, in both engines. No fixture page lacked a doctype; four
+  tests in each engine use one now.
+- **F686 (low, shown by a try, fixed):** a result's extraction is read as
+  text and parsed by one reader of its own, for a single result and for the
+  items of a job.
 
 ### Left open after the QA round for 3.0.0
 
