@@ -6915,7 +6915,8 @@ text bodies are gzip-compressed on disk.
 - Traces: OTLP over HTTP with protobuf from both processes, to the
   collector `telemetry.otlp_endpoint` names (Kage, through wreq, never
   through a proxy) and `SIDECAR_OTLP_ENDPOINT` (a sidecar); without one
-  nothing is sent. One trace per request: `api.request` (the route as its
+  nothing is sent. An export that fails is one warning in Kage's log, and
+  fails no request (F716). One trace per request: `api.request` (the route as its
   pattern, the method, the status, the key's id) → `pipeline.fetch` (the
   request's id, its domain, its level and path, how it ended) →
   `scheduler.wait` → `attempt` (its number, its level and render, the

@@ -96,8 +96,10 @@ log for the span's `trace_id` and `span_id`. Traces are sent only when Kage is g
 `telemetry.otlp_endpoint` (`KAGE__TELEMETRY__OTLP_ENDPOINT`) and a sidecar
 `SIDECAR_OTLP_ENDPOINT`: OTLP over HTTP with protobuf, the address with
 its path (`http://otel-collector:4318/v1/traces`), asked directly and
-never through a proxy. A failed export is a warning in Kage's log; it
-never fails a request.
+never through a proxy. A failed export is one warning in Kage's log, and
+its spans are lost; it never fails a request. The warning does not say why:
+`RUST_LOG=info,opentelemetry-otlp=debug` adds the collector's status or the
+network's error.
 
 ## The `observability` profile
 
