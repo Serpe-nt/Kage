@@ -119,6 +119,11 @@ const STARVED: Duration = Duration::from_millis(250);
 /// to and give their jobs back when the server stops.
 const WRITE_BACK: Duration = Duration::from_secs(20);
 
+/// How long a write of a job is tried again after, the first time that the
+/// database could not be reached for it, and the longest it comes to: each
+/// pause is twice the last ([`Runner::once_it_is_back`]).
+const AGAIN: (Duration, Duration) = (Duration::from_millis(250), Duration::from_secs(5));
+
 /// How many jobs that are over (cancelled, or past their deadline) and that
 /// nobody works one turn of the worker takes up to end, past
 /// `jobs.max_running`.
@@ -367,6 +372,16 @@ impl WorkError {
         match self {
             Self::Store(error) => error.is_lease_lost(),
             Self::Scheduler(error) => error.is_lease_lost(),
+            Self::Task(_) => false,
+        }
+    }
+
+    /// Whether the same write may succeed in a moment: the database could not
+    /// be reached, and the store is not closed for good.
+    fn is_store_away(&self) -> bool {
+        match self {
+            Self::Store(error) => error.is_away(),
+            Self::Scheduler(error) => error.is_store_away(),
             Self::Task(_) => false,
         }
     }
@@ -2026,6 +2041,27 @@ impl Runner {
         if ended.webhook_url.is_some() {
             self.hub().wake_sender();
         }
+        Ok(())
+    }
+
+    /// Waits before a write of the job is tried again that failed with `error`
+    /// as the database could not be reached: `tries` is how often it did.
+    ///
+    /// # Errors
+    ///
+    /// The error itself, when trying again is no use: the database refused the
+    /// write for what it is, or the job is over or no longer this runner's.
+    async fn once_it_is_back(&self, error: WorkError, tries: &mut u32) -> Result<(), WorkError> {
+        if !error.is_store_away() || self.ending().is_some() {
+            return Err(error);
+        }
+        if *tries == 0 {
+            tracing::warn!(job = %self.job.id, %error, "a write of a job could not reach the database; it is tried again until it can");
+        }
+        let (first, most) = AGAIN;
+        let pause = first.saturating_mul(1 << (*tries).min(8)).min(most);
+        *tries = tries.saturating_add(1);
+        tokio::time::sleep(pause).await;
         Ok(())
     }
 
@@ -3706,13 +3742,13 @@ async fn carried(
         // It waited when the job was cancelled: it ends so.
         Ok(JobFetch::Deferred(_) | JobFetch::Stopped) if cancel => {
             runner
-                .unread(item, JobItemState::Cancelled, "cancelled")
+                .unread(&item, JobItemState::Cancelled, "cancelled")
                 .await
         }
         // Asked again it would panic again (F456).
         Err(SchedulerError::Panicked(error)) => {
             tracing::error!(job = %id, %error, "a fetch that is carried on as a job failed inside");
-            runner.unread(item, JobItemState::Failed, "internal").await
+            runner.unread(&item, JobItemState::Failed, "internal").await
         }
         // Its caller's credential is kept nowhere (level 0): nobody could make
         // the request again, so it ends with what it would wait for (F536).
@@ -3758,16 +3794,26 @@ async fn carried(
 
 impl Runner {
     /// Ends the job of a fetch that was carried on and came back without a page:
-    /// as told, or by its result when that was stored after all.
+    /// as told, or by its result when that was stored after all. A database out
+    /// of reach is waited for as long as the job is this server's: the next
+    /// claim would find a fetch without an end, and ask its site again.
     async fn unread(
         &self,
-        item: JobItem,
+        item: &JobItem,
         state: JobItemState,
         reason: &str,
     ) -> Result<(), WorkError> {
-        self.give_up(item, (state, None), reason.to_owned(), Next::Ends)
-            .await?;
-        Ok(self.finalize(None).await?)
+        let mut tries = 0;
+        while let Err(error) = self
+            .give_up(item.clone(), (state, None), reason.to_owned(), Next::Ends)
+            .await
+        {
+            self.once_it_is_back(error, &mut tries).await?;
+        }
+        while let Err(error) = self.finalize(None).await {
+            self.once_it_is_back(error.into(), &mut tries).await?;
+        }
+        Ok(())
     }
 
     /// The same for one that would have to wait and cannot: with what it would
