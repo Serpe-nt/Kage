@@ -3495,7 +3495,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced. Under\nthe pool each reads from an address of its own, so more visitors\nread more in a day without one address reading more than a person\ndoes. Under `egress.mode: direct` every persona has the host's one\naddress: more visitors are more pages from it.",
+            "description": "How many personas read one site for the batch at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site (3 under `human`). More is refused, not reduced. Under\nthe pool each reads from an address of its own, so more visitors\nread more in a day without one address reading more than a person\ndoes. Under `egress.mode: direct` every persona has the host's one\naddress: more visitors are more pages from it. With a `session_id`\nno more than 1: a session is one persona.",
             "example": 1,
             "minimum": 1
           },
@@ -4149,7 +4149,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many personas read one site for the crawl at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site. More is refused, not reduced.",
+            "description": "How many personas read one site for the crawl at a time; 1 unless\nsaid, at most the `domain_concurrency` of the pacing in force for\nthe site. More is refused, not reduced. With a `session_id` no more\nthan 1: a session is one persona.",
             "example": 1,
             "minimum": 1
           },

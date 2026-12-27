@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 use utoipa::ToSchema;
 
-use super::request::{Checks, WebhookField};
+use super::request::{Checks, WebhookField, check_visitors_in_session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::fetch::request::{FetchRequest, Planned, is_credential, level_of, plan, url_refused};
 use crate::fetch::terms::{CacheUse, settle};
@@ -149,7 +149,8 @@ pub(crate) struct CrawlJob {
     pub(crate) defaults: Option<Map<String, Value>>,
     /// How many personas read one site for the crawl at a time; 1 unless
     /// said, at most the `domain_concurrency` of the pacing in force for
-    /// the site. More is refused, not reduced.
+    /// the site. More is refused, not reduced. With a `session_id` no more
+    /// than 1: a session is one persona.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, example = 1)]
     pub(crate) visitors: Option<u32>,
@@ -365,6 +366,7 @@ pub(crate) async fn plan_crawl(crawl: &CrawlJob, checks: Checks<'_>) -> ApiResul
     }
     check_level(crawl)?;
     let rules = rules(crawl, checks)?;
+    check_visitors_in_session(crawl.visitors, crawl.session_id.as_deref())?;
     let planned = plan_seeds(crawl, &rules, checks).await?;
     check_sitemaps(crawl, &rules, checks).await?;
     Ok(planned)
@@ -1034,6 +1036,19 @@ mod tests {
         assert_eq!((run.limits.max_pages, run.scope.max_depth()), (7, 0));
         assert!(run.use_sitemaps);
         assert_eq!(run.visitors, 1);
+        // Asked for anew it is refused (F709); what 3.0.0 accepted runs.
+        let error = plan_crawl(&asked, checks).await.unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ValidationFailed);
+        assert_eq!(field(&error), "visitors");
+        assert_eq!(said(&error, "maximum"), "1");
+        for alone in [
+            json!({ "session_id": "s1" }),
+            json!({ "session_id": "s1", "visitors": 1 }),
+        ] {
+            let mut body = alone;
+            body["seeds"] = json!(["https://example.org/"]);
+            assert_eq!(planned(body).await.unwrap(), 1);
+        }
         // An unknown member is refused, as everywhere.
         assert!(serde_json::from_value::<CrawlJob>(json!({ "seeds": [], "depth": 3 })).is_err());
     }

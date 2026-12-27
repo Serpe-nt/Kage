@@ -1024,7 +1024,8 @@ export interface components {
              *     the pool each reads from an address of its own, so more visitors
              *     read more in a day without one address reading more than a person
              *     does. Under `egress.mode: direct` every persona has the host's one
-             *     address: more visitors are more pages from it.
+             *     address: more visitors are more pages from it. With a `session_id`
+             *     no more than 1: a session is one persona.
              * @example 1
              */
             visitors?: number | null;
@@ -1410,7 +1411,8 @@ export interface components {
              * Format: int32
              * @description How many personas read one site for the crawl at a time; 1 unless
              *     said, at most the `domain_concurrency` of the pacing in force for
-             *     the site. More is refused, not reduced.
+             *     the site. More is refused, not reduced. With a `session_id` no more
+             *     than 1: a session is one persona.
              * @example 1
              */
             visitors?: number | null;
