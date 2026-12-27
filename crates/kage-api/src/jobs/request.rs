@@ -84,8 +84,9 @@ pub(crate) struct WebhookField {
     /// it.
     #[schema(min_length = 16, max_length = 256)]
     pub(crate) secret: String,
-    /// Post `job.progress` whenever this many more items are over. Left
-    /// out: only the end of the job is reported.
+    /// Post `job.progress` whenever this many more items are over. A batch
+    /// or a flow posts none for its last item; the job's end event follows
+    /// instead. Left out: only the end of the job is reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1)]
     pub(crate) progress_every: Option<u32>,

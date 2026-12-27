@@ -5967,7 +5967,9 @@ may resolve to a private or loopback address; link-local, metadata and
 multicast addresses are refused for everyone.
 
 Events: `job.completed` or `job.failed` when the job ends, and
-`job.progress` whenever `progress_every` more items are over. The end of a
+`job.progress` whenever `progress_every` more items are over. A batch or a
+flow posts none for its last item; the job's end event follows instead
+(F712). The end of a
 job and its event are stored in one transaction (F364): while the event
 cannot be stored the job has not ended, whatever its items say, and waits
 like a job whose run failed inside (F362); every claim tries again to end

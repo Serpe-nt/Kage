@@ -1312,6 +1312,15 @@ async fn a_job_that_reports_its_progress_is_worked_whatever_its_kind() {
             events.contains(&"job.progress"),
             "{kind}: no progress among {events:?}"
         );
+        // The end follows the last item of a batch in place of a progress; a
+        // crawl reports its last page as well (F712).
+        let progress = events.iter().filter(|event| **event == "job.progress");
+        match kind {
+            "batch" => assert_eq!(progress.count(), 2, "{events:?}"),
+            "crawl" => assert_eq!(progress.count(), 3, "{events:?}"),
+            // Its items may end several at a time.
+            _ => assert!(progress.count() <= 2, "{events:?}"),
+        }
         assert_eq!(
             events
                 .iter()

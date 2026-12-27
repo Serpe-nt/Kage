@@ -3686,8 +3686,9 @@ export interface components {
         WebhookField: {
             /**
              * Format: int32
-             * @description Post `job.progress` whenever this many more items are over. Left
-             *     out: only the end of the job is reported.
+             * @description Post `job.progress` whenever this many more items are over. A batch
+             *     or a flow posts none for its last item; the job's end event follows
+             *     instead. Left out: only the end of the job is reported.
              */
             progress_every?: number | null;
             /**
