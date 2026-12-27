@@ -922,6 +922,8 @@ const BROKEN_OFF = /net::ERR_ABORTED|NS_BINDING_(?:CANCELLED_OLD_LOAD|ABORTED)/;
  */
 const CUT_SHORT =
   /net::(ERR_(?!ABORTED|HTTP_RESPONSE_CODE_FAILURE)\w+)|(NS_ERROR_NET_(?!(?:EMPTY|ERROR)_RESPONSE)\w+)/;
+/** What Firefox calls an error answer that it puts its own page in place of, once it was heard (F726). */
+const ANSWER_REPLACED = /NS_ERROR_NET_(?:EMPTY|ERROR)_RESPONSE/;
 /**
  * How Firefox names an answer whose head came and that ended too soon. Where
  * not one byte came behind the head, its driver hears of no answer (F646).
@@ -2235,6 +2237,12 @@ export class PageSession {
    * the page the tab shows.
    */
   private unshown: Sending | null = null;
+  /**
+   * An error answer that came and that Firefox shows neither itself nor its
+   * own page for yet, and until when either is waited for (F726). Its driver
+   * may call the request finished before, or failed.
+   */
+  private errorDue: { readonly request: DriverRequest; readonly until: number } | null = null;
   /**
    * The navigation of the main frame the tab waits for (QA round four,
    * flow-01): a request for a new document was asked, and neither it nor a
@@ -3678,6 +3686,7 @@ export class PageSession {
                 };
             this.loadFailed = false;
             this.failure = null;
+            this.errorDue = null;
             this.silent = null;
             if (!carried) {
               // Firefox asks again, in a request of its own, once its proxy
@@ -3715,6 +3724,12 @@ export class PageSession {
       'requestfailed',
       heard((failed: DriverRequest) => {
         if (live()) {
+          if (
+            this.errorDue?.request === failed &&
+            !ANSWER_REPLACED.test(failed.failure()?.errorText ?? '')
+          ) {
+            this.errorDue = null;
+          }
           this.received(failed);
           if (this.flowTabs !== null && opensApp(failed)) {
             this.flowTabs.openedApp = true;
@@ -4022,6 +4037,9 @@ export class PageSession {
 
   /** Notes that the tab shows the document of `address`, or saves it as a file (F261). */
   private arrived(address: string): void {
+    if (withoutFragment(this.errorDue?.request.url() ?? '') === address) {
+      this.errorDue = null;
+    }
     if (withoutFragment(this.unshown?.request.url() ?? '') === address) {
       this.unshown = null;
     }
@@ -4208,9 +4226,23 @@ export class PageSession {
     return typeof uri === 'string' ? isBrowserErrorPage(uri) : null;
   }
 
-  /** Whether a navigation failed, and it is not known yet which page the tab goes on with (F300). */
+  /**
+   * Whether a navigation failed, or was answered with an error the tab does
+   * not show yet, and it is not known which page the tab goes on with (F300,
+   * F726).
+   */
   private unsettled(): boolean {
-    return this.failure !== null && !this.failure.shown;
+    return (this.failure !== null && !this.failure.shown) || this.errorAnswerDue();
+  }
+
+  /** Whether the tab is about to go from the page it shows to an error answer, or to Firefox's page in its place. */
+  private errorAnswerDue(): boolean {
+    return (
+      // Chrome's reads wait for either by themselves.
+      this.parts.driver.readsWaitForCommit !== true &&
+      this.errorDue !== null &&
+      Date.now() < this.errorDue.until
+    );
   }
 
   /**
@@ -4225,8 +4257,18 @@ export class PageSession {
   private async settleFailure(until = Number.POSITIVE_INFINITY): Promise<boolean> {
     for (;;) {
       const { failure } = this;
-      if (failure === null || failure.shown || this.stale() !== null || this.unanswering !== null) {
+      if (!this.unsettled() || this.stale() !== null || this.unanswering !== null) {
         return true;
+      }
+      if (failure === null || failure.shown) {
+        if (Date.now() >= (this.waitEndsBy ?? Number.POSITIVE_INFINITY)) {
+          return true;
+        }
+        if (Date.now() >= until) {
+          return false;
+        }
+        await sleep(HOLD_LOOK_MS);
+        continue;
       }
       const shows = await this.lookForErrorPage();
       if (shows === true) {
@@ -4783,6 +4825,7 @@ export class PageSession {
       this.gone = null;
       this.sending = null;
       this.unshown = null;
+      this.errorDue = null;
       this.waitedFor = null;
       this.loadFailed = false;
       this.failure = null;
@@ -5142,6 +5185,10 @@ export class PageSession {
       const waited = this.sending?.request === asked;
       if (waited || !this.wasLeft(asked)) {
         this.unshown = brings && waited ? this.sending : null;
+        this.errorDue =
+          this.unshown !== null && response.status() >= 400
+            ? { request: asked, until: Date.now() + ERROR_PAGE_DUE_MS }
+            : null;
       }
       this.ofThePage(asked, () => {
         this.documentAnswered(asked, response);
@@ -5890,6 +5937,7 @@ export class PageSession {
     // Whatever failed before is left by it, with no request to say so.
     this.loadFailed = false;
     this.failure = null;
+    this.errorDue = null;
     this.silent = null;
     let brokenOff: Error | null = null;
     if (by === undefined) {
@@ -6988,7 +7036,40 @@ export class PageSession {
     return shown?.from != null && withoutFragment(shown.from) === address;
   }
 
-  /** Reads the page as it is into a page result. Captures a page can notice come last. */
+  /**
+   * The address of the browser's own error page where the tab shows one now,
+   * `null` where it shows another page. A look that meets no document, since
+   * the tab goes from one to the next, says neither and is asked again.
+   *
+   * @param hold as {@link PageSession.waitsFor}.
+   */
+  private async errorPageShown(hold = false): Promise<string | null> {
+    for (let look = 1; ; look += 1) {
+      const shown = this.page.url();
+      if (isBrowserErrorPage(shown)) {
+        return shown;
+      }
+      try {
+        const uri = await this.read<string>(READ_DOCUMENT_URI, hold);
+        return isBrowserErrorPage(uri) ? uri : null;
+      } catch {
+        if (this.refusal(hold) !== null || look >= DOCUMENT_LOOKS) {
+          return null;
+        }
+        await sleep(40);
+      }
+    }
+  }
+
+  /**
+   * Reads the page as it is into a page result. Captures a page can notice
+   * come last. The browser's own error page is never given as the site's:
+   * the tab is looked at before it is read and after, and where that page
+   * came meanwhile the capture begins anew, as one of it (F726).
+   *
+   * @param found the address of the browser's own page, where it came
+   *   while an earlier capture read the tab.
+   */
   private async capture(
     url: string,
     options: CaptureOptions,
@@ -7026,7 +7107,9 @@ export class PageSession {
       /** The file the request was answered with, where it was (F225). */
       readonly saved?: SavedAnswer | null;
     },
+    found: string | null = null,
   ): Promise<PageResult> {
+    const anew = (page: string) => this.capture(url, options, maxBody, env, names, extra, page);
     // A capture of a request that is over reads nothing of the open tab (F252).
     this.mine();
     this.wentToAppUntold();
@@ -7062,17 +7145,19 @@ export class PageSession {
     // page before may be the browser's error page, and that is no answer of
     // the `goto`'s (review of #106).
     const errorDocument =
+      found !== null ||
       pageless !== null ||
       isBrowserErrorPage(shown) ||
       // A tab whose navigation failed may have shown that page since, and
       // the state it was given for it has no answer (F300).
       (seenResponse === null && this.failure === null) ||
       unanswering !== null
-        ? null
-        : await this.read<string>(READ_DOCUMENT_URI, hold).then(
-            (uri) => (isBrowserErrorPage(uri) ? uri : null),
-            () => null,
-          );
+        ? found
+        : await this.errorPageShown(hold);
+    if (errorDocument !== null && found === null) {
+      // The answer it stands for may have been heard during the look.
+      return anew(errorDocument);
+    }
     const failedThere = pageless === null && (isBrowserErrorPage(shown) || errorDocument !== null);
     // A redirect the browser refused to follow, which its driver never saw
     // (Chrome's to a scheme it does not load): the hops and where the last
@@ -7227,6 +7312,11 @@ export class PageSession {
             () => null,
           )
         : null;
+    // What the tab shows by now, not what it may be on its way to.
+    const cameSince = loaded ? await this.errorPageShown() : null;
+    if (cameSince !== null) {
+      return anew(cameSince);
+    }
     // Where the driver has no body of the page the tab shows (Firefox's
     // `304` of a page it kept), the engine may read the kept one (browser-05).
     const keptBody = async (shown: DriverResponse): Promise<CapturedBody | null> => {
@@ -7348,6 +7438,10 @@ export class PageSession {
         return unlessUnanswering(thrown);
       });
       if (shot !== null) {
+        const instead = await this.errorPageShown();
+        if (instead !== null) {
+          return anew(instead);
+        }
         // Nobody would ever fetch the file of a step that is over (F557).
         this.mine();
         sideEffects.push(...shot.sideEffects);
@@ -7402,6 +7496,10 @@ export class PageSession {
         return unlessUnanswering(thrown);
       });
       if (printed !== null) {
+        const instead = await this.errorPageShown();
+        if (instead !== null) {
+          return anew(instead);
+        }
         this.mine();
         sideEffects.push(...printed.sideEffects);
         if (printed.ignored !== undefined) {
