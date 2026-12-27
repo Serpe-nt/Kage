@@ -68,7 +68,7 @@ use kage_persona::sessions::Pinned;
 use kage_proxy::CredentialCipher;
 use kage_scheduler::{
     Arrival, CANCELLED, Capture, Deferred, FetchOrder, FetchReport, INTERRUPTED, JobFetch, Running,
-    SchedulerError, Stop, at_the_proxy, caught,
+    SESSION_ENDED, SchedulerError, Stop, at_the_proxy, caught,
 };
 use kage_store::StoreError;
 use kage_store::repo::{Lease, Tally};
@@ -886,6 +886,13 @@ fn error_of(outcome: Outcome, reason: Option<&str>) -> Option<String> {
     (!outcome.is_success()).then(|| reason.unwrap_or(outcome.as_str()).to_owned())
 }
 
+/// Whether a request ended because its session had, before anything was asked
+/// (F711): its item ends as those that are not begun any more, with no outcome
+/// of its own.
+fn session_ended(report: &FetchReport) -> bool {
+    report.outcome == Outcome::ProviderError && report.reason.as_deref() == Some(SESSION_ENDED)
+}
+
 /// What a page of a crawl asks of its order beyond what an item of a
 /// batch asks.
 #[derive(Debug, Clone, Default)]
@@ -1313,6 +1320,10 @@ impl Work {
         }
         .and_then(|fetched| fetched);
         match fetched {
+            Ok(JobFetch::Finished(report)) if session_ended(&report) => ItemEnd::Failed {
+                error: SESSION_ENDED.to_owned(),
+                outcome: None,
+            },
             Ok(JobFetch::Finished(report)) => {
                 // Its attempts are requests of the key's to the sites'
                 // daily caps: what the next advisory on them goes by.
@@ -3801,10 +3812,8 @@ async fn carried(
                 JobItemState::Failed
             };
             let error = error_of(report.outcome, report.reason.as_deref());
-            match runner
-                .finish_item(item, state, Some(report.outcome), error)
-                .await
-            {
+            let outcome = (!session_ended(&report)).then_some(report.outcome);
+            match runner.finish_item(item, state, outcome, error).await {
                 Ok(()) => runner.finalize(None).await.map_err(WorkError::from),
                 Err(error) => Err(error.into()),
             }

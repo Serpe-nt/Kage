@@ -563,6 +563,11 @@ pub const CANCELLED: &str = "cancelled";
 /// the persona stopped at the redirect.
 pub const SESSION_PERSONA_CONFLICT: &str = "session_persona_conflict";
 
+/// The reason a job's request in a session ends with when the session ended
+/// while the request waited for its turn, because its persona was retired
+/// (F711). Nothing was asked of the site.
+pub const SESSION_ENDED: &str = "session_not_found";
+
 /// Takes a synchronous fetch out of the queue when its caller stops
 /// waiting within the wall time: the future that waits for it is dropped,
 /// and the fetch is told to stop (F128). What waits for a persona or its
@@ -2098,6 +2103,24 @@ impl Pipeline {
         }
     }
 
+    /// Whether the fetch is a job's in a session whose persona was retired,
+    /// which ended the session: the job's later pages are told so as they are
+    /// taken up, and the one that waited for its turn is told the same.
+    async fn session_ended(&self, course: &Course) -> Result<bool, SchedulerError> {
+        let order = &course.order;
+        let Some(pin) = order
+            .pin
+            .filter(|_| order.session.is_some() && !order.scout)
+        else {
+            return Ok(false);
+        };
+        if !course.waits_like_a_job() {
+            return Ok(false);
+        }
+        let persona = self.backend().persona(pin).await?;
+        Ok(persona.is_none_or(|persona| !persona.is_live()))
+    }
+
     /// How a run ends whose next attempt the scheduler refused: a job waits
     /// out what only says "not now"; otherwise what was reached before
     /// stands, and a request that never got an attempt is answered with
@@ -2121,13 +2144,15 @@ impl Pipeline {
                     && course.keeps_personas_out(),
             }));
         }
-        let (outcome, reason) = if course.attempts.is_empty() {
+        let (outcome, reason) = if !course.attempts.is_empty() {
+            course.standing()
+        } else if refused.reason == Refusal::NoPersona && self.session_ended(&course).await? {
+            (Outcome::ProviderError, Some(SESSION_ENDED.to_owned()))
+        } else {
             (
                 Outcome::ProviderError,
                 Some(refused.reason.as_str().to_owned()),
             )
-        } else {
-            course.standing()
         };
         let report = self
             .conclude(course, outcome, reason, refused.retry_at)

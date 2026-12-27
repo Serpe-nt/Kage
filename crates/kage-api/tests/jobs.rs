@@ -2951,6 +2951,98 @@ async fn a_job_in_a_session_is_read_by_the_sessions_persona() {
     api.shut_down().await;
 }
 
+/// F711: a session ends as its persona is retired. The page of a job that waits
+/// for its turn then is told so, as those after it are, and so is a fetch that
+/// is carried on as a job.
+#[tokio::test]
+async fn what_waits_in_a_session_is_told_that_its_persona_was_retired() {
+    let mut api = Api::start_with(3, 149, BROWSER_FAST, |config| {
+        quick(config);
+        config.scheduler.sync_wall_time = HumanDuration::new(Duration::from_millis(1_500));
+    })
+    .await;
+    pages(&api, "/s", page("A page")).await;
+    let scopes = [Scope::Jobs, Scope::Sessions, Scope::Fetch, Scope::Admin];
+    let token = api.key(&scopes).await;
+    let work = api.work();
+    let pacing = one_seat(4_000);
+    let page = |number: u32| Api::url(&format!("/s/{number}"));
+    for (kind, tail) in [("batch", 2), ("fetch", 1), ("flow", 2)] {
+        let open = json!({ "id": kind });
+        let opened = api.post(&token, "/v1/sessions", &open).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{:?}", opened.json());
+        let persona: uuid::Uuid =
+            sqlx::query_scalar("SELECT persona_id FROM sessions WHERE id = $1")
+                .bind(kind)
+                .fetch_one(api.lab.store().pool())
+                .await
+                .unwrap();
+        // The persona read a page a moment ago: the next waits for its gap.
+        let fetch = |number| json!({ "url": page(number), "level": 1, "session_id": kind, "pacing": pacing });
+        let first = api.post(&token, "/v1/fetch", &fetch(1)).await;
+        assert_eq!(first.json()["outcome"], "ok", "{}", first.json());
+        let made = match kind {
+            "fetch" => api.post(&token, "/v1/fetch", &fetch(2)).await,
+            "flow" => {
+                let steps = json!([{ "action": "goto", "url": page(2) }]);
+                let flow = json!({
+                    "type": "flow", "level": 3, "actions": steps, "session_id": kind,
+                    "pacing": pacing,
+                });
+                api.post(&token, "/v1/jobs", &flow).await
+            }
+            _ => {
+                let batch = json!({
+                    "type": "batch", "urls": [page(2), page(3)], "session_id": kind,
+                    "defaults": { "level": 1, "pacing": pacing },
+                });
+                api.post(&token, "/v1/jobs", &batch).await
+            }
+        };
+        let id = made.json()[if kind == "fetch" { "job_id" } else { "id" }]
+            .as_str()
+            .unwrap_or_else(|| panic!("{kind}: {}", made.json()))
+            .to_owned();
+        // Its request is there: it waits in the scheduler.
+        for _ in 0..100 {
+            if api.job_items(&token, &id).await[0]["request_id"].is_string() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let retire = format!("/v1/admin/personas/{persona}/retire");
+        let retired = api.post(&token, &retire, &json!({})).await;
+        assert_eq!(retired.status, StatusCode::OK, "{:?}", retired.json());
+
+        let done = api.job_until(&token, &id, ended).await;
+        assert_eq!(done["state"], "failed", "{kind}: {done}");
+        let items = api.job_items(&token, &id).await;
+        assert_eq!(items.len(), tail, "{kind}");
+        let mut requests = 0;
+        for item in &items {
+            assert_eq!(item["error"], "session_not_found", "{kind}: {item}");
+            assert_eq!(item["outcome"], Value::Null, "{kind}: {item}");
+            if let Some(request) = item["request_id"].as_str() {
+                let result = api.get(&token, &format!("/v1/results/{request}")).await;
+                let result = result.json();
+                assert_eq!(result["outcome"], "provider_error", "{kind}: {result}");
+                assert_eq!(result["reason"], "session_not_found", "{kind}: {result}");
+                assert_eq!(result["attempts"], json!([]), "{kind}: {result}");
+                requests += 1;
+            }
+        }
+        assert_eq!(
+            requests, 1,
+            "{kind}: one page had its turn to come: {items:?}"
+        );
+    }
+    work.stop().await;
+    let read = asked(&api, "/s/").await;
+    assert!(read.iter().all(|path| path == "/s/1"), "{read:?}");
+    assert_eq!(api.lab.chromium.with(|sidecar| sidecar.flows.len()), 0);
+    api.shut_down().await;
+}
+
 /// F607: a session that is ended and opened again under its id is another one,
 /// maybe another persona's. A job made in the first reads nothing in the second
 /// and does not keep it in use.

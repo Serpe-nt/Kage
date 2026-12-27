@@ -63,8 +63,8 @@ pub use memory::MemoryBackend;
 pub use pipeline::{
     CANCELLED, CachePlan, Canceller, Capture, CrawlReading, Deferred, FLOW_ACTED, FetchOrder,
     FetchReport, INTERRUPTED, JOB_PATIENCE, JobFetch, Kept, NewScout, PacingReport, Pipeline,
-    PipelineSettings, ReadLink, Running, SESSION_PERSONA_CONFLICT, Stop, Synchronous, WoundDown,
-    at_the_proxy,
+    PipelineSettings, ReadLink, Running, SESSION_ENDED, SESSION_PERSONA_CONFLICT, Stop,
+    Synchronous, WoundDown, at_the_proxy,
 };
 pub use scheduler::{Grant, PlainGrant, Refused, Scheduler, SchedulerGate};
 pub use scout::ScoutSettings;
