@@ -22,8 +22,8 @@ use common::sched::lab::{FAST, OnFlow, SITE, article};
 use common::{Api, Background, Held, Reply, ask, hold_back, request};
 use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
-use kage_api::jobs::webhook::retry_wait;
-use kage_api::{DirectTransport, WebhookSender};
+use kage_api::jobs::webhook::{Answer, Outgoing, SendError, retry_wait};
+use kage_api::{DirectTransport, Transport, WebhookSender};
 use kage_core::config::Config;
 use kage_core::domain::{
     Attempt, Engine, FetchRecord, Job, JobItem, JobItemState, JobKind, JobOrigin, JobState,
@@ -1357,6 +1357,48 @@ async fn a_progress_event_outlasts_a_database_that_is_away() {
             .unwrap();
     assert_eq!(told, ["job.progress", "job.progress", "job.completed"]);
     assert_eq!(tried(&api, "webhook_deliveries").await, 4);
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// A transport that panics the first time, as nothing in Kage is known to.
+#[derive(Debug, Default)]
+struct PanicsOnce(std::sync::atomic::AtomicBool);
+
+#[async_trait::async_trait]
+impl Transport for PanicsOnce {
+    async fn post(&self, outgoing: &Outgoing) -> Result<Answer, SendError> {
+        let before = self.0.swap(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(before, "this delivery panics, as this test wants");
+        DirectTransport::system().post(outgoing).await
+    }
+}
+
+/// A delivery that fails inside Kage does not keep its receiver from the next
+/// one, and is made again itself, a first retry's wait later.
+#[tokio::test]
+async fn a_delivery_that_panics_holds_no_other_up() {
+    let (mut api, receiver, mut webhook) = with_receiver(|_| ()).await;
+    webhook.as_object_mut().unwrap().remove("progress_every");
+    pages(&api, "/hooked", page("Hooked")).await;
+    let token = api.key(&[Scope::Jobs]).await;
+    let work = Background::start(&api.state, Arc::new(PanicsOnce::default()));
+    let mut jobs = Vec::new();
+    for number in 1..=2 {
+        let mut order = batch_of(&[Api::url(&format!("/hooked/{number}"))]);
+        order["webhook"] = webhook.clone();
+        let reply = api.post(&token, "/v1/jobs", &order).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let tried = |job: &Value| job["webhook"]["deliveries"][0]["attempts"] == 1;
+        jobs.push(api.job_until(&token, &id, tried).await);
+    }
+    let [first, second] = [0, 1].map(|of| &jobs[of]["webhook"]["deliveries"][0]);
+    assert_eq!(first["state"], "pending", "{first}");
+    assert_eq!(first["last_error"], "internal", "{first}");
+    assert!(first["next_attempt_at"].is_string(), "{first}");
+    assert_eq!(second["state"], "delivered", "{second}");
+    assert_eq!(delivered(&receiver, "/hooks").await.len(), 1);
     work.stop().await;
     api.shut_down().await;
 }

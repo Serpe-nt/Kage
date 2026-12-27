@@ -4359,7 +4359,7 @@
               "string",
               "null"
             ],
-            "description": "Why the last attempt failed when the receiver did not answer:\n`timeout`, `connect`, `tls` (the handshake was refused either way),\n`unresolved`, `address_denied`, `transport`; or why it was not asked:\n`origin_not_allowed` (its origin is no longer in\n`webhooks.allowed_origins`), `secret_unreadable` (the master key is\nanother), …"
+            "description": "Why the last attempt failed when the receiver did not answer:\n`timeout`, `connect`, `tls` (the handshake was refused either way),\n`unresolved`, `address_denied`, `transport`; or why it was not asked:\n`origin_not_allowed` (its origin is no longer in\n`webhooks.allowed_origins`), `secret_unreadable` (the master key is\nanother), …; or `internal`: the attempt failed inside Kage."
           },
           "last_status": {
             "type": [

@@ -1322,7 +1322,8 @@ shows one row per event (`webhook.deliveries`): its state, how many
 attempts it took, and the status, the error and the time of the last one
 (`last_status`, `last_error`, `last_attempt_at`; the error is `timeout`,
 `connect`, `tls` for a handshake the receiver's TLS refused or a certificate
-Kage refused (F208), `unresolved`, `address_denied` or `transport`). An event
+Kage refused (F208), `unresolved`, `address_denied` or `transport`; `internal`
+is an attempt that failed inside Kage, which holds no other event up). An event
 Kage itself cannot send fails at once and holds no other up:
 `origin_not_allowed` where you took the receiver off the list since,
 `secret_unreadable` after a change of the master key. Every attempt is kept in
