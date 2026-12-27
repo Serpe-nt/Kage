@@ -293,7 +293,13 @@ async fn read_document_within(
             page,
             crawl: None,
             thin: extract.as_ref().is_some_and(|extract| extract.thin_content),
-            extract: extract.and_then(|extract| serde_json::to_value(extract).ok()),
+            extract: extract.and_then(|extract| {
+                let mut extract = serde_json::to_value(extract).ok()?;
+                // A block of JSON-LD may name the zero character: whoever asked
+                // for the page is told what its stored result says (F521).
+                kage_store::without_nul(&mut extract);
+                Some(extract)
+            }),
             cut,
         },
         Err(error) => {

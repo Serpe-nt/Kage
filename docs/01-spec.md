@@ -5263,8 +5263,8 @@ As built (the OpenAPI document is the contract):
 - `status` is the site's as it came, any from 100 to 999 (some sites
   answer `999`), of the page, of an attempt and of a webhook's receiver. A
   zero character (U+0000) in what a page holds is U+FFFD in the stored
-  result, in every string of it and in what a flow's step says, as a
-  browser shows one in HTML: the store holds none, and the write failed
+  result, in every string of it, in the `extract` of the fetch's own answer
+  and in what a flow's step says, as a browser shows one in HTML: the store holds none, and the write failed
   with the whole request (F521). Bodies kept as artifacts are the bytes
   that came.
 - `status` and `headers` of a browser's page are those of the response the
