@@ -1485,6 +1485,11 @@ The values of the cookies a site set are `[redacted]` in `headers` for
 every key, with their names and attributes kept: the session a persona
 holds with a site stays with the persona. `security.expose_set_cookie:
 true` returns them, for a deployment whose only consumer is its operator.
+It is read when Kage starts and decides what a result is stored with, so it
+does not reach back: a result stored while it was off stays `[redacted]`,
+also when the response cache answers with it, because Kage never kept the
+values in it. One stored while it was on keeps them after it is off again,
+until the result is deleted.
 
 A result and its artifacts belong to the key that fetched them. Another
 key gets `404`; a key with `admin` (and `fetch`) reads all of them, with

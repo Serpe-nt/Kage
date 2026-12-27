@@ -721,6 +721,7 @@ security:
   # Return the values of a target's Set-Cookie headers in results. Off: a
   # result shows their names and attributes only, because the values are a
   # persona's standing on that site, bound to its address and fingerprint.
+  # A result keeps what it was stored with, whatever is set here later.
   expose_set_cookie: false
 
 urls:
