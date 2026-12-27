@@ -498,10 +498,11 @@ gh workflow run image-scan.yaml --ref main
 ## Releases
 
 1. On `main`, set the version in `[workspace.package]` of `Cargo.toml`, move
-   the Unreleased entries of `CHANGELOG.md` under the new version, and merge
-   that pull request. The same pull request names the new version in the
-   `git checkout` of `README.md` and `docs/runbooks/first-start.md`, in the
-   figure of the README's quick start, and in the table of `SECURITY.md`.
+   the Unreleased entries of `CHANGELOG.md` under the new version with its
+   date (`## [X.Y.Z] - YYYY-MM-DD`), and merge that pull request. The same
+   pull request names the new version in the `git checkout` of `README.md`
+   and `docs/runbooks/first-start.md`, in the figure of the README's quick
+   start, and in the table of `SECURITY.md`.
 2. Wait for `ci` on the merge commit, and run the `load` job of
    `nightly-live.yaml` on it once by hand (the live job stays quiet):
 
@@ -536,7 +537,8 @@ gh workflow run image-scan.yaml --ref main
    key.
 4. `release.yaml` refuses a tag that is lightweight, unsigned, signed by a
    key the list on `main` does not hold, neither on `main` nor on the
-   release branch of its own X.Y, or not the workspace version. Then, for
+   release branch of its own X.Y, not the workspace version, or without a
+   dated section in the tagged commit's `CHANGELOG.md`. Then, for
    `ghcr.io/serpe-nt/kage` and
    `ghcr.io/serpe-nt/kage-browser-chromium`, it builds the image, scans it
    with Trivy, pushes it by digest only, checks that the pushed image has the
