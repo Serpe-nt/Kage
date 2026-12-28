@@ -3639,7 +3639,8 @@ site's health: a `goto` to a later site that timed out or found no server
 answering is that site's, and its own pause after server errors holds the next flow that goes there (F162). So is
 a click, a key, a `back` or a script that sent the tab to another site that
 never answered while the tab still showed the page before it: the sidecar names
-that address (`unanswered_url` of the page result), and the
+that address (`unanswered_url` of the page result; never an app's link such as
+`mailto:`, which asks no site for anything), and the
 timeout is booked to its site, not to the shown page's (QA round three,
 flows-04). Whatever steps come after it: in Chrome, which reads nothing of a
 tab that waits for its next document, a read fails as a timeout of that address

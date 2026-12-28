@@ -8483,6 +8483,31 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('names no app a page opened as an address that never answered', async () => {
+      await withContext('app-unanswered', async (context) => {
+        for (const app of ['mailto:someone@shop.example', 'tel:+4930123']) {
+          const page = named(`/leaves?to=${encodeURIComponent(app)}`);
+          const visit = await go(context, page, { wait: { until: 'load', extra_ms: 1500 } });
+          expect(visit, app).toMatchObject({
+            final_url: page,
+            status: 200,
+            unanswered_url: null,
+            error: null,
+          });
+        }
+        const page = named(`/onward?to=${encodeURIComponent('tel:+4930123')}`);
+        const { steps, final } = await flow(context, {
+          timeout_ms: 40_000,
+          actions: [
+            { action: 'goto', url: page },
+            { action: 'click', selector: '#onward' },
+          ],
+        });
+        expect(steps.map((step) => step.error)).toEqual([null, null]);
+        expect(final.result).toMatchObject({ final_url: page, unanswered_url: null, error: null });
+      });
+    });
+
     it('lets no wait find the page a click left for an address that refuses the connection (F300)', async () => {
       const gone = 'https://gone.kage.test/away';
       const page = named(`/onward?to=${encodeURIComponent(gone)}`);

@@ -7482,9 +7482,11 @@ export class PageSession {
     // answer (review of #85's rebase); where the page before was sent since,
     // that address did not (review of #106).
     // So did a redirect to an app, which Chrome's driver never names (F690).
+    // An app's own link (`mailto:`) asks no site for anything.
     const unansweredUrl =
       failedThere ||
       refusedTo !== null ||
+      isAppAddress(sentOn) ||
       this.leftByRedirect(sentOn) ||
       (sentOn !== null &&
         (withoutFragment(sentOn) === unshownAt || withoutFragment(sentOn) === saved?.address))
