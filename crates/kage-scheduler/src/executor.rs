@@ -83,7 +83,9 @@ use kage_http::{
     CookieBackendError, FetchSpec, Fetched, Guard, HopExits, HopResolver, HopRules, HttpError,
     PlainClient, PlainSpec, Refusal, RequestKind, aside,
 };
-use kage_persona::{ContextRuns, Held, PersonaError, PersonaManager, Via, probe_context};
+use kage_persona::{
+    ContextRuns, Held, Lease as BrowserLease, PersonaError, PersonaManager, Via, probe_context,
+};
 use kage_proxy::PoolError;
 use kage_store::StoreError;
 use kage_store::repo::Lease;
@@ -476,6 +478,23 @@ type Failed = Box<AttemptOutput>;
 /// How much longer than its own budget a flow is waited for: the sidecar
 /// answers when the budget ran out, a little after it.
 const BROWSER_GRACE: Duration = Duration::from_secs(20);
+
+/// How long the answer of an attempt waits for its browser to close. A
+/// sidecar says within 15 s whether a browser ended, so only one that does
+/// not answer is cut short here: the closing goes on, nobody has the persona
+/// until it is over, and who asked has the answer meanwhile.
+const CLOSE_ANSWER: Duration = Duration::from_secs(20);
+
+/// Closes an attempt's context, waited for within [`CLOSE_ANSWER`].
+async fn leave(lease: BrowserLease) {
+    let context = lease.context();
+    if tokio::time::timeout(CLOSE_ANSWER, lease.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!(%context, "a context takes long to close; the attempt ends without waiting for it");
+    }
+}
 
 /// How much longer a navigation is waited for than the sidecar's client
 /// waits for it ([`navigation_bound`]): the client gives up first and says
@@ -3224,7 +3243,7 @@ impl PathExecutor {
                 if output.reason.as_deref() == Some(CONTEXT_BUSY) {
                     lease.keep(false);
                 } else {
-                    lease.close().await;
+                    leave(lease).await;
                 }
                 return *output;
             }
@@ -3298,7 +3317,7 @@ impl PathExecutor {
                 reason = denied.reason.loggable(),
                 "a page sent the tab to an address the SSRF guard refuses, which never answered"
             );
-            lease.close().await;
+            leave(lease).await;
             return denied_hop(denied, page, behavior);
         }
 
@@ -3319,7 +3338,7 @@ impl PathExecutor {
         } else if outcome.is_block() {
             // It leaves: no reload, no cookies of the wall, the window
             // closed.
-            lease.close().await;
+            leave(lease).await;
         } else {
             lease.keep(false);
         }
