@@ -7,6 +7,8 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [3.0.4] - 2026-12-28
+
 Kage 3.0.4 mends small things that 3.0.3 left open. Nothing in the database or
 the configuration has to change. Kage and its sidecars must be of the same
 release: update them together. "Changed" has what a caller may notice.
@@ -6497,7 +6499,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.3...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.4...HEAD
+[3.0.4]: https://github.com/Serpe-nt/Kage/compare/v3.0.3...v3.0.4
 [3.0.3]: https://github.com/Serpe-nt/Kage/compare/v3.0.2...v3.0.3
 [3.0.2]: https://github.com/Serpe-nt/Kage/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/Serpe-nt/Kage/compare/v3.0.0...v3.0.1
