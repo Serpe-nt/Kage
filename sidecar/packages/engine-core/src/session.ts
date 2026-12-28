@@ -60,6 +60,7 @@ import {
   leftByTab,
   lookExpression,
   motorProfile,
+  pressExpression,
   READ_SCROLL_BOX,
   READ_WORDS,
   wheelReachesExpression,
@@ -78,6 +79,7 @@ import {
   type MotorProfile,
   type PageSurface,
   type Point,
+  type PressAsk,
   type RevealStep,
   type ScrollBox,
   type SurfaceMetrics,
@@ -6421,6 +6423,15 @@ export class PageSession {
         }
         throw thrown;
       }),
+    // A page that went on says so itself: nothing slid there, and it is not the one that was pressed.
+    press: (ask: PressAsk) =>
+      this.handRead<boolean | null>(pressExpression(ask)).catch((thrown: unknown) => {
+        if (thrown instanceof PageMoved) {
+          return false;
+        }
+        throw thrown;
+      }),
+    goesOn: () => this.pending() !== null,
     painted: (limitMs: number) => this.handRead<boolean>(readPainted(limitMs)),
     heeded: () => this.firstPaint(),
   };

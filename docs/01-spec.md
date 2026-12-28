@@ -3070,15 +3070,20 @@ time is over the step fails, nothing was pressed, and its error says why: `#go
 is in the page but not shown`, `#go is covered by <div#banner>`, `#go lies out
 of sight to the left` (or right), `#go did not stay where it was`, `#go is
 disabled`, `#go takes no press: a press there goes to what lies behind it
-(pointer-events: none)`. An element that slides away while the button is
-down, as a link in a running line, was not clicked: the browser gives the
-click to what is around it. Where the button went down on the element and came
-up beside where that was by then, the hand goes to it again for as long as the
+(pointer-events: none)`. An element that slides away while the button is down,
+as a link in a running line, was not clicked: the browser gives the click to
+what is around it. Where the button went down on the element and came up
+beside where that was by then, the hand goes to it again for as long as the
 step has time for another try, and says `#go did not stay where it was` after
-that (F700). What a page does with the press itself, as putting the element
-away or laying something over it, is no reason to press again. Before, a step could say `ok` though its element had not been
-pressed, and an element without a box failed the step within a third of a
-second.
+that (F700). The page is asked for this before the button goes down and
+answers as it comes up, so a page that is slow to answer, or on its way to
+another, neither hides a press that missed nor holds up one that hit (F736). A
+page that went on by itself after a press that missed, or has asked for
+another page and says nothing for a second, is not pressed again. What a page
+does with the press itself, as putting the element away or laying something
+over it, is no reason to press again. Before, a step could say `ok` though its
+element had not been pressed, and an element without a box failed the step
+within a third of a second.
 
 Chrome puts questions and windows of its own over a page that nothing tells
 of, and that take the pointer there: whether a site may send messages or know

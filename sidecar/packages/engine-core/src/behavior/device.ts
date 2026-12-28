@@ -8,7 +8,7 @@
  */
 
 import type { InTheWay } from './close-by-hand.js';
-import type { ElementLook } from './look.js';
+import type { ElementLook, PressAsk } from './look.js';
 
 /** A point in pixels. */
 export interface Point {
@@ -223,6 +223,13 @@ export interface PageSurface {
    * @param at a point of the window to say of whether a press there is for the element.
    */
   look(selector: string, at: Point | null): Promise<ElementLook | null>;
+  /** Asks what became of the press after the last look at a point, as {@link pressExpression} says. */
+  press(ask: PressAsk): Promise<boolean | null>;
+  /**
+   * Whether the browser has asked for the next page and may answer from there
+   * only, as Chrome does. Absent where that is not known.
+   */
+  goesOn?(): boolean;
   /**
    * Waits until the page has drawn two frames, at most `limitMs`. A
    * browser hands a page its pointer moves and its wheel with the frames

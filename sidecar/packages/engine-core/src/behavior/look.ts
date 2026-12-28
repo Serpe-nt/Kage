@@ -71,12 +71,6 @@ export interface ElementLook {
    */
   readonly felt: boolean;
   /**
-   * That the element slid away under the button since the last look at a
-   * point: the button went down on it, and came up beside where it was by
-   * then, so that nothing was clicked (F700).
-   */
-  readonly slid?: true;
-  /**
    * The menu the element is in, where that opened beside what the pointer
    * rests on and the element is not level with it (F699): the way there goes
    * along what opened it first, and up or down in the menu then. Absent otherwise.
@@ -144,7 +138,7 @@ const OPERABLE = [
  * Reads an {@link ElementLook} of the first element a CSS selector matches;
  * `null` where none does. Only reads, in the world the page cannot see into.
  * With a point it hears there, too, where the element is as the button goes
- * down and as it comes up, for the next look to say ({@link ElementLook.slid}).
+ * down and as it comes up, for {@link pressExpression} to say.
  *
  * A press is for the element where the browser gives it to the element or to
  * something inside it. It is, too, where a person who presses what they see
@@ -448,9 +442,12 @@ export function lookExpression(selector: string, at: Point | null): string {
     look.on = isFor(hit, at.x, at.y) && (within(element, hit) || inside);
     look.through = !look.on && inside && seenThrough(hit);
     // On a page without a doctype a ':hover' that stands alone is of links only (F684).
-    if (globalThis.${PRESS}?.slid) look.slid = true;
-    globalThis.${PRESS}?.stop.abort();
-    const press = { down: false, slid: false, stop: new AbortController() };
+    globalThis.${PRESS}?.end(false);
+    // Whether the button went down on the element, null while the page heard of no press; and
+    // whether a frame lies there: a press in one is told to the page in it alone.
+    const press = { down: null, framed: hit?.matches('iframe, frame, object, embed') === true };
+    const stop = new AbortController();
+    press.told = new Promise((tell) => { press.end = (slid) => { stop.abort(); tell(slid); }; });
     globalThis.${PRESS} = press;
     // Whether a press is on the element as it is now; null where it has no place on the page.
     const isOn = (event) => {
@@ -458,9 +455,9 @@ export function lookExpression(selector: string, at: Point | null): string {
       const places = Array.from(now?.getClientRects() ?? []).filter((each) => each.width > 0 && each.height > 0);
       return places.length === 0 ? null : event.composedPath().includes(now) || places.some((each) => holds(each, event.clientX, event.clientY, 1));
     };
-    const hear = { capture: true, signal: press.stop.signal };
+    const hear = { capture: true, signal: stop.signal };
     addEventListener('mousedown', (event) => { if (event.isTrusted) press.down = isOn(event) === true; }, hear);
-    addEventListener('mouseup', (event) => { if (event.isTrusted) { press.slid = press.down && isOn(event) === false; press.stop.abort(); } }, hear);
+    addEventListener('mouseup', (event) => { if (event.isTrusted) press.end(press.down === true && isOn(event) === false); }, hear);
     look.felt = [element, hit].some((node) => node?.matches(':is(:hover)') === true);
   }
   if (!covering) return look;
@@ -492,3 +489,27 @@ export function lookExpression(selector: string, at: Point | null): string {
   return look;
 })(${JSON.stringify(selector)}, ${at === null ? 'null' : JSON.stringify({ x: at.x, y: at.y })}, ${String(PARTS)}, ${JSON.stringify(PARTS_FROM_MIDDLE)}, ${JSON.stringify(OPERABLE)})`;
 }
+
+/** What is asked about the press that the last look at a point listens for. */
+export type PressAsk = 'hear' | 'heard' | 'here' | 'end';
+
+/**
+ * Asks about that press, in the same world.
+ *
+ * - `hear`: whether the element slid away under the button, so that nothing
+ *   was clicked (F700). The answer comes as the button comes up; asked before
+ *   it goes down, it is said before the page can be on its way to another
+ *   (F736). `null` where no look listens.
+ * - `heard`: whether the button went down on the element; `null` where the
+ *   page heard of no press yet. Where a frame was given it that wait ends.
+ * - `here`: whether this is still the document that was pressed.
+ * - `end`: ends the wait anyhow.
+ */
+export const pressExpression = (ask: PressAsk): string => `((ask) => {
+  const press = globalThis.${PRESS};
+  if (ask === 'hear') return press?.told ?? null;
+  if (ask === 'here') return press !== undefined;
+  const down = press?.down ?? null;
+  if (ask === 'end' || (down === null && press?.framed)) press?.end(false);
+  return down;
+})(${JSON.stringify(ask)})`;

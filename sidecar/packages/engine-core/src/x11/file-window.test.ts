@@ -97,6 +97,7 @@ function scene(
       Promise.resolve(
         seenLook({ x: 100, y: 100, width: 80, height: 30 }, at, { width: 1000, height: 600 }),
       ),
+    press: () => Promise.resolve(false),
     painted: () => Promise.resolve(true),
   };
   const human = new Human({
