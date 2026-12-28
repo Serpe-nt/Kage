@@ -2346,6 +2346,21 @@ describe('the tab a request runs in (F96)', () => {
     });
   });
 
+  it('names no app’s link as an address that never answered', async () => {
+    for (const [link, named] of [
+      ['mailto:a@shop.example', null],
+      ['tel:+4930123', null],
+      [site('/off'), site('/off')],
+    ] as const) {
+      const { session: on, tabs } = session();
+      const visit = navigate(on, site('/a'), { wait: { until: 'load', extra_ms: 200 } });
+      setTimeout(() => {
+        tabs.sendOn(link, true, true);
+      }, 50);
+      expect(await visit, link).toMatchObject({ final_url: site('/a'), unanswered_url: named });
+    }
+  });
+
   it('names where the tab went while the page was read, and that the list cannot say which was (F53)', async () => {
     const { session: on, tabs } = session();
     for (const [how, moves] of [
