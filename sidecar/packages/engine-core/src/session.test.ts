@@ -8264,6 +8264,80 @@ describe('a page that stops answering (F103)', () => {
     },
   );
 
+  // A page that is there as the step begins, and one that comes while it waits.
+  it.each([
+    ['Firefox', false],
+    ['Chrome', true],
+  ])(
+    'fails every step on the page %s shows in place of one it could not load, at once and with the address (F737)',
+    async (_browser, readsWait) => {
+      const gone = site('/gone');
+      const steps = [
+        { action: 'click', selector: '#never', human: false },
+        { action: 'hover', selector: '#never', human: false },
+        { action: 'type', selector: '#never', text: 'cars', human: false },
+        { action: 'select', selector: '#never', value: 'cars', human: false },
+        { action: 'click', selector: '#never' },
+        { action: 'press', key: 'Tab', human: false },
+        { action: 'scroll', depth: 0.5, human: false },
+        { action: 'scroll', depth: 0.5 },
+        { action: 'assert', selector: 'p' },
+        { action: 'assert', text_contains: 'page' },
+      ] as const;
+      for (const step of steps) {
+        for (const late of 'selector' in step && step.selector === '#never'
+          ? [false, true]
+          : [false]) {
+          const { session: on, tabs } = session(5000);
+          tabs.readsWait = readsWait;
+          const events: FlowEvent[] = [];
+          await on.flow(
+            {
+              actions: [
+                { action: 'goto', url: FF_PAGE },
+                { action: 'wait_for', ms: 200 },
+                { ...step, timeout_ms: 6000 },
+              ],
+              capture,
+              timeout_ms: 20_000,
+            },
+            env,
+            (event) => {
+              events.push(event);
+              if (event.type === 'step' && event.index === 0) {
+                // From here on the page has no element a step could find.
+                tabs.bare = true;
+                const falls = () => {
+                  tabs.failure = readsWait ? 'net::ERR_EMPTY_RESPONSE' : 'NS_ERROR_NET_RESET';
+                  const asked = tabs.answer(gone).request();
+                  tabs.reports('request', asked);
+                  tabs.reports('requestfailed', asked);
+                  tabs.fallsTo(gone);
+                };
+                if (late) {
+                  setTimeout(falls, 700);
+                } else {
+                  falls();
+                }
+              }
+            },
+          );
+          const which = JSON.stringify([step, late]);
+          const done = events.flatMap((event) => (event.type === 'step' ? [event] : []))[2];
+          expect(done, which).toMatchObject({ action: step.action, ok: false });
+          expect(done?.error, which).toMatch(/^navigation_failed: the browser could not load /);
+          expect(done?.error, which).toContain(gone);
+          expect(done?.duration_ms ?? Infinity, which).toBeLessThan(1500);
+          expect(events.at(-1), which).toMatchObject({
+            ok: false,
+            result: { final_url: gone, dom_html: null, error: { code: 'navigation_failed' } },
+          });
+        }
+      }
+    },
+    40_000,
+  );
+
   it('waits for Firefox’s own page where an error broke off behind its head (F729)', async () => {
     const cut = site('/cut');
     const { final } = await sentFrom((tab) => {

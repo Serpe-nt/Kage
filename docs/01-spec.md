@@ -3644,7 +3644,15 @@ navigation there still under way included (F265): the timeout is the named
 address's, and the page the tab went to last is the result's own address. A
 `wait_for` an element or an address fails at once where the tab shows the
 browser's own error page, `navigation_failed: …` naming the address the browser
-could not load, in place of waiting out its time (F273). A navigation that
+could not load, in place of waiting out its time (F273). So does every step
+that acts on the page or says what it holds (`click`, `hover`, `type`, `press`,
+`scroll`, `select`, `assert`), where that page is there as the step begins or
+comes while it waits for its element, and a `scroll` or an `assert` also where
+it came under it; no such step is held for a page that is still on its way
+(F737). A `wait_for` a time or `network_idle` ends as it would on any page, and
+an `extract`, a `screenshot` or a `pdf` there is `ok` and reports the failed
+page: its address, its status and `navigation_failed`, and nothing of what the
+browser shows. A navigation that
 failed is no such page yet: Firefox keeps the page a link was followed from
 where that link redirects to an app, `file:`, `about:` or a blocked port, and
 the flow goes on with it, as Chrome's does with an app's (F300). Nothing is

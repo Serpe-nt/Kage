@@ -8177,6 +8177,107 @@ export function defineParitySuite(subject: ParitySubject): void {
       expect(run.final.result).toMatchObject({ final_url: missing, status: 404, error: null });
     });
 
+    it('fails every step on the browser’s own error page, at once, where that page came after the click (F737)', async () => {
+      const gone = named('/status/empty?status=404&ms=2500');
+      await withContext('flow-on-error-page', async (context) => {
+        const never = { selector: '#never', timeout_ms: 8000 } as const;
+        for (const [there, step] of [
+          [true, { action: 'scroll', depth: 0.5 }],
+          [true, { action: 'scroll', depth: 0.5, human: false }],
+          [true, { action: 'press', key: 'Tab' }],
+          [true, { action: 'press', key: 'Tab', human: false }],
+          [true, { action: 'click', ...never }],
+          [true, { action: 'assert', selector: 'body' }],
+          // The page comes as the step waits for its element.
+          [false, { action: 'click', ...never }],
+          [false, { action: 'hover', ...never }],
+          [false, { action: 'type', text: 'cars', ...never }],
+          [false, { action: 'select', value: 'cars', ...never }],
+        ] as const) {
+          const run = await flow(context, {
+            timeout_ms: 40_000,
+            capture: DOM,
+            actions: [
+              { action: 'goto', url: named(`/onward?to=${encodeURIComponent(gone)}`) },
+              // Nothing watches where the driver's own click leads.
+              { action: 'click', selector: '#onward', human: false, timeout_ms: 8000 },
+              ...(there ? [{ action: 'wait_for', ms: 3500 } as const] : []),
+              step,
+            ],
+          });
+          const steps = run.steps.map((done) => [
+            done.action,
+            done.ok,
+            done.duration_ms,
+            done.error,
+          ]);
+          const which = JSON.stringify([there, step, steps, run.final.result]);
+          const last = run.steps.at(-1);
+          expect(run.steps, which).toHaveLength(there ? 4 : 3);
+          expect(last?.ok, which).toBe(false);
+          expect(last?.error ?? '', which).toMatch(
+            /^navigation_failed: the browser could not load /,
+          );
+          expect(last?.error, which).toContain(gone);
+          // Not the step's 8 s.
+          expect(last?.duration_ms ?? Infinity, which).toBeLessThan(there ? 1500 : 5000);
+          expect(run.final, which).toMatchObject({
+            ok: false,
+            result: {
+              final_url: gone,
+              status: 404,
+              dom_html: null,
+              error: { code: 'navigation_failed' },
+            },
+          });
+        }
+      });
+    });
+
+    it('lets a wait for a time and a capture be on that page, whose capture says what it is (F737)', async () => {
+      const gone = named('/status/empty?status=404&ms=2500');
+      const page = { format: 'png', full_page: false } as const;
+      const run = await withContext('flow-captures-error-page', (context) =>
+        flow(context, {
+          timeout_ms: 60_000,
+          capture: DOM,
+          actions: [
+            { action: 'goto', url: named(`/onward?to=${encodeURIComponent(gone)}`) },
+            { action: 'click', selector: '#onward', human: false, timeout_ms: 8000 },
+            { action: 'wait_for', ms: 3500 },
+            { action: 'wait_for', network_idle: true, timeout_ms: 8000 },
+            { action: 'extract', capture: DOM },
+            { action: 'screenshot', options: page },
+            { action: 'pdf', options: {} },
+          ],
+        }),
+      );
+      const which = JSON.stringify([run.steps, run.final]);
+      expect(
+        run.steps.map((step) => [step.action, step.ok]),
+        which,
+      ).toEqual([
+        ['goto', true],
+        ['click', true],
+        ['wait_for', true],
+        ['wait_for', true],
+        ['extract', true],
+        ['screenshot', true],
+        ['pdf', true],
+      ]);
+      for (const result of [...run.steps.slice(4).map((step) => step.capture), run.final.result]) {
+        expect(result, which).toMatchObject({
+          final_url: gone,
+          status: 404,
+          title: null,
+          dom_html: null,
+          screenshot: null,
+          pdf: null,
+          error: { code: 'navigation_failed' },
+        });
+      }
+    });
+
     it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730), and where it answers late (F732)', async () => {
       // Its `load` waits for a stylesheet.
       const late = named('/late-sheet/page?ms=400');
