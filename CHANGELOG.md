@@ -7,6 +7,8 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-12-28
+
 Kage 3.0.3 mends what a flow said of a click that missed and of a page that
 could not be loaded, and has the window of a macOS persona in Firefox begin
 where a Mac has it. Nothing in the database or the configuration has to change.
@@ -6447,7 +6449,8 @@ M12 that made it, newest first within each kind of change.
   secret is missing. `deploy/.env` gained `KAGE_SIDECAR_TOKEN` and
   `KAGE_MASTER_KEY`; `just setup` adds them to an existing file.
 
-[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.2...HEAD
+[Unreleased]: https://github.com/Serpe-nt/Kage/compare/v3.0.3...HEAD
+[3.0.3]: https://github.com/Serpe-nt/Kage/compare/v3.0.2...v3.0.3
 [3.0.2]: https://github.com/Serpe-nt/Kage/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/Serpe-nt/Kage/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Serpe-nt/Kage/compare/v2.2.1...v3.0.0
