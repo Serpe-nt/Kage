@@ -24,7 +24,7 @@ curl is needed on the host.
 
 ```bash
 git clone https://github.com/Serpe-nt/Kage.git kage && cd kage
-git checkout v3.0.1
+git checkout v3.0.2
 scripts/dev-secrets.sh
 ```
 
