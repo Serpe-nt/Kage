@@ -28,6 +28,8 @@ version's date is the day, in UTC, its tag was made.
   about 0.7 s.
 - **A Firefox window that would cover the whole screen ends above the taskbar,
   as a maximised one does,** for a stored persona from its next start on.
+- **The sidecar contract is 2.1.1:** what it says of the idle hand's
+  movements, no field.
 
 ### Fixed
 
@@ -70,11 +72,6 @@ together. "Changed" lists what is refused now and was not before.
   takes no `--platform`, `kage selftest browser --persona` no `--idle-before`,
   `kage proxy health --id` no retired proxy, and `kage config check` no
   `selftest.http.echo_ca_file` without a certificate.
-- **The browser self-test names what is behind CreepJS's "like headless".**
-  The finding read `6%`; it reads `6% (prefersLightColor)`, worked out from
-  the hash the page prints beside the share.
-- **A Firefox window that would cover the whole screen ends above the taskbar,
-  as a maximised one does,** for a stored persona from its next start on.
 - **The sidecar contract is 2.1.0:** `DELETE /v1/contexts/{id}?end=true`
   closes a browser that is still busy.
 - **In Chrome, a click that leads to an empty error answer always fails its
