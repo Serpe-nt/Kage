@@ -231,8 +231,11 @@ impl PolicySet {
 
 /// The policy in force, replaceable while the process runs.
 ///
-/// Readers take a cheap snapshot with [`PolicyStore::current`] and keep
-/// using it for the whole request, so one request never sees two policies.
+/// [`PolicyStore::current`] is a cheap snapshot, which a reload leaves as it
+/// is. A request is planned with one: its level, engines and pacing stay what
+/// they were when it was taken up. The signatures an answer is judged by, and
+/// the cooldown of a block, are asked for when the answer has come, so a rule
+/// the operator corrected counts for a page that was under way.
 pub struct PolicyStore {
     dir: PathBuf,
     current: RwLock<Arc<PolicySet>>,
