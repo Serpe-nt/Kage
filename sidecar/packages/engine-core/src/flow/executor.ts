@@ -29,6 +29,8 @@ export const CAPTURE_RESERVE_MS = 4000;
 export const SCROLL_RESERVE_MS = 2000;
 /** How long a click or a key is watched for a navigation it may have started. */
 export const NAVIGATION_WATCH_MS = 1200;
+/** How long a page that is busy as it is clicked has to say whether the click missed (F739): a step waits for such a page anyhow. */
+const BUSY_PAGE_MS = 5000;
 
 /** The longest a flow waits to be let act; the time its step has left where that is less (F388). */
 export const PERMIT_WAIT_MS = 10_000;
@@ -654,16 +656,19 @@ const arrived: Performed = { capture: null, arrived: true };
  * Does something that may leave the page, and waits for the page it led to.
  * The look at the page comes before the action: the next page may be there
  * before the action has returned.
+ *
+ * @param act says how much of the watch is over as it returns, in ms: a click that waited for a busy page (F739).
  */
 async function leaving(
   host: FlowHost,
   watchMs: number,
   left: () => number,
-  act: () => Promise<void>,
+  act: () => Promise<void> | Promise<number>,
 ): Promise<Performed> {
   const before = host.mark();
-  await act();
-  return { capture: null, arrived: await host.waitForNavigation(before, watchMs, left()) };
+  const over = await act();
+  const rest = typeof over === 'number' ? Math.max(0, watchMs - over) : watchMs;
+  return { capture: null, arrived: await host.waitForNavigation(before, rest, left()) };
 }
 
 /**
@@ -706,7 +711,7 @@ async function perform(
         await shutPicker(host, human);
         // A click may leave the page; the next step must not run into the old one.
         return leaving(host, NAVIGATION_WATCH_MS, left, () =>
-          human.click(action.selector, shownBy),
+          human.click(action.selector, shownBy, false, BUSY_PAGE_MS),
         );
       }
       await mayAct();

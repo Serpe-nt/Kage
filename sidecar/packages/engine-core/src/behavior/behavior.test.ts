@@ -1550,11 +1550,13 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
         here = () => Promise.resolve(true),
         goesOn = false,
         removed = false,
+        busy = false,
       }: {
         late?: number | null;
         here?: () => Promise<boolean>;
         goesOn?: boolean;
         removed?: boolean;
+        busy?: boolean;
       } = {},
     ) => {
       const asks: string[] = [];
@@ -1592,7 +1594,9 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
             ? new Promise((resolve) => {
                 told = resolve;
               })
-            : Promise.resolve(null);
+            : busy
+              ? new Promise(() => undefined)
+              : Promise.resolve(null);
         },
       });
       return { ...made, asks };
@@ -1642,6 +1646,32 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
       const leaving = page(1, { here: () => new Promise(() => undefined), goesOn: true });
       await leaving.human.click('#go', 31_000);
       expect(presses(leaving)).toBe(1);
+    });
+
+    it('waits for a page that is only busy where asked to, and says how long; not for one that has asked for another (F739)', async () => {
+      const busy = page(1, { late: 3000, busy: true });
+      await busy.human.click('#go', 31_000, false, 5000);
+      expect(presses(busy)).toBe(2);
+      // One that hit says how much later than after a second it was told so.
+      const hit = page(0, { late: 3000, busy: true });
+      const over = await hit.human.click('#go', 31_000, false, 5000);
+      expect(presses(hit)).toBe(1);
+      expect(over).toBeGreaterThanOrEqual(1990);
+      expect(over).toBeLessThan(2100);
+      expect(await page(0, { late: 600, busy: true }).human.click('#go', 31_000, false, 5000)).toBe(
+        0,
+      );
+      const leaving = page(1, { late: 3000, busy: true, goesOn: true });
+      await leaving.human.click('#go', 31_000, false, 5000);
+      expect(presses(leaving)).toBe(1);
+      const frozen = page(1, { late: null, busy: true });
+      await frozen.human.click('#go', 31_000, false, 5000);
+      expect(presses(frozen)).toBe(1);
+      expect(frozen.elapsed()).toBeLessThan(8000);
+      // Before a text or a choice it has its second, as ever.
+      const field = page(0, { late: 3000, busy: true });
+      expect(await field.human.click('#go', 31_000, true)).toBeLessThan(50);
+      expect(field.elapsed()).toBeLessThan(hit.elapsed() - 1500);
     });
 
     it('presses again on a page that asked for another and stays after all (F739)', async () => {

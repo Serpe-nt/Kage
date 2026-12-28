@@ -110,6 +110,8 @@ function rig(
     unshown?: string;
     /** The tab has no page to go back to. */
     nowhere?: boolean;
+    /** How long a click of the hand waited for a busy page. */
+    waited?: number;
   } = {},
 ) {
   const calls: string[] = [];
@@ -126,7 +128,10 @@ function rig(
       selector === options.unshown
         ? Promise.reject(new Error(`${selector} is in the page but not shown`))
         : Promise.resolve(),
-    click: (selector: string) => note('human.click')(selector),
+    click: async (selector: string) => {
+      await note('human.click')(selector);
+      return options.waited ?? 0;
+    },
     hover: (selector: string) => note('human.hover')(selector),
     type: note('human.type'),
     press: note('human.press'),
@@ -302,6 +307,20 @@ describe('the flow executor', () => {
     expect(
       events.map((event) => (event.type === 'step' ? [event.action, event.ok] : event)),
     ).toEqual([['goto', true]]);
+  });
+
+  it('watches for a navigation from the click on, a page that was busy waited for (F739)', async () => {
+    for (const [waited, watch] of [
+      [0, 1200],
+      [500, 700],
+      [4000, 0],
+    ] as const) {
+      const { calls, run } = rig({ waited });
+      expect(await run([{ action: 'click', selector: '#a' }])).toBe(true);
+      expect(calls.filter((call) => call.startsWith('waitForNavigation'))).toEqual([
+        `waitForNavigation ${String(watch)}`,
+      ]);
+    }
   });
 
   it('does every step through the mouse and keyboard unless told otherwise', async () => {
@@ -1780,7 +1799,7 @@ describe('a type step whose budget runs out', () => {
       clock: systemClock,
     });
     // The click before typing is not what is measured here.
-    human.click = () => Promise.resolve();
+    human.click = () => Promise.resolve(0);
     const host: FlowHost = { ...rig().host, human: () => Promise.resolve(human) };
     const events: FlowEvent[] = [];
     const text = `${'a'.repeat(40)}z`;

@@ -7443,21 +7443,39 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 180_000);
 
       it('presses again where the page says only late that the element slid away (F739)', async () => {
-        await site.reset();
-        const run = await withContext('seen-late', (context) =>
+        const found: Record<string, unknown> = {};
+        for (const name of ['asksslow', 'stalls']) {
+          await site.reset();
+          const run = await withContext(`seen-${name}`, (context) =>
+            flow(context, {
+              behavior: { seed: SEEDS.first, typos: false },
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: seen(name) },
+                { action: 'click', selector: '#t', timeout_ms: 15_000 },
+                { action: 'wait_for', ms: 200 },
+              ],
+            }),
+          );
+          found[name] = [run.steps[1]?.error ?? null, (await askedFor('/chosen')).length];
+        }
+        measured('a press the page tells of late', found);
+        expect(found).toEqual({ asksslow: [null, 1], stalls: [null, 1] });
+      }, 120_000);
+
+      it('ends on the page a link leads to though the page was busy as it was clicked (F741)', async () => {
+        const run = await withContext('seen-slowlink', (context) =>
           flow(context, {
             behavior: { seed: SEEDS.first, typos: false },
             timeout_ms: 60_000,
             actions: [
-              { action: 'goto', url: seen('asksslow') },
+              { action: 'goto', url: seen('slowlink') },
               { action: 'click', selector: '#t', timeout_ms: 15_000 },
-              { action: 'wait_for', ms: 200 },
             ],
           }),
         );
-        const clicks = (await askedFor('/chosen')).length;
-        measured('a press the page tells of late', { error: run.steps[1]?.error, clicks });
-        expect([run.steps[1]?.error ?? null, clicks]).toEqual([null, 1]);
+        expect(run.steps.map((step) => step.error)).toEqual([null, null]);
+        expect(new URL(run.final.result.final_url).pathname).toBe('/input/menu/none');
       }, 60_000);
     });
 
