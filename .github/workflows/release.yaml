@@ -310,11 +310,8 @@ jobs:
           echo "### ${NAME}" >> "$GITHUB_STEP_SUMMARY"
           while IFS= read -r tag; do
             if [ -z "${tag}" ]; then continue; fi
-            got="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-            if [ "${got}" != "${digest}" ]; then
-              echo "::error::${tag} names ${got}, not the signed ${digest}"
-              exit 1
-            fi
+            # Asks for up to a minute: the registry may show a tag late.
+            scripts/check-tag-digest.sh "${tag}" "${digest}"
             echo "- \`${tag}\` names \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
           done <<< "${TAGS}"
 
