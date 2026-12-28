@@ -5753,6 +5753,49 @@ describe('a selector of a request (F701)', () => {
     expect((await visit(true)).error).toBeNull();
     expect((await visit(false)).error?.code).toBe('timeout');
   });
+
+  it('has the driver act by the browser’s own look where it cannot read the selector, and by no other', async () => {
+    const run = async (selector: string, says: string) => {
+      const asked: string[] = [];
+      const act = (read: string) => {
+        asked.push(read);
+        return read === selector ? Promise.reject(new Error(says)) : Promise.resolve();
+      };
+      const events: FlowEvent[] = [];
+      await rig(() => ({
+        waitForSelector: () => Promise.resolve(),
+        click: act,
+        hover: act,
+        fill: act,
+        selectOption: act,
+      })).on.flow(
+        {
+          capture,
+          timeout_ms: 20_000,
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'hover', selector, human: false },
+            { action: 'type', selector, text: 'a', human: false },
+            { action: 'select', selector, value: '1', human: false },
+            { action: 'click', selector, human: false },
+          ],
+        },
+        env,
+        (event) => events.push(event),
+      );
+      const errors = events.flatMap((event) => (event.type === 'step' ? [event.error] : []));
+      return { asked, errors };
+    };
+    const unread = 'Unexpected token "|" while parsing css selector "*|a".';
+    expect(await run('*|a', unread)).toEqual({
+      asked: Array.from({ length: 4 }, () => ['*|a', 'browser-css=*|a']).flat(),
+      errors: [null, null, null, null, null],
+    });
+    expect(await run('a', 'Element is not attached')).toEqual({
+      asked: ['a'],
+      errors: [null, 'Element is not attached'],
+    });
+  });
 });
 
 describe('a page the browser could not load (F102)', () => {

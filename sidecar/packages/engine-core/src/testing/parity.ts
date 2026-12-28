@@ -8508,6 +8508,45 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('acts by the driver on an element whose selector only the browser can read (F701)', async () => {
+      await withContext('driver-selectors', async (context) => {
+        const { steps, final } = await flow(context, {
+          timeout_ms: 60_000,
+          actions: [
+            { action: 'goto', url: named('/selectors/form') },
+            { action: 'hover', selector: '*|a', human: false },
+            { action: 'assert', text_contains: 'came over it' },
+            { action: 'type', selector: '[name="q', text: 'a lamp', human: false },
+            { action: 'select', selector: ':is(select', value: '2', human: false },
+            // The page's own scripts hear nothing of these looks.
+            { action: 'assert', text_contains: 'no look heard' },
+            { action: 'click', selector: '*|button', human: false },
+            { action: 'wait_for', url: '**/landing?*' },
+          ],
+        });
+        expect(steps.map((step) => [step.action, step.error])).toEqual([
+          ['goto', null],
+          ['hover', null],
+          ['assert', null],
+          ['type', null],
+          ['select', null],
+          ['assert', null],
+          ['click', null],
+          ['wait_for', null],
+        ]);
+        expect(final.result.final_url).toBe(named('/landing?q=a+lamp&s=2'));
+        // One that is there and does not show ends as any other does.
+        const hidden = await flow(context, {
+          timeout_ms: 30_000,
+          actions: [
+            { action: 'goto', url: named('/selectors/form') },
+            { action: 'click', selector: '*|title', human: false, timeout_ms: 2000 },
+          ],
+        });
+        expect(hidden.steps[1]?.error).toBe('click did not finish within 2000 ms');
+      });
+    });
+
     it('lets no wait find the page a click left for an address that refuses the connection (F300)', async () => {
       const gone = 'https://gone.kage.test/away';
       const page = named(`/onward?to=${encodeURIComponent(gone)}`);

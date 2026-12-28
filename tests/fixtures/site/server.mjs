@@ -1017,6 +1017,10 @@ setInterval(() => {
   // It sends its tab to `to`, and shows an element a while after that.
   '/leaves/stays': (_req, res, url) =>
     html(res, page('Stays', `<h1>Here all the same</h1><script>addEventListener('load', () => { setTimeout(() => { location.href = ${JSON.stringify(url.searchParams.get('to') ?? '/landing')}; }, 300); setTimeout(() => { const later = document.createElement('p'); later.id = 'later'; document.body.append(later); }, 2000); });</script>`)),
+  // A form whose answer's address says what was entered and chosen, with a link that has no name of its own.
+  // It says whether anybody looked for an element where its scripts can tell.
+  '/selectors/form': (_req, res) =>
+    html(res, page('Form', `<form action="/landing"><p><input name="q"></p><p><select name="s"><option value="1">one</option><option value="2">two</option></select></p><p><button>Send</button></p></form><p id="over">not yet</p><p id="looked">deaf</p><p><a href="/late" onmouseover="document.getElementById('over').textContent = 'came over it'">A link</a></p><script>for (const { prototype } of [Document, DocumentFragment, Element]) for (const name of ['querySelector', 'querySelectorAll']) { const own = prototype[name]; prototype[name] = function (...asked) { document.getElementById('looked').textContent = 'heard ' + asked[0]; return own.apply(this, asked); }; } const looked = document.getElementById('looked'); document.querySelector('form'); if (looked.textContent === 'heard form') looked.textContent = 'no look heard';</script>`)),
   // A button opens a layer that has an entry of the history and no address of its own.
   '/layered': (_req, res) =>
     html(res, page('Layered', `<button id="open" type="button">Open</button><p id="layer">closed</p><script>const layer = document.getElementById('layer'); document.getElementById('open').addEventListener('click', () => { history.pushState({ open: true }, ''); layer.textContent = 'open'; }); addEventListener('popstate', () => { layer.textContent = 'closed again'; });</script>`)),

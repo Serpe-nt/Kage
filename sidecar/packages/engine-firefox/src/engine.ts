@@ -21,6 +21,7 @@ import {
   checkBodies,
   majorOfVersion,
   parseFingerprint,
+  registerBrowserSelectors,
   summarize,
   type DriverResponses,
   type Engine,
@@ -31,7 +32,7 @@ import {
   WindowFocus,
   makeDownloadDir,
 } from '@kage/engine-core';
-import { firefox, type BrowserContext } from 'playwright-core';
+import { firefox, selectors, type BrowserContext } from 'playwright-core';
 
 import { BODY_LIMITS, BoundedBodies, TURN_HOLD_MS } from './bounded-body.js';
 import { BodyGuard, DoubtedSites } from './body-guard.js';
@@ -57,6 +58,9 @@ export function driverResponses(): DriverResponses | undefined {
   };
   return bundle.server?.Response;
 }
+
+// For the whole process, before the first browser.
+await registerBrowserSelectors(selectors);
 
 /** How long the browser may take to open its first tab, as for every later one. */
 const OPEN_LIMIT_MS = 20_000;
