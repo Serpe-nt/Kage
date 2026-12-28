@@ -5281,7 +5281,9 @@ takes for that (an XPath, `text=Login`) is refused, `validation_failed`. Kage
 refuses only what is sure, as a browser may know more of CSS than its parser:
 the browser says the rest before anything is asked of a site, and the attempt
 ends with the reason `invalid_selector`, booked to no site and not tried again
-(F701).
+(F701). One the browser takes finds its element in a step with `human: false`
+too: where the driver cannot read it, such as `*|a` or `div[title`, the browser
+looks for it.
 
 "refused" is `validation_failed` naming the field. So is a `screenshot`,
 `pdf`, `xhr` or `extract` setting whose part `include` does not ask for, at

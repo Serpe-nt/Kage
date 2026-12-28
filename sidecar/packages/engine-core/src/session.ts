@@ -85,6 +85,7 @@ import {
   type SurfaceMetrics,
   type Tempo,
 } from './behavior/index.js';
+import { forBrowser, isUnknownToDriver } from './browser-selectors.js';
 import {
   DEFAULT_MAX_XHR_RESPONSES,
   MAX_XHR_BODIES,
@@ -1734,9 +1735,6 @@ export const READ_ADDRESS = `location.href.slice(0, ${ADDRESS_LIMIT})`;
  * whether the browser shows its own error page in its place (F189).
  */
 const ERROR_PAGE_LOOK_MS = 100;
-
-/** What Firefox's driver says of a selector its own parser does not know. */
-const UNKNOWN_TO_DRIVER = ' while parsing css selector ';
 
 /** How long the browser is given to say whether a selector is one. */
 const SELECTORS_LOOK_MS = 2000;
@@ -4439,7 +4437,7 @@ export class PageSession {
     const byDriver = this.page
       .waitForSelector(selector, { state: 'attached', timeout })
       .catch((thrown: unknown) => {
-        if (!String(thrown).includes(UNKNOWN_TO_DRIVER)) {
+        if (!isUnknownToDriver(thrown)) {
           throw thrown;
         }
         looks.own = true;
@@ -6601,7 +6599,9 @@ export class PageSession {
     let over = false;
     const clicks = async () => {
       try {
-        await this.page.click(selector, { timeout: Math.max(1, until - performance.now()) });
+        await this.reads(selector, (read) =>
+          this.page.click(read, { timeout: Math.max(1, until - performance.now()) }),
+        );
       } finally {
         over = true;
       }
@@ -6622,6 +6622,19 @@ export class PageSession {
     };
     const clicked = clicks();
     await (before === null ? clicked : Promise.race([clicked, goesNowhere(before)]));
+  }
+
+  /** Has the driver act on a selector; one it cannot read itself the browser reads for it. */
+  private async reads(selector: string, act: (read: string) => Promise<unknown>): Promise<void> {
+    try {
+      await act(selector);
+    } catch (thrown) {
+      if (!isUnknownToDriver(thrown)) {
+        throw thrown;
+      }
+      this.mine();
+      await act(forBrowser(selector));
+    }
   }
 
   /** {@link READ_CLICKS}; `null` where the page does not say, which is nothing against it. */
@@ -9055,11 +9068,11 @@ export class PageSession {
         hover: async (selector, timeout) => {
           const left = await this.leftAfterPaint(timeout);
           this.mine();
-          await page.hover(selector, { timeout: left });
+          await this.reads(selector, (read) => page.hover(read, { timeout: left }));
         },
         fill: async (selector, text, timeout) => {
           this.mine();
-          await page.fill(selector, text, { timeout });
+          await this.reads(selector, (read) => page.fill(read, text, { timeout }));
         },
         press: async (key) => {
           await this.firstPaint();
@@ -9068,7 +9081,7 @@ export class PageSession {
         },
         select: async (selector, value, timeout) => {
           this.mine();
-          await page.selectOption(selector, value, { timeout });
+          await this.reads(selector, (read) => page.selectOption(read, value, { timeout }));
         },
         scroll: (depth) => this.scrollByDriver(depth),
       },

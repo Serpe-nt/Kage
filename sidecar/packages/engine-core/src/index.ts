@@ -11,6 +11,7 @@
 export * from './artifacts.js';
 export * from './audio.js';
 export * from './behavior/index.js';
+export * from './browser-selectors.js';
 export * from './capture.js';
 export * from './challenge.js';
 export * from './console-log.js';

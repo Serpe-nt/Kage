@@ -19,6 +19,7 @@ import {
   moveToVersion,
   DisplayPool,
   parseFingerprint,
+  registerBrowserSelectors,
   summarize,
   type Engine,
   type EngineContext,
@@ -27,7 +28,7 @@ import {
   type VirtualDisplay,
   makeDownloadDir,
 } from '@kage/engine-core';
-import { chromium, type BrowserContext, type Page } from 'patchright';
+import { chromium, selectors, type BrowserContext, type Page } from 'patchright';
 
 import { BrowserProcess } from './browser-process.js';
 import { ChromiumContext, type ChromiumTab } from './context.js';
@@ -55,6 +56,9 @@ const FIRST_TAB_LIMIT_MS = 20_000;
 
 /** How long a browser that did not become ready may take to close, before it is ended. */
 const GIVE_UP_MS = 5_000;
+
+// For the whole process, before the first browser.
+await registerBrowserSelectors(selectors);
 
 /** Closes a browser that did not become ready; one that does not close is ended. */
 async function giveUp(browser: BrowserContext): Promise<void> {
