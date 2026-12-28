@@ -2318,7 +2318,7 @@ with NDJSON: one `step` line per finished step as it finishes, then one
 before its first step is an ordinary error answer; a flow that breaks
 after lines were sent ends without its final line.
 
-The contract is at 2.1.0; what each version added is in the
+The contract is at 2.1.1; what each version added is in the
 changelog. Beside what §10.4 and §10.5 say of a visit and a flow:
 
 - **What kind of visit** (`behavior.mode`, §25): `human`, the default, or

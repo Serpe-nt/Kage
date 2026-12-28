@@ -2641,7 +2641,7 @@ export interface components {
             kage_contract: string;
             /**
              * @description The contract version it says it speaks.
-             * @example 2.1.0
+             * @example 2.1.1
              */
             sidecar_contract: string;
         };

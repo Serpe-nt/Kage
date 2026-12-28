@@ -29,7 +29,7 @@ export const CONTRACT_VERSION = 'v1';
  * optional only where leaving it out means something. The first change after
  * a release moves it; `just contract-check` fails until it does.
  */
-export const CONTRACT_SEMVER = '2.1.0';
+export const CONTRACT_SEMVER = '2.1.1';
 
 /** Header that carries the shared secret (spec §10.1). */
 export const TOKEN_HEADER = 'x-kage-sidecar-token';

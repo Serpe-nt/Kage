@@ -6599,7 +6599,7 @@
           "sidecar_contract": {
             "type": "string",
             "description": "The contract version it says it speaks.",
-            "example": "2.1.0"
+            "example": "2.1.1"
           }
         }
       },
