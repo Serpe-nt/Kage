@@ -4661,6 +4661,20 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
   persona's keyboard has no key for how it begins (F698).
 - In a Firefox flow a click on a `mailto:` link opens a window in front of the
   page, and the step ends there.
+- **F735:** in a Firefox flow a click to an error answer that names a file is
+  `ok`, and the result is the page before with its `200` and the file's address
+  as `unanswered_url`: that the site answered `404` is not said. That address
+  is in `opened_tabs` too, and the click can take 3.4 s. Kage hears the answer,
+  so the step could fail as it does in Chrome.
+- **F736:** a click on a link that slides away once under the button is, about
+  once in a hundred times, `ok` without having reached it: the page was asked
+  before it had handled the release. It would have to go on listening while
+  the button is still down for it. In Chrome the same look costs a click to a
+  page that is slow to answer up to a second, and could be spared then.
+- **F737:** a `scroll` right after a click to an error answer with no content
+  that comes after a second or more is `ok` on the browser's own error page,
+  and so is the flow. Its result has the `404` and `navigation_failed`. The
+  other steps fail there.
 - In Chrome, a page that went to a `mailto:` or `tel:` link without a redirect
   is given with that link as its `unanswered_url`.
 - With `human: false`, a flow's step in Firefox fails on a few selectors that
