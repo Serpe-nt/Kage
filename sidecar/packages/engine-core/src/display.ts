@@ -239,6 +239,12 @@ export interface DisplayOptions {
    * are smaller than the screen, as on a desktop. Absent: nothing is said of it.
    */
   readonly workArea?: WorkArea;
+  /**
+   * The height of the bar at the top of the screen that windows stay below,
+   * for a browser that knows of the bar by itself: nothing is announced.
+   * Absent: they may begin at the screen's edge.
+   */
+  readonly menuBar?: number;
 }
 
 /**
@@ -528,7 +534,7 @@ export async function startXvfb(
         timeout: 10_000,
       });
     }
-    desktop = await announceDesktop(name, options.workArea ?? null);
+    desktop = await announceDesktop(name, options.workArea ?? null, options.menuBar);
   } catch (error) {
     if (error instanceof DisplayNotUp) {
       // It serves nobody and would not heed a `SIGTERM` yet.

@@ -229,6 +229,8 @@ export interface FirefoxContextParts {
   readonly personaSeed: string;
   /** Name of the context's own X display. */
   readonly display: string;
+  /** The height of the bar at the top of the screen that the windows are below. */
+  readonly menuBar: number;
   /** The window of the open tab, which the context raises and gives the keyboard focus (F271, F281). */
   readonly windows: Pick<
     WindowFocus,
@@ -1117,10 +1119,13 @@ export class FirefoxContext implements EngineContext, SessionDriver {
     return true;
   }
 
-  windowOrigin(): Point {
-    // The window sits at the display's origin, and a page reads the same
-    // (`shownWindow`, F298).
-    return { x: 0, y: 0 };
+  windowOrigin(outer: { readonly width: number; readonly height: number }): Point {
+    // Below the menu bar, where the display has it and a page reads it
+    // (`shownWindow`), but not while the page has the whole screen. The hand
+    // is only ever in the tab Kage opened, never in a window of a page's.
+    const { width, height } = this.applied.screen;
+    const whole = outer.width === width && outer.height === height;
+    return { x: 0, y: whole ? 0 : this.parts.menuBar };
   }
 
   openInput(): Promise<InputDevice> {

@@ -1,7 +1,8 @@
 /**
  * Where a Firefox persona's window is, on the real Camoufox (F298): what a
  * page reads of the window's place and size, and where its mouse events say
- * they happened, are one window's, in the page and in a frame of it. A part
+ * they happened, are one window's, in the page and in a frame of it, and in
+ * a window the page opens. It begins below the claimed system's menu bar. A part
  * of the parity suite's Firefox side, in a file of its own. It needs the
  * pinned Camoufox build and Xvfb (`just setup-camoufox`) and a user that is
  * not root.
@@ -22,7 +23,7 @@ import {
 import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TASKBAR_HEIGHT, createEngine, generatedOf } from './index.js';
+import { MENU_BAR_HEIGHT, TASKBAR_HEIGHT, createEngine, generatedOf } from './index.js';
 
 /** What one window, the page's or its frame's, says at its first mouse movement. */
 interface Reading {
@@ -32,8 +33,11 @@ interface Reading {
   readonly outer: readonly [number, number];
   readonly inner: readonly [number, number];
   readonly screen: readonly [number, number];
-  /** What of the screen is free for windows. */
+  /** What of the screen is free for windows, and where that begins. */
   readonly free: readonly [number, number];
+  readonly from: readonly [number, number];
+  /** Where the window was as the document's first script ran. */
+  readonly first: readonly [number, number];
   /** The mouse on the screen and in the content. */
   readonly mouse: readonly [number, number];
   readonly client: readonly [number, number];
@@ -41,8 +45,21 @@ interface Reading {
   readonly frame: readonly [number, number] | null;
 }
 
+/** What every window here reads of itself. */
+const READ = `const first = [screenX, screenY];
+const read = () => ({
+  first, position: [screenX, screenY], content: [mozInnerScreenX, mozInnerScreenY],
+  outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
+  screen: [screen.width, screen.height],
+  free: [screen.availWidth, screen.availHeight], from: [screen.availLeft, screen.availTop],
+});
+const report = (name, more) =>
+  fetch('/report?' + name, { method: 'POST', body: JSON.stringify({ ...read(), ...more }) });`;
+
 /** The page and, with `?frame`, the frame in it: each reports once, at a person's first movement in it. */
-const page = (framed: boolean) => `<!doctype html><meta charset=utf-8><title>place</title>
+const page = (
+  framed: boolean,
+) => `<!doctype html><meta charset=utf-8><script>${READ}</script><title>place</title>
 <body style="margin:0"><p id=here style="height:60px">here</p>
 ${framed ? '' : '<iframe id=frame src="/?frame" width=300 height=200></iframe>'}
 <script>
@@ -50,14 +67,10 @@ addEventListener('mousemove', (event) => {
   if (!event.isTrusted) return;
   const frame = document.getElementById('frame');
   const box = frame?.getBoundingClientRect();
-  fetch('/report?${framed ? 'frame' : 'page'}', { method: 'POST', body: JSON.stringify({
-    position: [screenX, screenY], content: [mozInnerScreenX, mozInnerScreenY],
-    outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
-    screen: [screen.width, screen.height],
-    free: [screen.availWidth, screen.availHeight],
+  report('${framed ? 'frame' : 'page'}', {
     mouse: [event.screenX, event.screenY], client: [event.clientX, event.clientY],
     frame: box ? [box.left + frame.clientLeft, box.top + frame.clientTop] : null,
-  }) });
+  });
 }, { once: true });
 </script>`;
 
@@ -65,10 +78,8 @@ addEventListener('mousemove', (event) => {
 const WHOLE_PAGE = `<!doctype html><meta charset=utf-8><title>whole</title>
 <button id=go style="font-size:40px">the whole screen</button><p id=done></p>
 <script>
-const say = (name) => fetch('/report?' + name, { method: 'POST', body: JSON.stringify({
-  outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
-  screen: [screen.width, screen.height], free: [screen.availWidth, screen.availHeight],
-}) }).then(() => { done.innerHTML += '<i id=' + name + '>' + name + '</i>'; });
+${READ}
+const say = (name) => report(name).then(() => { done.innerHTML += '<i id=' + name + '>' + name + '</i>'; });
 let settled;
 addEventListener('resize', () => {
   clearTimeout(settled);
@@ -78,6 +89,26 @@ go.onclick = () => document.fullscreenElement
   ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 say('before');
 </script>`;
+
+/** A page with two buttons that open a window: one says where, the other does not. */
+const OPENER = `<!doctype html><meta charset=utf-8><title>opener</title>
+<button id=placed style="font-size:40px">at a place</button>
+<button id=plain style="font-size:40px">anywhere</button><p id=done></p>
+<script>
+for (const [button, at] of [[placed, ',left=300,top=200'], [plain, '']]) {
+  button.onclick = () => open('/opened?' + button.id, '_blank', 'popup,width=500,height=400' + at);
+}
+new BroadcastChannel('opened').onmessage = ({ data }) => { done.innerHTML += '<i id=' + data + '>-</i>'; };
+</script>`;
+
+/** The window it opens: it reports once its first script ran and its size has settled. */
+const OPENED = `<!doctype html><meta charset=utf-8><script>${READ}
+setTimeout(async () => {
+  const name = location.search.slice(1);
+  await report(name);
+  new BroadcastChannel('opened').postMessage('was-' + name);
+}, 1000);
+</script><title>opened</title>`;
 
 const NO_CAPTURE: CaptureOptions = {
   dom: false,
@@ -115,11 +146,12 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         return;
       }
       const html =
-        url.pathname === '/'
-          ? page(url.searchParams.has('frame'))
-          : url.pathname === '/whole'
-            ? WHOLE_PAGE
-            : null;
+        new Map([
+          ['/', page(url.searchParams.has('frame'))],
+          ['/whole', WHOLE_PAGE],
+          ['/opener', OPENER],
+          ['/opened', OPENED],
+        ]).get(url.pathname) ?? null;
       response.writeHead(html === null ? 404 : 200, {
         'content-type': 'text/html; charset=utf-8',
       });
@@ -242,8 +274,18 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     return { top, frame, begins: top.frame };
   };
 
+  /** The window is where the free part of the screen begins, from the first script on, and on the screen. */
+  const placed = (os: ClaimedOs, { first, position, from, outer, screen }: Reading) => {
+    expect(position).toEqual([0, MENU_BAR_HEIGHT[os]]);
+    // The build's own answer about the menu bar, and Kage's number for it.
+    expect(from).toEqual(position);
+    expect(first).toEqual(position);
+    expect(position[1] + outer[1]).toBeLessThanOrEqual(screen[1]);
+  };
+
   /** One window's: the place, the mouse and the size agree, in the page and in its frame. */
-  const agree = ({ top, frame, begins }: Awaited<ReturnType<typeof read>>) => {
+  const agree = (os: ClaimedOs, { top, frame, begins }: Awaited<ReturnType<typeof read>>) => {
+    placed(os, top);
     for (const axis of [0, 1] as const) {
       // The content begins inside the window that is where it says it is.
       const before = top.content[axis] - top.position[axis];
@@ -269,7 +311,7 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     const document = await recordedElsewhere(os, width, height);
     const reading = await read(document, `${os}-${String(width)}`);
     expect(reading.top.screen).toEqual([width, height]);
-    agree(reading);
+    agree(os, reading);
   });
 
   it('holds from the next start of a persona that ran before with another window', async () => {
@@ -287,7 +329,7 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     // The profile has kept that window; the persona's is another.
     const after = await read(document, 'ran-before');
     expect(after.top.outer).toEqual([1600, 852]);
-    agree(after);
+    agree('windows', after);
   });
 
   it.each<[ClaimedOs, number, number]>([
@@ -305,8 +347,9 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
       expect(recorded[0]).toBeGreaterThanOrEqual(width);
       expect(recorded[1]).toBeGreaterThanOrEqual(height);
       const profile = `${os}-above`;
-      // One that is a pixel short of the screen keeps its size: a profile
-      // that ran with it is as good as one from before this rule.
+      // One that is a pixel short of all there is below the menu bar keeps its
+      // size: a profile that ran with it is as good as one from before this rule.
+      const most = height - MENU_BAR_HEIGHT[os];
       const almost: FingerprintDocument = {
         ...document,
         generated: {
@@ -314,19 +357,19 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
           config: {
             ...generated.config,
             'window.outerWidth': width,
-            'window.outerHeight': height - 1,
+            'window.outerHeight': most - 1,
           },
         },
       };
       const before = await read(almost, profile);
-      expect(before.top.outer).toEqual([width, height - 1]);
+      expect(before.top.outer).toEqual([width, most - 1]);
       for (let start = 0; start < 2; start += 1) {
         const reading = await read(document, profile);
         expect(reading.top.screen).toEqual([width, height]);
         // The build's own answer about the taskbar, and Kage's number for it.
         expect(reading.top.free).toEqual([width, height - TASKBAR_HEIGHT[os]]);
         expect(reading.top.outer).toEqual(reading.top.free);
-        agree(reading);
+        agree(os, reading);
       }
       // A page still gets the whole screen when it asks, and gives it back.
       await run(
@@ -342,9 +385,45 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         arrivals(3),
       );
       const sizes = (name: string) => readings.get(name);
-      expect(sizes('whole')).toMatchObject({ outer: [width, height], inner: [width, height] });
+      expect(sizes('whole')).toMatchObject({
+        position: [0, 0],
+        content: [0, 0],
+        outer: [width, height],
+        inner: [width, height],
+      });
       expect(sizes('back')).toEqual(sizes('before'));
+      expect(sizes('back')?.position).toEqual([0, MENU_BAR_HEIGHT[os]]);
       expect(sizes('back')?.outer).toEqual([width, height - TASKBAR_HEIGHT[os]]);
     },
   );
+
+  it.each<[ClaimedOs, number, number]>([
+    ['windows', 1920, 1080],
+    ['macos', 2560, 1440],
+  ])('%s, %d x %d: a window a page opens says where it is', async (os, width, height) => {
+    await run(
+      await generate(os, width, height),
+      `${os}-opened`,
+      [
+        { action: 'goto', url: `http://fixture.localhost:${String(port)}/opener` },
+        { action: 'click', selector: '#placed' },
+        { action: 'wait_for', selector: '#was-placed' },
+        { action: 'click', selector: '#plain' },
+        { action: 'wait_for', selector: '#was-plain' },
+      ],
+      arrivals(2),
+    );
+    for (const [name, at] of [
+      ['placed', [300, 200]],
+      ['plain', [0, MENU_BAR_HEIGHT[os]]],
+    ] as const) {
+      const opened = readings.get(name);
+      expect(opened, name).toMatchObject({ first: at, position: at });
+      // The content is that window's: its toolbar is above it, and no more.
+      expect(opened?.content, name).toEqual([
+        at[0],
+        at[1] + Number(opened?.outer[1]) - Number(opened?.inner[1]),
+      ]);
+    }
+  });
 });

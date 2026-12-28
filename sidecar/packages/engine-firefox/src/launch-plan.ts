@@ -26,6 +26,8 @@ const CONFIG_CHUNK = 32_767;
 export interface LaunchPlan {
   /** The persona's own X display: its screen, which a page reads the size of. */
   readonly display: { readonly width: number; readonly height: number; readonly depth: number };
+  /** The height of the claimed system's menu bar, below which the display keeps the windows. */
+  readonly menuBar: number;
   /** The keyboard layout of the display: the one people of the persona's locale type on. */
   readonly layout: string;
   /** The browser's configuration as it is sent: what the build reads of the document, and the request's. */
@@ -291,31 +293,54 @@ export const TASKBAR_HEIGHT: Readonly<Record<ClaimedOs, number>> = {
 };
 
 /**
- * The persona's window where the build can show it: at the screen's origin,
- * no larger than the screen (F298, F302), and above its taskbar where it
- * would cover the whole screen.
+ * The height of the menu bar at the top of the claimed system's screen, as a
+ * page reads it (`screen.availTop`); from the same place as
+ * {@link TASKBAR_HEIGHT}, of which it is a part on macOS. The persona's
+ * display keeps every window below it.
+ */
+export const MENU_BAR_HEIGHT: Readonly<Record<ClaimedOs, number>> = {
+  windows: 0,
+  macos: 25,
+  linux: 0,
+};
+
+/** The keys of a window's place. */
+const WINDOW_PLACE: readonly string[] = ['window.screenX', 'window.screenY'];
+
+/**
+ * The persona's window as the build can show it: no larger than the screen
+ * below its menu bar (F298, F302), and above its taskbar where it would
+ * cover all of that.
  *
  * The recorded devices have their windows anywhere, on a second monitor
  * too, and maximized ones a few pixels larger than what they cover. The
- * pinned build cannot show either without contradicting itself. A window
+ * pinned build cannot show either without contradicting itself. The place is
+ * left out: the browser's own window begins at the left edge, below the menu
+ * bar, where the display has it ({@link MENU_BAR_HEIGHT}). A window
  * wider than its screen gets the screen's width and loses as much in
  * height, at most a maximized window's border. One that is higher all the
- * same gets the screen's height: none of Kage's screen classes has one,
- * and a page would read the display that shows it as its screen (F340).
+ * same gets the height below the menu bar: none of Kage's screen classes has
+ * one, and a page would read the display that shows it as its screen (F340).
  *
- * A window that covers the whole screen then ends where the taskbar begins,
- * as a maximized one does ({@link TASKBAR_HEIGHT}). Any other keeps its size,
- * also one that ends a few pixels below that line.
+ * A window that covers all of that then ends where the taskbar begins, as a
+ * maximized one does ({@link TASKBAR_HEIGHT}). Any other keeps its size, also
+ * one that ends a few pixels below that line.
  *
  * It holds for every persona from its next start on. The document keeps
  * what was recorded, for a build that shows a window where it is told to.
  */
 export function shownWindow(os: ClaimedOs, config: CamoufoxConfig): CamoufoxConfig {
-  const shown: CamoufoxConfig = { ...config, 'window.screenX': 0, 'window.screenY': 0 };
+  const shown: CamoufoxConfig = Object.fromEntries(
+    Object.entries(config).filter(([key]) => !WINDOW_PLACE.includes(key)),
+  );
   const width = config['window.outerWidth'];
   let height = config['window.outerHeight'];
   const screenWidth = config['screen.width'];
   const screenHeight = config['screen.height'];
+  const most =
+    typeof screenHeight === 'number'
+      ? screenHeight - MENU_BAR_HEIGHT[os]
+      : Number.POSITIVE_INFINITY;
   if (typeof width === 'number' && typeof screenWidth === 'number' && width > screenWidth) {
     shown['window.outerWidth'] = screenWidth;
     if (typeof height === 'number') {
@@ -323,13 +348,13 @@ export function shownWindow(os: ClaimedOs, config: CamoufoxConfig): CamoufoxConf
       shown['window.outerHeight'] = height;
     }
   }
-  if (typeof height === 'number' && typeof screenHeight === 'number' && height > screenHeight) {
-    shown['window.outerHeight'] = screenHeight;
+  if (typeof height === 'number' && height > most) {
+    shown['window.outerHeight'] = most;
   }
   if (
     typeof screenHeight === 'number' &&
     shown['window.outerWidth'] === screenWidth &&
-    shown['window.outerHeight'] === screenHeight
+    shown['window.outerHeight'] === most
   ) {
     shown['window.outerHeight'] = screenHeight - TASKBAR_HEIGHT[os];
   }
@@ -492,6 +517,7 @@ export function launchPlan(
   return {
     // No window is larger (`shownWindow`): a page reads this as its screen.
     display: { width: screen.width, height: screen.height, depth: 24 },
+    menuBar: MENU_BAR_HEIGHT[document.claimed_os],
     layout: keyboardLayoutOf(request.locale, document.claimed_os),
     config,
     configEnv: { ...configEnvironment(config), ...preferenceEnvironment(preferences) },

@@ -1,4 +1,9 @@
-import { X11Connection, type ClientMessage, type Geometry } from './connection.js';
+import {
+  X11Connection,
+  type ClientMessage,
+  type Geometry,
+  type WindowChange,
+} from './connection.js';
 
 /** Predefined atoms of the X protocol. */
 const ATOM = { atom: 4, cardinal: 6, window: 33 } as const;
@@ -43,10 +48,12 @@ const STATE = { remove: 0, toggle: 2 } as const;
 /**
  * Gives a window the whole screen when its program asks for it, and its own
  * place and size back afterwards, as a window manager does: a browser does
- * not do that itself on this system. Nothing else about a window is touched,
- * its place among the others and the keyboard's focus least of all.
+ * not do that itself on this system. Where the desktop has a bar at the top,
+ * a window that comes up behind it is moved below it. Nothing else about a
+ * window is touched, its place among the others and the keyboard's focus
+ * least of all.
  */
-class WholeScreen {
+class WindowPlaces {
   /** Where the windows that have the whole screen were before. */
   private readonly places = new Map<number, Geometry>();
   /** One request at a time: a window may ask for the way back before the way there is done. */
@@ -56,7 +63,27 @@ class WholeScreen {
     private readonly connection: X11Connection,
     private readonly state: number,
     private readonly fullscreen: number,
+    private readonly top: number,
   ) {}
+
+  /**
+   * Moves a window that comes up behind the bar below it: as it is made, so
+   * that it is there before a page in it can read where it is, and as it is
+   * shown, for a program that placed it in between.
+   */
+  came({ window, overrideRedirect }: WindowChange): void {
+    if (this.top === 0 || overrideRedirect) {
+      return;
+    }
+    this.next(async () => {
+      // One that has the whole screen is shown again where it is.
+      if (this.places.has(window) || (await this.connection.geometryOf(window)).y >= this.top) {
+        return;
+      }
+      this.connection.moveWindowTo(window, this.top);
+      await this.connection.sync();
+    });
+  }
 
   /** Answers what a client asks for; anything but this state is left alone. */
   asked({ window, type, data }: ClientMessage): void {
@@ -117,7 +144,7 @@ class WholeScreen {
 }
 
 /**
- * Does for the clients of a display the two things a browser needs of a
+ * Does for the clients of a display what a browser needs of a
  * desktop, for as long as the returned connection is open:
  *
  * - It tells them which part of the screen is free for windows, the way a
@@ -126,14 +153,17 @@ class WholeScreen {
  *   browser on it reports a work area equal to the screen:
  *   `screen.availHeight === screen.height`, which a desktop with a panel
  *   never shows. With `area` `null` nothing is said of it.
- * - It gives a window the whole screen when it asks ({@link WholeScreen}),
+ * - It gives a window the whole screen when it asks ({@link WindowPlaces}),
  *   and says that it does: Firefox asks no desktop that does not say so.
+ * - It keeps the windows below a bar of `top` pixels, 0 for none. Nothing is
+ *   said of that bar: a browser may know it by itself.
  *
  * Nothing here manages windows otherwise.
  */
 export async function announceDesktop(
   display: string,
   area: WorkArea | null,
+  top = 0,
 ): Promise<{ close(): void }> {
   const connection = await X11Connection.connect(display);
   try {
@@ -145,20 +175,23 @@ export async function announceDesktop(
     }
     const atom = (name: Name) => atoms.get(name) ?? 0;
     // Before it is announced: who reads that may ask at once.
-    const whole = new WholeScreen(
+    const places = new WindowPlaces(
       connection,
       atom('_NET_WM_STATE'),
       atom('_NET_WM_STATE_FULLSCREEN'),
+      top,
     );
     connection.watchWindows(
       (change) => {
         if (change.kind === 'gone') {
-          whole.gone(change.window);
+          places.gone(change.window);
+        } else if (change.kind !== 'hidden') {
+          places.came(change);
         }
       },
       () => undefined,
       (message) => {
-        whole.asked(message);
+        places.asked(message);
       },
     );
     const check = connection.createHiddenWindow();

@@ -23,7 +23,13 @@ import {
 import { removeTempFolder, startTestProxy } from '@kage/engine-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { DEFAULT_CAMOUFOX_DIR, createEngine, generatedOf, shownWindow } from './index.js';
+import {
+  DEFAULT_CAMOUFOX_DIR,
+  MENU_BAR_HEIGHT,
+  createEngine,
+  generatedOf,
+  shownWindow,
+} from './index.js';
 
 const require = createRequire(import.meta.url);
 
@@ -341,8 +347,8 @@ describe('a page reads the persona and nothing else', () => {
       expect(top?.window).toMatchObject({
         outerWidth: shown['window.outerWidth'],
         outerHeight: shown['window.outerHeight'],
-        screenX: shown['window.screenX'],
-        screenY: shown['window.screenY'],
+        screenX: 0,
+        screenY: MENU_BAR_HEIGHT[os],
         width: 1920,
         height: 1080,
         devicePixelRatio: 1,
