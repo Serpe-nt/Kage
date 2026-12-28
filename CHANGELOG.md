@@ -7,6 +7,43 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+Kage 3.0.4 mends small things that 3.0.3 left open. Nothing in the database or
+the configuration has to change. Kage and its sidecars must be of the same
+release: update them together. "Changed" has what a caller may notice.
+
+### Changed
+
+- **`missing` names `extract` where a page's document could not be read,** with
+  the reason, for a fetch and for a capture of a flow. Such a page was `ok` with
+  `extract: null`, as one that has no document is. A result whose reading
+  failed inside Kage is no longer kept in the cache.
+- **A `POST /v1/fetch` that waits for its turn in a session whose persona is
+  retired is answered `404 session_not_found` (F711),** as later ones are. It was
+  `200` with `provider_error` and `no_persona`.
+- **The answer to a failed visit or flow waits 20 s at most for its browser to
+  close.** A sidecar that did not answer could hold it for up to
+  `sidecar.timeout` (330 s).
+
+### Fixed
+
+- **A click on a link that slid away under the button is no longer `ok` without
+  having reached it where the page had asked for another page and the answer,
+  more than a second later, was none (F739).** In Chrome that was so each time.
+  Where such an answer never comes, the step takes about 8 s now, not 3 s.
+- **A `click`, a `hover` or a `type` on an element in a part of the page that
+  scrolls no longer fails with `element_not_reachable` because a list in that
+  part takes the wheel.** The hand moves off the list. Where the list leaves no
+  room beside it and is no longer than six windows, the hand turns it to its
+  end.
+- **With `human: false` a step takes every selector the browser takes (F701),**
+  `*|a` and `div[title` among them. The browser's driver did not know them, and
+  the step failed at once.
+- **In Chrome a page that opened a `mailto:` or `tel:` link no longer has that
+  link as its `unanswered_url`.** No site was asked for it.
+- **A flow that was not let act because the database was away for a moment is
+  run again.** A note left behind could refuse every further attempt, and the
+  request ended `flow_not_permitted`.
+
 ## [3.0.3] - 2026-12-28
 
 Kage 3.0.3 mends what a flow said of a click that missed and of a page that
