@@ -57,7 +57,7 @@ const page = (title, body, head = '') =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
 
 /** The same without a doctype, as many an old site has it: the browser shows it in its quirks mode (F684). */
-const oldPage = (title, body) => page(title, body).replace('<!doctype html>', '');
+const oldPage = (title, body, head) => page(title, body, head).replace('<!doctype html>', '');
 
 const HOME = page(
   'Fixture home',
@@ -858,15 +858,21 @@ const routes = {
     }
     send(res, 200, 'text/html; charset=koi8-r', inBytes(PRIVET_KOI8), kept);
   },
+  // `pause` has it change its view for that many ms once it loaded: until then the browser draws nothing of it (F743).
   '/scrolls': (_req, res, url) =>
     html(
       res,
       (url.searchParams.has('old') ? oldPage : page)(
         'Scrolls',
-        `<output id="at" style="position:fixed;right:0;bottom:0">0</output>${SCROLL_PAGES[url.searchParams.get('name') ?? 'long'] ?? ''}<script>
-const box = document.getElementById('page') ?? document.scrollingElement;
-const tell = () => { document.getElementById('at').textContent = String(box.scrollTop / (box.scrollHeight - box.clientHeight)); };
+        `<output id="at" style="position:fixed;right:0;bottom:0">0</output>${SCROLL_PAGES[url.searchParams.get('name') ?? 'long'] ?? ''}`,
+        `<script>
+const tell = () => {
+  const box = document.getElementById('page') ?? document.scrollingElement;
+  document.getElementById('at').textContent = String(box.scrollTop / (box.scrollHeight - box.clientHeight));
+};
 addEventListener('scroll', tell, true);
+const pause = Number(new URLSearchParams(location.search).get('pause'));
+if (pause > 0) addEventListener('load', () => document.startViewTransition?.(() => new Promise((done) => setTimeout(done, pause))));
 </script>`,
       ),
     ),

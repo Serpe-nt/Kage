@@ -7701,6 +7701,13 @@ export function defineParitySuite(subject: ParitySubject): void {
         }
       }, 400_000);
 
+      // Its wheel moved the page after the step had said `ok`, and the next one came on top of it.
+      it('ends the driver’s scroll once the wheel has moved a page that drew nothing for a while (F743)', async () => {
+        const places = await placesOf('long&pause=2500', [0.8, 0.2, 0], false);
+        near(places, [0.8, 0.2, 0]);
+        expect(places[2]).toBe(0);
+      }, 200_000);
+
       it('scrolls a page without a doctype, by hand and by the driver (F684)', async () => {
         for (const name of ['old-long', 'old-placed']) {
           for (const human of [true, false]) {
