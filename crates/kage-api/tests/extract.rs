@@ -932,6 +932,80 @@ async fn what_could_not_be_stored_is_named_and_never_served_from_the_cache() {
     api.shut_down().await;
 }
 
+/// A page whose document the browser could not read is `ok` without an
+/// extraction. Whoever asked for no more than that is told that it is missing,
+/// for a fetch and for a flow's capture, and the cache does not serve it.
+#[tokio::test]
+async fn an_extraction_of_a_document_that_could_not_be_read_is_named_missing() {
+    let mut api = Api::start_with(1, 155, BROWSER_FAST, quick).await;
+    let token = api.key_with(&[Scope::Fetch, Scope::Jobs], ROOMY).await.1;
+    let answers = |reason: Option<&str>| {
+        let missing: Vec<Value> = reason
+            .iter()
+            .map(|reason| json!({ "what": "dom_html", "reason": reason }))
+            .collect();
+        let dom = reason.is_none().then(|| article("Shop", &[]));
+        api.lab.chromium.with(|sidecar| {
+            sidecar.pages.insert(
+                Api::url("/shop"),
+                json!({
+                    "title": "Shop", "dom_html": dom, "missing": missing,
+                    "headers": [{ "name": "content-type", "value": "text/html" }],
+                }),
+            );
+        });
+    };
+    let asking = json!({
+        "url": Api::url("/shop"), "level": 3, "include": ["extract"], "cache_ttl_s": 600,
+    });
+    for reason in ["unreadable", "timeout"] {
+        answers(Some(reason));
+        let lacks = json!([{ "what": "extract", "reason": reason }]);
+        let first = api.post(&token, "/v1/fetch", &asking).await.json();
+        assert_eq!(first["outcome"], "ok", "{first}");
+        assert_eq!(first["cached"], false, "{first}");
+        assert_eq!(first["extract"], Value::Null, "{first}");
+        assert_eq!(first["missing"], lacks, "{first}");
+        let path = format!("/v1/results/{}", first["id"].as_str().unwrap());
+        let later = api.get(&token, &path).await.json();
+        assert_eq!(later["missing"], lacks, "{later}");
+    }
+
+    let work = api.work();
+    let flow = json!({
+        "type": "flow", "level": 3, "include": ["headers"],
+        "actions": [
+            { "action": "goto", "url": Api::url("/shop") },
+            { "action": "extract", "include": ["extract"] },
+        ],
+    });
+    let reply = api.post(&token, "/v1/jobs", &flow).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    let items = api.job_items(&token, &id).await;
+    let path = format!("/v1/results/{}", items[1]["request_id"].as_str().unwrap());
+    let captured = api.get(&token, &path).await.json();
+    assert_eq!(captured["extract"], Value::Null, "{captured}");
+    assert_eq!(
+        captured["missing"],
+        json!([{ "what": "extract", "reason": "timeout" }]),
+        "{captured}"
+    );
+    work.stop().await;
+
+    // A site's answer that has no document lacks nothing.
+    answers(Some("no_document"));
+    let none = api.post(&token, "/v1/fetch", &asking).await.json();
+    assert_eq!(
+        (&none["extract"], &none["missing"]),
+        (&Value::Null, &json!([])),
+        "{none}"
+    );
+    api.shut_down().await;
+}
+
 /// A text in ISO-8859-1: every character is one byte.
 fn latin1(text: &str) -> Vec<u8> {
     text.chars()

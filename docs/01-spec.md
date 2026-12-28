@@ -2152,9 +2152,13 @@ as it was printed, F445), `timeout` (the request's time was over before the
 body was read) and `download_held` (a file, above).
 A navigation that failed lists none: its error says why. An empty `4xx`
 over `https` that the browser replaced with its own page (below) is the
-site's answer, so all that was asked for is `no_document` there (F615). A picture that
-was cut and a PDF made without an option are there, so `missing` names
-neither; `capture_notes` does (below).
+site's answer, so all that was asked for is `no_document` there (F615).
+`extract` is named where it is null because the document could not be read:
+with the reason the sidecar gives for `dom_html`, or as `unreadable` where
+the reading failed inside Kage. An `extract` that is null because the answer
+has no HTML document (§14) is not missing. A picture that was cut and a PDF
+made without an option are there, so `missing` names neither;
+`capture_notes` does (below).
 Where the artifacts volume is full or cannot be written, the page stays what
 it was and the log says why (F673). `missing` names each part that could not
 be stored as `not_kept`, for a fetch, a job's page and a flow's capture, and
@@ -5572,7 +5576,8 @@ As built (the OpenAPI document is the contract):
   the last attempt's and for a key with the admin scope only.
 - `extract` is the object of §14, with `include: ["extract"]`; null for a
   fetch that did not get its page and for a response that is no HTML
-  document. Of an answer without a body at levels 0 and 1 (a `204`, a `205`,
+  document, and null and named in `missing` where the document could not be
+  read (§10.2). Of an answer without a body at levels 0 and 1 (a `204`, a `205`,
   a `HEAD`) it is an object of nulls.
 - `advisories`, in the answer to the fetch itself and only when there is
   something to say: the site is asked for more than a day's reading
