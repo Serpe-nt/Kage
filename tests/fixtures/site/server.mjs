@@ -717,8 +717,11 @@ const SEEN_PAGES = {
   // that is none as it comes up (F736), or for another page, or that takes it out right after.
   lingers: slider("this.style.left = '300px'; const t = performance.now(); while (performance.now() - t < 300);"),
   asks: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/no-content?delay=500'; }, { once: true });</script>`,
-  // Or that says nothing for longer than a second: the page asked for is none (F739).
+  // Or that says nothing for longer than a second: the page asked for is none, or the page is busy (F739).
   asksslow: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/no-content?delay=1800'; }, { once: true });</script>`,
+  stalls: slider("if (this.style.left === '300px') return; this.style.left = '300px'; const t = performance.now(); while (performance.now() - t < 1800);"),
+  // One that stays where it is, a link, on a page that is busy from the press on (F741).
+  slowlink: '<a id="t" href="/input/menu/none" onmousedown="const t = performance.now(); while (performance.now() - t < 4000);">Go</a>',
   leaves: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/input/menu/none'; }, { once: true });</script>`,
   goes: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => setTimeout(() => t.remove(), 60));</script>`,
   // What a page makes of a press: moves what was clicked, puts it away, or lays something over it.

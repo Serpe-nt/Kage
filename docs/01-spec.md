@@ -3095,7 +3095,8 @@ answers as it comes up, so a page that is slow to answer, or on its way to
 another, neither hides a press that missed nor holds up one that hit (F736). A
 page that went on by itself after a press that missed is not pressed again. One
 that has asked for another page is given up to five seconds to say whether it
-stays, as the answer may be no page (F739). What a page
+stays, as the answer may be no page, and so, at a `click` step, is one that is
+only busy (F739). What a page
 does with the press itself, as putting the element away or laying something
 over it, is no reason to press again. Before, a step could say `ok` though its
 element had not been pressed, and an element without a box failed the step
@@ -3804,7 +3805,9 @@ flow's time and of the step's to the capture itself. A page whose `load` did
 not come is captured as it is, with a `load_ms` of `null`. A click or a key
 is itself done sooner: it is held for the page it led to, and its `load`, only
 where that page answered within 1.2 s, a redirect to it being no answer, and
-never past its own time: what is still out then is no failure of the step, which
+never past its own time (a page that was busy as it was clicked is waited for
+first, up to five seconds, and what it took past the first of them is part of
+the 1.2 s, F741): what is still out then is no failure of the step, which
 did its work (F733). Where nothing is on
 its way and the page has loaded, nothing is waited for. An `assert` is no
 capture: it looks at the page as it is, so after a `select` it needs a

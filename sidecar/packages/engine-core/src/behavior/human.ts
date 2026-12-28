@@ -1132,21 +1132,23 @@ export class Human {
    * now, was pressed.
    *
    * @param heard what the page says of the press, asked before the button went down.
+   * @param busyMs how long a page that is only busy has for that, {@link PRESSED_MS} at least.
    */
-  private async slidAway(heard: Promise<boolean | null>): Promise<boolean> {
+  private async slidAway(heard: Promise<boolean | null>, busyMs: number): Promise<boolean> {
     const { surface } = this.parts;
-    const by = this.clock.now() + PRESSED_MS;
-    const soon = this.clock.now() + PRESSED_ASK_MS;
-    let slid = await this.saidBy(heard, () => soon);
+    const up = this.clock.now();
+    let slid = await this.saidBy(heard, () => up + PRESSED_ASK_MS);
     if (slid === undefined) {
-      let late = by;
+      let late = Number.POSITIVE_INFINITY;
       surface.press('heard').then(
         () => {
-          late = Math.min(by, this.clock.now() + RELEASED_MS);
+          late = this.clock.now() + RELEASED_MS;
         },
         () => undefined,
       );
-      slid = await this.saidBy(heard, () => late);
+      const busy = up + Math.max(PRESSED_MS, busyMs);
+      const by = () => (surface.goesOn?.() === true ? up + PRESSED_MS : busy);
+      slid = await this.saidBy(heard, () => Math.min(by(), late));
     }
     if (slid === undefined) {
       this.endPress();
@@ -1217,9 +1219,18 @@ export class Human {
    * @param until until when, on the hand's clock, an element is waited for
    *   that does not show yet or that something lies over; without it, it has to show at once.
    * @param first whether the hand is to type there: it clicks {@link ElementLook.first} where there is one (F529, F544).
+   * @param busyMs how long a page that is only busy has to say whether the press missed; what follows waits for it.
+   * @returns how long, in ms, it waited for a page that was busy, past the
+   *   {@link PRESSED_MS} a page has anyhow: who watches what the click led to
+   *   has watched for so long already (F739).
    * @throws {BehaviorError} when a press would not have been for the element, or it slid away under every one.
    */
-  async click(selector: string, until = AT_ONCE, first = false): Promise<void> {
+  async click(
+    selector: string,
+    until = AT_ONCE,
+    first = false,
+    busyMs = PRESSED_MS,
+  ): Promise<number> {
     for (;;) {
       await this.shows(selector, until);
       const began = this.clock.now();
@@ -1247,15 +1258,16 @@ export class Human {
         }
         continue;
       }
-      if (!(await this.slidAway(heard))) {
-        return;
+      const up = this.clock.now();
+      if (!(await this.slidAway(heard, Math.min(busyMs, until - up)))) {
+        return Math.max(0, this.clock.now() - up - PRESSED_MS);
       }
       // Another try takes about as long as this one: one without the time for it says why instead.
       const now = this.clock.now();
       const left = until - (now - began) - now;
       await this.clock.sleep(Math.min(LOOK_AGAIN_MS, Math.max(0, left)));
       if (await this.wentOn(until)) {
-        return;
+        return 0;
       }
       if (left <= 0) {
         throw Human.astray(selector);
