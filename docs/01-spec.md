@@ -473,10 +473,10 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   and the window placed below it; firefox: what Firefox's baseline
   fingerprinting protection reports of any screen since the 156 build,
   the screen less a taskbar of the claimed system, 48 px on Windows and
-  76 px on macOS), media
-  devices and an `AudioContext` with channels (a sound server in both
-  images). The probe reports their absence as warnings
-  (`environment.*`), never as failures.
+  76 px on macOS, of which 25 px are the menu bar at the top, below which
+  the display keeps every window), media devices and an `AudioContext` with
+  channels (a sound server in both images). The probe reports their absence
+  as warnings (`environment.*`), never as failures.
 - Never rotate any identity attribute inside a persona's lifetime. Browser
   major may advance only when the engine image is upgraded, and then as a
   real browser's update does: at the persona's next open, or before its
@@ -500,10 +500,10 @@ persona has it ask for a site's sitemaps itself (it is its own scout).
   (7). The way back within that window is
   `docs/runbooks/upgrading-an-engine.md`; `--allow-downgrade` is never
   used. A fix may change what stored personas show, once, and only by the
-  owner's decision: the place of the Firefox window (F298, 2026-12-23),
-  the touch points of a Windows one (F62, 2026-12-24) and the height of a
-  Firefox window that would cover the whole screen (2026-12-27) are such
-  (§10.3). The
+  owner's decision: the place of the Firefox window (F298, 2026-12-23; on
+  macOS below the menu bar, 2026-12-28), the touch points of a Windows one
+  (F62, 2026-12-24) and the height of a Firefox window that would cover the
+  whole screen (2026-12-27) are such (§10.3). The
   stored document stays as it is.
 
 ### 6.3 Lifecycle
@@ -2433,14 +2433,19 @@ plan from that document. The plan sends the build only what it reads: the
 keys its `properties.json` declares `removed` are left out, and
 `navigator.doNotTrack` and `navigator.globalPrivacyControl` are never
 applied (the generator draws them, and a stock Firefox sends neither
-signal unless its user turns it on). The window is placed and sized as the
-pinned build can show it (`shownWindow`, engine-firefox; F298, F302; owner
+signal unless its user turns it on). The window is sized as the pinned
+build can show it (`shownWindow`, engine-firefox; F298, F302; owner
 decision, 2026-12-23), and one that would cover the whole screen ends above
 the claimed system's taskbar, as a maximised one does (owner decision,
-2026-12-27). A Windows persona whose device was drawn with a touch
-screen has the ten points of one, of which Firefox 156 shows a page 5
-(`shownTouch`; F62, owner decision, 2026-12-24). All three hold for every
-persona from its next start; its document keeps what was recorded. The
+2026-12-27). It begins at the left edge of the screen, and the window of a
+macOS persona below the menu bar, 25 px from the top (owner decision,
+2026-12-28): the persona's display moves a window there that comes up
+higher, except while it has the whole screen. The build is sent no place, so
+every window, one that a page opened included, says where it is itself. A
+Windows persona whose device was drawn with a touch screen has the ten
+points of one, of which Firefox 156 shows a page 5 (`shownTouch`; F62, owner
+decision, 2026-12-24). All of this holds for every persona from its next
+start; its document keeps what was recorded. The
 plan's preferences reach the build at startup through `CAMOU_PREFS` and
 through the driver: the persona's Firefox UI locale
 (`intl.locale.requested`, from a table per country checked against the
