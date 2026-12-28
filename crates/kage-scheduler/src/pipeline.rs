@@ -122,6 +122,7 @@ use url::Url;
 
 pub use self::cache::CachePlan;
 use self::flights::{Boarded, Flight, Flights};
+use self::read::Reading;
 pub use self::read::{CrawlReading, ReadLink};
 pub use self::scout::NewScout;
 use self::wind_down::UnderWay;
@@ -1951,24 +1952,29 @@ impl Pipeline {
             Some(archive) => archive.keep(id, capture.keep, &output, now).await,
             None => Archived::default(),
         };
-        let extract = match (
-            read::document_of(&output).filter(|_| page.dom_html.is_some()),
-            capture.extract,
+        let options = capture
+            .extract
+            .filter(|_| outcome.is_success() && read::is_document(&output));
+        let reading = match (
+            read::document_of(&output),
+            options,
             Url::parse(&page.final_url),
         ) {
-            (Some(document), Some(options), Ok(loaded_from))
-                if outcome.is_success() && read::is_document(&output) =>
-            {
+            (Some(document), Some(options), Ok(loaded_from)) => {
                 let seen = read::seen_links(&output).filter(|_| options.links);
-                read::read_document(document, loaded_from, false, Some(options), seen)
-                    .await
-                    .extract
+                read::read_document(document, loaded_from, false, Some(options), seen).await
             }
-            _ => None,
+            _ => Reading {
+                missing: options.and_then(|_| read::unread(&output)),
+                ..Reading::default()
+            },
         };
-        // What the sidecar did not have, and what could not be stored (F673).
+        let extract = reading.extract;
+        // What the sidecar did not have, what could not be stored (F673), and
+        // what could not be read.
         let mut missing = visit::missing(page);
         missing.extend(archived.missing);
+        missing.extend(reading.missing);
         let record = FetchRecord {
             id: ResultId::new(),
             request_id: id,
@@ -3368,7 +3374,7 @@ impl Pipeline {
         let archived = self
             .keep(course.request.id, course.order.keep, last.as_ref())
             .await;
-        let reading = self.read(&course.order, outcome, last.as_ref()).await;
+        let mut reading = self.read(&course.order, outcome, last.as_ref()).await;
         // What the answer says of the visit besides the page is stored
         // with the result, so that the result read later says the same.
         let pacing = PacingReport {
@@ -3382,6 +3388,7 @@ impl Pipeline {
             ..visit::of(visit::pacing(&pacing), outcome, last.as_ref(), asked)
         };
         kept.missing.extend(archived.missing);
+        kept.missing.extend(reading.missing.take());
         let record = FetchRecord {
             id: ResultId::new(),
             request_id: course.request.id,

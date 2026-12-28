@@ -4,11 +4,12 @@
 //! never a second request, and it is parsed once for both.
 
 use encoding_rs::Encoding;
-use kage_core::domain::Header;
+use kage_core::domain::{Header, MissingPart};
 use kage_core::outcome::Outcome;
 use kage_crawl::html::{PARSE_BUDGET, Page};
-use kage_extract::{Document, Options, Truncated};
+use kage_extract::{Document, Extract, Options, Truncated};
 use serde::{Deserialize, Serialize};
+use tokio::task::JoinError;
 use url::Url;
 
 use super::{FetchOrder, Pipeline};
@@ -24,6 +25,9 @@ pub(super) struct Reading {
     pub crawl: Option<CrawlReading>,
     /// The extraction (spec §14), as it is stored.
     pub extract: Option<serde_json::Value>,
+    /// The extraction, where it was asked for of a document and is not there:
+    /// the browser did not bring the document, or Kage failed to read it.
+    pub missing: Option<MissingPart>,
     /// Whether the extraction found next to nothing.
     pub thin: bool,
     /// Whether the document read was not the whole page: its body was cut
@@ -228,6 +232,25 @@ pub(super) fn document_of(output: &AttemptOutput) -> Option<Captured> {
         })
 }
 
+/// The extraction as a part a result lacks, and why.
+fn lacks_extract(reason: &str) -> MissingPart {
+    MissingPart {
+        what: "extract".to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// Why there is no extraction of a page whose document an attempt did not
+/// bring: for the reason the sidecar gives for the document. `None` where the
+/// site's answer has no document, of which nothing is extracted.
+pub(super) fn unread(output: &AttemptOutput) -> Option<MissingPart> {
+    let page = output.page.as_ref()?;
+    page.missing
+        .iter()
+        .find(|part| part.what.as_str() == "dom_html" && part.reason.as_str() != "no_document")
+        .map(|part| lacks_extract(part.reason.as_str()))
+}
+
 /// The links of the browser's document with whether a reader sees each;
 /// `None` when the attempt brought none (F123).
 pub(super) fn seen_links(output: &AttemptOutput) -> Option<Vec<(String, bool)>> {
@@ -269,6 +292,7 @@ async fn read_document_within(
     budget: std::time::Duration,
 ) -> Reading {
     let started = std::time::Instant::now();
+    let asked = options.is_some();
     let read = tokio::task::spawn_blocking(move || {
         let document =
             Document::parse_within(&captured.text, &loaded_from, captured.encoding, budget);
@@ -288,10 +312,20 @@ async fn read_document_within(
     })
     .await;
     metrics::extracted(started.elapsed());
-    match read {
+    reading_of(read, asked)
+}
+
+/// What came of reading a document: what a crawl reads, the extraction, and
+/// whether the document was not the whole page. An extraction that was
+/// `asked` for and failed inside Kage is named as missing, so that its caller
+/// can tell it from a page that has none, and the cache does not keep it.
+fn reading_of(
+    read: Result<(Option<Page>, Option<Extract>, bool), JoinError>,
+    asked: bool,
+) -> Reading {
+    let mut reading = match read {
         Ok((page, extract, cut)) => Reading {
             page,
-            crawl: None,
             thin: extract.as_ref().is_some_and(|extract| extract.thin_content),
             extract: extract.and_then(|extract| {
                 let mut extract = serde_json::to_value(extract).ok()?;
@@ -301,6 +335,7 @@ async fn read_document_within(
                 Some(extract)
             }),
             cut,
+            ..Reading::default()
         },
         Err(error) => {
             tracing::warn!(
@@ -309,7 +344,11 @@ async fn read_document_within(
             );
             Reading::default()
         }
+    };
+    if asked && reading.extract.is_none() {
+        reading.missing = Some(lacks_extract("unreadable"));
     }
+    reading
 }
 
 impl Pipeline {
@@ -339,7 +378,10 @@ impl Pipeline {
             };
         }
         let Some(captured) = document_of(last) else {
-            return Reading::default();
+            return Reading {
+                missing: options.and_then(|_| unread(last)),
+                ..Reading::default()
+            };
         };
         let loaded_from = last
             .final_url
@@ -370,7 +412,10 @@ mod tests {
     use kage_core::schedule::politeness::Courtesy;
     use kage_http::Fetched;
 
-    use super::{Captured, document_of, is_document, is_html, read_document, read_document_within};
+    use super::{
+        Captured, document_of, is_document, is_html, read_document, read_document_within,
+        reading_of,
+    };
     use crate::executor::AttemptOutput;
 
     /// A document of the browser's, whole.
@@ -393,6 +438,25 @@ mod tests {
                 value: value.to_owned(),
             },
         ]
+    }
+
+    /// A reading that fails inside Kage leaves no extraction, and says so
+    /// where one was asked for: nobody takes it for a page that has none.
+    #[tokio::test]
+    async fn an_extraction_that_failed_inside_kage_is_missing() {
+        for asked in [true, false] {
+            let failed = tokio::spawn(async { panic!("the parser broke") }).await;
+            let reading = reading_of(failed, asked);
+            assert!(reading.page.is_none() && reading.extract.is_none());
+            let missing = reading.missing.map(|part| (part.what, part.reason));
+            let named = ("extract".to_owned(), "unreadable".to_owned());
+            assert_eq!(missing, asked.then_some(named));
+        }
+        // One that was read lacks nothing.
+        let url = Url::parse("https://example.org/").unwrap();
+        let page = whole("<p>One</p>".to_owned());
+        let read = read_document(page, url, false, Some(Options::default()), None).await;
+        assert!(read.extract.is_some() && read.missing.is_none());
     }
 
     #[test]

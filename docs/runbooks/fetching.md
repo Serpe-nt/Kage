@@ -132,6 +132,8 @@ there is none of, and none is ever a block.
 A part Kage could not store, because its artifacts volume is full or cannot
 be written, is `not_kept`: the page is `ok` and lacks that part, and the log
 of `kage` or of the sidecar says why. Make room, then ask again.
+`{ "what": "extract" }` is a page whose document could not be read: in the
+browser, or, as `unreadable` with a warning in the log of `kage`, inside Kage.
 `aborted` is a page the browser broke off for another reason (a page that
 closed, an entry that found no link).
 

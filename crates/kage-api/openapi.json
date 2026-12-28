@@ -5149,7 +5149,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ExtractView",
-                "description": "What the page says; with `include: [\"extract\"]`. Null for a fetch\nthat did not get its page and for a response that is no HTML\ndocument. A `204` without a `Content-Type` has an object with nothing\nread in it at levels 0 and 1, and null at levels 2 and 3."
+                "description": "What the page says; with `include: [\"extract\"]`. Null for a fetch\nthat did not get its page and for a response that is no HTML\ndocument. A `204` without a `Content-Type` has an object with nothing\nread in it at levels 0 and 1, and null at levels 2 and 3. Null too\nwhere the document could not be read: `missing` names it then."
               },
               {
                 "type": "null"
@@ -6613,11 +6613,11 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured.\n`not_kept`: the browser no longer held the body, it is too large to be\nread, or Kage could not store the part.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
+            "description": "Why, a stable name. `no_document`: the site answered with a file or\nwith no content, so there was no page to read, picture or print.\n`unreadable`: the page did not let itself be read or pictured, or Kage\nfailed to read what `extract` is taken from.\n`not_kept`: the browser no longer held the body, it is too large to be\nread, or Kage could not store the part.\n`print_unavailable`: the browser could not print the page.\n`timeout`: the time of the request was over before the body was read.\n`download_held`: the browser held the file back for a person to\ndecide on."
           },
           "what": {
             "type": "string",
-            "description": "The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `xhr` where\nKage could not store the body of an answer to the page's scripts."
+            "description": "The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `extract`\nwhere the document could not be read; `xhr` where Kage could not store\nthe body of an answer to the page's scripts."
           }
         }
       },

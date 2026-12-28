@@ -316,7 +316,8 @@ leaves either out.
   bytes of no `Content-Type` that are no text: whatever has no
   `raw_body` has no `extract` either). A `204` without a `Content-Type`
   has an object with nothing read in it (`{"title": null}`) at levels 0
-  and 1, and null at levels 2 and 3 (F611).
+  and 1, and null at levels 2 and 3 (F611). Where there was a document and it
+  could not be read, `extract` is null and `missing` names it: ask again.
 - `links` are those a reader sees. At levels 2 and 3 the browser says
   which: a link a style sheet hides is left out, as a crawl leaves it
   out. At levels 0 and 1 only what the markup hides is known.

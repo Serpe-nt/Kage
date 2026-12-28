@@ -677,7 +677,8 @@ pub(crate) struct FetchResult {
     /// What the page says; with `include: ["extract"]`. Null for a fetch
     /// that did not get its page and for a response that is no HTML
     /// document. A `204` without a `Content-Type` has an object with nothing
-    /// read in it at levels 0 and 1, and null at levels 2 and 3.
+    /// read in it at levels 0 and 1, and null at levels 2 and 3. Null too
+    /// where the document could not be read: `missing` names it then.
     pub(crate) extract: Option<ExtractView>,
     /// The responses the page's scripts fetched; with `include: ["xhr"]`.
     pub(crate) xhr: Option<XhrView>,
@@ -978,12 +979,14 @@ pub(crate) struct DownloadView {
 /// One part a request asked for and its result does not have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct MissingView {
-    /// The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `xhr` where
-    /// Kage could not store the body of an answer to the page's scripts.
+    /// The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `extract`
+    /// where the document could not be read; `xhr` where Kage could not store
+    /// the body of an answer to the page's scripts.
     pub(crate) what: String,
     /// Why, a stable name. `no_document`: the site answered with a file or
     /// with no content, so there was no page to read, picture or print.
-    /// `unreadable`: the page did not let itself be read or pictured.
+    /// `unreadable`: the page did not let itself be read or pictured, or Kage
+    /// failed to read what `extract` is taken from.
     /// `not_kept`: the browser no longer held the body, it is too large to be
     /// read, or Kage could not store the part.
     /// `print_unavailable`: the browser could not print the page.
