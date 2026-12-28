@@ -4665,6 +4665,8 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
   in Firefox is moved below it a moment after it opened. One without a place is
   there at once: no line of the driver comes after the place a page asks for
   (ADR 0021).
+- A `scroll` with `human: false` over a page that scrolls in a box may do nothing
+  and be `ok` while the page is in a view transition: Chrome drops the wheel.
 - An element behind a list that takes the wheel is `element_not_reachable` where
   the list leaves no room beside it and is longer than six windows, grows as it
   is read, or lets no turn of the wheel past it.
