@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SeededRandom } from '../seeded-random.js';
 import { seenLook } from '../testing/seen-look.js';
 
+import type { InTheWay } from './close-by-hand.js';
 import {
   InputCovered,
   type Box,
@@ -1124,6 +1125,8 @@ function rig(
     taken?: (at: Point) => boolean;
     /** Where the mouse rests on the screen when the hand begins. */
     pointer?: Point;
+    /** The browser's own window to choose a file in (F443). */
+    inTheWay?: InTheWay;
   } = {},
 ) {
   const log: string[] = [];
@@ -1174,6 +1177,7 @@ function rig(
       log.push(`up ${button} @${Math.round(now)}`);
       return Promise.resolve();
     },
+    inTheWay: options.inTheWay,
     wheelNotch: (direction) => {
       if (drawing() && reaches({ x: pointer.x, y: pointer.y - 90 })) {
         glideFrom = shown();
@@ -3863,6 +3867,53 @@ describe('a hand that comes over the page of a visit (F724)', () => {
     );
     expect(times(log).find((at) => at > left)).toBeGreaterThan(left + HUMAN_BOUNDS.thinkingMs[0]);
     expect(human.counts.moves).toBe(2);
+  });
+
+  it('closes what came in front of the page before it comes, and then moves over it', async () => {
+    for (const scrolls of [true, false]) {
+      const closed: number[] = [];
+      const seen = rig({
+        cover: {
+          on: () => false,
+          lifted: () => Promise.resolve(),
+          random: () => stream('cover'),
+          // It came while the hand waited.
+          cleared: () => {
+            closed.push(seen.elapsed());
+            return Promise.resolve(closed.length === 1);
+          },
+        },
+      });
+      const plain = rig();
+      for (const { human } of [seen, plain]) {
+        await (scrolls
+          ? human.scrollTo(0.4, 60_000, undefined, { comes: true })
+          : human.dwell(3000, comes));
+      }
+      const [first = Number.NaN] = closed;
+      expect(first).toBeGreaterThan(HUMAN_BOUNDS.thinkingMs[0]);
+      expect(times(seen.log)[0]).toBeGreaterThanOrEqual(first);
+      // The hand's own draws stay what they were.
+      expect(seen.log).toEqual(plain.log);
+    }
+  });
+
+  it('dwells in full behind a window that stays', async () => {
+    const { human, elapsed } = rig({
+      inTheWay: { shown: () => Promise.resolve(true), key: 'Escape' },
+    });
+    // The looks at the window are on the clock of the machine.
+    vi.useFakeTimers();
+    try {
+      const dwelt = human.dwell(20_000, comes);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await dwelt;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(human.counts.moves).toBeGreaterThan(0);
+    expect(elapsed()).toBeGreaterThanOrEqual(20_000);
+    await expect(human.scrollTo(0.4)).rejects.toMatchObject({ reason: 'window_stays' });
   });
 
   it('moves though the mouse rests where it would have gone', async () => {

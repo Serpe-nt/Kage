@@ -2182,11 +2182,21 @@ export class Human {
   /**
    * Waits until the hand comes over a page it has not moved over yet: once
    * that draws, and about as long as this persona takes to its next action,
-   * drawn again while `end` is over by then.
+   * drawn again while `end` is over by then. What came in front meanwhile is
+   * closed first, so that the hand comes over the page and not over that.
    */
   private async arrives(end: number): Promise<void> {
     await this.seeing();
     await this.clock.sleep(this.drawComing(end - this.clock.now()));
+    try {
+      await this.uncovered();
+    } catch (thrown) {
+      // A window that stays ends what follows only where that is not for it.
+      if (!this.stays) {
+        throw thrown;
+      }
+    }
+    await this.reachable();
   }
 
   private drawComing(within: number): number {

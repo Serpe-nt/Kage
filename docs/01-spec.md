@@ -2132,8 +2132,8 @@ prints, after a look drawn as its look at an empty tab is (§10.5), with
 Escape. The flow goes on then. The page hears its `focus` and that key let
 go, and no key go down (F390). One closing goes on at a time, whichever of the two
 it is of. A visit has the message closed in the same way, where it has a file window
-closed (§10.5) and before each turn of the wheel down the page it came to
-(F477); an entry has it closed before its click, not before it scrolls to the link. Where the message
+closed (§10.5), before the mouse comes over the page it came to (F724) and
+before each turn of the wheel down it (F477); an entry has it closed before its click, not before it scrolls to the link. Where the message
 stays, or the visit's time ends, the visit goes on behind it (F476).
 The classifier judges the answer's head, never the
 file's bytes. Neither is tried again by another

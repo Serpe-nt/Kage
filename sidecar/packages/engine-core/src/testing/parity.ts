@@ -400,6 +400,18 @@ export function defineParitySuite(subject: ParitySubject): void {
   /** What the engine warned of since the latest context was opened, in order. */
   const warnings: string[] = [];
 
+  /** When the hand of the persona comes over a page, by the seed of the visit: an early one and a late one (F724). */
+  const comings = () => {
+    const drawn = (seed: string) =>
+      drawThinking(tempo(persona.seed), new SeededRandom(persona.seed, `behavior:${seed}`));
+    const seeds = Array.from({ length: 400 }, (_, nth) => (nth + 1).toString(16).padStart(64, '0'));
+    const [early, late] = [
+      seeds.reduce((best, seed) => (drawn(seed) < drawn(best) ? seed : best)),
+      seeds.reduce((best, seed) => (drawn(seed) > drawn(best) ? seed : best)),
+    ];
+    return { early, late, drawn };
+  };
+
   async function withContext<T>(
     profile: string,
     run: (context: EngineContext) => Promise<T>,
@@ -1135,16 +1147,7 @@ export function defineParitySuite(subject: ParitySubject): void {
     }, 120_000);
 
     it('comes over a page it is to scroll at the time its seed gives', async () => {
-      // When the hand of this persona comes, by the seed of the visit: an early one and a late one.
-      const drawn = (seed: string) =>
-        drawThinking(tempo(persona.seed), new SeededRandom(persona.seed, `behavior:${seed}`));
-      const seeds = Array.from({ length: 400 }, (_, nth) =>
-        (nth + 1).toString(16).padStart(64, '0'),
-      );
-      const [early, late] = [
-        seeds.reduce((best, seed) => (drawn(seed) < drawn(best) ? seed : best)),
-        seeds.reduce((best, seed) => (drawn(seed) > drawn(best) ? seed : best)),
-      ];
+      const { early, late, drawn } = comings();
       const came: number[] = [];
       await withContext('comes-when', async (context) => {
         // The first page of a tab may be slow to draw: it counts for nothing.
@@ -9373,7 +9376,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       async () => {
         const plain: BehaviorOptions = {
           seed: SEEDS.first,
-          scroll_depth: 0.2,
+          scroll_depth: 0.1,
           patience_ms: 40_000,
           dwell: 'fixed',
           wander: false,
@@ -9389,11 +9392,14 @@ export function defineParitySuite(subject: ParitySubject): void {
           (context as unknown as { covered(): Promise<boolean> }).covered();
         const heard: Record<string, unknown[]> = {};
         // The answer to a consent dialog has the file saved; the page itself
-        // does, before the persona looks at it or as it reads.
+        // does, before the persona looks at it, while its hand still waits to
+        // come over it, as late as it ever does, or as it reads.
+        const { late } = comings();
         for (const [how, kind, ends, extra_ms] of [
           ['answer', 'text', 'leaves', 0],
           ['before', 'text', 'saves', 1500],
-          ['reads', 'none', 'saves', 0],
+          ['waits', 'none', 'saves', 0],
+          ['reads', 'none', 'on=wheel&saves', 0],
         ] as const) {
           await withContext(`visit-message-${how}`, async (context) => {
             await site.reset();
@@ -9403,7 +9409,7 @@ export function defineParitySuite(subject: ParitySubject): void {
               wait: { until: 'load', extra_ms },
               behavior:
                 kind === 'none'
-                  ? plain
+                  ? { ...plain, ...(how === 'waits' ? { seed: late } : {}) }
                   : { ...plain, consent: { ...SHIPPED_CONSENT, answer: 'reject' } },
             });
             const reports = await told(how);
@@ -9420,10 +9426,10 @@ export function defineParitySuite(subject: ParitySubject): void {
             if (kind !== 'none') {
               expect(result.behavior?.consent?.outcome, which).toBe('answered');
             }
-            expect(
-              reports.filter((report) => 'turned' in report),
-              which,
-            ).toHaveLength(1);
+            const turned = reports.filter((report) => 'turned' in report);
+            expect(turned, which).toHaveLength(1);
+            // The mouse came over the page, not over the message, and before the wheel turned.
+            expect(turned[0]?.['moves'], which).toBeGreaterThan(5);
             // Behind the message the page does not scroll.
             expect(result.behavior?.scroll_ended_by, which).toBe('depth');
             heard[how] = reports.flatMap((report) => ('heard' in report ? [report['heard']] : []));
@@ -9442,10 +9448,10 @@ export function defineParitySuite(subject: ParitySubject): void {
           );
         });
         measured('what a page hears of the message of a file that broke off', heard);
-        expect(heard['reads']?.toSorted()).toEqual(heard['flow']?.toSorted());
+        expect(heard['waits']?.toSorted()).toEqual(heard['flow']?.toSorted());
         // It has its focus back, and hears the key let go and none go down.
         const times = (what: string) =>
-          heard['reads']?.filter((one) => String(one).startsWith(what)).length;
+          heard['waits']?.filter((one) => String(one).startsWith(what)).length;
         expect([times('blur@window'), times('focus@window')]).toEqual([1, 2]);
         expect([times('keyup@'), times('keydown@')]).toEqual([1, 0]);
       },
@@ -12286,7 +12292,7 @@ export function defineParitySuite(subject: ParitySubject): void {
           // the box between two turns of the wheel once it shows.
           const result = await go(
             context,
-            named('/consent/text?run=later&late=1500'),
+            named('/consent/text?run=later&on=wheel'),
             reading('reject', { scroll_depth: 0.9 }),
           );
           expect(result.behavior?.consent).toEqual(answered('text', 'reject'));
