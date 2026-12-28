@@ -1246,6 +1246,7 @@ function pacedRig(options: { seed?: string; persona?: string; leaves?: readonly 
     visibleWords: () => Promise.resolve(120),
     boxOf: () => Promise.resolve(null),
     look: seenThere,
+    press: () => Promise.resolve(false),
     painted: () => Promise.resolve(true),
   };
   const human = new Human({
@@ -1767,6 +1768,7 @@ describe('a type step whose budget runs out', () => {
       visibleWords: () => Promise.resolve(120),
       boxOf: () => Promise.resolve(null),
       look: seenThere,
+      press: () => Promise.resolve(false),
       painted: () => Promise.resolve(true),
     };
     const human = new Human({
@@ -1895,6 +1897,7 @@ const stillSurface: PageSurface = {
   visibleWords: () => Promise.resolve(120),
   boxOf: () => Promise.resolve(null),
   look: seenThere,
+  press: () => Promise.resolve(false),
   painted: () => Promise.resolve(true),
 };
 

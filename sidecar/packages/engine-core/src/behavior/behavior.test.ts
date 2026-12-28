@@ -17,7 +17,7 @@ import {
   type SurfaceMetrics,
 } from './device.js';
 import { BehaviorError, Human, type Cover } from './human.js';
-import { PARTS, boxOfPart, partOf, type ElementLook } from './look.js';
+import { PARTS, boxOfPart, partOf, type ElementLook, type PressAsk } from './look.js';
 import {
   OVERSHOOT_MIN_DISTANCE,
   fittsTime,
@@ -1123,6 +1123,14 @@ function rig(
     inBox?: Box;
     /** Whether something else takes the wheel at a point of the window (F530). */
     taken?: (at: Point) => boolean;
+    /** Told of every rest, after it. */
+    slept?: () => void;
+    /** Whether something is in front of the page as the button is to go down. */
+    refusesPress?: () => boolean;
+    /** What the page says of a press: that it hit, unless said. */
+    press?: (ask: PressAsk) => Promise<boolean | null> | undefined;
+    /** Whether the browser has asked for the next page. */
+    goesOn?: () => boolean;
     /** Where the mouse rests on the screen when the hand begins. */
     pointer?: Point;
     /** The browser's own window to choose a file in (F443). */
@@ -1158,6 +1166,7 @@ function rig(
     now: () => now,
     sleep: (ms) => {
       now += ms;
+      options.slept?.();
       return Promise.resolve();
     },
   };
@@ -1170,6 +1179,9 @@ function rig(
       return Promise.resolve();
     },
     buttonDown: (button) => {
+      if (options.refusesPress?.() === true) {
+        return Promise.reject(new InputCovered('behind another'));
+      }
       log.push(`down ${button} @${Math.round(now)}`);
       return Promise.resolve();
     },
@@ -1254,6 +1266,8 @@ function rig(
       );
       return Promise.resolve(options.look?.(seen, now - 1000, at) ?? seen);
     },
+    press: (ask) => options.press?.(ask) ?? Promise.resolve(ask === 'hear' ? false : null),
+    ...(options.goesOn === undefined ? {} : { goesOn: options.goesOn }),
     painted: (limitMs) => {
       // Two frames of 16 ms, after the dark spell when they fall into it.
       let ready = now + 33;
@@ -1525,56 +1539,143 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     });
   });
 
-  it('presses again where the element slid away under the button, and says so where it always does (F700)', async () => {
-    /** An element that slides away under the first presses. */
-    const sliding = (times: number) => {
-      let ups = 0;
-      const made: ReturnType<typeof rig> = rig({
-        boxes,
-        look: (seen, _at, asked) => {
-          const now = made.log.filter((line) => line.startsWith('up')).length;
-          const slid = now > ups && now <= times;
-          ups = now;
-          return seen === null || asked === null || !slid ? undefined : { ...seen, slid };
-        },
-      });
-      return made;
-    };
+  describe('what the page says of a press (F700, F736)', () => {
     const presses = ({ log }: { log: string[] }) =>
       log.filter((line) => line.startsWith('down')).length;
-    const twice = sliding(2);
-    await twice.human.click('#go', 31_000);
-    expect(presses(twice)).toBe(3);
-    const steady = sliding(0);
-    await steady.human.click('#go', 31_000);
-    expect(presses(steady)).toBe(1);
-    const never = sliding(Infinity);
-    await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
-      reason: 'element_not_reachable',
-      message: '#go did not stay where it was',
-    });
-    expect(presses(never)).toBeGreaterThan(1);
-    expect(never.elapsed()).toBeLessThan(9000);
-    // Without a time to wait it is pressed once.
-    const once = sliding(Infinity);
-    await expect(once.human.click('#go')).rejects.toMatchObject({
-      reason: 'element_not_reachable',
-    });
-    expect(presses(once)).toBe(1);
-  });
-
-  it('takes a press for one where the page is gone after it (F700)', async () => {
-    const { human, log } = rig({
-      boxes,
-      look: (seen, _at, asked) => {
-        if (asked !== null && log.some((line) => line.startsWith('up'))) {
-          throw new Error('the page is gone');
+    /** A page that answers with the release, or `late` ms after it; `null`: never. `asks`: what it was asked, and after how many releases. */
+    const page = (
+      slides: number,
+      {
+        late = 0,
+        here = () => Promise.resolve(true),
+        goesOn = false,
+        removed = false,
+      }: {
+        late?: number | null;
+        here?: () => Promise<boolean>;
+        goesOn?: boolean;
+        removed?: boolean;
+      } = {},
+    ) => {
+      const asks: string[] = [];
+      let told: ((slid: boolean) => void) | null = null;
+      let before = 0;
+      const ups = () => made.log.filter((line) => line.startsWith('up'));
+      const tell = () => {
+        const at = Number(ups().at(-1)?.split('@')[1]);
+        const up = ups().length > before;
+        if (told !== null && up && late !== null && made.elapsed() + 1000 >= at + late) {
+          told(ups().length <= slides);
+          told = null;
         }
-        return seen ?? undefined;
-      },
+      };
+      const shown: Record<string, Box> = { ...boxes };
+      const made: ReturnType<typeof rig> = rig({
+        boxes: shown,
+        goesOn: () => goesOn,
+        slept: tell,
+        press: (ask) => {
+          asks.push(`${ask} ${String(ups().length)}`);
+          if (ask === 'here') {
+            if (removed) {
+              delete shown['#go'];
+            }
+            return here();
+          }
+          if (ask === 'hear') {
+            before = ups().length;
+          } else if (ask === 'end') {
+            told?.(false);
+            told = null;
+          }
+          return ask === 'hear'
+            ? new Promise((resolve) => {
+                told = resolve;
+              })
+            : Promise.resolve(null);
+        },
+      });
+      return { ...made, asks };
+    };
+
+    it('presses again where the element slid away under the button, and says so where it always does', async () => {
+      const twice = page(2);
+      await twice.human.click('#go', 31_000);
+      expect(presses(twice)).toBe(3);
+      const steady = page(0);
+      await steady.human.click('#go', 31_000);
+      expect(presses(steady)).toBe(1);
+      // Asked before the button goes down, and nothing after it.
+      expect(steady.asks).toEqual(['hear 0']);
+      const never = page(Infinity);
+      await expect(never.human.click('#go', 6000)).rejects.toMatchObject({
+        reason: 'element_not_reachable',
+        message: '#go did not stay where it was',
+      });
+      expect(presses(never)).toBeGreaterThan(1);
+      expect(never.elapsed()).toBeLessThan(9000);
+      // Without a time to wait it is pressed once.
+      const once = page(Infinity);
+      await expect(once.human.click('#go')).rejects.toMatchObject({
+        reason: 'element_not_reachable',
+      });
+      expect(presses(once)).toBe(1);
     });
-    await human.click('#go', 31_000);
-    expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+
+    it('waits for a release the page hears late, and not for one it never hears', async () => {
+      const late = page(1, { late: 200 });
+      await late.human.click('#go', 31_000);
+      expect(presses(late)).toBe(2);
+      expect(late.asks).toEqual(['hear 0', 'heard 1', 'here 1', 'hear 1', 'heard 2']);
+      const never = page(1, { late: null });
+      await never.human.click('#go', 31_000);
+      expect(presses(never)).toBe(1);
+      expect(never.asks).toEqual(['hear 0', 'heard 1', 'end 1']);
+      const up = Number(never.log.find((line) => line.startsWith('up'))?.split('@')[1]) - 1000;
+      expect(never.elapsed() - up).toBeLessThan(400);
+    });
+
+    it('does not press again on a page that went on by itself, or is on its way', async () => {
+      const left = page(1, { here: () => Promise.resolve(false) });
+      await left.human.click('#go', 31_000);
+      expect(presses(left)).toBe(1);
+      const leaving = page(1, { here: () => new Promise(() => undefined), goesOn: true });
+      await leaving.human.click('#go', 31_000);
+      expect(presses(leaving)).toBe(1);
+    });
+
+    it('takes no press for one where the element slid away and is gone, or the page is busy after it', async () => {
+      const removed = page(1, { removed: true });
+      await expect(removed.human.click('#go', 6000)).rejects.toMatchObject({
+        reason: 'element_not_found',
+      });
+      const busy = page(1, { here: () => new Promise(() => undefined) });
+      await busy.human.click('#go', 31_000);
+      expect(presses(busy)).toBe(2);
+      const failing = page(1, { here: () => Promise.reject(new Error('no answer')) });
+      await failing.human.click('#go', 31_000);
+      expect(presses(failing)).toBe(2);
+    });
+
+    it('has the page listen no more where something came in front as the button went down', async () => {
+      const asks: string[] = [];
+      let covered = true;
+      const { human, log } = rig({
+        boxes,
+        refusesPress: () => {
+          const was = covered;
+          covered = false;
+          return was;
+        },
+        press: (ask) => {
+          asks.push(ask);
+          return undefined;
+        },
+      });
+      await human.click('#go', 31_000);
+      expect(log.filter((line) => line.startsWith('down'))).toHaveLength(1);
+      expect(asks).toEqual(['hear', 'end', 'hear']);
+    });
   });
 
   it('waits for a control that is disabled, and presses nothing where it stays so (F545)', async () => {

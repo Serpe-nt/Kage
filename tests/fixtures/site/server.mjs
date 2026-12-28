@@ -710,6 +710,12 @@ const SEEN_PAGES = {
   // One that slides away under the button of the mouse (F700): the first time, and every time.
   slips: slider("this.style.left = '300px'"),
   runs: slider("this.style.left = this.style.left === '300px' ? '0' : '300px'"),
+  // One that slides away once on a page that is busy as the button goes down, that asks for a page
+  // that is none as it comes up (F736), or for another page, or that takes it out right after.
+  lingers: slider("this.style.left = '300px'; const t = performance.now(); while (performance.now() - t < 300);"),
+  asks: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/no-content?delay=500'; }, { once: true });</script>`,
+  leaves: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/input/menu/none'; }, { once: true });</script>`,
+  goes: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => setTimeout(() => t.remove(), 60));</script>`,
   // What a page makes of a press: moves what was clicked, puts it away, or lays something over it.
   jumps: slider('', "this.style.left = '300px'"),
   closes: slider("this.style.display = 'none'"),

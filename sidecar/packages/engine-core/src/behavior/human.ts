@@ -224,6 +224,9 @@ const ESCAPE_HOLD_DEVIATION = 14;
 /** How long a page may take to say what became of a press, and the rest between two looks whether something came in front. */
 const PRESSED_MS = 1000;
 const PRESSED_LOOK_MS = 20;
+/** After how long a page that said nothing is asked for a sign, and how long the release may come after that. */
+const PRESSED_ASK_MS = 40;
+const RELEASED_MS = 250;
 
 /** How often the hand closes what lies over the page unseen, for one element, before it gives up. */
 const UNSEEN_CLOSINGS = 2;
@@ -1074,25 +1077,65 @@ export class Human {
 
   /**
    * Whether the element slid away under the button that just came up. A page
-   * that is on its way to another, that answers nothing in time, or that has
-   * something in front of it by now, was pressed.
+   * that does not say so in time, or that has something in front of it by
+   * now, was pressed.
+   *
+   * @param heard what the page says of the press, asked before the button went down.
    */
-  private async slidAway(selector: string): Promise<boolean> {
-    let slid = null as boolean | null;
-    const asked = this.under(selector).then(
-      (look) => {
-        slid = look?.slid === true;
-      },
-      () => {
-        slid = false;
-      },
-    );
+  private async slidAway(heard: Promise<boolean | null>): Promise<boolean> {
+    const { surface } = this.parts;
     const by = this.clock.now() + PRESSED_MS;
-    const answered = () => slid !== null;
-    while (!answered() && !this.covered() && this.clock.now() < by) {
-      await Promise.race([asked, this.clock.sleep(PRESSED_LOOK_MS)]);
+    const soon = this.clock.now() + PRESSED_ASK_MS;
+    let slid = await this.saidBy(heard, () => soon);
+    if (slid === undefined) {
+      let late = by;
+      surface.press('heard').then(
+        () => {
+          late = Math.min(by, this.clock.now() + RELEASED_MS);
+        },
+        () => undefined,
+      );
+      slid = await this.saidBy(heard, () => late);
+    }
+    if (slid === undefined) {
+      this.endPress();
     }
     return slid === true;
+  }
+
+  /** What was asked of the page; `undefined` where it is not said by then, or something came in front. */
+  private async saidBy<T>(asked: Promise<T>, by: () => number): Promise<T | null | undefined> {
+    let said: { readonly is: T | null } | undefined;
+    const answer = asked.then(
+      (is) => {
+        said = { is };
+      },
+      () => {
+        said = { is: null };
+      },
+    );
+    const answered = () => said;
+    while (answered() === undefined && !this.covered() && this.clock.now() < by()) {
+      await Promise.race([answer, this.clock.sleep(PRESSED_LOOK_MS)]);
+    }
+    return answered()?.is;
+  }
+
+  /**
+   * Whether the page that was pressed went on to another by itself, or is on
+   * its way there: it is not pressed again. An element that is gone from a
+   * page that stays, and a page that is only busy, are no such thing.
+   */
+  private async wentOn(): Promise<boolean> {
+    const { surface } = this.parts;
+    const by = this.clock.now() + PRESSED_MS;
+    const here = await this.saidBy(surface.press('here'), () => by);
+    return here === false || (here === undefined && surface.goesOn?.() === true);
+  }
+
+  /** Has the page listen for no press any more: what it was asked of one is over. */
+  private endPress(): void {
+    this.parts.surface.press('end').catch(() => undefined);
   }
 
   /** The element as it is now, and whether a press where the pointer rests is for it. */
@@ -1117,26 +1160,42 @@ export class Human {
       await this.shows(selector, until);
       const began = this.clock.now();
       await this.hover(selector, until, first ? 'type' : 'press');
+      let heard = Promise.resolve<boolean | null>(null);
       try {
-        const pressed = await this.pressButton(async () => {
-          const look = await this.under(selector);
-          return look?.on === true && !look.disabled && look.unpressed !== true;
-        });
+        const pressed = await this.pressButton(
+          async () => {
+            const look = await this.under(selector);
+            return look?.on === true && !look.disabled && look.unpressed !== true;
+          },
+          () => {
+            heard = this.parts.surface.press('hear');
+            heard.catch(() => undefined);
+          },
+        );
         if (!pressed) {
           continue;
         }
       } catch (thrown) {
+        this.endPress();
         // Something came in front as the button went down: the hand goes to it again.
         if (!(thrown instanceof InputCovered)) {
           throw thrown;
         }
         continue;
       }
-      if (!(await this.slidAway(selector))) {
+      if (!(await this.slidAway(heard))) {
         return;
       }
       // Another try takes about as long as this one: one without the time for it says why instead.
-      await this.waited(until - (this.clock.now() - began), () => Human.astray(selector));
+      const now = this.clock.now();
+      const left = until - (now - began) - now;
+      await this.clock.sleep(Math.min(LOOK_AGAIN_MS, Math.max(0, left)));
+      if (await this.wentOn()) {
+        return;
+      }
+      if (left <= 0) {
+        throw Human.astray(selector);
+      }
     }
   }
 
@@ -1147,11 +1206,12 @@ export class Human {
    *
    * @param still looked at again where the hand waited for its page, right
    *   before it presses: what the pointer rests on may be another thing by then.
+   * @param before called right before the button goes down.
    * @returns whether it pressed: not where `still` says no.
    * @throws InputCovered when the browser's own window is open: nothing was
    *   pressed, and the next hover closes it.
    */
-  async pressButton(still?: () => Promise<boolean>): Promise<boolean> {
+  async pressButton(still?: () => Promise<boolean>, before?: () => void): Promise<boolean> {
     const { buttonHold, hover } = this.parts.profile;
     let away = await this.reachable();
     const waited = away !== null;
@@ -1164,6 +1224,7 @@ export class Human {
       return false;
     }
     this.pointerUsed();
+    before?.();
     await this.parts.device.buttonDown('left');
     await this.clock.sleep(Math.max(35, this.stream.normal(buttonHold.mean, buttonHold.deviation)));
     await this.parts.device.buttonUp('left');

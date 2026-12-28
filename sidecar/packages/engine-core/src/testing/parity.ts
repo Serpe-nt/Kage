@@ -7278,10 +7278,20 @@ export function defineParitySuite(subject: ParitySubject): void {
         );
       }, 240_000);
 
-      it('presses an element again that slid away under the button, and no other twice (F700)', async () => {
+      it('presses an element again that slid away under the button, and no other twice (F700, F736)', async () => {
         const found: Record<string, unknown> = {};
         await withContext('seen-sliding', async (context) => {
-          for (const name of ['slips', 'runs', 'jumps', 'closes', 'drops']) {
+          for (const name of [
+            'slips',
+            'runs',
+            'lingers',
+            'asks',
+            'leaves',
+            'goes',
+            'jumps',
+            'closes',
+            'drops',
+          ]) {
             await site.reset();
             const run = await flow(context, {
               behavior: { seed: SEEDS.first, typos: false },
@@ -7301,6 +7311,11 @@ export function defineParitySuite(subject: ParitySubject): void {
         expect(found).toEqual({
           slips: [null, 2, 1],
           runs: ['#t did not stay where it was', 2, 0],
+          lingers: [null, 2, 1],
+          asks: [null, 2, 1],
+          // Nor is a page that went on by itself pressed.
+          leaves: [null, 1, 0],
+          goes: ['no element matches #t', 1, 0],
           // What the page makes of the press itself is no reason to press again.
           jumps: [null, 1, 1],
           closes: [null, 1, 0],
