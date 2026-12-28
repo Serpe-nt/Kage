@@ -4641,12 +4641,9 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
 - Where the database notes that a flow acts, both that answer and the note's
   removal are lost, and Kage then stops, the flow ends `flow_acted` when it is
   taken up again, though it had not acted. Nothing is sent twice.
-- Where the reading of a page's document fails inside Kage on a crawl's page
-  at level 0 or 1, the crawl gets no links and no text of it, and only the log
-  says why. No page is known that does it.
 - Where another instance takes over a job in the middle of a flow, captures
-  the first one stored may be named by no item. They count for the key's day
-  and go with the retention.
+  the first one stored may be named by no item. They count for nothing and go
+  with the job.
 
 **Flows and browsers**
 

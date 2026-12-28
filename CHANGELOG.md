@@ -7,6 +7,13 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A crawl's page whose document could not be read says so:** `missing` names
+  `extract` with the reason, its `links` are null, and the crawl counts it as
+  `failed`, not as a page without links. Where a browser brought the links
+  without the document, the crawl goes on along them.
+
 ## [3.0.4] - 2026-12-28
 
 Kage 3.0.4 mends small things that 3.0.3 left open. Nothing in the database or
