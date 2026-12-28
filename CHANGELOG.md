@@ -30,12 +30,28 @@ version's date is the day, in UTC, its tag was made.
   as a maximised one does,** for a stored persona from its next start on.
 - **The sidecar contract is 2.1.1:** what it says of the idle hand's
   movements, no field.
+- **In Firefox too a click that leads where the browser can load nothing fails
+  its step (F731),** as in Chrome: an error answer with no content, or a
+  connection closed without one. Before, it was `ok`. The step is
+  `navigation_failed`, at once, no later step runs, and the `final` item has
+  the address, and the `status` where one came. A flow whose last click leads
+  there ends as failed now.
 
 ### Fixed
 
 - **A row further down in a menu that opened beside the pointer can be clicked
   (F699).** The pointer left the row that held the menu open, and the step
   failed with `#r is in the page but not shown`.
+- **A `back` right after a click is `ok` only where the tab went back (F734).**
+  On the first page of a tab there is nothing to go back to, and Firefox goes
+  on with the clicked page. The flow ended on that page as a success with a
+  `status` of `null`, or waited out its time where the page was an empty error.
+  The step fails now, says which page came, and that page has its status. Where
+  the clicked page could not be loaded the step is `navigation_failed`, with
+  its address and status. In Chrome it said `there is no page to go back to`
+  there, after the tab had gone back.
+- **A Firefox flow no longer waits for a page that will not come (F729),**
+  where an error answer names a file or ends right behind its head.
 
 ## [3.0.1] - 2026-12-28
 
