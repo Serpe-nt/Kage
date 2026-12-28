@@ -549,7 +549,9 @@ gh workflow run image-scan.yaml --ref main
    Only when both images passed every step does the `tags` job give each
    its tags: `X.Y.Z`, `X.Y` where no version of that X.Y is higher, and
    `latest` where none is at all. It checks that every tag names the signed
-   digest. The GitHub release has each digest and each SBOM.
+   digest (`scripts/check-tag-digest.sh`), and asks for up to a minute for each,
+   as the registry may show a tag late. The GitHub release has each digest and
+   each SBOM.
    Which version is the highest is asked when the tags move, so "Re-run
    failed jobs" on an older release leaves a newer one's tags alone.
    A release whose image fails a step moves no tag of either image and
@@ -576,8 +578,9 @@ gh workflow run image-scan.yaml --ref main
    ```
 2. The fix, the version and its section of `CHANGELOG.md` go in by a pull
    request against `release/X.Y`. A branch from before ADR 0025 takes
-   `release.yaml`, `scripts/check-release-tag.sh` and
-   `scripts/check-pushed-layers.sh` from `main` with it: the workflow runs as
+   `release.yaml`, `scripts/check-release-tag.sh`,
+   `scripts/check-pushed-layers.sh` and `scripts/check-tag-digest.sh` from
+   `main` with it: the workflow runs as
    the tagged commit has it. A branch of 2.1 or older also leaves out that
    workflow's step "The patched crates in the SBOM": it has neither the
    patches nor the script.
