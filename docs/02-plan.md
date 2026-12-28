@@ -4659,12 +4659,11 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
 - A `select` far from both ends of a list still takes an arrow key for each
   option where neither it nor one near it begins like no other, or where the
   persona's keyboard has no key for how it begins (F698).
-- **F739 (its first half is fixed):** a click on a link that slides away once
-  under the button is `ok` without having reached it where the page is busy for
-  more than a second from the press on.
-- **F741:** in Firefox a click on a link of a page that is busy for 4 s from the
-  press on is `ok`, and the flow ends on the page before: the link opens only
-  after the flow has read that page.
+- **F739 and F741, on a page that is busy for more than five seconds from the
+  press on:** a click on an element that slid away under the button is `ok`
+  without having reached it. In Firefox a click on a link is `ok` too, and the
+  flow ends on the page before: the link opens only after the flow has read
+  that page. Up to five seconds both are fixed.
 - **F742:** a window that a page places behind the menu bar of a macOS persona
   in Firefox is moved below it a moment after it opened. One without a place is
   there at once: no line of the driver comes after the place a page asks for

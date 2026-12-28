@@ -31,10 +31,16 @@ release: update them together. "Changed" has what a caller may notice.
   later. One line more stands in the browser's driver for it (ADR 0021): a
   machine that runs the Firefox sidecar without its image runs
   `just setup-camoufox` again.
-- **A click on a link that slid away under the button is no longer `ok` without
-  having reached it where the page had asked for another page and the answer,
-  more than a second later, was none (F739).** In Chrome that was so each time.
-  Where such an answer never comes, the step takes about 8 s now, not 3 s.
+- **A click on an element that slid away under the button is no longer `ok`
+  without having reached it where the page says so only after more than a second
+  (F739):** because it is busy, or, in Chrome, because it had asked for another
+  page and the answer was none. The step waits up to five seconds for such a
+  page and presses again. On a page that is busy for three or four seconds a
+  click that hit can take about a tenth of a second longer. Where the answer
+  never comes, the step takes about 8 s now, not 3 s.
+- **In Firefox a flow no longer ends on the page before the one a clicked link
+  leads to where the page was busy as it was clicked (F741),** for up to five
+  seconds.
 - **A `click`, a `hover` or a `type` on an element in a part of the page that
   scrolls no longer fails with `element_not_reachable` because a list in that
   part takes the wheel.** The hand moves off the list. Where the list leaves no
