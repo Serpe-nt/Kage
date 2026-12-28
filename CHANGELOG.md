@@ -7,6 +7,49 @@ version's date is the day, in UTC, its tag was made.
 
 ## [Unreleased]
 
+Kage 3.0.3 mends what a flow said of a click that missed and of a page that
+could not be loaded, and has the window of a macOS persona in Firefox begin
+where a Mac has it. Nothing in the database or the configuration has to change.
+Kage and its sidecars must be of the same release: update them together.
+"Changed" has what a caller may notice.
+
+### Changed
+
+- **In Firefox a click to an error answer that names a file fails its step
+  (F735),** as in Chrome: `navigation_failed`, and the flow ends there. The
+  `final` item has that answer's address and `status`. Before, the click was
+  `ok` after up to 3.4 s, and the flow ended on the page before with its `200`.
+- **A click that missed, because its element slid away under the button, fails
+  its step where the page then takes the element out.** It was `ok` before.
+- **In Chrome a `back` straight after a click comes sooner,** as the click is
+  done sooner. Where the clicked page had the time to come before, the step now
+  goes back from the page the click was on, or says `there is no page to go back
+  to` on the first page of a tab. Put a `wait_for` of the clicked page between
+  the two.
+- **The window of a macOS persona in Firefox begins below the menu bar,** for a
+  stored persona from its next start on.
+
+### Fixed
+
+- **A click that missed is no longer taken for one that hit (F736).** On a link
+  that slides away under the button that was so in Chrome about once in 600
+  presses. The page is asked before the button goes down and answers as it
+  comes up.
+- **A click in Chrome to a page that is slow to answer is done up to a second
+  sooner (F700):** the look at what became of the press waited for that page. A
+  click on a drop-down list, or on a page that stops the press itself, takes
+  about 0.3 s longer in return.
+- **A page that goes on by itself right after a press that missed is not waited
+  out:** the step is `ok` on the page it went to. It often failed there after
+  about 12 s.
+- **A step on the browser's own error page fails at once with
+  `navigation_failed` and the address (F737),** as after a click to an address
+  that answered late and could not be loaded. A `scroll` in Chrome was `ok`
+  there, and a `click`, a `type` or a `hover` waited its whole time and failed
+  with `no element matched`.
+- **A step under which the page went away says so,** in place of the browser
+  driver's `Execution context was destroyed`.
+
 ## [3.0.2] - 2026-12-28
 
 Kage 3.0.2 has what was left open when 3.0.1 went out. Nothing in the
