@@ -1562,7 +1562,9 @@ async fn a_page_whose_document_could_not_be_read_is_counted_as_failed_and_says_s
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
         let id = reply.json()["id"].as_str().unwrap().to_owned();
         let done = api.job_until(&token, &id, ended).await;
-        // Its fetch got the page: the item succeeds, as an error page's does.
+        // An item says how its fetch ended, and the site answered: it
+        // succeeds, as an error page's does. The crawl counts what it could
+        // read, and it could take nothing from this page.
         assert_eq!(done["state"], "succeeded", "{done}");
         assert_eq!(done["crawl"]["fetched"], 4, "{done}");
         assert_eq!(done["crawl"]["failed"], 1, "{done}");

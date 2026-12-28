@@ -335,7 +335,9 @@ fn page_read(reading: Option<&CrawlReading>, asked: &Url) -> PageRead {
 /// Whether an answer is a page of the crawl, given its status and what was
 /// read of it. What the site answered with an error is none, and neither is a
 /// page whose document could not be read: both were reached and are stored like
-/// any answer, and nothing is taken from them.
+/// any answer, and nothing is taken from them. Their items succeed all the
+/// same: an item says how its fetch ended, and the site answered it, while the
+/// crawl counts the pages it could take links and text from.
 fn is_page(status: Option<u16>, reading: Option<&CrawlReading>) -> bool {
     status.is_none_or(|status| (200..300).contains(&status))
         && reading.is_none_or(|reading| !reading.unread)
