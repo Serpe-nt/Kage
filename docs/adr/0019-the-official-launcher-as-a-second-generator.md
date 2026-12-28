@@ -91,7 +91,7 @@ What it generates that ours does not:
      `OVR_multiview2`).
 
    The window stays as recorded in the document; when the browser starts,
-   the launch plan places and sizes it as every persona's (F298, F302).
+   it is placed and sized as every persona's (F298, F302).
 
    A test compares every recorded WebGL value of both systems with what the
    launcher makes of it and fails on any other difference. The WebGL values
@@ -134,8 +134,8 @@ card's outputs rule out is refused by `card_and_screen`.
 ### The screens it gives, and those it never gives
 
 A class of Kage's screen table is offered when the windows of its devices
-that pass have at least three different sizes as a page sees them: the launch
-plan places and sizes them by the rule for every persona's window (F298,
+that pass have at least three different sizes as a page sees them: Kage
+places and sizes them by the rule for every persona's window (F298,
 `shownWindow`), and the document keeps what was recorded. The test counts
 them in the installed model, so a new model cannot bring a class of one
 device unnoticed, nor lose one. Three classes meet it, all of Windows, with the
