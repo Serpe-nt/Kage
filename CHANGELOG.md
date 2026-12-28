@@ -13,6 +13,10 @@ version's date is the day, in UTC, its tag was made.
   `extract` with the reason, its `links` are null, and the crawl counts it as
   `failed`, not as a page without links. Where a browser brought the links
   without the document, the crawl goes on along them.
+- **A `scroll` step with `human: false` no longer succeeds before the page has
+  moved (F743).** In Chrome that could be so where the browser drew nothing for
+  half a second: the page moved later, on top of the next step's scroll. A page
+  that draws nothing until the step's time is over now fails the step.
 
 ## [3.0.4] - 2026-12-28
 
