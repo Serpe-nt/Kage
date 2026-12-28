@@ -121,7 +121,7 @@ pub(crate) struct MismatchedSidecar {
     /// The engine it runs.
     pub(crate) engine: EngineField,
     /// The contract version it says it speaks.
-    #[schema(example = "2.1.0")]
+    #[schema(example = "2.1.1")]
     pub(crate) sidecar_contract: String,
     /// The contract version this Kage speaks.
     #[schema(example = "2.0.0")]
