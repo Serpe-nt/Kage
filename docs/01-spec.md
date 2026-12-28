@@ -6817,6 +6817,9 @@ text bodies are gzip-compressed on disk.
   after a driver's click that no pace watched does the same: the flow ends
   where the tab was sent, and that is its last page. It is so in both
   engines: Firefox's page is known by its document's URI there too (F731).
+  An error answer that names a file is such an end too: Chrome shows its own
+  page in its place, Firefox stays on the page before, and in both the flow's
+  last page is that answer, with its address and status (F735).
 - **One outcome for a refusal (F102).** The forwarder keeps what the guard
   refused, per caller: a target refused by name or range, and a name
   refused for one of its addresses (under `egress.mode: direct`, and under

@@ -1110,14 +1110,15 @@ A flow is a script of steps in one browser, by one persona:
   there. In a new browser on a machine with one CPU for each browser, the first
   click took up to 2.6 s until its button was up.
 - A click that leads to an address the browser cannot load (an error answer
-  with no content, a connection closed without an answer) fails its step with
-  `navigation_failed` in both engines, and the flow ends there: no later step
-  runs (F102, F731). The job is `partial` then, and its `final` item still has
-  the `final_url`, and the `status` where one came: a `404` there is a page
-  that is gone, no `status` a site that did not answer. Where a flow may well
-  end so, put what it is to read before that click, and judge its end by the
-  `status` of the `final` item, not by the failed step alone. An error answer
-  that has a page of its own is a page like any other, and the click is `ok`.
+  with no content or that names a file, a connection closed without an answer)
+  fails its step with `navigation_failed` in both engines, and the flow ends
+  there: no later step runs (F102, F731, F735). The job is `partial` then, and
+  its `final` item still has the `final_url`, and the `status` where one came: a
+  `404` there is a page that is gone, no `status` a site that did not answer.
+  Where a flow may well end so, put what it is to read before that click, and
+  judge its end by the `status` of the `final` item, not by the failed step
+  alone. An error answer that has a page of its own is a page like any other,
+  and the click is `ok`.
   Where the address answers only once the click is over, the click is `ok` and
   the step that meets that end fails so, at once (F737). An `extract`, a
   `screenshot` or a `pdf` there is `ok`, and its capture has the `error`.

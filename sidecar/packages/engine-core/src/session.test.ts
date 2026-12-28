@@ -8238,8 +8238,6 @@ describe('a page that stops answering (F103)', () => {
 
   // As Camoufox 156 told of each; the tab stays on the page it shows.
   it.each([
-    ['an error that names a file', 404, '/attached', 'NS_ERROR_NET_ERROR_RESPONSE'],
-    ['an empty one that does', 404, '/attached', 'NS_ERROR_NET_EMPTY_RESPONSE'],
     ['a file it saves', 200, '/attached', null],
     ['no content', 204, '/none', 'NS_BINDING_ABORTED'],
     ['a page the browser let go', 200, '/next', 'NS_BINDING_ABORTED'],
@@ -8263,6 +8261,106 @@ describe('a page that stops answering (F103)', () => {
       expect(final?.timing.total_ms ?? Infinity).toBeLessThan(700);
     },
   );
+
+  it.each([
+    ['NS_ERROR_NET_ERROR_RESPONSE', 404, undefined],
+    ['NS_ERROR_NET_ERROR_RESPONSE', 404, site('/r')],
+    ['NS_ERROR_NET_EMPTY_RESPONSE', 410, undefined],
+    ['NS_ERROR_NET_ERROR_RESPONSE', 503, undefined],
+  ])(
+    'ends at once where Firefox was led to an error that names a file, and reports that answer: %s, %i, by %s (F729, F735)',
+    async (failure, status, via) => {
+      const to = site('/attached');
+      const leaves = (tab: ReturnType<typeof scriptedDriver>['tabs']) => {
+        const hop = via === undefined ? null : tab.answer(via, 302, to);
+        const there = tab.answer(to, status, undefined, hop?.request());
+        if (hop !== null) {
+          tab.reports('request', hop.request());
+          tab.reports('response', hop);
+          tab.reports('requestfinished', hop.request());
+        }
+        tab.reports('request', there.request());
+        tab.reports('response', there);
+        setTimeout(() => {
+          tab.failure = failure;
+          tab.reports('requestfailed', there.request());
+        }, 40);
+      };
+      const refusal =
+        status < 500
+          ? `the browser saves no file that came with an error (${status})`
+          : `the browser could not load ${to}: it answered ${status} with a file`;
+      const answered = {
+        final_url: to,
+        status,
+        title: null,
+        dom_html: null,
+        unanswered_url: null,
+        error: { code: 'navigation_failed', message: refusal },
+      };
+      // No step met it: the page went there by itself, and is reported.
+      const alone = await sentFrom(leaves, []);
+      expect(alone.final).toMatchObject(answered);
+      expect(alone.final?.timing.total_ms ?? Infinity).toBeLessThan(700);
+      // A step on the page it left, or a wait for one, goes no further.
+      for (const step of [
+        { action: 'scroll', depth: 0.5, human: false },
+        { action: 'hover', selector: 'p', human: false },
+        { action: 'wait_for', selector: '#never', timeout_ms: 5000 },
+        { action: 'wait_for', url: '**/never', timeout_ms: 5000 },
+      ] as const) {
+        const { ran, final } = await sentFrom(leaves, [{ action: 'wait_for', ms: 150 }, step]);
+        expect(ran[1], JSON.stringify(step)).toMatchObject({
+          ok: false,
+          error: `navigation_failed: the browser could not load ${to}: it answered ${status} with a file, which the browser does not save`,
+        });
+        expect(ran[1]?.duration_ms ?? Infinity).toBeLessThan(700);
+        expect(final, JSON.stringify(step)).toMatchObject(answered);
+      }
+    },
+  );
+
+  it('fails the click that led Firefox to an error that names a file, at once (F735)', async () => {
+    const to = site('/attached');
+    const { session: on, tabs, driver } = session(5000);
+    tabs.readsWait = false;
+    driver.page.click = () => {
+      const there = tabs.answer(to, 404);
+      tabs.reports('request', there.request());
+      setTimeout(() => {
+        tabs.reports('response', there);
+        tabs.failure = 'NS_ERROR_NET_ERROR_RESPONSE';
+        tabs.reports('requestfailed', there.request());
+      }, 100);
+      return Promise.resolve();
+    };
+    const events: FlowEvent[] = [];
+    await on.flow(
+      {
+        actions: [
+          { action: 'goto', url: FF_PAGE },
+          { action: 'click', selector: 'a', human: false },
+          { action: 'extract', capture },
+        ],
+        capture,
+        timeout_ms: 20_000,
+        behavior: { pace: { dwell_ms: 0, min_dwell_ms: 0, wander: false } },
+      },
+      env,
+      (event) => {
+        events.push(event);
+      },
+    );
+    const steps = events.flatMap((event) => (event.type === 'step' ? [event] : []));
+    expect(steps.map((step) => step.ok)).toEqual([true, false]);
+    expect(steps[1]?.error).toMatch(/^navigation_failed: the browser could not load .*404/);
+    expect((steps[1]?.duration_ms ?? Infinity) - (steps[1]?.paced_ms ?? 0)).toBeLessThan(1000);
+    expect(events.at(-1)).toMatchObject({
+      type: 'final',
+      ok: false,
+      result: { final_url: to, status: 404, dom_html: null, unanswered_url: null },
+    });
+  });
 
   // A page that is there as the step begins, and one that comes while it waits.
   it.each([

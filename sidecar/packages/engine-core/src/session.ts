@@ -1905,6 +1905,19 @@ function unsavedFile(
   };
 }
 
+/**
+ * What a click came to that led to an error answer that names a file, where
+ * the browser stays on the page it shows (Firefox; F735). A `4xx` has the words
+ * of {@link unsavedFile}, also an empty one: no page stands in its place.
+ */
+const refusedFile = (response: DriverResponse): NavigationError => ({
+  code: 'navigation_failed',
+  message: isClientError(response)
+    ? `${NOT_SAVED} (${response.status()})`
+    : `the browser could not load ${response.url()}: it answered ${response.status()} with a file`,
+  net_error: null,
+});
+
 /** A navigation that failed, and what is known of the page the tab goes on with (F300). */
 interface Failure {
   /** When the browser's error page is due no more: a tab that does not show it by then keeps its page. */
@@ -3750,6 +3763,9 @@ export class PageSession {
       heard((failed: DriverRequest) => {
         if (live()) {
           const answer = this.hopAnswers.get(failed);
+          if (this.answerDue?.request === failed && answer !== undefined && isAttachment(answer)) {
+            this.fileRefused(answer);
+          }
           if (
             this.answerDue?.request === failed &&
             // Firefox stays on the page it shows where it let go of the answer
@@ -4042,6 +4058,35 @@ export class PageSession {
       this.keepsPage(response.request());
       this.document.openedApp = true;
     }
+  }
+
+  /**
+   * Notes that a flow's tab was led to an error answer that names a file:
+   * Firefox stays on the page it shows, and the flow is on that answer all
+   * the same (F735), as on Chrome, which shows a page of its own there. A
+   * `goto` sees to its own ({@link unsavedFile}).
+   */
+  private fileRefused(answer: DriverResponse): void {
+    const state = this.document;
+    if (
+      this.parts.driver.readsWaitForCommit === true ||
+      answer.status() < 400 ||
+      state.response !== answer ||
+      state.loadAsked !== undefined ||
+      this.freshOnNavigation !== 'always'
+    ) {
+      return;
+    }
+    const at = withoutFragment(answer.url());
+    state.brokenOff = {
+      error: refusedFile(answer),
+      url: at,
+      at,
+      head: null,
+      response: answer,
+      unanswered: [],
+      shownAt: withoutFragment(this.page.url()),
+    };
   }
 
   /** Gives the state back to the page whose tab ended at the redirect `hop`. */
@@ -4644,7 +4689,8 @@ export class PageSession {
   }
 
   /**
-   * Fails what waits for a page of which only a part came.
+   * Fails what waits for a page of which only a part came, or in whose place
+   * an error answer came that is a file (F735).
    *
    * @throws `navigation_failed` where the tab shows such a one.
    */
@@ -4652,6 +4698,12 @@ export class PageSession {
     const half = this.halfPage();
     if (half !== null) {
       throw new FlowStepError(`${half.code}: ${half.message}`);
+    }
+    const { brokenOff } = this.document;
+    if (brokenOff?.error.code === 'navigation_failed') {
+      throw new FlowStepError(
+        `navigation_failed: the browser could not load ${brokenOff.at}: it answered ${brokenOff.response?.status() ?? 'an error'} with a file, which the browser does not save`,
+      );
     }
   }
 
