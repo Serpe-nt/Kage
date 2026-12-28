@@ -4566,7 +4566,8 @@ page how its scrolling ended. A page the site answers with an error
 status is a fetch that was made, stored like any other, and no page of
 the crawl: nothing is taken from what an error page says, and the crawl
 counts it as `failed`. So is a page whose document could not be read, in the
-browser or inside Kage: its item is `succeeded`, `missing` of its result names
+browser or inside Kage: its item is `succeeded`, since an item says how its
+fetch ended and `failed` what the crawl could not read; `missing` of its result names
 `extract` with the reason (§10.2), and its `links` and `content_hash` are
 null, not those of an empty page. Where the browser brought its links all the
 same, the page counts as read and the crawl goes on along them.

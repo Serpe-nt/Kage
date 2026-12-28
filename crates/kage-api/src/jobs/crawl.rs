@@ -728,9 +728,10 @@ pub(crate) struct CrawlView {
     pub(crate) fetching: u64,
     /// Pages read.
     pub(crate) fetched: u64,
-    /// Pages that could not be read: the fetch failed, or the site
-    /// answered with an error status (its item is then a fetch that
-    /// succeeded, with the status in its result).
+    /// Pages that could not be read: the fetch failed, the site answered
+    /// with an error status, or its document could not be read. For the last
+    /// two the item is a fetch that succeeded: its result has the status, or
+    /// names `extract` in `missing`.
     pub(crate) failed: u64,
     /// Addresses the crawl knows and does not read, by reason: `off_site`,
     /// `too_deep`, `denied`, `not_allowed`, `not_a_page` (a file),

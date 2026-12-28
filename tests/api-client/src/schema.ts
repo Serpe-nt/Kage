@@ -1458,9 +1458,10 @@ export interface components {
             ended: string | null;
             /**
              * Format: int64
-             * @description Pages that could not be read: the fetch failed, or the site
-             *     answered with an error status (its item is then a fetch that
-             *     succeeded, with the status in its result).
+             * @description Pages that could not be read: the fetch failed, the site answered
+             *     with an error status, or its document could not be read. For the last
+             *     two the item is a fetch that succeeded: its result has the status, or
+             *     names `extract` in `missing`.
              */
             failed: number;
             /**

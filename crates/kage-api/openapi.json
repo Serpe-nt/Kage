@@ -4243,7 +4243,7 @@
           "failed": {
             "type": "integer",
             "format": "int64",
-            "description": "Pages that could not be read: the fetch failed, or the site\nanswered with an error status (its item is then a fetch that\nsucceeded, with the status in its result).",
+            "description": "Pages that could not be read: the fetch failed, the site answered\nwith an error status, or its document could not be read. For the last\ntwo the item is a fetch that succeeded: its result has the status, or\nnames `extract` in `missing`.",
             "minimum": 0
           },
           "fetched": {
