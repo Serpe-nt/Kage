@@ -714,6 +714,8 @@ const SEEN_PAGES = {
   // that is none as it comes up (F736), or for another page, or that takes it out right after.
   lingers: slider("this.style.left = '300px'; const t = performance.now(); while (performance.now() - t < 300);"),
   asks: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/no-content?delay=500'; }, { once: true });</script>`,
+  // Or that says nothing for longer than a second: the page asked for is none (F739).
+  asksslow: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/no-content?delay=1800'; }, { once: true });</script>`,
   leaves: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => { location.href = '/input/menu/none'; }, { once: true });</script>`,
   goes: `${slider("this.style.left = '300px'")}<script>addEventListener('mouseup', () => setTimeout(() => t.remove(), 60));</script>`,
   // What a page makes of a press: moves what was clicked, puts it away, or lays something over it.
