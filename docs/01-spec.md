@@ -3168,7 +3168,11 @@ flick that is under way: a page too long for the step is scrolled as far as
 that and the step succeeds (a longer `timeout_ms` scrolls further). It ends
 after 400 flicks too, whatever time is left, and succeeds as well. It goes up
 as well as down, at the same pace, and scrolls the box of a page that scrolls
-in one, as the driver's does (F530). A human
+in one, as the driver's does (F530). The driver's is over once the page has
+moved and rests, or has stood still for half a second in which it drew: a
+browser moves a page with the frames it draws, and one that draws none for a
+while has the wheel still to come. A page that draws nothing fails the step as
+its time ends (F743). A human
 `type` longer than its step's time fails the step, and stops at its next
 key (never between a dead key and its letter): no key goes down after
 that, every key down comes up, and only the keys lent for its own text

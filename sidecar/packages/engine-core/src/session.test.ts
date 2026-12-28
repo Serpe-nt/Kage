@@ -7740,6 +7740,71 @@ describe('a page that stops answering (F103)', () => {
     expect(turns).toEqual([2400, 1600, 800, 0, -2400, -1600, -800]);
   });
 
+  it('ends the driver’s scroll only once the page has drawn what the wheel did (F743)', async () => {
+    // How the page draws: after so many looks, or never.
+    const scrolled = async (blank: number, timeout_ms: number) => {
+      const { session: on, driver } = session(5000);
+      const page = driver.page;
+      const evaluate = page.evaluate.bind(page);
+      let scrollY = 0;
+      let due = 0;
+      let asked = 0;
+      Object.assign(page, {
+        evaluate: async (expression: string) => {
+          if (expression === readPainted(1000)) {
+            asked += 1;
+            if (asked <= blank) {
+              await sleep(300);
+              return false;
+            }
+            scrollY += due;
+            due = 0;
+            return true;
+          }
+          return expression.includes('iw: innerWidth')
+            ? { iw: 1200, ih: 800, ow: 1200, oh: 885, sy: scrollY, sh: 4000 }
+            : evaluate(expression);
+        },
+        mouse: {
+          move: () => Promise.resolve(),
+          wheel: (_x: number, y: number) => {
+            due += y;
+            return Promise.resolve();
+          },
+        },
+      });
+      const steps: (string | null)[] = [];
+      let at = 0;
+      await on.flow(
+        {
+          actions: [
+            { action: 'goto', url: site('/a') },
+            { action: 'scroll', depth: 0.75, human: false, timeout_ms },
+          ],
+          capture,
+        },
+        env,
+        (event) => {
+          if (event.type === 'step') {
+            steps.push(event.error);
+            at = scrollY;
+          }
+        },
+      );
+      const askedThen = asked;
+      await sleep(700);
+      expect(asked - askedThen).toBeLessThanOrEqual(1);
+      return { error: steps[1], at };
+    };
+    expect(await scrolled(0, 5000)).toEqual({ error: null, at: 2400 });
+    // Blank for longer than a page that stands still is looked at.
+    expect(await scrolled(3, 5000)).toEqual({ error: null, at: 2400 });
+    expect(await scrolled(Infinity, 1000)).toEqual({
+      error: expect.stringContaining('scroll did not finish within 1000 ms') as string,
+      at: 0,
+    });
+  }, 15_000);
+
   it('turns the driver’s wheel no more on a page that goes its own way (F530)', async () => {
     const { session: on, driver } = session(5000);
     const page = driver.page;

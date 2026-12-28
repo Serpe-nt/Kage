@@ -970,10 +970,12 @@ const READ_CLICKS = "performance.eventCounts?.get('click') ?? null";
 const DRIVER_TURNS = 200;
 /** How often it is looked how far a turn of the driver's wheel took the page. */
 const GLIDE_LOOK_MS = 50;
-/** For how long a page that does not move may still begin to. */
-const GLIDE_DUE_MS = 500;
-/** How long it is waited for at the most: a page may go on moving by itself. */
-const GLIDE_LIMIT_MS = 3000;
+/** At how many looks a page that does not move may still begin to: half a second of one that draws. */
+const GLIDE_DUE_LOOKS = 10;
+/** How often it is looked at the most, three seconds of such a page: it may go on moving by itself. */
+const GLIDE_LOOKS = 60;
+/** How long one question whether the page draws takes at the most. */
+const GLIDE_DRAWS_MS = 1000;
 /** How long a page is given to finish loading after a click or a key led to it. */
 const ARRIVAL_LOAD_MS = 4000;
 /** How much of a step's time its watch leaves to the step itself: the look at what the tab shows then takes up to half a second. */
@@ -6560,23 +6562,38 @@ export class PageSession {
     }
   }
 
-  /** Where the page came to rest after a turn of the wheel at `from`; `null` where it is about to be another. */
+  /**
+   * Where the page came to rest after a turn of the wheel at `from`; `null`
+   * where it is about to be another. A browser moves a page with the frames
+   * it draws: one that draws none stands still with the wheel on its way, so
+   * the page is looked at again only once it has drawn (F743).
+   */
   private async glidedTo(from: number): Promise<number | null> {
-    const began = performance.now();
     let last = from;
-    for (;;) {
-      await sleep(GLIDE_LOOK_MS);
+    for (let looks = 1; ; looks += 1) {
+      await Promise.all([sleep(GLIDE_LOOK_MS), this.draws()]);
       const metrics = this.sending === null ? await this.surface.metrics().catch(() => null) : null;
       if (metrics === null) {
         return null;
       }
       const now = metrics.box?.at ?? metrics.scrollY;
-      const waited = performance.now() - began;
-      const rests = now === last && (now !== from || waited >= GLIDE_DUE_MS);
-      if (rests || waited >= GLIDE_LIMIT_MS) {
+      const rests = now === last && (now !== from || looks >= GLIDE_DUE_LOOKS);
+      if (rests || looks >= GLIDE_LOOKS) {
         return now;
       }
       last = now;
+    }
+  }
+
+  /** Waits for two frames of the page, for as long as the step has time; not for one that is about to be another. */
+  private async draws(): Promise<void> {
+    while (this.sending === null) {
+      this.mine();
+      // Only a page that says it drew nothing is asked again.
+      const drew: unknown = await this.surface.painted(GLIDE_DRAWS_MS).catch(() => null);
+      if (drew !== false) {
+        return;
+      }
     }
   }
 
