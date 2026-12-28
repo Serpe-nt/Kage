@@ -1503,6 +1503,12 @@ persona's, so a fetch at level 0 cannot name one
 - A key has at most `sessions.max_open_per_key` (100) sessions open; one
   more is `429 sessions_limited`. Naming an open one always works. End a
   session you are done with rather than let it idle out.
+- `500 internal` to the opening of a session, or to its end, says that the
+  database did not confirm it: either may have been done. Send the same
+  request again. Under your own `id` that is `200` for a session that was
+  opened and `201` for a new one, and an end is `404 session_not_found` where
+  it had been done. A session opened without an `id`, which you were not told
+  of, ends by itself after `sessions.idle_ttl`.
 - A session's persona that is blocked is not replaced: the result is the
   block.
 - Sessions are a key's own; another key's id is not found. The cookies are
