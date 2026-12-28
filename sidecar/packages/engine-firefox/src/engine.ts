@@ -298,6 +298,7 @@ export class FirefoxEngine implements Engine {
       await makePrintDir(printDir);
       ({ number: displayNumber, display } = await this.displays.start(plan.display, {
         layout: plan.layout,
+        menuBar: plan.menuBar,
       }));
       checkBodies(driverResponses());
       // The display says that it has a desktop, so Firefox relies on one to
@@ -407,6 +408,7 @@ export class FirefoxEngine implements Engine {
         applied,
         personaSeed: document.seed,
         display: display.name,
+        menuBar: plan.menuBar,
         windows,
         printDir,
         paper: plan.paper,

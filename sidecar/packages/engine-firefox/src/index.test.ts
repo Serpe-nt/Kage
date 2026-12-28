@@ -731,8 +731,8 @@ describe('what Kage asks the generator for (spec §6.1)', () => {
   });
 });
 
-/** The keys of a configuration that place the window and size it. */
-const WINDOW_KEYS = ['window.screenX', 'window.screenY', 'window.outerWidth', 'window.outerHeight'];
+/** The keys of a configuration that size the window. */
+const WINDOW_KEYS = ['window.outerWidth', 'window.outerHeight'];
 
 describe('launchPlan', () => {
   it('is a pure function of the document, the request and the host', () => {
@@ -753,6 +753,8 @@ describe('launchPlan', () => {
     const {
       'screen.width': _width,
       'screen.height': _height,
+      'window.screenX': _x,
+      'window.screenY': _y,
       ...recorded
     } = generatedOf(document).config;
     const sent = Object.fromEntries(
@@ -764,11 +766,13 @@ describe('launchPlan', () => {
     expect([_width, _height]).toEqual([1600, 900]);
     expect(plan.config).not.toHaveProperty(['screen.width']);
     expect(plan.config).not.toHaveProperty(['screen.height']);
+    // Nor is it told where the window is: that is where the display has it.
+    expect([typeof _x, typeof _y]).toEqual(['number', 'number']);
+    expect(plan.config).not.toHaveProperty(['window.screenX']);
+    expect(plan.config).not.toHaveProperty(['window.screenY']);
     expect(plan.config).toMatchObject({
       ...sent,
-      // The window alone is put where the build can show it (below).
-      'window.screenX': 0,
-      'window.screenY': 0,
+      // The window alone gets the size the build can show (below).
       'window.outerWidth': 1600,
       'window.outerHeight': 852,
       'locale:language': 'de',
@@ -925,7 +929,8 @@ describe('launchPlan', () => {
       const plan = launchPlan(document, request(document), host, '/p/page.pdf');
       const dropped = Object.keys(config).filter((key) => !(key in plan.config));
       // The ten keys Camoufox 156 no longer reads, the screen's size, which
-      // the display has, and the two Firefox owns.
+      // the display has, the window's place, which it has too, and the two
+      // Firefox owns.
       expect(dropped.sort(), os).toEqual(
         [
           'canvas:aaCapOffset',
@@ -940,14 +945,16 @@ describe('launchPlan', () => {
           'screen.width',
           'webGl2:contextAttributes',
           'webGl:contextAttributes',
+          'window.screenX',
+          'window.screenY',
           ...NEVER_APPLIED.filter((key) => key in config),
         ].sort(),
       );
       for (const key of Object.keys(plan.config)) {
         expect(host.removedProperties.has(key), key).toBe(false);
       }
-      // What stays is what was generated, but for the window's place and size
-      // and the count of a touch screen.
+      // What stays is what was generated, but for the window's size and the
+      // count of a touch screen.
       const kept = shownTouch(os, config);
       for (const [key, value] of Object.entries(plan.config)) {
         if (key in config && !WINDOW_KEYS.includes(key)) {
@@ -981,18 +988,24 @@ describe('launchPlan', () => {
             host,
           );
           const stored = structuredClone(document);
-          const { config, display } = launchPlan(document, request(document), host, '/p/page.pdf');
+          const { config, display, menuBar } = launchPlan(
+            document,
+            request(document),
+            host,
+            '/p/page.pdf',
+          );
           const recorded = generatedOf(document).config;
           const label = `${os} ${width}x${height} ${n}`;
-          expect(config['window.screenX'], label).toBe(0);
-          expect(config['window.screenY'], label).toBe(0);
+          expect(config, label).not.toHaveProperty(['window.screenX']);
+          expect(config, label).not.toHaveProperty(['window.screenY']);
+          expect(menuBar, label).toBe(os === 'macos' ? 25 : 0);
           expect(config['window.outerWidth'], label).toBe(
             Math.min(recorded['window.outerWidth'] as number, width),
           );
-          expect(config['window.outerHeight'], label).toBeLessThanOrEqual(height);
+          expect(config['window.outerHeight'], label).toBeLessThanOrEqual(height - menuBar);
           // Where a window has the whole width it ends above the taskbar.
           if (config['window.outerWidth'] === width) {
-            expect(config['window.outerHeight'], label).toBeLessThan(height);
+            expect(config['window.outerHeight'], label).toBeLessThan(height - menuBar);
           }
           expect(display, label).toEqual({ width, height, depth: 24 });
           expect(document, label).toEqual(stored);
@@ -1016,7 +1029,8 @@ describe('launchPlan', () => {
         'window.screenX': x,
         'window.screenY': y,
       });
-      expect([config['window.screenX'], config['window.screenY']]).toEqual([0, 0]);
+      expect(config).not.toHaveProperty(['window.screenX']);
+      expect(config).not.toHaveProperty(['window.screenY']);
       return [config['window.outerWidth'], config['window.outerHeight']];
     };
     // Maximized, with a border of 8 pixels: what it covers without one.
@@ -1030,12 +1044,8 @@ describe('launchPlan', () => {
     // Higher: a page reads the display as its screen, which must not be.
     expect(shown(1280, 1300)).toEqual([1280, 1080]);
     expect(shown(1936, 1300)).toEqual([1920, 1032]);
-    // A document that says nothing of the window gets its place alone.
-    expect(shownWindow('windows', { 'screen.width': 1920 })).toEqual({
-      'screen.width': 1920,
-      'window.screenX': 0,
-      'window.screenY': 0,
-    });
+    // A document that says nothing of the window gets nothing.
+    expect(shownWindow('windows', { 'screen.width': 1920 })).toEqual({ 'screen.width': 1920 });
   });
 
   it('ends a window that would cover the whole screen above the taskbar, and no other', () => {
@@ -1056,6 +1066,8 @@ describe('launchPlan', () => {
     expect(height('windows', [1920, 1080], [1920, 1080])).toBe(1032);
     expect(height('macos', [1680, 1050], [1680, 1050])).toBe(974);
     expect(height('macos', [1680, 1050], [1680, 1200])).toBe(974);
+    // From below the menu bar down to the screen's edge is all of it, too.
+    expect(height('macos', [1680, 1050], [1680, 1025])).toBe(974);
     // By the rule, so also on a screen no class has today.
     expect(height('windows', [1280, 800], [1296, 816])).toBe(752);
     // Firefox reports no taskbar on Linux.
@@ -1065,6 +1077,10 @@ describe('launchPlan', () => {
     expect(height('windows', [1920, 1080], [1920, 1040])).toBe(1040);
     expect(height('windows', [1920, 1080], [1920, 1079])).toBe(1079);
     expect(height('windows', [3440, 1440], [1768, 1440])).toBe(1440);
+    // On macOS the menu bar is above every window: none ends below the screen.
+    expect(height('macos', [3440, 1440], [3440, 1410])).toBe(1410);
+    expect(height('macos', [3440, 1440], [1713, 1415])).toBe(1415);
+    expect(height('macos', [3440, 1440], [1713, 1440])).toBe(1415);
   });
 
   it('gives a Windows persona the touch screen a Windows machine has, or none (F62)', () => {

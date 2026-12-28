@@ -193,6 +193,7 @@ describe('the tabs of a Firefox browser and its PDFs (F262)', () => {
       applied: {},
       personaSeed: '00'.repeat(32),
       display: ':0',
+      menuBar: 0,
       windows,
       selftestPages: [],
       downloadDir: await makeDownloadDir(),

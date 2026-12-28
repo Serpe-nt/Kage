@@ -1161,6 +1161,92 @@ describe('the keyboard focus of a display', () => {
   const focusOf = async (connection: X11Connection) =>
     (await connection.request(OPCODE.getInputFocus, 0)).readUInt32LE(8);
 
+  it('keeps the windows of a display with a menu bar below it, and moves no other', async () => {
+    const geometry = { width: 800, height: 600, depth: 24 };
+    const [plain, barred] = await Promise.all([
+      pool.start(geometry),
+      pool.start(geometry, { menuBar: 25 }),
+    ]);
+    const connections = await Promise.all(
+      [plain, barred].map(({ display }) => X11Connection.connect(display.name)),
+    );
+    const [without, connection] = connections;
+    if (without === undefined || connection === undefined) {
+      throw new Error('no connection');
+    }
+    try {
+      const send = (opcode: number, window: number) => {
+        const body = Buffer.alloc(4);
+        body.writeUInt32LE(window, 0);
+        connection.send(opcode, 0, body);
+      };
+      const make = windowMaker(connection);
+      const is = async (window: number, at: Geometry) => {
+        await vi.waitFor(async () => {
+          expect(await connection.geometryOf(window)).toEqual(at);
+        });
+      };
+      // Below it before it is shown, and with the size its program gives it meanwhile.
+      const page = make(400, 300, false);
+      await is(page, { x: 0, y: 25, width: 400, height: 300 });
+      // One its program put behind the bar goes below it as it is shown; one that is lower stays.
+      connection.placeWindow(page, { x: 40, y: 3, width: 420, height: 310 });
+      send(8, page);
+      await is(page, { x: 40, y: 25, width: 420, height: 310 });
+      const lower = make(200, 100, false);
+      await is(lower, { x: 0, y: 25, width: 200, height: 100 });
+      connection.placeWindow(lower, { x: 300, y: 200, width: 200, height: 100 });
+      send(8, lower);
+      // One made last: whoever saw it has seen the others. A menu is its program's to place.
+      const menu = make(50, 60, true, true);
+      const last = make(10, 10, true);
+      await is(last, { x: 0, y: 25, width: 10, height: 10 });
+      expect(await connection.geometryOf(menu)).toMatchObject({ x: 0, y: 0 });
+      expect(await connection.geometryOf(lower)).toMatchObject({ x: 300, y: 200 });
+
+      // One that has the whole screen covers the bar, also when it is shown again, and is below it afterwards.
+      const [state, fullscreen, area] = await Promise.all([
+        connection.internAtom('_NET_WM_STATE'),
+        connection.internAtom('_NET_WM_STATE_FULLSCREEN'),
+        connection.internAtom('_NET_WORKAREA'),
+      ]);
+      const ask = (action: number) => {
+        const body = Buffer.alloc(40);
+        body.writeUInt32LE(connection.setup.root, 0);
+        body.writeUInt32LE(0x180000, 4);
+        body[8] = 33;
+        body[9] = 32;
+        body.writeUInt32LE(page, 12);
+        body.writeUInt32LE(state, 16);
+        body.writeUInt32LE(action, 20);
+        body.writeUInt32LE(fullscreen, 24);
+        connection.send(25, 0, body);
+      };
+      const whole: Geometry = { x: 0, y: 0, width: 800, height: 600 };
+      ask(1);
+      await is(page, whole);
+      send(10, page);
+      send(8, page);
+      await is(make(10, 10, true), { x: 0, y: 25, width: 10, height: 10 });
+      expect(await connection.geometryOf(page)).toEqual(whole);
+      ask(0);
+      await is(page, { x: 40, y: 25, width: 420, height: 310 });
+
+      // Nothing is said of the bar, and a display without one moves nothing.
+      expect(await connection.property(connection.setup.root, area)).toEqual([]);
+      const free = windowMaker(without)(400, 300, true);
+      await without.sync();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await without.geometryOf(free)).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+    } finally {
+      for (const [index, { display, number }] of [plain, barred].entries()) {
+        connections[index]?.close();
+        await display.stop();
+        pool.release(number);
+      }
+    }
+  });
+
   it('gives a window the whole screen when it asks, and its own place back, and touches nothing else', async () => {
     const started = await pool.start({ width: 800, height: 600, depth: 24 });
     const connection = await X11Connection.connect(started.display.name);

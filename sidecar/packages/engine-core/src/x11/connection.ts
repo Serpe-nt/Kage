@@ -480,6 +480,16 @@ export class X11Connection {
     this.send(OPCODE.configureWindow, 0, body);
   }
 
+  /** Moves a window up or down and leaves the rest of its place and its size to its program. */
+  moveWindowTo(window: number, y: number): void {
+    const body = Buffer.alloc(12);
+    body.writeUInt32LE(window, 0);
+    // Y (2).
+    body.writeUInt16LE(0x2, 4);
+    body.writeInt32LE(y, 8);
+    this.send(OPCODE.configureWindow, 0, body);
+  }
+
   /**
    * The pixels of the top `rows` of a window over its whole width, four
    * bytes each: the colour's three, in an order of the display's, then one
