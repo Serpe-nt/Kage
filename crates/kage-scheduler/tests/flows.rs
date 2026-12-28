@@ -1326,6 +1326,39 @@ async fn a_mark_left_by_a_flow_that_did_not_act_does_not_refuse_the_next_attempt
     lab.shut_down().await;
 }
 
+/// A sidecar that does not say that a browser closed held the answer to a
+/// failed visit and a failed flow for `sidecar.timeout`. The answer comes
+/// after 20 s; the persona is nobody's until its browser closed.
+#[tokio::test]
+async fn an_answer_does_not_wait_for_a_browser_that_takes_long_to_close() {
+    let closes = std::time::Duration::from_secs(32);
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    lab.chromium.with(|sidecar| {
+        sidecar.close_delay = Some(closes);
+        sidecar.pages.insert(site("/start"), waf_block());
+    });
+    let order = FetchOrder {
+        max_retries: Some(0),
+        ..flow(&search())
+    };
+    let asked_at = std::time::Instant::now();
+
+    let report = lab.pipeline.fetch(order).await.unwrap();
+
+    let answered = asked_at.elapsed();
+    assert!(report.outcome.is_block(), "{:?}", report.outcome);
+    let bound = std::time::Duration::from_secs(20)..std::time::Duration::from_secs(28);
+    assert!(bound.contains(&answered), "{answered:?}");
+    let contexts = lab.manager.contexts();
+    let persona = lab.personas[0].id;
+    assert_eq!(contexts.open(), [persona]);
+    // Whoever wants its browser next waits for the close.
+    assert!(contexts.hold(persona).await.is_none());
+    assert!(asked_at.elapsed() >= closes);
+    assert_eq!(contexts.open(), []);
+    lab.shut_down().await;
+}
+
 /// F388: what the sidecar does not know is no word that the flow did nothing:
 /// one started anew has forgotten what it let act.
 #[tokio::test]

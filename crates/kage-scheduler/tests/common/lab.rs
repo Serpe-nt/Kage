@@ -288,6 +288,8 @@ pub struct SidecarState {
     /// How long the next pages take to answer; the context is busy for as
     /// long, whether its caller waited or hung up (F675).
     pub page_delay: Option<Duration>,
+    /// How long a context takes to close; the sidecar answers only then.
+    pub close_delay: Option<Duration>,
     /// Run when the next page or flow is asked for, then dropped.
     pub on_flow: Option<OnFlow>,
     pub exported: Vec<Value>,
@@ -904,7 +906,7 @@ impl Respond for SidecarResponder {
                 state.tabs.remove(context);
                 state.tab_names.remove(context);
                 state.closed.push(context.to_owned());
-                ResponseTemplate::new(204)
+                ResponseTemplate::new(204).set_delay(state.close_delay.unwrap_or_default())
             }
             ("POST", "navigate") => Self::navigate(&mut state, context, body),
             ("POST", "flow") => Self::flow(&mut state, context, body),
@@ -994,6 +996,7 @@ impl MockSidecar {
             forgets_permits: false,
             flow_delay: None,
             page_delay: None,
+            close_delay: None,
             busy_until: HashMap::new(),
             refused_busy: Vec::new(),
             closing: 0,

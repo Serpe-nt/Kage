@@ -3839,7 +3839,10 @@ for it (F525), and one whose attempt was cut off meanwhile is Kage's like
 any other once it is open (F524).
 The sidecar's own `SIDECAR_CONTEXT_IDLE_MS` (compose default 6 min) is the
 backstop for a context Kage lost track of; a context it closed is reopened
-on demand (profile persists). The manager's warm-up visits and scheduled
+on demand (profile persists). An attempt that closes its context waits 20 s for
+that at most, longer than the sidecar takes to say whether the browser ended.
+Then its answer is given and the closing goes on; the persona gets no browser
+before it is over. The manager's warm-up visits and scheduled
 self-tests ask the scheduler for the persona and a browser session before
 they take a lease (`BrowserGate`): they come after synchronous requests
 and jobs, and leave the last free session to a request that waits for one.
