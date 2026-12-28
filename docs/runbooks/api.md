@@ -1105,6 +1105,9 @@ A flow is a script of steps in one browser, by one persona:
   to` or with `the tab did not go back` where the click's page came meanwhile.
   Where that page could not be loaded, the step fails with `navigation_failed`
   and its address (F734).
+- Before a `scroll` that is meant for the page a click leads to, wait for that
+  page with a `wait_for` as well: in Firefox a `scroll` sooner scrolls the page
+  the tab still shows, and is `ok` (F737).
 - Give a `click` in Chrome a `timeout_ms` of 5 s at least, and more where the
   page has to scroll to the element: the hand takes a person's time to get
   there. In a new browser on a machine with one CPU for each browser, the first
