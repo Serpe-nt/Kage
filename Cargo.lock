@@ -2362,7 +2362,7 @@ dependencies = [
 
 [[package]]
 name = "kage"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2401,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "kage-api"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-trait",
  "axum",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "kage-browser"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "http-body-util",
  "jiff 1.1.1",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "kage-core"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "encoding_rs",
  "figment",
@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "kage-crawl"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "ego-tree",
  "encoding_rs",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "kage-extract"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "ego-tree",
  "encoding_rs",
@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "kage-http"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "kage-persona"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-trait",
  "axum",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "kage-proxy"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-trait",
  "axum",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "kage-scheduler"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "kage-store"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "flate2",
  "jiff 1.1.1",
