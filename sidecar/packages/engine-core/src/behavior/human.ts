@@ -224,6 +224,8 @@ const ESCAPE_HOLD_DEVIATION = 14;
 /** How long a page may take to say what became of a press, and the rest between two looks whether something came in front. */
 const PRESSED_MS = 1000;
 const PRESSED_LOOK_MS = 20;
+/** The most a page has that a press missed as it asked for another: it may stay as it is. */
+const PRESSED_STAYS_MS = 5000;
 /** After how long a page that said nothing is asked for a sign, and how long the release may come after that. */
 const PRESSED_ASK_MS = 40;
 const RELEASED_MS = 250;
@@ -1124,13 +1126,26 @@ export class Human {
   /**
    * Whether the page that was pressed went on to another by itself, or is on
    * its way there: it is not pressed again. An element that is gone from a
-   * page that stays, and a page that is only busy, are no such thing.
+   * page that stays, and a page that is only busy, are no such thing. One
+   * that asked for another may stay as well, where the answer is no page
+   * (F739): that is waited for a while, as nothing was clicked yet.
+   *
+   * @param until as {@link Human.click} has it.
    */
-  private async wentOn(): Promise<boolean> {
+  private async wentOn(until: number): Promise<boolean> {
     const { surface } = this.parts;
-    const by = this.clock.now() + PRESSED_MS;
-    const here = await this.saidBy(surface.press('here'), () => by);
-    return here === false || (here === undefined && surface.goesOn?.() === true);
+    const leaves = () => surface.goesOn?.() === true;
+    // The page that comes at last, or the one that stays, has the same time to say so.
+    let by = this.clock.now() + PRESSED_MS;
+    const most = Math.min(until, this.clock.now() + PRESSED_STAYS_MS);
+    const here = await this.saidBy(surface.press('here'), () => {
+      const now = this.clock.now();
+      if (leaves() && now < most) {
+        by = now + PRESSED_MS;
+      }
+      return by;
+    });
+    return here === false || (here === undefined && leaves());
   }
 
   /** Has the page listen for no press any more: what it was asked of one is over. */
@@ -1190,7 +1205,7 @@ export class Human {
       const now = this.clock.now();
       const left = until - (now - began) - now;
       await this.clock.sleep(Math.min(LOOK_AGAIN_MS, Math.max(0, left)));
-      if (await this.wentOn()) {
+      if (await this.wentOn(until)) {
         return;
       }
       if (left <= 0) {

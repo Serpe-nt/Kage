@@ -1644,6 +1644,30 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
       expect(presses(leaving)).toBe(1);
     });
 
+    it('presses again on a page that asked for another and stays after all (F739)', async () => {
+      let asked: number | null = null;
+      const stays: ReturnType<typeof page> = page(1, {
+        goesOn: true,
+        here: () => {
+          asked ??= stays.elapsed();
+          return new Promise((resolve) => {
+            const look = () => {
+              if (stays.elapsed() - (asked ?? 0) >= 4000) resolve(true);
+              else void Promise.resolve().then(look);
+            };
+            look();
+          });
+        },
+      });
+      await stays.human.click('#go', 31_000);
+      expect(presses(stays)).toBe(2);
+      // No answer at all: it went on, and the step does not wait out its time.
+      const hangs = page(1, { goesOn: true, here: () => new Promise(() => undefined) });
+      await hangs.human.click('#go', 31_000);
+      expect(presses(hangs)).toBe(1);
+      expect(hangs.elapsed()).toBeLessThan(10_000);
+    });
+
     it('takes no press for one where the element slid away and is gone, or the page is busy after it', async () => {
       const removed = page(1, { removed: true });
       await expect(removed.human.click('#go', 6000)).rejects.toMatchObject({

@@ -3087,8 +3087,9 @@ step has time for another try, and says `#go did not stay where it was` after
 that (F700). The page is asked for this before the button goes down and
 answers as it comes up, so a page that is slow to answer, or on its way to
 another, neither hides a press that missed nor holds up one that hit (F736). A
-page that went on by itself after a press that missed, or has asked for
-another page and says nothing for a second, is not pressed again. What a page
+page that went on by itself after a press that missed is not pressed again. One
+that has asked for another page is given up to five seconds to say whether it
+stays, as the answer may be no page (F739). What a page
 does with the press itself, as putting the element away or laying something
 over it, is no reason to press again. Before, a step could say `ok` though its
 element had not been pressed, and an element without a box failed the step

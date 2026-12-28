@@ -7436,6 +7436,24 @@ export function defineParitySuite(subject: ParitySubject): void {
           ['passfield', 'hit'],
         ]);
       }, 120_000);
+
+      it('presses again where the page says only late that the element slid away (F739)', async () => {
+        await site.reset();
+        const run = await withContext('seen-late', (context) =>
+          flow(context, {
+            behavior: { seed: SEEDS.first, typos: false },
+            timeout_ms: 60_000,
+            actions: [
+              { action: 'goto', url: seen('asksslow') },
+              { action: 'click', selector: '#t', timeout_ms: 15_000 },
+              { action: 'wait_for', ms: 200 },
+            ],
+          }),
+        );
+        const clicks = (await askedFor('/chosen')).length;
+        measured('a press the page tells of late', { error: run.steps[1]?.error, clicks });
+        expect([run.steps[1]?.error ?? null, clicks]).toEqual([null, 1]);
+      }, 60_000);
     });
 
     describe('a page without a doctype (F684)', () => {
