@@ -1287,6 +1287,11 @@ http path), its content hash, and what it repeats:
   succeeded as a fetch, with the status in its result, and is counted as
   `failed` by the crawl: nothing is taken from what an error page links
   to.
+- A page whose document could not be read is counted as `failed` too, and its
+  item succeeded: `missing` of its result names `extract` with the reason, and
+  its `crawl.links` is null, where a page without links has `found: 0`. With
+  `results=false` only the null says it. Fetch the page again by itself if you
+  need its links.
 - A page reached by a click is asked for under the address the page it
   was clicked on gives, so an item's `url` may carry another campaign tag
   than the address the crawl first met.

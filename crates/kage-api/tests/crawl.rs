@@ -1525,6 +1525,133 @@ async fn a_page_whose_result_was_stored_when_the_crawl_changed_hands_keeps_its_l
     api.shut_down().await;
 }
 
+/// A page whose document could not be read is no page without links: its item
+/// names what is missing, whatever the crawl asked to have extracted, and the
+/// crawl counts it with the pages it could not read. Where the browser brought
+/// the links all the same, the crawl goes on along them.
+#[tokio::test]
+async fn a_page_whose_document_could_not_be_read_is_counted_as_failed_and_says_so() {
+    let mut api = Api::start_with(2, 149, BROWSER_FAST, quick).await;
+    let site = [
+        leaf("/", &["/lost", "/linked", "/end"]),
+        leaf("/linked", &["/found"]),
+        leaf("/found", &[]),
+        leaf("/end", &[]),
+    ];
+    show(&api, &site);
+    let unread = |links: Value| {
+        json!({
+            "dom_html": null, "links": links,
+            "missing": [{ "what": "dom_html", "reason": "unreadable" }],
+        })
+    };
+    api.lab.chromium.with(|sidecar| {
+        sidecar.pages.insert(Api::url("/lost"), unread(Value::Null));
+        sidecar
+            .pages
+            .insert(Api::url("/linked"), unread(site[1].seen()));
+    });
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let work = api.work();
+    for include in [json!(["headers"]), json!(["extract"])] {
+        let body = json!({
+            "type": "crawl", "seeds": [Api::url("/")],
+            "defaults": { "level": 3, "include": include },
+        });
+        let reply = api.post(&token, "/v1/jobs", &body).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().unwrap().to_owned();
+        let done = api.job_until(&token, &id, ended).await;
+        // Its fetch got the page: the item succeeds, as an error page's does.
+        assert_eq!(done["state"], "succeeded", "{done}");
+        assert_eq!(done["crawl"]["fetched"], 4, "{done}");
+        assert_eq!(done["crawl"]["failed"], 1, "{done}");
+
+        let items = api.job_items(&token, &id).await;
+        let of = |path: &str| items.iter().find(|item| path_of(item) == path).unwrap();
+        let lacks = json!([{ "what": "extract", "reason": "unreadable" }]);
+        let lost = of("/lost");
+        assert_eq!(lost["state"], "succeeded", "{lost}");
+        assert_eq!(lost["outcome"], "ok", "{lost}");
+        assert_eq!(lost["result"]["missing"], lacks, "{lost}");
+        assert_eq!(lost["crawl"]["links"], Value::Null, "{lost}");
+        assert_eq!(lost["crawl"]["content_hash"], Value::Null, "{lost}");
+        let linked = of("/linked");
+        assert_eq!(linked["result"]["missing"], lacks, "{linked}");
+        assert_eq!(linked["crawl"]["links"]["found"], 1, "{linked}");
+        // A page that was read and links to nothing lacks nothing.
+        let end = of("/end");
+        assert_eq!(end["result"]["missing"], json!([]), "{end}");
+        assert_eq!(end["crawl"]["links"]["found"], 0, "{end}");
+        assert_eq!(of("/found")["crawl"]["found_on"], Api::url("/linked"));
+    }
+    work.stop().await;
+    api.shut_down().await;
+}
+
+/// The same at level 1, for a page whose result was stored when the crawl
+/// changed hands: whoever takes it up is told by what the result keeps that
+/// Kage failed to read the document.
+#[tokio::test]
+async fn a_page_that_kage_failed_to_read_is_counted_so_by_who_takes_the_crawl_over() {
+    let mut api = Api::start_with(2, 149, FAST, quick).await;
+    serve(&api, &[leaf("/", &["/s/1"])], Duration::ZERO).await;
+    let token = api.key(&[Scope::Jobs, Scope::Crawl]).await;
+    let pool = api.lab.store().pool().clone();
+    // No page is known that Kage fails to read: the result is made one of such
+    // a page, and the job is another's, as the result is written.
+    for statement in [
+        r#"CREATE FUNCTION unread() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             NEW.reading := jsonb_build_object('final_url', NEW.final_url, 'unread', true);
+             NEW.visit := COALESCE(NEW.visit, '{}') || jsonb_build_object('missing',
+                 '[{"what": "extract", "reason": "unreadable"}]'::jsonb);
+             UPDATE jobs SET worker = gen_random_uuid(),
+                             lease_until = now() + interval '1 hour';
+             RETURN NEW;
+         END $$"#,
+        "CREATE TRIGGER unread BEFORE INSERT ON results FOR EACH ROW
+         EXECUTE FUNCTION unread()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+    }
+    let body = json!({
+        "type": "crawl", "seeds": [Api::url("/")], "defaults": { "level": 1 },
+    });
+    let reply = api.post(&token, "/v1/jobs", &body).await;
+    let id = reply.json()["id"].as_str().unwrap().to_owned();
+    let work = api.work();
+    for tries in 0.. {
+        if count(&api, "results").await == 1 {
+            break;
+        }
+        assert!(tries < 600, "the page was not read");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    work.stop().await;
+    assert_eq!(api.job_items(&token, &id).await[0]["state"], "running");
+
+    sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let restarted = api.restarted_state();
+    let again = Background::worker_only(&restarted);
+    let done = api.job_until(&token, &id, ended).await;
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["crawl"]["fetched"], 0, "{done}");
+    assert_eq!(done["crawl"]["failed"], 1, "{done}");
+    let items = api.job_items(&token, &id).await;
+    assert_eq!(
+        items[0]["result"]["missing"],
+        json!([{ "what": "extract", "reason": "unreadable" }])
+    );
+    assert_eq!(items[0]["crawl"]["links"], Value::Null, "{items:?}");
+    assert_eq!(asked(&api).await, ["/"]);
+    again.stop().await;
+    api.shut_down().await;
+}
+
 #[tokio::test]
 async fn a_crawl_waits_out_what_holds_its_site_and_ends_at_its_deadline() {
     // A site that turns its reader away after the first page: the
