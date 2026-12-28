@@ -14,6 +14,13 @@ export interface Turn {
   readonly way: 'up' | 'down';
   /** How far, in pixels, for the element to come to the middle of what scrolls. */
   readonly by: number;
+  /** What takes the wheel for itself in the box, as a list in it does; absent where nothing does. */
+  readonly inner?: {
+    /** Points of the window where the wheel is for the box all the same. */
+    readonly clear: readonly Point[];
+    /** How far all that takes it can still be turned this way, in pixels. */
+    readonly left: number;
+  };
 }
 
 /** An element as a person sees it at one moment. */
@@ -177,6 +184,16 @@ export function lookExpression(selector: string, at: Point | null): string {
   const boxOf = ({ left, top, right, bottom }) => ({ x: left, y: top, width: right - left, height: bottom - top });
   const middle = ({ top, bottom }) => (top + bottom) / 2;
 
+  const hitAt = (x, y) => {
+    let hit = document.elementFromPoint(x, y);
+    for (let depth = 0; hit && hit.shadowRoot && depth < 16; depth += 1) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  };
+
   // --- where it shows ---
   const page = document.scrollingElement;
   const view = {
@@ -200,6 +217,8 @@ export function lookExpression(selector: string, at: Point | null): string {
     || style.scale !== 'none' || style.perspective !== 'none' || style.filter !== 'none'
     || (style.backdropFilter ?? 'none') !== 'none' || /paint|layout|strict|content/.test(style.contain)
     || /transform|perspective|filter/.test(style.willChange);
+  // One that begins at its end counts backwards from there.
+  const doneOf = (node, style) => node.scrollTop < 0 || style.flexDirection === 'column-reverse' ? node.scrollHeight - node.clientHeight + node.scrollTop : node.scrollTop;
   // The boxes around the element that cut it off, from the inside out.
   const clips = [];
   let position = styleOf(element).position;
@@ -221,10 +240,9 @@ export function lookExpression(selector: string, at: Point | null): string {
     const above = rect.top + node.clientTop * along;
     const scrolls = /auto|scroll/.test(style.overflowY);
     const way = node.scrollHeight - node.clientHeight;
-    // One that begins at its end counts backwards from there.
-    const done = node.scrollTop < 0 || style.flexDirection === 'column-reverse' ? way + node.scrollTop : node.scrollTop;
+    const done = doneOf(node, style);
     clips.push({
-      left, top: above, right: left + node.clientWidth * across, bottom: above + node.clientHeight * along, x, y,
+      node, left, top: above, right: left + node.clientWidth * across, bottom: above + node.clientHeight * along, x, y,
       up: scrolls && done > 1,
       down: scrolls && done < way - 1,
     });
@@ -276,7 +294,28 @@ export function lookExpression(selector: string, at: Point | null): string {
     const inSight = seen.right - seen.left > 8 && seen.bottom - seen.top >= Math.min(48, (clip.bottom - clip.top) * 0.6) && seen.bottom > seen.top;
     if (inSight) {
       look.box = boxOf(seen);
-      if (clip[way]) look.inward = { over: boxOf(seen), way, by: Math.abs(middle(place) - middle(clip)) };
+      if (!clip[way]) return look;
+      look.inward = { over: boxOf(seen), way, by: Math.abs(middle(place) - middle(clip)) };
+      const taking = new Map();
+      const clear = [];
+      for (const part of order) {
+        const x = seen.left + ((part % parts) + 0.5) * (seen.right - seen.left) / parts;
+        const y = seen.top + (Math.floor(part / parts) + 0.5) * (seen.bottom - seen.top) / parts;
+        const hit = hitAt(x, y);
+        if (!hit || !within(clip.node, hit) || /^(iframe|frame|object|embed|canvas)$/.test(hit.localName)) continue;
+        let node = hit;
+        for (; node !== clip.node; node = up(node)) {
+          const room = node.scrollHeight - node.clientHeight;
+          if (room <= 1) continue;
+          const own = styleOf(node);
+          if (!/auto|scroll/.test(own.overflowY)) continue;
+          const turned = doneOf(node, own);
+          taking.set(node, Math.max(0, way === 'up' ? turned : room - turned));
+          break;
+        }
+        if (node === clip.node) clear.push({ x, y });
+      }
+      if (taking.size > 0) look.inward.inner = { clear, left: [...taking.values()].reduce((all, one) => all + one, 0) };
       return look;
     }
     // The box itself is out of sight: that first.
@@ -310,15 +349,6 @@ export function lookExpression(selector: string, at: Point | null): string {
   }
 
   // --- what takes a press there ---
-  const hitAt = (x, y) => {
-    let hit = document.elementFromPoint(x, y);
-    for (let depth = 0; hit && hit.shadowRoot && depth < 16; depth += 1) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === hit) break;
-      hit = inner;
-    }
-    return hit;
-  };
   // --- the menu it is in ---
   // The boxes around it, from the inside out, up to what the pointer is on, which a menu that opened
   // by it touches. One may lie elsewhere in the document than what opened it, which names it then.

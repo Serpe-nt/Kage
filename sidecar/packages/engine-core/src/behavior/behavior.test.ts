@@ -2016,6 +2016,55 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     expect(inside(pressedAt(each.log), go)).toBe(true);
   });
 
+  it('turns the box an element is in though a list in it takes the wheel', async () => {
+    const list = { x: 200, y: 200, width: 300, height: 200 };
+    const beside = { x: 210, y: 390 };
+    /** A box with 300 pixels to go, and in it a list with so many, which leaves the place `beside` or none. */
+    const nested = (
+      leftOfList: number,
+      clear: readonly { x: number; y: number }[],
+      grows = false,
+    ) => {
+      let [left, inList, heard] = [300, leftOfList, 0];
+      const near = ({ x, y }: { x: number; y: number }) =>
+        clear.some((each) => Math.hypot(x - each.x, y - 90 - each.y) < 10);
+      const each: ReturnType<typeof rig> = rig({
+        boxes,
+        // The page itself stands still.
+        taken: () => true,
+        look: (seen) => {
+          const turns = each.log.filter((line) => line.startsWith('wheel down')).length;
+          for (; heard < turns; heard += 1) {
+            if (near(each.pointer()) || inList === 0) left -= 100;
+            else if (inList > 0) inList = grows ? inList : Math.max(0, inList - 100);
+            if (grows) inList += heard % 2 === 0 ? 1 : -1;
+          }
+          if (seen === null || left <= 0) return undefined;
+          return {
+            ...seen,
+            box: list,
+            y: 300 + left,
+            shown: null,
+            takes: [],
+            on: false,
+            inward: { over: list, way: 'down', by: left, inner: { clear, left: inList } },
+          };
+        },
+      });
+      return { ...each, inList: () => inList };
+    };
+    // It goes off the list, which keeps most of what it has.
+    const roomy = nested(5000, [beside]);
+    await roomy.human.click('#go', 60_000);
+    expect(inside(pressedAt(roomy.log), go)).toBe(true);
+    expect(roomy.inList()).toBeGreaterThan(4000);
+    // One that takes the wheel and moves no more is given up.
+    const stuck = nested(-1, []);
+    await expect(stuck.human.click('#go', 60_000)).rejects.toMatchObject({
+      message: '#go cannot be scrolled into view',
+    });
+  });
+
   it('gives up on a list that does not move, and on an element beside the window', async () => {
     const list = { x: 200, y: 200, width: 300, height: 200 };
     const still = rig({

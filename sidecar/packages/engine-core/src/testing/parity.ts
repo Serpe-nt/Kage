@@ -7437,6 +7437,11 @@ export function defineParitySuite(subject: ParitySubject): void {
         ]);
       }, 120_000);
 
+      it('turns a part of the page past a list in it that takes the wheel', async () => {
+        const names = ['inlist'];
+        expect(await clicksOn(names)).toEqual(all(names, 't'));
+      }, 180_000);
+
       it('presses again where the page says only late that the element slid away (F739)', async () => {
         await site.reset();
         const run = await withContext('seen-late', (context) =>
