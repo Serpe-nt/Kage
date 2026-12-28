@@ -663,7 +663,8 @@ export class Human {
    * the crawl typed the address instead (`element_not_reachable`).
    *
    * An element in a box of the page that scrolls by itself is brought into
-   * that box too, with the wheel over it, once the box shows (F526).
+   * that box too, with the wheel over it, once the box shows (F526). Where a
+   * list in that box takes the wheel, the hand goes off it.
    *
    * Where something under the pointer took the wheel instead of the page, or
    * of the box the page is read in, the hand moves off it, as it does for a
@@ -686,6 +687,8 @@ export class Human {
     // How often the wheel was turned over the page, and over a box of it that did not move.
     let [paged, stuck] = [0, 0];
     let inside = false;
+    // Whether the hand went off a list in such a box since that moved last.
+    let off = false;
     for (let flicks = 0; flicks < REVEAL_FLICKS;) {
       if (this.mayGlide) {
         await this.resting(inside ? selector : undefined);
@@ -696,8 +699,17 @@ export class Human {
         flicks += 1;
         inside = true;
         await this.turnOver(look.inward, metrics);
-        if ((await surface.look(selector, null))?.y === look.y) {
+        const now = await surface.look(selector, null);
+        if (now?.y !== look.y) {
+          [off, stuck] = [false, 0];
+        } else {
           if (Human.isPageBox(look.inward, metrics) && (await this.offWhatTookIt(metrics))) {
+            continue;
+          }
+          const inner = now.inward?.inner;
+          if (inner !== undefined && inner.clear.length > 0 && !off) {
+            off = true;
+            await this.offTheList(inner.clear, metrics);
             continue;
           }
           stuck += 1;
@@ -815,6 +827,22 @@ export class Human {
           'element_not_reachable',
           `${selector} lies out of sight to the ${look.beside}`,
         );
+  }
+
+  /** Moves the pointer off a list that takes the wheel, to one of the nearest places where the box around it has it. */
+  private async offTheList(clear: readonly Point[], { origin }: SurfaceMetrics): Promise<void> {
+    const pointer = await this.position();
+    const away = ({ x, y }: Point) =>
+      Math.hypot(origin.x + x - pointer.x, origin.y + y - pointer.y);
+    const near = [...clear].sort((one, other) => away(one) - away(other)).slice(0, 3);
+    const place = near[Math.floor(this.stream.uniform(0, near.length))] ?? near[0];
+    if (place !== undefined) {
+      const aside = () => this.stream.uniform(-3, 3);
+      await this.moveToScreen(
+        { x: origin.x + place.x + aside(), y: origin.y + place.y + aside() },
+        60,
+      );
+    }
   }
 
   /** Turns the wheel over a box of the page, or over the page. */

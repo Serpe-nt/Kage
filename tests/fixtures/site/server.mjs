@@ -706,6 +706,9 @@ const FIELD_PAGES = {
 /** A button of which the site is told each click, and what becomes of it as the button of the mouse goes down. */
 const slider = (down, click = '') =>
   `<button id="t" style="position:relative" onmousedown="${down}" onclick="navigator.sendBeacon('/chosen');${click}">Go</button>`;
+/** The beginning of a part of the page that scrolls, with a list so high in it that scrolls by itself. */
+const NESTED = (high) =>
+  `<div style="height:240px;width:320px;overflow:auto;border:1px solid"><div style="height:${high}px;overflow:auto;background:#def"><div style="height:1200px">Rows</div></div>`;
 const SEEN_PAGES = {
   // One that slides away under the button of the mouse (F700): the first time, and every time.
   slips: slider("this.style.left = '300px'"),
@@ -742,6 +745,8 @@ const SEEN_PAGES = {
   list: '<div style="height:240px;width:300px;overflow:auto;border:1px solid"><div style="height:1500px"></div><button id="t">Go</button><div style="height:400px"></div></div><button id="other" style="display:block;height:2400px;width:300px">Other</button>',
   // Beyond a long list that takes the wheel, on a page and in one that scrolls in a box.
   beyond: '<style>#at{position:static!important}</style><div style="height:90vh;width:88%;overflow:auto;border:1px solid"><div style="height:20000px">Room</div></div><div style="height:900px"></div><button id="t">Go</button><div style="height:900px"></div>',
+  // Beyond a list that takes the wheel, in a part of the page that scrolls, with room below the list.
+  inlist: `${NESTED(150)}<div style="height:500px">Room</div><button id="t">Go</button><div style="height:300px"></div></div>`,
   beyondapp: '<style>body{margin:0;overflow:hidden}#at{position:static!important}</style><main style="height:100vh;overflow:auto"><div style="height:90vh;width:88%;overflow:auto;border:1px solid"><div style="height:20000px">Room</div></div><div style="height:900px"></div><button id="t">Go</button><div style="height:900px"></div></main>',
   app: '<style>body{margin:0;overflow:hidden}#at{position:static!important}</style><main style="height:100vh;overflow:auto"><div style="height:6000px"></div><button id="t">Go</button><div style="height:900px"></div></main>',
   // What time brings: a veil that goes once the pointer was there a while, a button that comes, an advert that moves it.
