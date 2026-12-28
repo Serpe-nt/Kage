@@ -2650,7 +2650,8 @@ export interface components {
             /**
              * @description Why, a stable name. `no_document`: the site answered with a file or
              *     with no content, so there was no page to read, picture or print.
-             *     `unreadable`: the page did not let itself be read or pictured.
+             *     `unreadable`: the page did not let itself be read or pictured, or Kage
+             *     failed to read what `extract` is taken from.
              *     `not_kept`: the browser no longer held the body, it is too large to be
              *     read, or Kage could not store the part.
              *     `print_unavailable`: the browser could not print the page.
@@ -2660,8 +2661,9 @@ export interface components {
              */
             reason: string;
             /**
-             * @description The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `xhr` where
-             *     Kage could not store the body of an answer to the page's scripts.
+             * @description The part: `dom_html`, `raw_body`, `screenshot` or `pdf`; `extract`
+             *     where the document could not be read; `xhr` where Kage could not store
+             *     the body of an answer to the page's scripts.
              */
             what: string;
         };
