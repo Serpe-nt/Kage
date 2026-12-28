@@ -133,7 +133,10 @@ function rig(
     types: () => true,
     shutPicker: note('human.shutPicker'),
     chord: (modifiers: string[], key: string) => note('human.chord')(modifiers.join('+'), key),
-    goBack: note('human.goBack'),
+    goBack: async (key: string, last?: () => void) => {
+      last?.();
+      await note('human.goBack')(key);
+    },
     scrollTo: (depth: number, deadline?: number) => {
       scrollDeadlines.push(deadline ?? Number.POSITIVE_INFINITY);
       return note('human.scroll')(depth);
@@ -159,7 +162,9 @@ function rig(
     goto: note('goto'),
     back: async (timeout, by) => {
       // The keys go first, as in a session; the watch for the page before is the host's.
-      await by?.();
+      await by?.(() => {
+        calls.push('may go back');
+      });
       if (options.nowhere === true) {
         throw new FlowStepError('there is no page to go back to: the history of the tab ends here');
       }
@@ -332,6 +337,7 @@ describe('the flow executor', () => {
       'human.press ArrowDown',
       'human.press Enter',
       // The keyboard's way back is watched by the host like the driver's.
+      'may go back',
       'human.goBack Control',
       `back ${DEFAULT_STEP_TIMEOUT_MS}`,
     ]);
@@ -1187,7 +1193,7 @@ function pacedRig(options: { seed?: string; persona?: string; leaves?: readonly 
     goto: (url) => act('goto', url),
     back: async (_timeout, by) => {
       // By the keys when the step is the persona's, else by the driver.
-      await (by === undefined ? act('back', 'history') : by());
+      await (by === undefined ? act('back', 'history') : by(() => undefined));
     },
     mark: (): PageMark => ({ response: null, address: `https://example.org/${acted}` }),
     waitForNavigation: (_since, timeout) => {

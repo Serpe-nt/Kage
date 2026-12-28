@@ -1972,10 +1972,13 @@ document.getElementById('f').addEventListener('submit', (event) => {
   },
   // The same with the `status` asked for, whose head says that it is empty
   // (`by=length`) or which comes in chunks with only the last one (F658).
+  // It comes after `ms` (F734).
   '/status/empty': (_req, res, url) => {
     const says = url.searchParams.get('by') === 'chunks' ? { 'transfer-encoding': 'chunked' } : { 'content-length': '0' };
-    res.writeHead(Number(url.searchParams.get('status') ?? '404'), says);
-    res.end();
+    setTimeout(() => {
+      res.writeHead(Number(url.searchParams.get('status') ?? '404'), says);
+      res.end();
+    }, Number(url.searchParams.get('ms') ?? '0'));
   },
   // An error answer with the `status` asked for that a browser would have to
   // save: by a name for the file, or by its type alone. `empty` says that

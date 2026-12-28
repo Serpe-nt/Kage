@@ -297,6 +297,10 @@ interface Tabs {
    * logs as it is shown (the review of #119).
    */
   brings: (url: string) => void;
+  /** Has a request the tab waits for answered, and its page shown: Firefox's own for an error with no content (F734). */
+  comes: (asked: DriverRequest, status?: number, empty?: boolean) => void;
+  /** When the document the page shows began (F734). */
+  born: number;
   /** Has the page write another address into the bar (`history.pushState`): no request and no other document. */
   writes: (url: string) => void;
   /** What happens while the document's text is read, once. */
@@ -444,6 +448,8 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
     asks: () => () => undefined,
     fetches: () => undefined,
     brings: () => undefined,
+    comes: () => undefined,
+    born: 1,
     writes: () => undefined,
     whileRead: null,
     whileAsked: null,
@@ -641,6 +647,25 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
       moved();
       tabs.asks(`${url}/shown`)();
       consoleLog.add({ level: 'info', source: 'console-api', text: `shown ${url}`, url });
+    };
+    tabs.comes = (asked, status = 200, empty = false) => {
+      const url = asked.url();
+      emit('response', { ...answer(url, status), request: () => asked });
+      if (empty) {
+        // Firefox calls that a failure, and then shows its own page.
+        tabs.failure = 'NS_ERROR_NET_EMPTY_RESPONSE';
+        emit('requestfailed', asked);
+      } else {
+        emit('requestfinished', asked);
+      }
+      address = url;
+      tabs.born += 1;
+      if (empty) {
+        documentUri = `about:neterror?e=httpErrorPage&u=${encodeURIComponent(url)}&c=UTF-8`;
+        // Firefox never calls its own page complete.
+        complete = false;
+      }
+      moved();
     };
     tabs.writes = (url) => {
       written = { from: address, to: url };
@@ -1506,7 +1531,7 @@ function scriptedDriver(): { driver: SessionDriver; driven: Driven; tabs: Tabs }
           const happens = tabs.whileAsked;
           tabs.whileAsked = null;
           happens?.();
-          return reading({ from, born: 1 } as never);
+          return reading({ from, born: tabs.born } as never);
         }
         return reading(
           (expression.includes('serviceWorker') && address.includes('served')
@@ -2691,6 +2716,197 @@ describe('the tab a request runs in (F96)', () => {
       });
     });
 
+    it.each([
+      ['a page', 200],
+      ['an error with no content', 404],
+      ['a page, as the tab is looked at last', 200],
+    ])(
+      'takes %s the tab was on its way to for no page before, where the way back moved nothing (F734)',
+      async (what, status) => {
+        const { session: on, tabs } = session();
+        // Firefox: the page before answers meanwhile, and nothing tells of the tab's history.
+        tabs.readsWait = false;
+        const began = Date.now();
+        const run = await goingBack(
+          on,
+          tabs,
+          () => undefined,
+          (first) => {
+            setTimeout(
+              () => {
+                tabs.comes(first, status, status === 404);
+              },
+              what.includes('last') ? 900 : 300,
+            );
+            return false;
+          },
+        );
+        expect(Date.now() - began).toBeLessThan(2800);
+        expect(run.steps.at(-1)).toMatchObject({
+          action: 'back',
+          ok: false,
+          error: expect.stringContaining(
+            status === 404
+              ? `the browser could not load ${FIRST}`
+              : `the tab did not go back: ${FIRST}, where it was on its way to, came first`,
+          ) as string,
+        });
+        // The page's own answer is not lost with it.
+        expect(run.result).toMatchObject({ status, final_url: FIRST, unanswered_url: null });
+      },
+    );
+
+    it.each([
+      'has not answered',
+      'has just answered',
+      'has just answered as a whole',
+      'has just answered as a whole, and none was kept',
+    ])(
+      'goes back to a page at the address the tab was on its way to, where that %s (F734)',
+      async (how) => {
+        const { session: on, tabs } = session();
+        tabs.readsWait = false;
+        const events: FlowEvent[] = [];
+        await on.flow(
+          {
+            actions: [
+              { action: 'goto', url: FIRST },
+              { action: 'goto', url: site('/onward') },
+              { action: 'back', human: false, timeout_ms: 3000 },
+            ],
+            capture,
+          },
+          env,
+          (event) => {
+            events.push(event);
+            if (event.type !== 'step' || event.index !== 1) {
+              return;
+            }
+            tabs.born = 5;
+            const again = tabs.answer(FIRST).request();
+            tabs.reports('request', again);
+            tabs.onBack = (went) => {
+              if (how !== 'has not answered') {
+                tabs.reports('response', { ...tabs.answer(FIRST), request: () => again });
+              }
+              if (how.includes('whole')) {
+                // Nothing is left to break off as the tab goes back.
+                tabs.reports('requestfinished', again);
+              } else {
+                fails(tabs, again);
+              }
+              if (how.endsWith('kept')) {
+                const anew = tabs.answer(FIRST);
+                tabs.reports('request', anew.request());
+                tabs.reports('response', anew);
+                tabs.born = 9;
+              } else {
+                // The browser kept it: it began before the page that is left.
+                tabs.born = 2;
+              }
+              went();
+              return false;
+            };
+          },
+        );
+        const step = events.flatMap((event) => (event.type === 'step' ? [event] : [])).at(-1);
+        expect(step).toMatchObject({ action: 'back', ok: true, error: null });
+        const final = events.flatMap((event) => (event.type === 'final' ? [event] : []))[0];
+        expect(final?.result).toMatchObject({
+          error: null,
+          status: 200,
+          final_url: FIRST,
+          unanswered_url: null,
+        });
+      },
+    );
+
+    it.each(
+      (
+        [
+          ['Chrome', true],
+          ['Firefox', false],
+        ] as const
+      ).flatMap(([engine, readsWait]) =>
+        ['before the step', 'before its keys', 'as its keys go down', 'after its keys'].map(
+          (when) => [engine, when, readsWait] as const,
+        ),
+      ),
+    )(
+      'fails where the page the tab was on its way to could not be loaded (%s, %s, F734)',
+      async (_engine, when, readsWait) => {
+        const { session: on, tabs } = session();
+        tabs.readsWait = readsWait;
+        let backs = 0;
+        let asked: DriverRequest | null = null;
+        const inside = on as unknown as {
+          goBack(timeout: number, by?: (last: () => void) => Promise<void>): Promise<string>;
+          page: { goBack(options: object): Promise<unknown> };
+        };
+        const goBack = inside.goBack.bind(on);
+        // The hand waits for the page, asks, and presses.
+        inside.goBack = (timeout) =>
+          goBack(timeout, async (last) => {
+            if (when === 'before its keys' && asked !== null) {
+              refused(asked);
+            }
+            last();
+            await inside.page.goBack({}).catch(() => undefined);
+          });
+        const refused = (first: DriverRequest) => {
+          tabs.reports('response', { ...tabs.answer(FIRST, 404), request: () => first });
+          tabs.failure = readsWait
+            ? 'net::ERR_HTTP_RESPONSE_CODE_FAILURE'
+            : 'NS_ERROR_NET_EMPTY_RESPONSE';
+          tabs.reports('requestfailed', first);
+          tabs.fallsTo(FIRST);
+        };
+        const run = await goingBack(
+          on,
+          tabs,
+          (first) => {
+            asked = first;
+            if (when === 'before the step') {
+              refused(first);
+            }
+          },
+          (first, went) => {
+            backs += 1;
+            if (when === 'as its keys go down') {
+              refused(first);
+              // From there the tab goes back to the page the step began on.
+              setTimeout(() => {
+                tabs.brings(site('/onward'));
+              }, 100);
+            } else {
+              went();
+              tabs.failure = 'net::ERR_ABORTED';
+              tabs.reports('requestfailed', first);
+            }
+            return false;
+          },
+        );
+        if (when === 'after its keys') {
+          isBack(run);
+          return;
+        }
+        // Nothing goes back from a page like that, where it is there in time.
+        expect(backs).toBe(when === 'as its keys go down' ? 1 : 0);
+        expect(run.steps.at(-1)).toMatchObject({
+          action: 'back',
+          ok: false,
+          error: expect.stringMatching(
+            `^navigation_failed: the browser could not load ${FIRST}: `,
+          ) as string,
+        });
+        if (when !== 'as its keys go down') {
+          // This rig's Chrome does not say of its own page what it stands for: the parity test asks.
+          const answered = readsWait ? {} : { status: 404 };
+          expect(run.result).toMatchObject({ ...answered, final_url: FIRST });
+        }
+      },
+    );
+
     it('goes back from the page left where that one came first', async () => {
       const { session: on, tabs } = session();
       const run = await goingBack(
@@ -3869,8 +4085,8 @@ describe('the tab a request runs in (F96)', () => {
   it('goes back out of a layer the page gave an entry of its own and no address', async () => {
     for (const [after, error] of [
       [0, null],
-      // Nothing moved, or the page gave itself the same entry again.
-      [1, `there is no page to go back to: the history of the tab ends at ${site('/layer')}`],
+      // Nothing moved, or the page gave itself the same entry again: there was one to go to (F734).
+      [1, `the tab did not go back: it still shows ${site('/layer')}`],
     ] as const) {
       const { session: on, driver } = session();
       let place = 1;

@@ -1099,6 +1099,12 @@ A flow is a script of steps in one browser, by one persona:
   does not wait for the load: put a `wait_for` before it. A `screenshot` with a
   short `timeout_ms` fails where a stylesheet of the page does not come in that
   time.
+- Before a `back` that follows a click to a slow page, wait for that page with
+  a `wait_for`. A `back` sooner goes to the page before the one the tab still
+  shows. Where there is none the step fails, with `there is no page to go back
+  to` or with `the tab did not go back` where the click's page came meanwhile.
+  Where that page could not be loaded, the step fails with `navigation_failed`
+  and its address (F734).
 - Give a `click` in Chrome a `timeout_ms` of 5 s at least, and more where the
   page has to scroll to the element: the hand takes a person's time to get
   there. In a new browser on a machine with one CPU for each browser, the first

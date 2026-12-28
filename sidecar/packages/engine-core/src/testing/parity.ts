@@ -10700,6 +10700,78 @@ export function defineParitySuite(subject: ParitySubject): void {
       });
     });
 
+    it('takes the page a click led to for no page before, whenever it comes (F734)', async () => {
+      await withContext('flow-back-overtaken', async (context) => {
+        const start = '/onward?to=';
+        for (const [human, first] of [
+          [false, false],
+          [true, false],
+          [true, true],
+        ] as const) {
+          for (const ms of [1500, 2000, 2500]) {
+            for (const [to, status] of [
+              [`/slow?ms=${ms}`, 200],
+              [`/status/empty?status=404&ms=${ms}`, 404],
+            ] as const) {
+              const from = named(`${start}${encodeURIComponent(to)}`);
+              const run = await flow(context, {
+                timeout_ms: 60_000,
+                actions: [
+                  // With a page before it, there is one to go back to at any time.
+                  ...(first ? [{ action: 'goto', url: named('/landing') } as const] : []),
+                  { action: 'goto', url: from },
+                  { action: 'click', selector: '#onward', timeout_ms: 8000 },
+                  { action: 'back', human, timeout_ms: 20_000 },
+                ],
+              });
+              const steps = run.steps.map((step) => [step.action, step.ok, step.error]);
+              const { final_url, status: came } = run.final.result;
+              const said = JSON.stringify({ human, first, to, steps, final_url, came });
+              const back = run.steps.find((step) => step.action === 'back');
+              if (back?.ok === true) {
+                // From the page that came, or from the one before it.
+                expect([from, named('/landing')], said).toContain(final_url);
+                expect(came, said).toBe(200);
+              } else if (final_url === from) {
+                // The page came as the keys went down: the step says which.
+                expect(back?.error, said).toContain(`could not load ${named(to)}`);
+              } else {
+                expect([final_url, came], said).toEqual([named(to), status]);
+              }
+              expect(back?.duration_ms ?? 0, said).toBeLessThan(10_000);
+            }
+          }
+        }
+      });
+    });
+
+    it('goes back to the page that the click before leads to again, kept by the browser or not (F734)', async () => {
+      await withContext('flow-back-same-address', async (context) => {
+        for (const human of [false, true]) {
+          for (const to of ['/slow?ms=2500', '/slow?ms=2500&unkept=1']) {
+            const from = named(`/onward?to=${encodeURIComponent(to)}`);
+            const run = await flow(context, {
+              timeout_ms: 60_000,
+              actions: [
+                { action: 'goto', url: named(to) },
+                { action: 'goto', url: from },
+                { action: 'click', selector: '#onward', timeout_ms: 8000 },
+                { action: 'back', human, timeout_ms: 20_000 },
+              ],
+            });
+            const steps = run.steps.map((step) => [step.action, step.ok, step.error]);
+            const { final_url, status, title } = run.final.result;
+            const said = JSON.stringify({ human, to, steps, final_url, status, title });
+            expect(run.steps.at(-1), said).toMatchObject({ action: 'back', ok: true });
+            // To the page before, or from the click's own page where that came first.
+            expect([named(to), from], said).toContain(final_url);
+            expect(status, said).toBe(200);
+            expect(run.steps.at(-1)?.duration_ms, said).toBeLessThan(10_000);
+          }
+        }
+      });
+    });
+
     it('names the last hop of a second navigation started while a redirect was under way (review of #101)', async () => {
       // The hand's click passes on once the first 302 came, the redirect
       // still under way; the next step's own redirect leads where nothing

@@ -2032,10 +2032,16 @@ export class Human {
    * Presses a key while holding others, as for a keyboard shortcut.
    *
    * @param page whether the key is for the page, which is asked then whether it was given it.
+   * @param last asked right before the first key goes down: what it throws leaves all of them up.
    * @throws {BehaviorError} `tab_left` when it was a `Tab` that left the page; `unheard` when the
    *   page was not given the key.
    */
-  async chord(modifiers: readonly string[], key: string, page = true): Promise<void> {
+  async chord(
+    modifiers: readonly string[],
+    key: string,
+    page = true,
+    last?: () => void,
+  ): Promise<void> {
     const { cover } = this.parts;
     let random = this.stream;
     let lost = false;
@@ -2045,6 +2051,7 @@ export class Human {
         const sent: SentKey[] = [];
         const watched = await this.pressChord(modifiers, key, random, sent, async () => {
           hearing = page ? await this.parts.ear?.begin() : undefined;
+          last?.();
         });
         const { at } = sent.at(-1) ?? { at: 0 };
         if (key === 'Tab' && (await this.tabLeft(at, () => this.interrupted(watched)))) {
@@ -2079,13 +2086,15 @@ export class Human {
    * arrow, or `Command` and `[` on a Mac, where the first would move a caret
    * by a word (F576). Where the layout has the bracket only with another key
    * held, as the German one, a Mac's hand presses the first all the same.
+   *
+   * @param last as in {@link Human.chord}.
    */
-  async goBack(shortcutKey: 'Control' | 'Meta'): Promise<void> {
+  async goBack(shortcutKey: 'Control' | 'Meta', last?: () => void): Promise<void> {
     const { shift, altGr, onLayout } = this.parts.device.levelsOf('[');
     if (shortcutKey === 'Meta' && onLayout && !shift && !altGr) {
-      await this.chord(['Meta'], '[');
+      await this.chord(['Meta'], '[', true, last);
     } else {
-      await this.chord(['Alt'], 'ArrowLeft');
+      await this.chord(['Alt'], 'ArrowLeft', true, last);
     }
   }
 
