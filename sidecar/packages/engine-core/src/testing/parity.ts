@@ -7438,7 +7438,7 @@ export function defineParitySuite(subject: ParitySubject): void {
       }, 120_000);
 
       it('turns a part of the page past a list in it that takes the wheel', async () => {
-        const names = ['inlist'];
+        const names = ['inlist', 'fulllist'];
         expect(await clicksOn(names)).toEqual(all(names, 't'));
       }, 180_000);
 

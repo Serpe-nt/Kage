@@ -3054,7 +3054,8 @@ and in every box around it that scrolls or cuts it off; it turns the wheel
 over such a box, not the page, where that brings the element into it, and
 brings the element out from under a bar that stays in the window. Where a list
 on the way took the wheel, it moves off it, as for a `scroll` (F530), in such a
-box as well. Before the
+box as well. Where the list leaves no room beside it there, the hand
+turns it to its end first, unless that is more than six windows away. Before the
 button goes down it looks once more whether a press at the pointer is for the
 element, and follows an element that moved meanwhile. A press is for the
 element where the browser gives it to the element or to something inside it,

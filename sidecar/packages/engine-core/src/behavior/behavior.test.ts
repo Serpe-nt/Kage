@@ -2058,6 +2058,18 @@ describe('a hand that goes to what a person sees (F526, F527)', () => {
     await roomy.human.click('#go', 60_000);
     expect(inside(pressedAt(roomy.log), go)).toBe(true);
     expect(roomy.inList()).toBeGreaterThan(4000);
+    // No room beside it: it is turned to its end.
+    const full = nested(1500, []);
+    await full.human.click('#go', 60_000);
+    expect(inside(pressedAt(full.log), go)).toBe(true);
+    expect(full.inList()).toBe(0);
+    // One that is long, or grows as it is read, is not turned to its end.
+    for (const endless of [nested(20_000, []), nested(1500, [], true)]) {
+      await expect(endless.human.click('#go', 60_000)).rejects.toMatchObject({
+        message: '#go cannot be scrolled into view',
+      });
+      expect(endless.elapsed()).toBeLessThan(30_000);
+    }
     // One that takes the wheel and moves no more is given up.
     const stuck = nested(-1, []);
     await expect(stuck.human.click('#go', 60_000)).rejects.toMatchObject({

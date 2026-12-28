@@ -266,6 +266,11 @@ const BAR_TURNS = 3;
 const AIMS = 8;
 /** Most turns of the wheel one element may take: a bound, not a behavior. */
 const REVEAL_FLICKS = 60;
+/** How long the hand rests at the end of a list before the wheel is for what is around it: Firefox keeps it to the list for 1.5 seconds. */
+const LIST_END_MS = 1550;
+/** Most windows of a list, and turns of the wheel over it, on the way to what is beyond it: one may be long, or grow as it is read. */
+const LIST_WINDOWS = 6;
+const LIST_TURNS = 12;
 /** No time to wait: what cannot be done at once fails. */
 const AT_ONCE = Number.NEGATIVE_INFINITY;
 /** How many places of the page the hand has in mind when it takes the pointer off what took the wheel. */
@@ -664,7 +669,8 @@ export class Human {
    *
    * An element in a box of the page that scrolls by itself is brought into
    * that box too, with the wheel over it, once the box shows (F526). Where a
-   * list in that box takes the wheel, the hand goes off it.
+   * list in that box takes the wheel, the hand goes off it, or turns it to
+   * its end where it leaves no room and is not long.
    *
    * Where something under the pointer took the wheel instead of the page, or
    * of the box the page is read in, the hand moves off it, as it does for a
@@ -689,6 +695,8 @@ export class Human {
     let inside = false;
     // Whether the hand went off a list in such a box since that moved last.
     let off = false;
+    // How often the wheel was turned over a list that left no room beside it.
+    let through = 0;
     for (let flicks = 0; flicks < REVEAL_FLICKS;) {
       if (this.mayGlide) {
         await this.resting(inside ? selector : undefined);
@@ -712,9 +720,20 @@ export class Human {
             await this.offTheList(inner.clear, metrics);
             continue;
           }
-          stuck += 1;
-          if (stuck > 2) {
+          // A list that leaves no room beside it is turned to its end first.
+          through += 1;
+          const far = (inner?.left ?? 0) > LIST_WINDOWS * metrics.viewport.height;
+          if (far || through > LIST_TURNS || (until !== undefined && this.clock.now() >= until)) {
             break;
+          }
+          if (inner === undefined || inner.left === look.inward.inner?.left) {
+            stuck += 1;
+            if (stuck > 2) {
+              break;
+            }
+            if (inner !== undefined) {
+              await this.clock.sleep(random.uniform(LIST_END_MS, 1.3 * LIST_END_MS));
+            }
           }
         }
         await this.clock.sleep(random.uniform(90, 260));
@@ -846,7 +865,7 @@ export class Human {
   }
 
   /** Turns the wheel over a box of the page, or over the page. */
-  private async turnOver({ over, way, by }: Turn, metrics: SurfaceMetrics): Promise<void> {
+  private async turnOver({ over, way, by, inner }: Turn, metrics: SurfaceMetrics): Promise<void> {
     const random = this.stream;
     if (over === null) {
       await this.overPage(metrics);
@@ -866,7 +885,9 @@ export class Human {
         );
       }
     }
-    await this.flick(way, by * random.uniform(0.85, 1.1));
+    const short = inner !== undefined && inner.left <= LIST_WINDOWS * metrics.viewport.height;
+    const all = short && inner.clear.length === 0 ? Math.max(by, inner.left) : by;
+    await this.flick(way, all * random.uniform(0.85, 1.1));
   }
 
   /**
