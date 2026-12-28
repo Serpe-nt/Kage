@@ -326,7 +326,8 @@ impl Verdicts {
         &self.policies
     }
 
-    /// The classifier's verdict with the signatures in force.
+    /// The classifier's verdict with the signatures in force now: for a page
+    /// that was under way during a reload, those that were loaded meanwhile.
     pub fn classify(&self, observation: &Observation) -> Classification {
         self.policies.current().signatures.classify(observation)
     }
@@ -596,14 +597,19 @@ fn answered_over_plain_http(page: &PageResult) -> bool {
 #[cfg(test)]
 mod tests {
     use kage_browser::contract::{EXAMPLES_JSON, NavigationError, NavigationErrorCode, PageResult};
+    use kage_core::alert::MemoryAlertSink;
+    use kage_core::config::EnginesConfig;
     use kage_core::domain::{Header, Render};
     use kage_core::outcome::{CooldownClass, Outcome};
     use kage_core::schedule::politeness::Courtesy;
+    use kage_proxy::SystemClock;
 
     use super::{
-        NoDocument, cookies_set, courtesy_of, judged, no_document, observe_page, page_failure,
+        AlertSink, Arc, AttemptVerdict, CooldownRules, Duration, NoDocument, PolicyStore, Seed,
+        Verdicts, cookies_set, courtesy_of, judged, no_document, observe_page, page_failure,
         read_nothing, unanswered,
     };
+    use crate::MemoryBackend;
 
     fn page() -> PageResult {
         let examples: serde_json::Value = serde_json::from_str(EXAMPLES_JSON).unwrap();
@@ -619,6 +625,61 @@ mod tests {
             name: name.to_owned(),
             value: value.to_owned(),
         }
+    }
+
+    /// A reload counts for a page that was asked for before it: its
+    /// signatures, and the cooldown of a block.
+    #[test]
+    fn a_page_under_way_is_judged_by_the_policies_loaded_meanwhile() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let write = |forbidden: &str, status: u16| {
+            let domains =
+                format!("defaults:\n  pacing: human\n  cooldowns: {{ forbidden: {forbidden} }}\n");
+            std::fs::write(dir.path().join("domains.yaml"), domains).unwrap();
+            let signatures = format!(
+                "version: 1\nrules:\n  - {{ id: refused, vendor: generic, type: refused, \
+                 outcome: forbidden, confidence: 0.5, when: {{ status: {status} }} }}\n"
+            );
+            std::fs::write(dir.path().join("block-signatures.yaml"), signatures).unwrap();
+        };
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../policies/pacing-profiles.yaml"
+            ),
+            dir.path().join("pacing-profiles.yaml"),
+        )
+        .unwrap();
+        write("1h", 401);
+        let alerts: Arc<dyn AlertSink> = Arc::new(MemoryAlertSink::new());
+        let policies = Arc::new(PolicyStore::open(dir.path(), Arc::clone(&alerts)).unwrap());
+        let verdicts = Verdicts::new(
+            Arc::new(MemoryBackend::new(EnginesConfig::default())),
+            Arc::clone(&policies),
+            CooldownRules {
+                floor: Duration::ZERO,
+                jitter: 0.0,
+            },
+            Duration::from_hours(1),
+            Duration::from_mins(5),
+            alerts,
+            Arc::new(SystemClock),
+        );
+        let mut answer = page();
+        answer.status = Some(403);
+        let judge = || {
+            let blocked = AttemptVerdict::plain(Outcome::Forbidden);
+            let seed = Seed::derive("test", &[]);
+            (
+                verdicts.judge_page(&answer).outcome,
+                verdicts.cooldown(&seed, "shop.example", &blocked, jiff::Timestamp::UNIX_EPOCH),
+            )
+        };
+        assert_eq!(judge(), (Outcome::Ok, Some(Duration::from_hours(1))));
+
+        write("2h", 403);
+        policies.reload().unwrap();
+        assert_eq!(judge(), (Outcome::Forbidden, Some(Duration::from_hours(2))));
     }
 
     #[test]

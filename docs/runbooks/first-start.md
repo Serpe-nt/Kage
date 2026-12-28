@@ -220,6 +220,13 @@ or replace the files, not the directory: when the directory itself is
 replaced, or a symbolic link to it is pointed elsewhere, Kage goes on with
 what it had read, and nothing says so, until it is started again.
 
+For a page under way, what Kage read anew holds in part. The request keeps the
+level, engines and pacing it was taken up with, and its attempt the site's
+`breaker_threshold` and `breaker_pause`. But what comes back is judged by the
+block signatures in force at that moment, and a block keeps the persona away
+for the new `cooldowns`. A job's page is taken up when its turn comes, not when
+the job was sent.
+
 Settings of your own beside the shipped files go into
 `deploy/compose.override.yaml` (`deploy/.env` holds the variables the
 shipped file reads). Compose reads `deploy/compose.override.yaml` only when it finds the files
