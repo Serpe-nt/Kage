@@ -54,6 +54,7 @@ import {
   GatedInput,
   Human,
   InputCovered,
+  WAITS,
   childGrant,
   closeByHand,
   currentGrant,
@@ -1191,16 +1192,12 @@ export function nameable(address: string): string {
   return at.length > MAX_URL_LENGTH ? OVERLONG_ADDRESS : at;
 }
 
-/**
- * Two frames of the page, or false at `limitMs`: from the reader's world,
- * whose animation frames and timers the page cannot see.
- */
-const readPainted = (limitMs: number) => `new Promise((resolve) => {
-  const limit = setTimeout(() => resolve(false), ${Math.max(0, Math.round(limitMs))});
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    clearTimeout(limit);
-    resolve(true);
-  }));
+/** Two frames of the page, or false at `limitMs`; it waits as {@link WAITS} has it. */
+export const readPainted = (limitMs: number) => `new Promise((resolve) => {
+  ${WAITS}
+  const end = (drawn) => { rest(); resolve(drawn); };
+  after(${String(Math.max(0, Math.round(limitMs)))}, () => end(false));
+  frame(() => frame(() => end(true)));
 })`;
 
 /**
@@ -1222,14 +1219,15 @@ const SHOWS_BUSY_MS = 2000;
  */
 export const readShows = (limitMs: number) => `new Promise((resolve) => {
   let over = false;
-  const end = (shows) => { over = true; resolve(shows); };
-  setTimeout(() => end(false), ${String(limitMs)});
-  requestAnimationFrame(() => end(true));
+  const end = (shows) => { over = true; rest(); resolve(shows); };
+  ${WAITS}
+  after(${String(limitMs)}, () => end(false));
+  frame(() => end(true));
   const look = () => {
     if (over) return;
     const loaded = performance.getEntriesByType('navigation')[0]?.loadEventStart > 0;
     if (loaded || performance.getEntriesByType('paint').length > 0) end(true);
-    else setTimeout(look, 25);
+    else after(25, look);
   };
   look();
 })`;
@@ -1245,15 +1243,16 @@ export const readShows = (limitMs: number) => `new Promise((resolve) => {
 export const READ_FIRST_PAINT = `new Promise((resolve) => {
   let rendered = Infinity;
   let over = false;
-  const end = (painted) => { over = true; resolve(painted); };
-  setTimeout(() => end(null), ${String(FIRST_PAINT_WAIT_MS)});
-  requestAnimationFrame(() => { rendered = performance.now(); });
+  const end = (painted) => { over = true; rest(); resolve(painted); };
+  ${WAITS}
+  after(${String(FIRST_PAINT_WAIT_MS)}, () => end(null));
+  frame(() => { rendered = performance.now(); });
   const look = () => {
     if (over) return;
     const loaded = performance.getEntriesByType('navigation')[0]?.loadEventStart || Infinity;
     if (performance.getEntriesByType('paint').length > 0) end(true);
-    else if (performance.now() < Math.min(rendered, loaded) + ${String(FIRST_PAINT_MS)}) setTimeout(look, 25);
-    else requestAnimationFrame(() => end(false));
+    else if (performance.now() < Math.min(rendered, loaded) + ${String(FIRST_PAINT_MS)}) after(25, look);
+    else frame(() => end(false));
   };
   look();
 })`;
