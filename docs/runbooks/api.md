@@ -1477,7 +1477,10 @@ persona's, so a fetch at level 0 cannot name one
   hours in all, its persona was retired, or `egress.mode` was changed and
   its persona is of the other mode), and the persona behind a new one would
   be another visitor. Open it again and decide whether the visit
-  can go on.
+  can go on. A fetch that waits for its turn as the session's persona is
+  retired gets the same `404`, and nothing was asked of the site, though the
+  page counts for the key's daily budget; one that had asked the site by then
+  keeps what it got.
 - A session never moves. A fetch whose `persona` hints, or whose domain's
   policy, exclude the session's persona is `409 session_persona_conflict`
   with the `constraint` that failed; nothing is fetched. Drop the

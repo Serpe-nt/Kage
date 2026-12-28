@@ -5217,7 +5217,10 @@ not move the draw; other keys can still raise the odds against one
 persona by opening sessions on the others, and the harm is the `409`
 below for that persona's session, whose caller opens another. A persona that
 becomes the scout while a fetch of its session waits for its turn is the
-same `409`, and nothing is fetched.
+same `409`, and nothing is fetched. One that is retired meanwhile ends the
+session, and the fetch that waits is `404 session_not_found`, as those after
+it are; its result is `provider_error` with that reason. A fetch that had
+made an attempt by then keeps what that attempt came to (F711).
 A key has at most `sessions.max_open_per_key` sessions open (§16.2).
 
 ### 16.4 FetchRequest

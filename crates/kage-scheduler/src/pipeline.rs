@@ -604,7 +604,7 @@ impl Beside {
 /// ([`Beside::at_end`]).
 const BESIDE_ENDS: Duration = Duration::from_secs(1);
 
-/// The reason a job's request in a session ends with when the session ended
+/// The reason a request in a session ends with when the session ended
 /// while the request waited for its turn, because its persona was retired
 /// (F711). Nothing was asked of the site.
 pub const SESSION_ENDED: &str = "session_not_found";
@@ -2144,9 +2144,9 @@ impl Pipeline {
         }
     }
 
-    /// Whether the fetch is a job's in a session whose persona was retired,
-    /// which ended the session: the job's later pages are told so as they are
-    /// taken up, and the one that waited for its turn is told the same.
+    /// Whether the fetch is in a session whose persona was retired, which ended
+    /// the session: whoever comes later is told so before it waits, and the one
+    /// that waited for its turn is told the same.
     async fn session_ended(&self, course: &Course) -> Result<bool, SchedulerError> {
         let order = &course.order;
         let Some(pin) = order
@@ -2155,9 +2155,6 @@ impl Pipeline {
         else {
             return Ok(false);
         };
-        if !course.waits_like_a_job() {
-            return Ok(false);
-        }
         let persona = self.backend().persona(pin).await?;
         Ok(persona.is_none_or(|persona| !persona.is_live()))
     }
