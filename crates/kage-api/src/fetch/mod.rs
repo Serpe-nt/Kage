@@ -37,7 +37,9 @@ use kage_core::domain::{Level, Persona, Scope, Session, SessionId};
 use kage_core::policy::{EffectivePolicy, PolicySet};
 use kage_persona::identity::at_level_one;
 use kage_persona::sessions::{Pinned, Sessions};
-use kage_scheduler::{Beside, SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous};
+use kage_scheduler::{
+    Beside, SESSION_ENDED, SESSION_PERSONA_CONFLICT, SchedulerError, Synchronous,
+};
 
 use self::request::{FetchRequest, Planned, kept_spec, plan, url_refused};
 use self::result::{
@@ -161,6 +163,17 @@ pub(crate) fn gotos_of(planned: &Planned) -> impl Iterator<Item = url::Url> + '_
         })
 }
 
+/// The refusal of a request that names a session that is not open.
+fn not_open(session: &SessionId) -> ApiError {
+    ApiError::new(
+        ErrorCode::SessionNotFound,
+        "the key has no open session with this id: it was never opened, or it ended. A \
+         fetch opens none; POST /v1/sessions does, and says when the persona behind an id \
+         is a new one",
+    )
+    .with("session_id", session.as_str())
+}
+
 /// The persona of the session a request names.
 pub(crate) async fn pinned(
     state: &ApiState,
@@ -177,13 +190,7 @@ pub(crate) async fn pinned(
         .await
         .map_err(|error| ApiError::store_before_asking(&error))?;
     let Some(found) = found else {
-        return Err(ApiError::new(
-            ErrorCode::SessionNotFound,
-            "the key has no open session with this id: it was never opened, or it ended. A \
-             fetch opens none; POST /v1/sessions does, and says when the persona behind an id \
-             is a new one",
-        )
-        .with("session_id", session.as_str()));
+        return Err(not_open(session));
     };
     let host = planned.order.url.host_str().unwrap_or_default();
     let policy = state.policies().current().domains.resolve(host);
@@ -535,6 +542,14 @@ pub(crate) async fn fetch(
                 }
                 .unwrap_or(SCOUT);
                 return Err(excluded(session, &found.persona, constraint, &viewer));
+            }
+            // Its persona was retired while the fetch waited for its turn,
+            // which ended the session (F711): refused as a fetch that comes
+            // after that.
+            if report.reason.as_deref() == Some(SESSION_ENDED)
+                && let Some(session) = &session
+            {
+                return Err(not_open(session));
             }
             let session = session.as_ref().map(SessionId::as_str);
             // Served from the cache: the stored result of the visit that

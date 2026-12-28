@@ -1106,3 +1106,151 @@ async fn a_page_under_way_brings_no_ended_session_back() {
     assert_eq!(visit(&api, &token).await, None);
     api.shut_down().await;
 }
+
+/// Asks for a page in the session `visit`, whose persona waits `gap_ms` between
+/// two pages, in a task of its own.
+fn fetch_in_visit(
+    api: &Api,
+    token: &str,
+    at: &str,
+    gap_ms: u64,
+) -> tokio::task::JoinHandle<common::Reply> {
+    let body = json!({
+        "url": Api::url(at), "level": 1, "session_id": "visit",
+        "pacing": { "custom": {
+            "gap_ms": { "dist": "uniform", "min": gap_ms, "max": gap_ms },
+            "burst_pages": { "min": 50, "max": 50 },
+            "burst_break_ms": { "dist": "uniform", "min": 0, "max": 0 },
+            "daily_cap_per_persona_per_domain": 100_000,
+            "domain_concurrency": 1,
+            "domain_rpm": 1000,
+        } },
+    });
+    let asked = common::request(Method::POST, "/v1/fetch", Some(token), Some(&body));
+    let router = api.router.clone();
+    tokio::spawn(async move { common::ask(&router, asked).await })
+}
+
+/// Waits for the request `query` finds, by its id.
+async fn request_that(api: &Api, query: &'static str) -> uuid::Uuid {
+    let found = async {
+        loop {
+            let id: Option<uuid::Uuid> = sqlx::query_scalar(query)
+                .fetch_optional(api.lab.store().pool())
+                .await
+                .unwrap();
+            if let Some(id) = id {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), found)
+        .await
+        .expect("the fetch comes this far")
+}
+
+/// The answer to a fetch, which must not take the gap of a persona that is gone.
+async fn answered(fetch: tokio::task::JoinHandle<common::Reply>) -> common::Reply {
+    tokio::time::timeout(Duration::from_secs(10), fetch)
+        .await
+        .expect("the fetch is answered")
+        .unwrap()
+}
+
+async fn retire_visitor(api: &Api, token: &str) {
+    let persona = persona_of(api, "visit").await;
+    let retire = format!("/v1/admin/personas/{persona}/retire");
+    let retired = api.post(token, &retire, &json!({})).await;
+    assert_eq!(retired.status, StatusCode::OK, "{:?}", retired.json());
+}
+
+const WAITING: &str = "SELECT id FROM requests WHERE finished_at IS NULL";
+
+/// F711: a session ends as its persona is retired. A fetch that waits for its
+/// turn in it then is told so, as one that comes later is, and not that Kage
+/// has no persona. Nothing is asked of the site.
+#[tokio::test]
+async fn a_fetch_that_waits_in_a_session_is_told_that_its_persona_was_retired() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api
+        .key(&[Scope::Fetch, Scope::Sessions, Scope::Admin])
+        .await;
+    serve(&api, "/a").await;
+    serve(&api, "/b").await;
+    open_visit(&api, &token).await;
+    // The persona read a page a moment ago: the next waits for its gap.
+    let first = answered(fetch_in_visit(&api, &token, "/a", 30_000)).await;
+    assert_eq!(first.json()["outcome"], "ok", "{:?}", first.json());
+    let waiting = fetch_in_visit(&api, &token, "/b", 30_000);
+    let request = request_that(&api, WAITING).await;
+    retire_visitor(&api, &token).await;
+
+    let reply = answered(waiting).await;
+    let problem = reply.problem(StatusCode::NOT_FOUND, "session_not_found");
+    assert_eq!(problem["session_id"], "visit", "{problem}");
+    // Its result says the same.
+    let result = api.get(&token, &format!("/v1/results/{request}")).await;
+    let result = result.json();
+    assert_eq!(result["outcome"], "provider_error", "{result}");
+    assert_eq!(result["reason"], "session_not_found", "{result}");
+    assert_eq!(result["attempts"], json!([]), "{result}");
+    assert!(api.lab.received("/b").await.is_empty());
+    let later = answered(fetch_in_visit(&api, &token, "/b", 30_000)).await;
+    later.problem(StatusCode::NOT_FOUND, "session_not_found");
+    api.shut_down().await;
+}
+
+/// F711: what a site answered before the persona was retired is the answer,
+/// though the retry it waited for is not made any more.
+#[tokio::test]
+async fn a_fetch_that_asked_before_its_persona_was_retired_keeps_what_it_got() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api
+        .key(&[Scope::Fetch, Scope::Sessions, Scope::Admin])
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/down"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&api.lab.site)
+        .await;
+    open_visit(&api, &token).await;
+    let fetch = fetch_in_visit(&api, &token, "/down", 30_000);
+    let asked = "SELECT a.request_id FROM attempts a JOIN requests r ON r.id = a.request_id
+         WHERE a.finished_at IS NOT NULL AND r.finished_at IS NULL";
+    request_that(&api, asked).await;
+    retire_visitor(&api, &token).await;
+
+    let reply = answered(fetch).await;
+    let result = reply.json();
+    assert_eq!(reply.status, StatusCode::OK, "{result}");
+    assert_eq!(result["outcome"], "provider_error", "{result}");
+    assert_eq!(result["reason"], Value::Null, "{result}");
+    assert_eq!(result["status"], 503, "{result}");
+    assert_eq!(result["attempts"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(api.lab.received("/down").await.len(), 1);
+    api.shut_down().await;
+}
+
+/// F711: `DELETE` ends a session and not its persona: a fetch that waits in it
+/// is made all the same.
+#[tokio::test]
+async fn a_fetch_that_waits_as_its_session_is_deleted_is_made() {
+    let mut api = Api::start(2, 149, FAST).await;
+    let token = api.key(&[Scope::Fetch, Scope::Sessions]).await;
+    serve(&api, "/a").await;
+    serve(&api, "/b").await;
+    open_visit(&api, &token).await;
+    let first = answered(fetch_in_visit(&api, &token, "/a", 4_000)).await;
+    assert_eq!(first.json()["outcome"], "ok", "{:?}", first.json());
+    let waiting = fetch_in_visit(&api, &token, "/b", 4_000);
+    request_that(&api, WAITING).await;
+    let ended = api.delete(&token, "/v1/sessions/visit").await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT);
+    assert!(api.lab.received("/b").await.is_empty());
+
+    let reply = answered(waiting).await;
+    assert_eq!(reply.json()["outcome"], "ok", "{:?}", reply.json());
+    assert_eq!(api.lab.received("/b").await.len(), 1);
+    api.shut_down().await;
+}
