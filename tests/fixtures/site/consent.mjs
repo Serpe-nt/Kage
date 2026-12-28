@@ -64,10 +64,12 @@
 //                            `beside`: the new terms, and that cookie dialog
 //   /consent/none            the same page with no dialog at all
 //
-// `?late=<ms>` shows the dialog that long after `load`; `?run=<name>` tells
+// `?late=<ms>` shows the dialog that long after `load`, `?on=<event>` as the
+// page first hears that event, `wheel` say; `?run=<name>` tells
 // one load from the next in the reports; `?saves=<path>` has the browser save
-// that file after `load`; `?tells` reports what the page hears of its focus
-// and of keys (`heard`); `?turns` reports the first turn of
+// that file after `load`, or with `?on=` as the page hears that; `?tells`
+// reports what the page hears of its focus and of keys (`heard`); `?turns`
+// reports the first turn of
 // the wheel (`turned`): how long after `load` it came, how often the mouse
 // moved before it, and what the page was told of the focus and of being
 // shown between the first press and it. Every page reports once it has
@@ -117,7 +119,7 @@ function script(platform, setup) {
     addEventListener('wheel', () => report({ turned: Math.round(performance.now() - loaded), moves, told }), { capture: true, passive: true, once: true });
   }
   const asks = new URLSearchParams(location.search);
-  if (asks.has('saves')) addEventListener('load', () => setTimeout(() => { location.href = asks.get('saves'); }, 0));
+  if (asks.has('saves')) addEventListener(asks.get('on') ?? 'load', () => setTimeout(() => { location.href = asks.get('saves'); }, 0), { capture: true, passive: true, once: true });
   if (asks.has('tells')) for (const type of ['blur', 'focus', 'keydown', 'keyup', 'visibilitychange']) addEventListener(type, (event) => report({ heard: type + '@' + (event.target === window ? 'window' : event.target.nodeName) }), true);
   const observer = new MutationObserver((records) => { foreign += records.length; });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
@@ -135,7 +137,11 @@ function script(platform, setup) {
   const keep = (name, value) => { document.cookie = name + '=' + value + '; Max-Age=31536000; Path=/; SameSite=Lax'; };
   const setup = ${setup};
   const show = () => own(() => setup({ own, clicked, cookie, keep, report }));
-  const start = () => (late > 0 ? setTimeout(show, late) : show());
+  const start = () => {
+    if (asks.has('on')) addEventListener(asks.get('on'), show, { capture: true, passive: true, once: true });
+    else if (late > 0) setTimeout(show, late);
+    else show();
+  };
   if (document.readyState === 'complete') start(); else addEventListener('load', start);
 })();
 </script>`;
