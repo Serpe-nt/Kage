@@ -8278,6 +8278,56 @@ export function defineParitySuite(subject: ParitySubject): void {
       }
     });
 
+    it('fails a click that led to an error answer that names a file, and reports that answer (F735)', async () => {
+      await withContext('flow-error-file', async (context) => {
+        const file = named('/status/file?status=404&by=name');
+        for (const human of [true, false]) {
+          for (const to of [file, named(`/guard/redirect?to=${encodeURIComponent(file)}`)]) {
+            const run = await flow(context, {
+              timeout_ms: 40_000,
+              capture: DOM,
+              actions: [
+                { action: 'goto', url: named(`/onward?to=${encodeURIComponent(to)}`) },
+                { action: 'click', selector: '#onward', human, timeout_ms: 8000 },
+                // Nothing watches where the driver's own click leads.
+                ...(human ? [] : [{ action: 'wait_for', selector: '#never' } as const]),
+              ],
+            });
+            const steps = run.steps.map((done) => [
+              done.action,
+              done.ok,
+              done.duration_ms,
+              done.error,
+              done.opened_tabs,
+            ]);
+            const which = JSON.stringify([human, to, steps, run.final]);
+            measured('a click to an error that names a file', { human, to, steps });
+            const last = run.steps.at(-1);
+            expect(last?.ok, which).toBe(false);
+            expect(last?.error ?? '', which).toMatch(
+              /^navigation_failed: the browser could not load /,
+            );
+            expect(last?.error, which).toContain(file);
+            expect(last?.duration_ms ?? Infinity, which).toBeLessThan(human ? 3000 : 1500);
+            expect(run.final, which).toMatchObject({
+              ok: false,
+              result: {
+                final_url: file,
+                status: 404,
+                dom_html: null,
+                unanswered_url: null,
+                error: {
+                  code: 'navigation_failed',
+                  message: 'the browser saves no file that came with an error (404)',
+                },
+              },
+            });
+            expect(run.final.result.documents.at(-1), which).toBe(file);
+          }
+        }
+      });
+    });
+
     it('gives the page a flow’s last click led to once it has loaded, also by a redirect (F730), and where it answers late (F732)', async () => {
       // Its `load` waits for a stylesheet.
       const late = named('/late-sheet/page?ms=400');
