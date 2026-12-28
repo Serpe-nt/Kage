@@ -352,15 +352,22 @@ front: Camoufox lets the page of a window that just opened take the
 focus, and the window before forgets what had it, so that raising it was
 not enough. That page takes the focus some 55 ms after its window is
 shown; a flow back at its page earlier puts the page in front again, three
-times a go at most, while it has no focus. Two statements more stand in
+times a go at most, while it has no focus. Three statements more stand in
 `onOpenWindow` of the same file, for every browser window, in the room of
 its comments: a print of the browser's own shortcut goes silently into
-`keys-<tab>.pdf` (F445), and `resizeBy` does nothing while the window has the
+`keys-<tab>.pdf` (F445), `resizeBy` does nothing while the window has the
 whole screen, which the build's own script would take back in a window's
-first five seconds. Neither may move into the scripts whose work it
-changes: a page can load what is below `chrome://global/content/` and
-`chrome://browser/content/` and read its functions, but no module of the
-driver.
+first five seconds, and a window that opens behind the menu bar is moved
+below it. The last one reads the bar's height from the preference
+`kage.menu_bar`, which the launch plan sets for a macOS persona (25) and for
+no other; without it the statement does nothing. The display keeps every
+window below the bar as well (`x11/desktop.ts`), but a page that opens a
+window goes on before the display can have moved it. Where the page itself
+places the window behind the bar, the display alone moves it: Firefox puts it
+there after the statement ran. None of the three may move into the scripts
+whose work it changes: a page can load what is below
+`chrome://global/content/` and `chrome://browser/content/` and read its
+functions, but no module of the driver.
 
 - **The engine runs the changed archive only.** At start it hashes
   `omni.ja` against `CAMOUFOX_OMNI_SHA256`, the changed archive's;
@@ -1189,8 +1196,10 @@ need one to.
    focus back from a window it opened without the statement added to
    `activateAndRun`, whether Ctrl+P still calls
    `PrintUtils.startPrintWindow` with no `windowDotPrintOpenWindowInfo`,
-   whether that script can still be read by a page, and whether
-   `CamoufoxWindow.sys.mjs` still holds a window's size, and either adapt
+   whether that script can still be read by a page, whether
+   `CamoufoxWindow.sys.mjs` still holds a window's size, and whether a page
+   still reads the place of a window it opened in the very next line as it
+   stays (`window-place.integration.test.ts`), and either adapt
    `scripts/patch-camoufox-juggler.mjs` and set
    `CAMOUFOX_OMNI_PATCHED_SHA256` in the Dockerfile and
    `CAMOUFOX_OMNI_SHA256` in `host.ts` to what it gives, or take out what upstream

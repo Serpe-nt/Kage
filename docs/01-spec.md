@@ -2445,8 +2445,12 @@ the claimed system's taskbar, as a maximised one does (owner decision,
 macOS persona below the menu bar, 25 px from the top (owner decision,
 2026-12-28): the persona's display moves a window there that comes up
 higher, except while it has the whole screen. The build is sent no place, so
-every window, one that a page opened included, says where it is itself. A
-Windows persona whose device was drawn with a touch screen has the ten
+every window, one that a page opened included, says where it is itself. The
+driver moves a window that opens behind the menu bar below it too, so that
+the page that opened it without a place reads it in the very next line as it
+stays (ADR 0021, owner decision, 2026-12-28); the plan's preference
+`kage.menu_bar` tells it the height, and is left out where there is no menu
+bar. A Windows persona whose device was drawn with a touch screen has the ten
 points of one, of which Firefox 156 shows a page 5 (`shownTouch`; F62, owner
 decision, 2026-12-24). All of this holds for every persona from its next
 start; its document keeps what was recorded. The

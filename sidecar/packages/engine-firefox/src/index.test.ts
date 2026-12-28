@@ -988,7 +988,7 @@ describe('launchPlan', () => {
             host,
           );
           const stored = structuredClone(document);
-          const { config, display, menuBar } = launchPlan(
+          const { config, display, menuBar, preferences } = launchPlan(
             document,
             request(document),
             host,
@@ -999,6 +999,8 @@ describe('launchPlan', () => {
           expect(config, label).not.toHaveProperty(['window.screenX']);
           expect(config, label).not.toHaveProperty(['window.screenY']);
           expect(menuBar, label).toBe(os === 'macos' ? 25 : 0);
+          // The driver is told of a menu bar, and of nothing where there is none.
+          expect(preferences['kage.menu_bar'], label).toBe(os === 'macos' ? 25 : undefined);
           expect(config['window.outerWidth'], label).toBe(
             Math.min(recorded['window.outerWidth'] as number, width),
           );

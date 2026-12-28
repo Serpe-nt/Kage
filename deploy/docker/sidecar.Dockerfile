@@ -96,15 +96,16 @@ ARG CAMOUFOX_SHA256=a139582b00393525671528108bdb809ff434d2a9a3ec5becf8aae812b70c
 # and no `visibilitychange` while another tab is in front of it, as a
 # person's Firefox tells it. `scripts/patch-camoufox-juggler.mjs` takes the
 # two statements out and adds one that gives a page its focus back from a
-# window it opened, and two for each browser window: a print of the
-# shortcut has a file of its own name, and a window on the whole screen is
-# not made smaller. All inside the build's `omni.ja`: the first checksum is
+# window it opened, and three for each browser window: a print of the
+# shortcut has a file of its own name, a window on the whole screen is not
+# made smaller, and one that opens behind the menu bar of the persona's
+# system is moved below it. All inside the build's `omni.ja`: the first checksum is
 # that archive as the release ships it, the second what the change must
 # turn it into. The engine refuses to start on any other archive
 # (packages/engine-firefox/src/host.ts names the second one too).
 # `scripts/setup-camoufox.sh` reads both as well.
 ARG CAMOUFOX_OMNI_SHA256=85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc
-ARG CAMOUFOX_OMNI_PATCHED_SHA256=683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3
+ARG CAMOUFOX_OMNI_PATCHED_SHA256=0f7f75419358b7e61a63dd23952d5fbc5d2937ea00ae03d52c65e208a0692997
 
 # The model of the Firefox engine's second generator (ADR 0019): recorded
 # devices, from a release of scrapfly/fingerprint-generator, pinned by its

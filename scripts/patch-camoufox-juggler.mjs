@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Kage's changes of the driver inside the pinned Camoufox build (ADR 0021).
 // Its pages have the focus a person's Firefox gives them (F282): two
-// statements are taken out and one is added. And each browser window gets two
-// more as the driver first sees it (F445).
+// statements are taken out and one is added. And each browser window gets
+// three more as the driver first sees it (F445).
 //
 //   node scripts/patch-camoufox-juggler.mjs <camoufox directory> \
 //       --from <sha256 of the build's omni.ja> --to <sha256 after the change>
@@ -28,9 +28,13 @@
 // the browser's own shortcut goes silently into `keys-<tab>.pdf`, with the
 // number the driver names the tab by, while a page's `window.print()` goes where the profile says (`page.pdf`), as before; and a
 // window that has the whole screen is not made smaller by the build's own
-// script, which holds a new window's size for its first five seconds.
+// script, which holds a new window's size for its first five seconds. And a
+// window that opens behind the menu bar of the persona's system is moved
+// below it, before the page that opened it goes on: the bar's height is the
+// preference `kage.menu_bar`, which the engine sets where there is one
+// (engine-firefox, `launch-plan.ts`).
 //
-// Both stand here and not in the scripts they change the work of: a page can
+// All three stand here and not in the scripts they change the work of: a page can
 // load whatever is below `chrome://global/content/` and
 // `chrome://browser/content/`, `printUtils.js` for one, and read the text of
 // its functions. No page can load the driver's modules.
@@ -128,18 +132,18 @@ ${WINDOW_READY[1]}      // Firefox 150+: chrome window may report readyState=com
       // gBrowser is populated. Wait for it if missing.
 ${WINDOW_READY[2]}`,
     with: (note) => `${WINDOW_READY.join('')}      // ${note}
-      const { PrintUtils, resizeBy } = domWindow;
-      const { startPrintWindow } = PrintUtils;
-      PrintUtils.startPrintWindow = (context, options) => {
-        if (options?.windowDotPrintOpenWindowInfo)
-          return startPrintWindow.call(PrintUtils, context, options);
-        const settings = PrintUtils.getPrintSettings('', false);
-        settings.toFileName = settings.toFileName.replace('page.pdf', \`keys-\${context.browserId}.pdf\`);
-        domWindow.setTimeout(() => context.print(settings), 0);
+      const y = Services.prefs.getIntPref('kage.menu_bar', 0);
+      if (y && domWindow.screenY < y) domWindow.moveTo(domWindow.screenX, y);
+      const { PrintUtils, resizeBy } = domWindow, { startPrintWindow } = PrintUtils;
+      PrintUtils.startPrintWindow = (tab, how) => {
+        if (how?.windowDotPrintOpenWindowInfo) return startPrintWindow.call(PrintUtils, tab, how);
+        const to = PrintUtils.getPrintSettings('', false);
+        to.toFileName = to.toFileName.replace('page.pdf', \`keys-\${tab.browserId}.pdf\`);
+        domWindow.setTimeout(() => tab.print(to), 0);
       };
       domWindow.resizeBy = (x, y) => domWindow.fullScreen || resizeBy.call(domWindow, x, y);
 `,
-    note: "Kage (ADR 0021): a file for the keys' print, and a whole screen stays.",
+    note: 'Kage (ADR 0021)',
     count: 1,
   },
 ];

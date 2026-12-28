@@ -304,6 +304,14 @@ export const MENU_BAR_HEIGHT: Readonly<Record<ClaimedOs, number>> = {
   linux: 0,
 };
 
+/**
+ * Tells the pinned build's driver how high the menu bar is (ADR 0021): it
+ * moves a window that opens higher below it before the page that opened the
+ * window can read where it is. The display keeps every window there all the
+ * same. No page reads a preference.
+ */
+export const MENU_BAR_PREFERENCE = 'kage.menu_bar';
+
 /** The keys of a window's place. */
 const WINDOW_PLACE: readonly string[] = ['window.screenX', 'window.screenY'];
 
@@ -506,6 +514,7 @@ export function launchPlan(
   validateConfig(config, host.properties);
   const region = locale['locale:region'];
   const paper = paperOf(document.claimed_os, typeof region === 'string' ? region : '');
+  const menuBar = MENU_BAR_HEIGHT[document.claimed_os];
   const preferences = {
     ...basePreferences(pdfPath),
     ...paperPreferences(paper),
@@ -513,11 +522,12 @@ export function launchPlan(
     'intl.locale.requested': firefoxUiLocale(request.locale, host.locales),
     ...webgpuPreferences(document.claimed_os, config),
     ...(document.claimed_os === 'macos' && { 'ui.key.accelKey': MAC_SHORTCUT_KEY }),
+    ...(menuBar > 0 && { [MENU_BAR_PREFERENCE]: menuBar }),
   };
   return {
     // No window is larger (`shownWindow`): a page reads this as its screen.
     display: { width: screen.width, height: screen.height, depth: 24 },
-    menuBar: MENU_BAR_HEIGHT[document.claimed_os],
+    menuBar,
     layout: keyboardLayoutOf(request.locale, document.claimed_os),
     config,
     configEnv: { ...configEnvironment(config), ...preferenceEnvironment(preferences) },
