@@ -26,6 +26,11 @@ release: update them together. "Changed" has what a caller may notice.
 
 ### Fixed
 
+- **A window that a page opens without a place of its own on a macOS persona in
+  Firefox is below the menu bar at once,** and no longer some milliseconds
+  later. One line more stands in the browser's driver for it (ADR 0021): a
+  machine that runs the Firefox sidecar without its image runs
+  `just setup-camoufox` again.
 - **A click on a link that slid away under the button is no longer `ok` without
   having reached it where the page had asked for another page and the answer,
   more than a second later, was none (F739).** In Chrome that was so each time.
