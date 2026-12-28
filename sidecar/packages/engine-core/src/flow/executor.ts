@@ -92,10 +92,25 @@ export interface FlowHost {
    *   was sent to, on Firefox as on Chrome (F235). A step that acts is never
    *   held, so that what the site sees does not change.
    * @throws `navigation_failed: …` at once where the tab shows the browser's
-   *   own error page (F273), the timeout of an address the tab was sent to
-   *   that did not answer in time, or the driver's own failure.
+   *   own error page (F273), before the wait or during it, the timeout of an
+   *   address the tab was sent to that did not answer in time, or the
+   *   driver's own failure.
    */
   waitForSelector(selector: string, timeoutMs: number, forPage?: boolean): Promise<void>;
+  /**
+   * Fails where the flow's tab shows the browser's own error page now, in
+   * place of the page a step before led to (F737). Waits for nothing. A host
+   * that cannot tell leaves it out.
+   *
+   * @throws `navigation_failed: …` with the address the browser could not load.
+   */
+  failIfNotLoaded?(): Promise<void>;
+  /**
+   * What {@link FlowHost.failIfNotLoaded} would throw, asked once a step
+   * failed: that page may be about to come, and is waited for then. `null`
+   * where the tab shows a page of the site's.
+   */
+  notLoaded?(): Promise<string | null>;
   /**
    * Waits until the address matches a pattern (see `url-glob.ts`) and its document has loaded.
    *
@@ -255,6 +270,34 @@ export interface FlowOutcome {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+/**
+ * The steps that act on the page the tab shows, or say what it holds: none of
+ * them does so on the browser's own error page (F737). A `goto`, a `back` and
+ * a `wait_for` see to that themselves, and a capture reports it.
+ */
+const ON_THE_PAGE: ReadonlySet<FlowAction['action']> = new Set([
+  'click',
+  'hover',
+  'type',
+  'press',
+  'scroll',
+  'select',
+  'assert',
+]);
+
+/**
+ * Those of them that are done only by what the page is like at their end: that
+ * page may have come after they began. A click or a key did its work by then.
+ */
+const OF_THE_PAGE: ReadonlySet<FlowAction['action']> = new Set(['scroll', 'assert']);
+
+/** What either driver says of a read whose document went away under it, up to what a step adds to it. */
+const DOCUMENT_WENT =
+  /^.*(?:Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|No frame for given id found)[^;]*/;
+
+/** What a step says in place of those words. */
+const PAGE_WENT = 'the page went away, for another or a reload, while the step was under way';
 
 /** What a failure says, in one line. */
 const wordsOf = (thrown: unknown): string =>
@@ -1000,7 +1043,16 @@ export async function runFlow(
         stepBegan = Date.now();
         // Human steps take the time a person takes; the step's budget still ends them.
         const performed = await withTimeout(
-          (stopping) => perform(action, host, timeout, pacer !== null, stopping, letAct),
+          async (stopping) => {
+            if (ON_THE_PAGE.has(action.action)) {
+              await host.failIfNotLoaded?.();
+            }
+            const done = await perform(action, host, timeout, pacer !== null, stopping, letAct);
+            if (OF_THE_PAGE.has(action.action)) {
+              await host.failIfNotLoaded?.();
+            }
+            return done;
+          },
           timeout,
           250,
           action.action,
@@ -1046,6 +1098,7 @@ export async function runFlow(
         error = wordsOf(thrown);
         // One that was not let act failed by that alone, whatever the page does.
         if (!NAVIGATION_FAILURE.test(error) && !error.startsWith(NOT_PERMITTED)) {
+          error = error.replace(DOCUMENT_WENT, PAGE_WENT);
           // A step that failed while the tab waited for a page that never
           // came (a click sent it there, and the step after it waited for an
           // address or an element of that page) failed because the page did
@@ -1059,6 +1112,10 @@ export async function runFlow(
           // true of a wait that ended at once (F336).
           error =
             unanswered === null ? (host.crashed?.() ?? error) : `${unanswered}; the step: ${error}`;
+          // Nor is it true of one under which the browser's own error page came (F737).
+          if (unanswered === null && ON_THE_PAGE.has(action.action)) {
+            error = (await host.notLoaded?.()) ?? error;
+          }
         }
         error = (await host.tabGone?.()) ?? error;
         if (looked > 0) {

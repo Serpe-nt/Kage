@@ -8868,14 +8868,12 @@ export class PageSession {
       },
       waitForSelector: async (selector, timeout, forPage = false) => {
         const deadline = Date.now() + timeout;
-        if (!forPage) {
-          // The element a step acts on: waited for as ever.
-          await this.attached(selector, timeout);
-          return;
+        // A step that acts is not held for the page the tab waits for.
+        if (forPage) {
+          await this.heldFor(deadline, `the element ${selector}`);
         }
-        await this.heldFor(deadline, `the element ${selector}`);
         // The browser's own error page has no element of the site's: a wait
-        // for the page fails at once, as a `goto` that met it does (F273),
+        // for one fails at once, as a `goto` that met it does (F273, F737),
         // before that page is asked for an element of its own.
         await this.failIfErrorPage();
         const appeared = this.attached(selector, Math.max(1, deadline - Date.now()));
@@ -8886,7 +8884,17 @@ export class PageSession {
         } finally {
           failed.stop();
         }
-        this.readyForCaller();
+        if (forPage) {
+          this.readyForCaller();
+        }
+      },
+      failIfNotLoaded: () => this.failIfNotLoaded(),
+      notLoaded: async () => {
+        await this.settleFailure();
+        return this.failIfNotLoaded().then(
+          () => null,
+          (thrown: unknown) => (thrown instanceof FlowStepError ? thrown.message : null),
+        );
       },
       waitForUrl: async (glob, timeout) => {
         // The address is compared here, and the page asked whether it has

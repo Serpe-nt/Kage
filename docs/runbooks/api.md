@@ -1118,6 +1118,9 @@ A flow is a script of steps in one browser, by one persona:
   end so, put what it is to read before that click, and judge its end by the
   `status` of the `final` item, not by the failed step alone. An error answer
   that has a page of its own is a page like any other, and the click is `ok`.
+  Where the address answers only once the click is over, the click is `ok` and
+  the step that meets that end fails so, at once (F737). An `extract`, a
+  `screenshot` or a `pdf` there is `ok`, and its capture has the `error`.
 - An `assert` looks at the page as it is. After a `select` whose page goes on
   by itself put a `wait_for` of something on the next page before it.
 - A `wait_for` of `network_idle` is done once no request of the page ran

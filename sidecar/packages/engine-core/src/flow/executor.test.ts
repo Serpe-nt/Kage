@@ -1082,6 +1082,106 @@ describe('the flow executor', () => {
       expect(byUrl).toMatchObject([{ action: 'wait_for', ok: false, error }]);
     }
   });
+
+  /** The steps that work on the page the tab shows, or say what it holds (F737). */
+  const ON_THE_PAGE: FlowAction[] = [
+    { action: 'click', selector: '#a' },
+    { action: 'click', selector: '#a', human: false },
+    { action: 'hover', selector: '#a' },
+    { action: 'type', selector: '#a', text: 'cars' },
+    { action: 'press', key: 'Tab' },
+    { action: 'press', key: 'Tab', human: false },
+    { action: 'scroll', depth: 0.5 },
+    { action: 'scroll', depth: 0.5, human: false },
+    { action: 'select', selector: '#a', value: 'price' },
+    { action: 'assert', selector: '#a' },
+    { action: 'assert', text_contains: 'Listing' },
+  ];
+  const NOT_LOADED =
+    'navigation_failed: the browser could not load https://x.test/: it shows its own error page';
+
+  it('does nothing on the browser’s own error page, whatever the step, and says so (F737)', async () => {
+    for (const action of ON_THE_PAGE) {
+      const { calls, events, host, run } = rig();
+      host.failIfNotLoaded = () => Promise.reject(new FlowStepError(NOT_LOADED));
+      expect(await run([action, { action: 'scroll', depth: 1 }]), action.action).toBe(false);
+      expect(events, JSON.stringify(action)).toMatchObject([{ ok: false, error: NOT_LOADED }]);
+      expect(calls, JSON.stringify(action)).toEqual([]);
+    }
+  });
+
+  it('leaves the steps that see to that page themselves to it, and the captures that report it (F737)', async () => {
+    const { host, run } = rig();
+    host.failIfNotLoaded = () => Promise.reject(new FlowStepError(NOT_LOADED));
+    expect(
+      await run([
+        { action: 'wait_for', selector: '#a' },
+        { action: 'wait_for', url: '**/a' },
+        { action: 'wait_for', network_idle: true },
+        { action: 'wait_for', ms: 0 },
+        { action: 'extract', capture },
+        { action: 'screenshot', options: { full_page: false, format: 'png' } },
+        { action: 'pdf', options: {} },
+        { action: 'back' },
+        { action: 'goto', url: 'https://example.org/' },
+      ]),
+    ).toBe(true);
+  });
+
+  it('is not done with a scroll or an assert under which that page came (F737)', async () => {
+    for (const action of ON_THE_PAGE) {
+      const { events, host, run } = rig();
+      let looks = 0;
+      host.failIfNotLoaded = () => {
+        looks += 1;
+        return looks === 1 ? Promise.resolve() : Promise.reject(new FlowStepError(NOT_LOADED));
+      };
+      const ok = action.action !== 'scroll' && action.action !== 'assert';
+      expect(await run([action]), JSON.stringify(action)).toBe(ok);
+      expect(events, JSON.stringify(action)).toMatchObject([{ ok, error: ok ? null : NOT_LOADED }]);
+    }
+  });
+
+  it('says of a step that failed as that page came why it did, and nothing else of one that failed by itself (F737)', async () => {
+    for (const said of [NOT_LOADED, null]) {
+      const { events, host, run } = rig({ missing: ['#a'] });
+      host.notLoaded = () => Promise.resolve(said);
+      expect(await run([{ action: 'hover', selector: '#a', timeout_ms: 500 }])).toBe(false);
+      expect(events).toMatchObject([
+        { ok: false, error: said ?? 'no element matched #a within 500 ms' },
+      ]);
+    }
+    // The address that did not answer in time stays the one to blame.
+    const { events, host, run } = rig({ missing: ['#a'] });
+    host.unansweredNavigation = () => 'timeout: https://x.test/ did not answer';
+    host.notLoaded = () => Promise.resolve(NOT_LOADED);
+    await run([{ action: 'hover', selector: '#a', timeout_ms: 500 }]);
+    expect(events).toMatchObject([
+      {
+        error:
+          'timeout: https://x.test/ did not answer; the step: no element matched #a within 500 ms',
+      },
+    ]);
+  });
+
+  it('says in its own words that the page went away under a step (F737)', async () => {
+    const went = 'the page went away, for another or a reload, while the step was under way';
+    for (const raw of [
+      'page.evaluate: Execution context was destroyed, most likely because of a navigation',
+      'page.evaluate: Cannot find context with specified id',
+      'page.evaluate: Inspected target navigated or closed',
+    ]) {
+      const { events, host, run } = rig();
+      host.driver.click = () => Promise.reject(new Error(raw));
+      await run([{ action: 'click', selector: '#a', human: false }]);
+      host.watchInput = () => Promise.resolve(() => Promise.resolve('a tab lay over the page'));
+      await run([{ action: 'click', selector: '#a', human: false }]);
+      expect(events.map((event) => (event.type === 'step' ? event.error : null))).toEqual([
+        went,
+        `${went}; a tab lay over the page`,
+      ]);
+    }
+  });
 });
 
 const SEED = '5f1c0e9a7b3d2468ace013579bdf02468ace13579bdf0246813579bdf02468ac';
