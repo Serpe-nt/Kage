@@ -332,6 +332,15 @@ fn page_read(reading: Option<&CrawlReading>, asked: &Url) -> PageRead {
     }
 }
 
+/// Whether an answer is a page of the crawl, given its status and what was
+/// read of it. What the site answered with an error is none, and neither is a
+/// page whose document could not be read: both were reached and are stored like
+/// any answer, and nothing is taken from them.
+fn is_page(status: Option<u16>, reading: Option<&CrawlReading>) -> bool {
+    status.is_none_or(|status| (200..300).contains(&status))
+        && reading.is_none_or(|reading| !reading.unread)
+}
+
 /// How the attempt that read a page came to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Came {
@@ -1787,11 +1796,8 @@ impl Crawl {
                 .frontier
                 .entry(entry)
                 .map_or_else(|| report_url(report), |entry| Some(entry.url.clone()));
-            // What the site answered with an error is no page of the
-            // crawl: it was reached and is stored like any answer, and
-            // nothing is taken from it (its links are the error page's).
-            let answered = status.is_none_or(|status| (200..300).contains(&status));
-            let recorded = asked.filter(|_| answered).map(|asked| {
+            let taken = is_page(status, report.reading.as_ref());
+            let recorded = asked.filter(|_| taken).map(|asked| {
                 let page = page_of(report, &asked);
                 self.frontier.record_read(entry, &page)
             });
@@ -1856,8 +1862,7 @@ impl Crawl {
             site,
         } = landed;
         let read = outcome.is_some_and(Outcome::is_success);
-        // Nothing is taken from an error page, as in `page_fetched`.
-        if read && status.is_none_or(|status| (200..300).contains(&status)) {
+        if read && is_page(status, reading) {
             // It was read: what it held is known from what was stored with
             // its result; without that, the crawl knows the page and none
             // of its links.

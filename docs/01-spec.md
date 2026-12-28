@@ -2156,7 +2156,9 @@ site's answer, so all that was asked for is `no_document` there (F615).
 `extract` is named where it is null because the document could not be read:
 with the reason the sidecar gives for `dom_html`, or as `unreadable` where
 the reading failed inside Kage. An `extract` that is null because the answer
-has no HTML document (§14) is not missing. A picture that was cut and a PDF
+has no HTML document (§14) is not missing. A crawl's page names it for the
+same reasons whether or not the crawl asked for `extract`: its links and its
+text are read from that document (§13). A picture that was cut and a PDF
 made without an option are there, so `missing` names neither;
 `capture_notes` does (below).
 Where the artifacts volume is full or cannot be written, the page stays what
@@ -4563,7 +4565,12 @@ repeats, how many links it held and how many were new, and for a browser
 page how its scrolling ended. A page the site answers with an error
 status is a fetch that was made, stored like any other, and no page of
 the crawl: nothing is taken from what an error page says, and the crawl
-counts it as `failed`. The job's `crawl` counts what it discovered,
+counts it as `failed`. So is a page whose document could not be read, in the
+browser or inside Kage: its item is `succeeded`, `missing` of its result names
+`extract` with the reason (§10.2), and its `links` and `content_hash` are
+null, not those of an empty page. Where the browser brought its links all the
+same, the page counts as read and the crawl goes on along them.
+The job's `crawl` counts what it discovered,
 fetched, failed, skipped by reason, found repeated, how its pages were
 reached, its sitemaps, and why it
 stopped reading (`completed`,

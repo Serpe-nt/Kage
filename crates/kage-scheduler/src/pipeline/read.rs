@@ -26,7 +26,9 @@ pub(super) struct Reading {
     /// The extraction (spec §14), as it is stored.
     pub extract: Option<serde_json::Value>,
     /// The extraction, where it was asked for of a document and is not there:
-    /// the browser did not bring the document, or Kage failed to read it.
+    /// the browser did not bring the document, or Kage failed to read it. Of
+    /// a crawl's page whether it was asked for or not: the crawl reads the
+    /// same document.
     pub missing: Option<MissingPart>,
     /// Whether the extraction found next to nothing.
     pub thin: bool,
@@ -67,6 +69,10 @@ pub struct CrawlReading {
     /// the site repeats on every page.
     #[serde(default)]
     pub text: String,
+    /// Whether the page's document could not be read, and no browser brought
+    /// its links: that there are none here says nothing of the page.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 /// One link of a page as a crawl takes it.
@@ -85,7 +91,8 @@ pub struct ReadLink {
 /// What a crawl takes from the last attempt of a fetch that got its page
 /// and from the tree its document was parsed into. A response that is no
 /// HTML document gives no links and no text, whatever a browser made of
-/// it (F118).
+/// it (F118); one that is, and has neither a tree nor the browser's links,
+/// is `unread`.
 fn crawl_reading(last: &AttemptOutput, page: Option<&Page>, document: bool) -> CrawlReading {
     // What extraction read of a body that is no HTML document is no page
     // of the crawl's either.
@@ -122,6 +129,7 @@ fn crawl_reading(last: &AttemptOutput, page: Option<&Page>, document: bool) -> C
     };
     CrawlReading {
         final_url: last.final_url.clone(),
+        unread: document && page.is_none() && seen.is_none(),
         links,
         links_truncated,
         text: page.map(|page| page.main_text.clone()).unwrap_or_default(),
@@ -292,7 +300,7 @@ async fn read_document_within(
     budget: std::time::Duration,
 ) -> Reading {
     let started = std::time::Instant::now();
-    let asked = options.is_some();
+    let asked = (page, options.is_some());
     let read = tokio::task::spawn_blocking(move || {
         let document =
             Document::parse_within(&captured.text, &loaded_from, captured.encoding, budget);
@@ -316,12 +324,13 @@ async fn read_document_within(
 }
 
 /// What came of reading a document: what a crawl reads, the extraction, and
-/// whether the document was not the whole page. An extraction that was
-/// `asked` for and failed inside Kage is named as missing, so that its caller
-/// can tell it from a page that has none, and the cache does not keep it.
+/// whether the document was not the whole page. Where what was `asked` for (the
+/// first, the second) failed inside Kage, the extraction is named as missing,
+/// so that its caller can tell it from a page that has none, and the cache does
+/// not keep it.
 fn reading_of(
     read: Result<(Option<Page>, Option<Extract>, bool), JoinError>,
-    asked: bool,
+    asked: (bool, bool),
 ) -> Reading {
     let mut reading = match read {
         Ok((page, extract, cut)) => Reading {
@@ -345,7 +354,7 @@ fn reading_of(
             Reading::default()
         }
     };
-    if asked && reading.extract.is_none() {
+    if asked.0 && reading.page.is_none() || asked.1 && reading.extract.is_none() {
         reading.missing = Some(lacks_extract("unreadable"));
     }
     reading
@@ -377,9 +386,15 @@ impl Pipeline {
                 ..Reading::default()
             };
         }
+        let got_page = read_page && outcome.is_success();
         let Some(captured) = document_of(last) else {
+            let missing = unread(last).filter(|_| got_page || options.is_some());
             return Reading {
-                missing: options.and_then(|_| unread(last)),
+                crawl: missing
+                    .as_ref()
+                    .filter(|_| got_page)
+                    .map(|_| crawl_reading(last, None, true)),
+                missing,
                 ..Reading::default()
             };
         };
@@ -396,6 +411,8 @@ impl Pipeline {
         // page's result.
         reading.crawl = (order.read_page && outcome.is_success())
             .then(|| crawl_reading(last, reading.page.as_ref(), read_page));
+        // Nothing is asked of a page that was not got.
+        reading.missing = reading.missing.filter(|_| outcome.is_success());
         reading
     }
 }
@@ -441,22 +458,27 @@ mod tests {
     }
 
     /// A reading that fails inside Kage leaves no extraction, and says so
-    /// where one was asked for: nobody takes it for a page that has none.
+    /// where one was asked for, or a crawl reads the page: nobody takes it for
+    /// a page that has none.
     #[tokio::test]
     async fn an_extraction_that_failed_inside_kage_is_missing() {
-        for asked in [true, false] {
+        for asked in [(false, true), (true, false), (true, true), (false, false)] {
             let failed = tokio::spawn(async { panic!("the parser broke") }).await;
             let reading = reading_of(failed, asked);
             assert!(reading.page.is_none() && reading.extract.is_none());
             let missing = reading.missing.map(|part| (part.what, part.reason));
             let named = ("extract".to_owned(), "unreadable".to_owned());
-            assert_eq!(missing, asked.then_some(named));
+            assert_eq!(missing, (asked != (false, false)).then_some(named));
         }
         // One that was read lacks nothing.
         let url = Url::parse("https://example.org/").unwrap();
         let page = whole("<p>One</p>".to_owned());
         let read = read_document(page, url, false, Some(Options::default()), None).await;
         assert!(read.extract.is_some() && read.missing.is_none());
+        // Neither does a crawl's page of which nothing was to be extracted.
+        let url = Url::parse("https://example.org/").unwrap();
+        let read = read_document(whole("<p>One</p>".to_owned()), url, true, None, None).await;
+        assert!(read.page.is_some() && read.extract.is_none() && read.missing.is_none());
     }
 
     #[test]
