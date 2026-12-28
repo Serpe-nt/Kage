@@ -9,10 +9,13 @@ lines changed instead of two, recorded in ADR 0021. It merges only if the
 full tests and a review pass and the events still match stock Firefox;
 otherwise I come back to you."), and on 2026-12-24 by two for each browser
 window (F445: "Yes, change Firefox (Recommended)"; the window on the whole
-screen: "Yes, fix both (Recommended)"; the addition at the end). Any other change of the driver is a new
+screen: "Yes, fix both (Recommended)"; the first addition at the end), and on
+2026-12-28 by one for a window that opens behind the menu bar ("Yes, fix it
+(Recommended)"; the second addition). Any other change of the driver is a new
 question to the owner. It does not change the pin of ADR 0011: the build
 is still `v156.0.1-beta.39`, fetched by URL and checksum. It changes what
-the engine runs of it, by 252 bytes, and 1488 since the addition.
+the engine runs of it, by 252 bytes, 1488 since the first addition and 1474
+since the second.
 
 ## Context
 
@@ -285,8 +288,9 @@ Eight things followed from the focus being real, all measured:
   page to be in front (§10.5), and the look at an empty tab ends within
   2 s; the parity suite runs on the changed build.
 - Kage runs a browser build that differs from upstream's release by three
-  statements, and five since the addition. The difference is reproducible from the release archive
-  with a tool in this repository, and the result is pinned.
+  statements, five since the first addition and six since the second. The
+  difference is reproducible from the release archive with a tool in this
+  repository, and the result is pinned.
 - At the next Camoufox bump the tool refuses the new archive, which is
   the reminder to look at the new build's `main.js` and `activateAndRun`:
   adapt the tool and
@@ -354,7 +358,7 @@ release.
 | | SHA-256 of `omni.ja` |
 |---|---|
 | as the release ships it | `85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc` |
-| with all five statements | `683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3` |
+| with all five statements | `683b8a434dbda7b690082935398d28154b6f1377d98c254528934c9a08ceebd3` (until the addition below) |
 
 A print of the shortcut takes the settings a silent print takes in the same
 script and puts `keys-<tab>.pdf` in the place of `page.pdf` in the file's
@@ -375,3 +379,61 @@ page's own print runs the script's own function, as before.
   refuses: `scripts/setup-camoufox.sh` unpacks the release anew.
 - At a bump of Camoufox four places are to be looked at instead of two: the
   runbook names them.
+
+## Addition of 2026-12-28: a window that opens behind the menu bar
+
+### Context
+
+The window of a macOS persona begins below the menu bar, 25 px from the top
+(owner decision, 2026-12-28; spec §10.3). The persona's display moves a
+window there that comes up higher. A page that opens a window goes on as soon
+as Firefox has made it, and the display's move comes some milliseconds later.
+Only the browser itself can have the window in its place before that page's
+next line.
+
+### Options
+
+- **J. A statement in the driver, which moves the window as it opens.** The
+  driver sees a browser window before the page that opened it goes on, and
+  before Firefox puts it where that page asked for.
+- **K. Leave it to the display alone.**
+
+### Decision
+
+J ("Yes, fix it (Recommended)"; measured first, and only with all Firefox
+suites green; nothing changes for Windows personas). It stands in
+`onOpenWindow` of `modules/juggler/TargetRegistry.js`, before the two of the
+first addition:
+
+```js
+const y = Services.prefs.getIntPref('kage.menu_bar', 0);
+if (y && domWindow.screenY < y) domWindow.moveTo(domWindow.screenX, y);
+```
+
+Its room is Kage's own: the comment above those two is shorter, and they are
+written with shorter names and do what they did. Nothing else of the driver
+goes, and every offset is as it was. 1474 bytes differ from the release.
+
+| | SHA-256 of `omni.ja` |
+|---|---|
+| as the release ships it | `85848ad445652be44f7b11186b14b7d52c381c269419738c0a2ec2dcff7675bc` |
+| with all six statements | `0f7f75419358b7e61a63dd23952d5fbc5d2937ea00ae03d52c65e208a0692997` |
+
+### Consequences
+
+- The height comes from the launch plan, as the preference `kage.menu_bar`: 25
+  for a macOS persona. Every other persona gets no such preference, and the
+  statement does nothing for it. A page can read neither.
+- A window that a page opens without a place, or with a side alone, is below
+  the menu bar from that page's next line on. One that is placed lower opens
+  where it was asked for.
+- One that a page places behind the menu bar is still moved by the display
+  alone. Firefox puts it there after the last script of the browser's own, so
+  no statement of the driver can come after it (`nsWindowWatcher.cpp`,
+  `SizeOpenedWindow`; measured).
+- The statement runs once for each window, as it opens: not for a tab, and
+  not for a window that takes the whole screen afterwards.
+- The display goes on keeping every window below the menu bar: it has those
+  that are moved later, and those that are no browser window.
+- What an installed build has of the first five statements alone, the tool
+  refuses: `scripts/setup-camoufox.sh` unpacks the release anew.

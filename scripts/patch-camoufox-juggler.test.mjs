@@ -131,7 +131,7 @@ function entryOf(archive, name) {
   return archive.toString('latin1', start, start + archive.readUInt32LE(header + 22));
 }
 
-/** What the text of the two statements for each window begins and ends with. */
+/** What the text of the statements for each window begins and ends with. */
 const WINDOW = /      \/\/ Kage \(ADR 0021\)[^]*?(?=      const tabContainer)/;
 
 test('makes every change, keeps every length and writes both checksums', () => {
@@ -189,6 +189,7 @@ test('gives a browser window a file for the prints of its keys, and leaves it th
     const from = sha256(before);
     assert.equal(run('--from', from, '--to', resultOf(run, from)).status, 0);
     const statements = WINDOW.exec(entryOf(readFileSync(file), REGISTRY))[0];
+    const Services = { prefs: { getIntPref: (name, otherwise) => otherwise } };
     const done = [];
     const stock = function (context, options) {
       done.push(['stock', this === domWindow.PrintUtils, context.name, options]);
@@ -209,7 +210,7 @@ test('gives a browser window a file for the prints of its keys, and leaves it th
       },
     };
     const context = { name: 'tab', browserId: 7, print: ({ toFileName }) => done.push(['print', toFileName]) };
-    runInNewContext(`{${statements}}`, { domWindow });
+    runInNewContext(`{${statements}}`, { domWindow, Services });
     const { PrintUtils } = domWindow;
 
     // A page's own print is the browser's as before, and what it returns.
@@ -228,6 +229,40 @@ test('gives a browser window a file for the prints of its keys, and leaves it th
     domWindow.fullScreen = true;
     domWindow.resizeBy(3, 4);
     assert.deepEqual(done, [['resized', true, 1, 2]]);
+  });
+});
+
+test('moves a window that opens behind the menu bar below it, and no other', () => {
+  const before = archiveOf(ENTRIES);
+  withArchive(before, ({ file, run }) => {
+    const from = sha256(before);
+    assert.equal(run('--from', from, '--to', resultOf(run, from)).status, 0);
+    const statements = WINDOW.exec(entryOf(readFileSync(file), REGISTRY))[0];
+    /** Where a window that opens at a place is moved to, with these preferences. */
+    const moved = (preferences, screenX, screenY) => {
+      const to = [];
+      const domWindow = {
+        screenX,
+        screenY,
+        PrintUtils: {},
+        moveTo(x, y) {
+          to.push([this === domWindow, x, y]);
+        },
+      };
+      const Services = {
+        prefs: { getIntPref: (name, otherwise) => preferences[name] ?? otherwise },
+      };
+      runInNewContext(`{${statements}}`, { domWindow, Services });
+      return to;
+    };
+    const bar = { 'kage.menu_bar': 25 };
+    assert.deepEqual(moved(bar, 0, 0), [[true, 0, 25]]);
+    assert.deepEqual(moved(bar, 300, 24), [[true, 300, 25]]);
+    assert.deepEqual(moved(bar, 0, 25), []);
+    assert.deepEqual(moved(bar, 300, 200), []);
+    // Without a menu bar every window stays, also one above the screen.
+    assert.deepEqual(moved({}, 0, 0), []);
+    assert.deepEqual(moved({}, 300, -10), []);
   });
 });
 

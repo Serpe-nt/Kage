@@ -90,13 +90,27 @@ go.onclick = () => document.fullscreenElement
 say('before');
 </script>`;
 
-/** A page with two buttons that open a window: one says where, the other does not. */
+/**
+ * A page with buttons that open a window: at a place, at one behind a menu
+ * bar, at a side alone, and without a place. It reports where that window says it is in the very
+ * next line, and half a second later.
+ */
 const OPENER = `<!doctype html><meta charset=utf-8><title>opener</title>
 <button id=placed style="font-size:40px">at a place</button>
+<button id=high style="font-size:40px">at the top</button>
+<button id=side style="font-size:40px">at a side</button>
 <button id=plain style="font-size:40px">anywhere</button><p id=done></p>
 <script>
-for (const [button, at] of [[placed, ',left=300,top=200'], [plain, '']]) {
-  button.onclick = () => open('/opened?' + button.id, '_blank', 'popup,width=500,height=400' + at);
+for (const [button, at] of [
+  [placed, ',left=300,top=200'], [high, ',left=300,top=5'], [side, ',left=300'], [plain, ''],
+]) {
+  button.onclick = () => {
+    const opened = open('/opened?' + button.id, '_blank', 'popup,width=500,height=400' + at);
+    const first = [opened.screenX, opened.screenY];
+    setTimeout(() => fetch('/report?opener-' + button.id, {
+      method: 'POST', body: JSON.stringify({ first, position: [opened.screenX, opened.screenY] }),
+    }), 500);
+  };
 }
 new BroadcastChannel('opened').onmessage = ({ data }) => { done.innerHTML += '<i id=' + data + '>-</i>'; };
 </script>`;
@@ -332,6 +346,28 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
     agree('windows', after);
   });
 
+  it('moves the window of a persona that ran before without a menu bar once', async () => {
+    const document = await generate('macos', 1680, 1050);
+    const heights = MENU_BAR_HEIGHT as Record<ClaimedOs, number>;
+    const height = heights.macos;
+    heights.macos = 0;
+    try {
+      const { top } = await read(document, 'macos-before');
+      expect([top.first, top.position]).toEqual([
+        [0, 0],
+        [0, 0],
+      ]);
+    } finally {
+      heights.macos = height;
+    }
+    // From the next start on it is below the bar, and stays there.
+    for (let start = 0; start < 2; start += 1) {
+      const reading = await read(document, 'macos-before');
+      expect(reading.top.position).toEqual([0, 25]);
+      agree('macos', reading);
+    }
+  });
+
   it.each<[ClaimedOs, number, number]>([
     ['windows', 1600, 900],
     ['macos', 1680, 1050],
@@ -408,15 +444,29 @@ describe('where the window of a persona is (F298)', { timeout: 180_000 }, () => 
         { action: 'goto', url: `http://fixture.localhost:${String(port)}/opener` },
         { action: 'click', selector: '#placed' },
         { action: 'wait_for', selector: '#was-placed' },
+        { action: 'click', selector: '#high' },
+        { action: 'wait_for', selector: '#was-high' },
+        { action: 'click', selector: '#side' },
+        { action: 'wait_for', selector: '#was-side' },
         { action: 'click', selector: '#plain' },
         { action: 'wait_for', selector: '#was-plain' },
       ],
-      arrivals(2),
+      arrivals(8),
     );
     for (const [name, at] of [
       ['placed', [300, 200]],
+      ['high', [300, Math.max(5, MENU_BAR_HEIGHT[os])]],
+      ['side', [300, MENU_BAR_HEIGHT[os]]],
       ['plain', [0, MENU_BAR_HEIGHT[os]]],
     ] as const) {
+      // To the page that opened it the window is there at once. One that the
+      // page places behind the menu bar is moved by the display alone, after
+      // Firefox has put it there.
+      const seen = readings.get(`opener-${name}`);
+      expect(seen?.position, name).toEqual(at);
+      if (name !== 'high' || MENU_BAR_HEIGHT[os] === 0) {
+        expect(seen?.first, name).toEqual(at);
+      }
       const opened = readings.get(name);
       expect(opened, name).toMatchObject({ first: at, position: at });
       // The content is that window's: its toolbar is above it, and no more.
