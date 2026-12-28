@@ -1179,7 +1179,9 @@ A flow is a script of steps in one browser, by one persona:
   steps that only read still work, and so do `goto`, and `type` and `select`
   with `human: false`. Put such a click last, read the link's address in place
   of clicking it, or do what comes after it in a flow of its own, which gets a
-  fresh tab.
+  fresh tab. In a Firefox persona nothing opens for such a link. A click on a
+  `mailto:` link fails there with `a window of the browser's stays in front of
+  the flow's page` and ends the flow: read its address instead.
 
 ### Crawls
 

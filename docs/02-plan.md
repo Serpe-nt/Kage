@@ -4638,15 +4638,15 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
 
 **API and jobs**
 
-- Where the database notes that a flow acts, and both that answer and the
-  note's removal are lost, the flow is tried again, refused each time and
-  ends `flow_not_permitted`. Nothing is sent twice.
-- Where the reading of a page's document fails inside Kage, the answer is
-  `ok` with `extract: null`, only the log says why, and the page is kept in
-  the cache like that. No page is known that does it.
-- A `POST /v1/fetch` in a session that waits for its turn as the session's
-  persona is retired ends with `no_persona`. A page of a job says
-  `session_not_found` there (F711).
+- Where the database notes that a flow acts, both that answer and the note's
+  removal are lost, and Kage then stops, the flow ends `flow_acted` when it is
+  taken up again, though it had not acted. Nothing is sent twice.
+- Where the reading of a page's document fails inside Kage on a crawl's page
+  at level 0 or 1, the crawl gets no links and no text of it, and only the log
+  says why. No page is known that does it.
+- Where another instance takes over a job in the middle of a flow, captures
+  the first one stored may be named by no item. They count for the key's day
+  and go with the retention.
 
 **Flows and browsers**
 
@@ -4659,34 +4659,24 @@ the changelog, as is what the round of 1,000 small checks on 3.0.0 found
 - A `select` far from both ends of a list still takes an arrow key for each
   option where neither it nor one near it begins like no other, or where the
   persona's keyboard has no key for how it begins (F698).
-- In a Firefox flow a click on a `mailto:` link opens a window in front of the
-  page, and the step ends there.
-- **F739:** a click on a link that slides away once under the button is `ok`
-  without having reached it where the page says nothing of the press for more
-  than a second: in Chrome one that asked for an address that answers `204`
-  only after 1.5 s, and in both engines one that is busy for that long from the
-  press on.
-- In Chrome, a page that went to a `mailto:` or `tel:` link without a redirect
-  is given with that link as its `unanswered_url`.
-- With `human: false`, a flow's step in Firefox fails on a few selectors that
-  the browser takes and its driver does not know, such as `*|a`.
+- **F739 (its first half is fixed):** a click on a link that slides away once
+  under the button is `ok` without having reached it where the page is busy for
+  more than a second from the press on.
+- **F741:** in Firefox a click on a link of a page that is busy for 4 s from the
+  press on is `ok`, and the flow ends on the page before: the link opens only
+  after the flow has read that page.
+- An element behind a list that takes the wheel is `element_not_reachable` where
+  the list leaves no room beside it and is longer than six windows, grows as it
+  is read, or lets no turn of the wheel past it.
 - Over plain `http`, a `4xx` that is a file by its type alone, with neither a
   name nor a length, is a failed navigation and tried again: a proxy's empty
   page looks the same (F704).
 
 **Sidecar contract**
 
-- After a visit or a flow that failed, the answer waits until the browser is
-  closed. Where the sidecar hangs, that takes up to `sidecar.timeout`
-  (330 s): a fetch becomes a `202`, and a flow's job ends minutes late.
-- Where Kage hangs up on the sidecar during a visit, the visit goes on to
-  its end and keeps the browser busy until then. A flow ends after the step
-  under way.
-
-**Operator commands and documents**
-
-- A page that is being read while the policies are reloaded is judged by the
-  new ones.
+- After a visit or a flow that failed, the persona gets no browser until the one
+  it had is closed. Where the sidecar hangs, that takes up to `sidecar.timeout`
+  (330 s). The answer no longer waits for it.
 
 ---
 
