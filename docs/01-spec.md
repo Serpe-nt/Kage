@@ -4052,6 +4052,11 @@ makes them: the driver reports none of them, and only a stop of the load
 at once or fewer tries of the browser's own would end them, which a site
 could see (the owner's decision of 2026-12-21, F277).
 
+A visit whose caller hung up is not cut short: what the persona was to do on
+the page is done to its end, and the context answers `context_busy` until
+then. That is so where Kage itself was cut off from it; a server that stops
+in the ordinary way closes the browser then (§16.6).
+
 The tab waits for a page until it shows it, until the whole of it is
 there, or until the load fails or brings none. An answer alone ends no
 wait: Firefox's driver names it before the browser has enough to show, and
