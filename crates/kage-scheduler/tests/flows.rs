@@ -1237,6 +1237,95 @@ async fn a_flow_that_did_not_act_loses_its_mark_though_a_write_was_lost() {
     }
 }
 
+/// The flow's mark was written, but the answer that says so was lost, and so
+/// was every try to take the mark back. The next attempt takes it back: each
+/// was refused by it, though nothing had been sent. The flow acts once.
+#[tokio::test]
+async fn a_mark_left_by_a_flow_that_did_not_act_does_not_refuse_the_next_attempt() {
+    let mut lab = Lab::start(1, 149, BROWSER_FAST).await;
+    let pool = lab.store().pool().clone();
+    // The first write is lost and says in `left_at` what it would have
+    // written, the four after it, which take it back, are lost as well.
+    for statement in [
+        "CREATE SEQUENCE marks",
+        "CREATE SEQUENCE left_at",
+        "CREATE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF nextval('marks') IN (2, 3, 4, 5) THEN
+                 PERFORM pg_terminate_backend(pg_backend_pid());
+             END IF;
+             RETURN NULL;
+         END $$",
+        "CREATE FUNCTION tell() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF (SELECT last_value FROM marks) = 1 THEN
+                 PERFORM setval('left_at', (extract(epoch FROM NEW.acted_at) * 1000000)::bigint);
+                 PERFORM pg_terminate_backend(pg_backend_pid());
+             END IF;
+             RETURN NEW;
+         END $$",
+        "CREATE TRIGGER cut BEFORE UPDATE OF acted_at ON requests
+         FOR EACH STATEMENT EXECUTE FUNCTION cut()",
+        "CREATE TRIGGER tell BEFORE UPDATE OF acted_at ON requests
+         FOR EACH ROW EXECUTE FUNCTION tell()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    lab.chromium.with(|sidecar| {
+        sidecar.next_flows.push_back(json!({
+            "fail": { "index": 1, "error": "flow_not_permitted: Kage did not let the flow act in time" },
+        }));
+    });
+    // The write arrived all the same.
+    let arrives = async {
+        let mut quiet = pool.acquire().await.unwrap();
+        sqlx::query("SET session_replication_role = replica")
+            .execute(&mut *quiet)
+            .await
+            .unwrap();
+        loop {
+            let written = sqlx::query(
+                "UPDATE requests
+                 SET acted_at = to_timestamp(0)
+                     + (SELECT last_value FROM left_at) * interval '1 microsecond'
+                 WHERE (SELECT is_called FROM left_at)",
+            )
+            .execute(&mut *quiet)
+            .await
+            .unwrap();
+            if written.rows_affected() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        quiet.close().await.unwrap();
+    };
+
+    let (report, ()) = tokio::join!(lab.pipeline.fetch(flow(&search())), arrives);
+    let report = report.unwrap();
+
+    let reasons: Vec<_> = report
+        .attempts
+        .iter()
+        .map(|attempt| attempt.reason.as_deref())
+        .collect();
+    assert_eq!(reasons, [Some("flow_not_permitted"), None]);
+    assert_eq!(report.outcome, Outcome::Ok, "{:?}", report.reason);
+    assert!(report.last.unwrap().acted);
+    let (permitted, asked) = lab
+        .chromium
+        .with(|sidecar| (sidecar.permitted.len(), sidecar.flows.len()));
+    assert_eq!((permitted, asked), (1, 2));
+    // The mark is the second attempt's now.
+    let left: i64 = sqlx::query_scalar("SELECT last_value FROM left_at")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let acted = lab.store().requests().acted_at(report.request).await;
+    assert!(acted.unwrap().unwrap().as_microsecond() > left);
+    lab.shut_down().await;
+}
+
 /// F388: what the sidecar does not know is no word that the flow did nothing:
 /// one started anew has forgotten what it let act.
 #[tokio::test]

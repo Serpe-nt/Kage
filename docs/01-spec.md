@@ -3760,6 +3760,11 @@ run set, under the same lease. After any other answer, `permit_unknown` and
 `context_not_found` among them, or none, the mark stays: a sidecar may have
 forgotten what it let act. An answer that is lost is asked for again, twice at
 most, and the mark is taken back also where its own write may have been lost.
+A mark whose flow was not let act and that could not be taken back, the database
+being away, is taken back by the request's next attempt, before it writes its
+own; the process remembers which marks those are, and touches no other. A
+request that is taken up again, after a restart say, counts as one whose flow
+acted.
 With `human: false` the driver still waits, after the permit, for the element
 to show and to be enabled: a flow that ends in that wait has acted, though it
 sent nothing.

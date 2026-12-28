@@ -53,7 +53,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -85,6 +85,7 @@ use kage_http::{
 };
 use kage_persona::{ContextRuns, Held, PersonaError, PersonaManager, Via, probe_context};
 use kage_proxy::PoolError;
+use kage_store::StoreError;
 use kage_store::repo::Lease;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
@@ -1922,7 +1923,14 @@ pub struct PathExecutor {
     plain_user_agent: String,
     /// What the forwarder refused by the SSRF guard, per caller (F102).
     denials: Option<Arc<Denials>>,
+    /// The marks of flows this process did not let act that may still be
+    /// there, the oldest first.
+    left_marks: Mutex<Vec<(RequestId, Timestamp)>>,
 }
+
+/// How many marks of flows that were not let act are remembered. One that is
+/// forgotten only ends a flow that could have been run again.
+const LEFT_MARKS: usize = 256;
 
 /// The last page of each persona on each domain, and when it was fetched.
 type LastPages = HashMap<(PersonaId, String), (Url, Timestamp)>;
@@ -2405,6 +2413,7 @@ impl PathExecutor {
             plain: None,
             plain_user_agent: config.egress.plain_user_agent().to_owned(),
             denials: None,
+            left_marks: Mutex::new(Vec::new()),
         }
     }
 
@@ -2909,9 +2918,8 @@ impl PathExecutor {
         permit: uuid::Uuid,
         acted: &AtomicBool,
     ) {
-        let requests = self.manager.store().requests();
         let now = self.manager.clock().now();
-        match requests.mark_acted(job.request, job.lease, now).await {
+        match self.mark(job, now).await {
             Ok(true) => acted.store(true, Ordering::Relaxed),
             Ok(false) => {
                 tracing::warn!(request = %job.request, "a flow asked to act that has ended or acted before; it is not let");
@@ -2921,6 +2929,7 @@ impl PathExecutor {
                 tracing::warn!(request = %job.request, %error, "that a flow acts could not be written; it is not let");
                 // It may have been, and only the answer was lost.
                 if error.is_connection() {
+                    self.remember_mark(job.request, now);
                     self.unmark(job, now).await;
                 }
                 return;
@@ -2941,6 +2950,46 @@ impl PathExecutor {
         if self.unmark(job, now).await {
             acted.store(false, Ordering::Relaxed);
         }
+    }
+
+    /// Writes down that the flow of `job` acts from `at` on. A mark an
+    /// earlier attempt of this process left, whose flow was not let act, is
+    /// taken back first: it would refuse every attempt after it. No other
+    /// mark is touched, since its flow may have acted.
+    async fn mark(&self, job: &AttemptJob, at: Timestamp) -> Result<bool, StoreError> {
+        let requests = self.manager.store().requests();
+        if requests.mark_acted(job.request, job.lease, at).await? {
+            return Ok(true);
+        }
+        let left: Vec<Timestamp> = self
+            .left_marks()
+            .iter()
+            .filter(|(request, _)| *request == job.request)
+            .map(|(_, left)| *left)
+            .collect();
+        if left.is_empty() {
+            return Ok(false);
+        }
+        for left in left {
+            requests.unmark_acted(job.request, job.lease, left).await?;
+        }
+        requests.mark_acted(job.request, job.lease, at).await
+    }
+
+    fn left_marks(&self) -> MutexGuard<'_, Vec<(RequestId, Timestamp)>> {
+        self.left_marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers a mark whose flow was not let act, also where it was taken
+    /// back: its lost write may arrive only after that.
+    fn remember_mark(&self, request: RequestId, at: Timestamp) {
+        let mut left = self.left_marks();
+        if left.len() >= LEFT_MARKS {
+            left.remove(0);
+        }
+        left.push((request, at));
     }
 
     /// Takes back the mark this run set at `at` for a flow that was not let
