@@ -3365,6 +3365,22 @@ describe('a persona at its mouse and keyboard', () => {
     expect(await pressed(usLayout, 'Control')).toEqual(['key Alt', 'key ArrowLeft']);
   });
 
+  it('presses no key of a way back that may not be gone any more, once the page is there to hear it (F734)', async () => {
+    let heard = false;
+    const ear = {
+      begin: () => {
+        heard = true;
+        return Promise.resolve(undefined);
+      },
+    } as unknown as KeyEar;
+    const { human, log } = rig({ ear });
+    const gone = () => {
+      throw new Error(heard ? 'the page is gone' : 'asked too soon');
+    };
+    await expect(human.goBack('Control', gone)).rejects.toThrow('the page is gone');
+    expect(log.filter((entry) => entry.startsWith('key'))).toEqual([]);
+  });
+
   it('gives the lent keys back when typing fails, even when the lending itself failed', async () => {
     // A key the display refuses half way through the text (browser-07).
     const refused = rig({ refuse: 'y' });

@@ -765,10 +765,12 @@ interface Leaving {
   readonly chain: DriverRequest;
   /** Where it led to so far. */
   to: string;
-  /** Whether it was answered with a page, which may still come before the tab goes back. */
+  /** Whether a page of it may still come before the tab goes back: the one that answered, or the browser's own. */
   answered: boolean;
-  /** Whether the tab showed its page after all, before it went back. */
-  shown: boolean;
+  /** The address of the page the tab showed of it after all, before it went back: its own, or Chrome's error page. */
+  shown: string | null;
+  /** Whether the browser could not load it, before the tab showed anything of it: its own page comes in place of that. */
+  failed: boolean;
   /** What its hops say of the page, in order: for the page only where the tab does not go back. */
   readonly told: (() => void)[];
 }
@@ -1982,6 +1984,10 @@ type WentBack =
   | 'arrived'
   /** The tab has no entry before the open one. */
   | 'nowhere'
+  /** The tab has one, and went nowhere all the same. */
+  | 'stayed'
+  /** The tab did not go back: the page it was on its way to came instead (F734). */
+  | 'overtaken'
   /** The browser asked for the page before and got no answer in time. */
   | 'unanswered'
   /** The page before came and did not finish loading in time. */
@@ -3767,7 +3773,18 @@ export class PageSession {
             }
             if (this.leaving?.chain === this.beganWith(failed)) {
               // Its page comes no more, where the tab does not show it yet.
-              this.leaving.answered = false;
+              // After a failure that is no breaking off the browser shows its
+              // own page, Firefox under that address (F734).
+              const name = failed.failure()?.errorText ?? '';
+              const broken = BROKEN_OFF.test(name);
+              this.leaving.answered = !broken;
+              // Firefox stays on its page for an app's link, and for an error that names a file.
+              const stays =
+                MAY_KEEP_PAGE.test(name) ||
+                (this.parts.driver.readsWaitForCommit !== true &&
+                  answer !== undefined &&
+                  isAttachment(answer));
+              this.leaving.failed = !broken && !stays && this.leaving.shown === null;
             }
             this.failedLoads = [
               ...this.failedLoads.slice(1 - FAILED_LOADS_KEPT),
@@ -3845,8 +3862,11 @@ export class PageSession {
         if (live() && frame === page.mainFrame()) {
           const address = withoutFragment(page.url());
           const { leaving } = this;
-          if (leaving?.answered === true && address === withoutFragment(leaving.to)) {
-            leaving.shown = true;
+          if (
+            leaving?.answered === true &&
+            (address === withoutFragment(leaving.to) || isBrowserErrorPage(address))
+          ) {
+            leaving.shown = address;
           }
           const { document } = this;
           this.arrived(address);
@@ -5670,10 +5690,8 @@ export class PageSession {
     // from that one then, to the page at the mark where the keys ask.
     const stays = () => {
       const address = this.page.url();
-      const left = this.leaving;
-      return left?.shown === true
-        ? withoutFragment(address) === withoutFragment(left.to)
-        : address === since.address;
+      const left = this.leaving?.shown ?? null;
+      return left === null ? address === since.address : withoutFragment(address) === left;
     };
     for (;;) {
       while (!answered() && (stays() || relabeled())) {
@@ -5989,9 +6007,14 @@ export class PageSession {
    * (follow-ups F21, F38, F28): nothing answers for keys, so what the page
    * shows afterwards is all that is known about where they led.
    *
-   * @param by what asks the browser to go back in place of the driver.
+   * @param by what asks the browser to go back in place of the driver. It
+   *   asks `last` right before it does: that throws where the page the tab
+   *   was on its way to could not be loaded by then.
    */
-  private async goBack(timeout: number, by?: () => Promise<void>): Promise<WentBack> {
+  private async goBack(
+    timeout: number,
+    by?: (last: () => void) => Promise<void>,
+  ): Promise<WentBack> {
     const entry =
       this.page.entryBefore === undefined
         ? undefined
@@ -6027,13 +6050,29 @@ export class PageSession {
             chain: this.beganWith(last),
             to: last.url(),
             answered: this.sending === null && this.unshown !== null,
-            shown: false,
+            shown: null,
+            failed: false,
             told: [],
           };
     const asked = this.documentsAsked;
     this.leaving = leaving;
     try {
-      return await this.wentBack(timeout, deadline, by);
+      // Nobody goes back from the browser's own error page unsaid: it is
+      // the end of the click that led there (F734).
+      const failIfRefused = () => {
+        if (leaving?.failed === true) {
+          throw new FlowStepError(
+            `navigation_failed: the browser could not load ${leaving.to}: it shows its own error page`,
+          );
+        }
+      };
+      const went = await this.wentBack(timeout, deadline, by && (() => by(failIfRefused)));
+      if (leaving !== null && leaving.shown !== null && went !== 'overtaken') {
+        // That page came as the keys went down, and the tab went back from it.
+        failIfRefused();
+      }
+      // Chrome says what lies before the page: something does.
+      return went === 'nowhere' && entry !== undefined ? 'stayed' : went;
     } finally {
       if (leaving !== null && this.leaving === leaving) {
         this.leaving = null;
@@ -6070,6 +6109,14 @@ export class PageSession {
     if (this.documentsAsked === asked) {
       this.document.sentTo = null;
     }
+  }
+
+  /**
+   * Whether the tab shows the page a way back was to leave: it came after
+   * all, and nothing went back from it (F734).
+   */
+  private overtaken(): boolean {
+    return this.leaving?.shown === withoutFragment(this.page.url());
   }
 
   /** Goes back and follows the tab, for {@link PageSession.goBack}. */
@@ -6137,6 +6184,13 @@ export class PageSession {
       // is not read then, since that may wait for the document it waits for.
       const after =
         before === null ? null : await this.read<ShownDocument>(READ_SHOWN).catch(() => null);
+      if (this.overtaken() && !(before !== null && after !== null && after.born < before.born)) {
+        // Another document than before, but the next one and not the one
+        // before: where the tab had nothing to go back to, Firefox goes on
+        // with it. It is the tab's page, with the answer it came with (F734).
+        // One the browser kept, at that same address, began before the page left.
+        return 'overtaken';
+      }
       if (
         before === null ||
         after === null ||
@@ -7122,7 +7176,7 @@ export class PageSession {
       let found = false;
       while (!found && backs < reach) {
         const went = await this.goBack(left(), () => human.goBack(this.shortcutKey));
-        if (went === 'nowhere') {
+        if (went === 'nowhere' || went === 'stayed') {
           break;
         }
         if (went !== 'arrived') {
@@ -8782,10 +8836,26 @@ export class PageSession {
       back: async (timeout, by) => {
         // The same watch whoever goes back, and for an entry that goes
         // back to click as well (follow-ups F38, F28).
-        const went = await this.goBack(timeout, by);
+        // A page that the click before led to and that could not be loaded is
+        // that step's end, found here where it came after the click's watch:
+        // nobody goes back from it unsaid (F734).
+        const ends = Date.now() + timeout;
+        if (this.failure !== null) {
+          await this.settleFailure(ends);
+        }
+        await this.failIfNotLoaded();
+        const went = await this.goBack(Math.max(1, ends - Date.now()), by);
         await this.failIfNotLoaded();
         if (went === 'unanswered') {
           throw new FlowStepError(`the page before did not answer within ${timeout} ms`);
+        }
+        if (went === 'overtaken') {
+          throw new FlowStepError(
+            `the tab did not go back: ${page.url()}, where it was on its way to, came first`,
+          );
+        }
+        if (went === 'stayed') {
+          throw new FlowStepError(`the tab did not go back: it still shows ${page.url()}`);
         }
         if (went === 'nowhere') {
           throw new FlowStepError(

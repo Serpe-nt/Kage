@@ -79,10 +79,11 @@ export interface FlowHost {
    * driver, or by `by` when it is given (the persona's keys). Either way
    * reports the same thing, because the session looks at the page itself.
    *
-   * @param by what asks the browser to go back in place of the driver.
+   * @param by what asks the browser to go back in place of the driver. It
+   *   asks `last` right before it does, which throws where nothing is to go back any more.
    * @throws when there is no entry to go back to, or the page before did not come in time.
    */
-  back(timeoutMs: number, by?: () => Promise<void>): Promise<void>;
+  back(timeoutMs: number, by?: (last: () => void) => Promise<void>): Promise<void>;
   /**
    * Waits until an element matches `selector` in the page the tab shows.
    *
@@ -754,7 +755,7 @@ async function perform(
         // keys that led nowhere are a step that failed, not one that
         // stayed where it was.
         const human = await host.human();
-        await host.back(timeout, () => human.goBack(host.shortcutKey));
+        await host.back(timeout, (last) => human.goBack(host.shortcutKey, last));
       } else {
         await host.back(timeout);
       }
