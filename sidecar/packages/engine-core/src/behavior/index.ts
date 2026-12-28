@@ -11,6 +11,7 @@ export {
   type KeyJudge,
 } from './key-counts.js';
 export * from './look.js';
+export * from './waits.js';
 export * from './mouse.js';
 export * from './pace.js';
 export * from './profile.js';

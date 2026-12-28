@@ -52,6 +52,7 @@ import {
   READ_ADDRESS,
   READ_DOCUMENT_URI,
   READ_FIRST_PAINT,
+  readPainted,
   readShows,
   READ_LIMIT_MS,
   READ_SHOWN,
@@ -11530,6 +11531,90 @@ describe('a flow whose page opened a tab no site has answered (F280)', () => {
   }, 20_000);
 });
 
+/** What a step waits by in a page (behavior/waits.ts), and nothing else; `open` counts what still waits. */
+const waitsOf = (
+  later: (run: () => void, ms: number) => void,
+  nextFrame: () => number,
+  open = new Set<unknown>(),
+) => ({
+  document: { documentElement: {} },
+  AbortSignal: {
+    timeout: (ms: number) => ({
+      addEventListener: (_type: 'abort', run: () => void) => {
+        open.add(run);
+        later(() => {
+          if (open.delete(run)) {
+            run();
+          }
+        }, ms);
+      },
+      removeEventListener: (_type: 'abort', run: () => void) => {
+        open.delete(run);
+      },
+    }),
+  },
+  IntersectionObserver: class {
+    constructor(private readonly seen: () => void) {}
+    observe() {
+      open.add(this);
+      later(() => {
+        if (open.has(this)) {
+          this.seen();
+        }
+      }, nextFrame());
+    }
+    disconnect() {
+      open.delete(this);
+    }
+  },
+});
+
+describe('the waits of a step in the page', () => {
+  /** How a read ends on a page that has loaded nothing, painted nothing, and draws at `frames`. */
+  const ended = async (expression: string, frames: number) => {
+    const timers: { at: number; run: () => void }[] = [];
+    const open = new Set<unknown>();
+    let now = 0;
+    let said: { answer: unknown; at: number; open: number } | undefined;
+    const later = (run: () => void, ms: number) => {
+      timers.push({ at: now + ms, run });
+    };
+    const read = runInNewContext(expression, {
+      performance: { now: () => now, getEntriesByType: () => [] },
+      ...waitsOf(later, () => frames, open),
+    }) as Promise<unknown>;
+    void read.then((answer) => {
+      said = { answer, at: now, open: open.size };
+    });
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      timers.sort((one, other) => one.at - other.at);
+      const next = timers.shift();
+      if (said !== undefined || next === undefined || next.at === Infinity) {
+        return said;
+      }
+      now = next.at;
+      next.run();
+    }
+  };
+
+  it('are no timers and no frames asked for, and none is open once the answer is there', async () => {
+    for (const read of [readPainted(1000), readShows(1000), READ_FIRST_PAINT]) {
+      expect(read).not.toMatch(/setTimeout|setInterval|requestAnimationFrame|requestIdleCallback/);
+    }
+    expect(await ended(readPainted(1000), 16)).toEqual({ answer: true, at: 32, open: 0 });
+    expect(await ended(readShows(1000), 16)).toEqual({ answer: true, at: 16, open: 0 });
+    // Rendered from 16 ms on: held for 650 ms, looked at every 25, and a frame.
+    expect(await ended(READ_FIRST_PAINT, 16)).toEqual({ answer: false, at: 691, open: 0 });
+  });
+
+  it('end at their limit where no frame comes', async () => {
+    expect(await ended(readPainted(1000), Infinity)).toEqual({ answer: false, at: 1000, open: 0 });
+    expect(await ended(readShows(1000), Infinity)).toEqual({ answer: false, at: 1000, open: 0 });
+    expect(await ended(READ_FIRST_PAINT, Infinity)).toEqual({ answer: null, at: 2000, open: 0 });
+  });
+});
+
 describe('a page the browser holds back until it paints (F421)', () => {
   /** When the read ends, and what it says, on a page whose times are these. */
   const reading = async (page: {
@@ -11553,8 +11638,7 @@ describe('a page the browser holds back until it paints (F421)', () => {
           return [{ loadEventStart: now >= loads ? loads : 0 }];
         },
       },
-      setTimeout: later,
-      requestAnimationFrame: (run: () => void) => later(run, Math.max(16, frames - now)),
+      ...waitsOf(later, () => Math.max(16, frames - now)),
     }) as Promise<boolean | null>;
     void read.then((painted) => said.push({ painted, at: now }));
     const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -11721,8 +11805,7 @@ describe('a page that shows nothing yet (F555)', () => {
               : []
             : [{ loadEventStart: now >= loads ? loads : 0 }],
       },
-      setTimeout: later,
-      requestAnimationFrame: (run: () => void) => later(run, frames),
+      ...waitsOf(later, () => frames),
     }) as Promise<boolean>;
     void read.then((shows) => {
       said ??= { shows, at: now };
